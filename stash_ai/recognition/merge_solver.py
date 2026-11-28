@@ -5,7 +5,7 @@ from .config import digest
 from .merge_report_policy import patched, proposal, parameter
 from .merge_goals import assess, unmet_conditions, goal_diagnostics
 from .merge_solver_ranking import TrialScore
-from .replay_simulation import replay, impact
+from .replay_simulation import replay
 from .merge_solver_search import (hybrid_neighbours as _hybrid_neighbours,
     interleave as _interleave, spread, BeamSearch, refinement, restart_probes, cadence, BASELINE_WARMUP, PREFIX, PERSON_PREFIX, GATES)
 from .merge_goal_index import solver_scope
@@ -154,7 +154,7 @@ def rebuilt_goals(db, goals):
 def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, resume=False, winner_writer=None, sampler="heuristic", seed=0, yaml_mode='full', outside_limits=None, feasibility_trials=6, targeted_trials=8, execution=None, compare_anchor_rules=False, compact_report=False, compare_scene_strategies=False, strict=None, stop_on_stagnation=None):
     from .solver_execution import current as execution_plan
     runtime = execution_plan()
-    from .merge_solver_outside import validate as validate_outside, apply as apply_outside, outsiders
+    from .merge_solver_outside import ReplayBaseline, validate as validate_outside
     outside_limits = validate_outside(outside_limits)
     if type(maximum) is not int or maximum < 1:
         raise ValueError('max_trials must be a positive integer.')
@@ -252,7 +252,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     selected_scans = {s['id'] for s in scans}
     measurement_goals = dict(goals, groups=[dict(g, members=[m for m in g['members']
         if any(r['scan'] in selected_scans for r in m['observations'])]) for g in goals['groups']])
-    target_ids = goal_index().observation_ids
+    baseline = ReplayBaseline(goal_index().observation_ids, outside_limits)
     outcome_ids = goal_index().outcome_ids | feasibility.addresses
     proofs = []
     hybrid = {}
@@ -291,8 +291,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     search = None
     bidirectional = None
     stop_reason = None
-    best, baseline = None, None
-    baseline_outsiders = None
+    best = None
     robustness = {}
     restored_count = 0
     restored_name = None
@@ -348,13 +347,9 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             goal_diagnostics=goal_diagnostics(status),
             assignment_coverage=status['assignment_coverage'],
             **patch)
-    outside_comparison = None
     def capture_control(observations, retained, predicted):
-        nonlocal baseline, baseline_outsiders
-        baseline = predicted
         status = assess(goals, observations, retained, predicted)
-        if 'new_outsider_observations' in outside_limits:
-            baseline_outsiders = outsiders(status, predicted, target_ids)
+        baseline.capture(status, predicted)
         from .solver_slot_index import Slots
         assigned = (predicted.db.execute('SELECT COUNT(baseline) FROM slots').fetchone()[0]
                     if isinstance(predicted, Slots) else sum(v is not None for v in predicted.values()))
@@ -366,31 +361,13 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         nonlocal control_restored
         if journal is not None and 'baseline' in journal.records:
             control_restored = True
-            return saved_baseline(journal.get('baseline')['state'])
+            return journal.restore_baseline(journal.get('baseline')['state'])
         return None
     def consume(name, observations, retained, predicted):
-        nonlocal best, baseline, baseline_outsiders, outside_comparison
+        nonlocal best
         status = assess(goals, observations, retained, predicted)
         summaries[name] = status
-        if baseline is None:
-            baseline = predicted
-        from .partition_delta import PartitionImpact, Predictions
-        from .solver_slot_index import Slots
-        if isinstance(predicted, (Predictions, Slots)):
-            if outside_comparison is None:
-                outside_comparison = PartitionImpact(baseline, baseline, target_ids)
-            outside = outside_comparison.measure(predicted.changes if isinstance(predicted, Predictions) else {})
-        else:
-            outside = impact({k:v for k,v in baseline.items() if k not in target_ids},
-                             {k:v for k,v in predicted.items() if k not in target_ids})
-        if 'new_outsider_observations' in outside_limits:
-            attached=outsiders(status,predicted,target_ids)
-            if baseline_outsiders is None:baseline_outsiders=attached
-            outside['new_outsider_observations']=len(attached-baseline_outsiders)
-        apply_outside(status, outside, summaries['baseline'], outside_limits)
-        from .merge_solver_coverage import measure as assignment_coverage
-        status['assignment_coverage'] = assignment_coverage(
-            baseline, predicted, target_ids, outside, status['groups'])
+        outside = baseline.evaluate(status, predicted, summaries['baseline'])
         status['construction'] = feasibility.assess(status, observations, predicted,
                                                     latest_feedback['provenance']['blocker_trace'])
         score_trial(name, status, outside)
@@ -795,22 +772,8 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                 yield None
             if stop_reason is None:
                 stop_reason = 'max_trials' if trials >= search_limit else 'proposal_limit'
-    def saved_baseline(state):
-        if 'baseline_archive' in state:
-            from .solver_delta_transport import Delta
-            from .solver_slot_index import apply_baseline
-            changes = Delta.from_archive('baseline', state['baseline_archive']).read(journal.directory, indexed=True)
-            try:
-                return apply_baseline(changes)
-            finally:
-                if hasattr(changes, 'close'):
-                    changes.close()
-        if 'baseline_delta' in state:
-            from .solver_slot_index import apply_baseline
-            return apply_baseline(state['baseline_delta'])
-        return state['baseline']
     def restore(name,settings):
-        nonlocal baseline,baseline_outsiders,best,restored_count,restored_name
+        nonlocal best,restored_count,restored_name
         if journal is None or name not in journal.records:return None
         restored_name = name
         restored_names.add(name)
@@ -823,7 +786,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             query_feedback.reset()
             query_feedback.visits = state['visits']
             restored_count += 1
-            return deepcopy(record['item']), baseline
+            return deepcopy(record['item']), baseline.predictions
         summaries[name]=state['status'];outcomes[name]=state['outcome']
         latest_feedback.clear();latest_feedback.update(state['feedback']);feedback[name]=latest_feedback.copy()
         score_trial(name, summaries[name], record['item']['outside_impact'])
@@ -833,12 +796,10 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         hybrid.clear();hybrid.update(state['hybrid']);hybrid_changes[:]=state['hybrid_changes']
         robustness.clear();robustness.update(state['robustness'])
         if name=='baseline' and not compare_input:
-            baseline = saved_baseline(state)
-            if 'new_outsider_observations' in outside_limits:
-                baseline_outsiders=outsiders(summaries[name],baseline,target_ids)
+            baseline.capture(summaries[name], journal.restore_baseline(state))
         best = max(scores, key=ranking)
         restored_count += 1
-        return deepcopy(record['item']),baseline
+        return deepcopy(record['item']),baseline.predictions
     def record(name,settings,item,inputs):
         nonlocal written_winner
         if item.get('failed'):
@@ -848,24 +809,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         winner_text=(configuration_document(input_config,selected(best),inputs,mode=yaml_mode)
                      if winner_writer and written_winner!=best else None)
         if journal is not None:
-            from .solver_slot_index import Slots
-            baseline_fields = {}
-            if name == 'baseline':
-                if isinstance(baseline, Slots):
-                    from .solver_delta_transport import Delta, collect, worker_target
-                    from .solver_images import current as current_images
-                    images = current_images()
-                    with worker_target(images.directory, images.limit):
-                        changes = collect(baseline.db.execute('SELECT id,baseline FROM slots WHERE retained IS NOT baseline'))
-                    if isinstance(changes, Delta):
-                        try:
-                            baseline_fields['baseline_archive'] = changes.archive(images.directory, journal.directory, 'baseline')
-                        finally:
-                            (images.directory / changes.filename).unlink(missing_ok=True)
-                    else:
-                        baseline_fields['baseline_delta'] = changes
-                else:
-                    baseline_fields['baseline'] = baseline
+            baseline_fields = journal.baseline_state(baseline.predictions) if name == 'baseline' else {}
             state=deepcopy(dict(status=summaries[name],outcome=outcomes[name],
                 feedback=latest_feedback,options=options,hybrid=hybrid,hybrid_changes=hybrid_changes,
                 robustness=robustness,**baseline_fields))

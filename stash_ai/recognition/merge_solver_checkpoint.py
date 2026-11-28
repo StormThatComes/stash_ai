@@ -173,6 +173,39 @@ class Journal:
         if sha(raw)!=entry['sha256']:raise ValueError('Corrupt solver checkpoint trial.')
         return json.loads(raw)
 
+    def baseline_state(self, predictions):
+        """Checkpoint the original comparison population, spilling large slot deltas."""
+        from .solver_slot_index import Slots
+        if not isinstance(predictions, Slots):
+            return {'baseline': predictions}
+
+        from .solver_delta_transport import Delta, collect, worker_target
+        from .solver_images import current
+        images = current()
+        with worker_target(images.directory, images.limit):
+            changes = collect(predictions.db.execute('SELECT id,baseline FROM slots WHERE retained IS NOT baseline'))
+        if not isinstance(changes, Delta):
+            return {'baseline_delta': changes}
+        try:
+            return {'baseline_archive': changes.archive(images.directory, self.directory, 'baseline')}
+        finally:
+            (images.directory / changes.filename).unlink(missing_ok=True)
+
+    def restore_baseline(self, state):
+        from .solver_slot_index import apply_baseline
+        if 'baseline_archive' in state:
+            from .solver_delta_transport import Delta, DiskChanges
+            archive = Delta.from_archive('baseline', state['baseline_archive'])
+            changes = archive.read(self.directory, indexed=True)
+            try:
+                return apply_baseline(changes)
+            finally:
+                if isinstance(changes, DiskChanges):
+                    changes.close()
+        if 'baseline_delta' in state:
+            return apply_baseline(state['baseline_delta'])
+        return state['baseline']
+
     def schedule(self, kind, name):
         self.document.setdefault('schedule', []).append(dict(kind=kind, name=name))
         self.events.append(dict(kind='schedule', entry=dict(kind=kind, name=name)))
