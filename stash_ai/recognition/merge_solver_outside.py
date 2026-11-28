@@ -32,3 +32,45 @@ def outsiders(status, predicted, goal_ids):
     rows = predicted.for_owners(destinations) if hasattr(predicted, 'for_owners') else predicted.items()
     return {(index,oid) for oid,person in rows if oid not in goal_ids and person is not None
             for index in destinations.get(person,())}
+
+
+class ReplayBaseline:
+    """Compare every completed trial with the same original assignment population."""
+
+    def __init__(self, goal_ids, limits):
+        self.goal_ids = goal_ids
+        self.limits = limits
+        self.predictions = None
+        self._outsiders = None
+        self._partition = None
+
+    def capture(self, status, predicted):
+        self.predictions = predicted
+        self._partition = None
+        if 'new_outsider_observations' in self.limits:
+            self._outsiders = outsiders(status, predicted, self.goal_ids)
+
+    def evaluate(self, status, predicted, baseline_status):
+        from .merge_solver_coverage import measure
+        from .partition_delta import PartitionImpact, Predictions
+        from .replay_simulation import impact
+        from .solver_slot_index import Slots
+
+        first = self.predictions is None
+        if first:
+            self.capture(status, predicted)
+        if isinstance(predicted, (Predictions, Slots)):
+            if self._partition is None:
+                self._partition = PartitionImpact(self.predictions, self.predictions, self.goal_ids)
+            changes = predicted.changes if isinstance(predicted, Predictions) else {}
+            outside = self._partition.measure(changes)
+        else:
+            before = {oid: owner for oid, owner in self.predictions.items() if oid not in self.goal_ids}
+            after = {oid: owner for oid, owner in predicted.items() if oid not in self.goal_ids}
+            outside = impact(before, after)
+        if self._outsiders is not None:
+            added = 0 if first else len(outsiders(status, predicted, self.goal_ids) - self._outsiders)
+            outside['new_outsider_observations'] = added
+        apply(status, outside, baseline_status, self.limits)
+        status['assignment_coverage'] = measure(self.predictions, predicted, self.goal_ids, outside, status['groups'])
+        return outside
