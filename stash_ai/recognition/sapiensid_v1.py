@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import stat
 
+from .encoder_resize import BodyResize, filtered_square
 from .sapiensid_registry import WB4M_BYTES, WB4M_SHA256
 
 INPUT_SIZE = (384, 384)
@@ -21,8 +22,15 @@ PREPROCESSING = {
 }
 
 
-def preprocess(image):
-    """Match upstream SapiensModel.make_test_transform for RGB PIL inputs.
+def preprocessing_contract(data):
+    resize = BodyResize.from_data(data)
+    if resize.contract():
+        return dict(PREPROCESSING, resize=dict(version=1, upscale=resize.upscale, downscale=resize.downscale))
+    return PREPROCESSING
+
+
+def preprocess(image, resize=BodyResize()):
+    """Prepare RGB inputs; the bilinear defaults match SapiensModel.make_test_transform.
 
     Returns CPU torch float32 tensor [1,3,384,384]. Not a model inference,
     keypoint transform, body detector or full SapiensID adapter.
@@ -33,22 +41,28 @@ def preprocess(image):
         raise ValueError('SapiensID requires a non-empty PIL image.')
     with image.convert('RGB') as rgb:
         pixels = F.to_tensor(rgb)
-    pixels = square_resize(pixels, fill=1)
+    pixels = square_resize(pixels, fill=1, resize=resize)
     pixels = F.normalize(pixels, mean=[.5, .5, .5], std=[.5, .5, .5])
     return pixels.unsqueeze(0).contiguous()
 
 
-def square_resize(pixels, *, fill):
+def square_resize(pixels, *, fill, resize=BodyResize(), support=False):
     """One spatial transform shared by model RGB and sharpness support masks."""
     from torchvision.transforms import InterpolationMode
     from torchvision.transforms import functional as F
     _, height, width = pixels.shape
-    pad_width, pad_height = max(height-width, 0), max(width-height, 0)
+    side = resize.square_side(width, height)
+    pad_width, pad_height = side-width, side-height
     # The upstream SquarePad applies the asymmetric remainder to right/bottom.
     padding = (pad_width // 2, pad_height // 2,
                pad_width-pad_width // 2, pad_height-pad_height // 2)
     if any(padding):
         pixels = F.pad(pixels, padding, fill=fill, padding_mode='constant')
+    if side == INPUT_SIZE[0]:
+        return pixels
+    method = resize.upscale if side < INPUT_SIZE[0] else resize.downscale
+    if method != 'bilinear':
+        return filtered_square(pixels, method, support=support)
     pixels = F.resize(pixels, list(INPUT_SIZE),
                       interpolation=InterpolationMode.BILINEAR, antialias=None)
     return pixels
@@ -84,14 +98,14 @@ def verify_checkpoint(path, *, expected_size, expected_sha256):
     return source
 
 
-def prepare_person_input(image, points, *, device="cpu"):
+def prepare_person_input(image, points, resize=BodyResize(), *, device="cpu"):
     """Build the exact model tensors shared by inference and alignment audit."""
     import torch
     import numpy as np
     raw = np.asarray(points, dtype=np.float32)
     if raw.shape != (22, 2) or not np.isfinite(raw).all():
         raise ValueError('SapiensID requires 22 finite pixel landmark pairs.')
-    side = max(image.size)
+    side = resize.square_side(*image.size)
     padding = np.array([(side-image.width)//2, (side-image.height)//2], dtype=np.float32)
     missing = (raw == -1).all(axis=1)
     if not np.all(missing | ((raw >= 0).all(axis=1) &
@@ -99,19 +113,26 @@ def prepare_person_input(image, points, *, device="cpu"):
         raise ValueError('SapiensID pixel landmarks must be inside the crop or (-1,-1).')
     normalized = (raw + padding) / side
     normalized[missing] = -1
-    batch = preprocess(image).to(device)
+    batch = preprocess(image, resize).to(device)
     keypoints = torch.from_numpy(normalized[None]).to(device)
     # Official whitespace mask: exclude square white padding and contiguous
     # white border rows/columns, retaining the content rectangle.
     unnormalized = (batch + 1) / 2
     summed = unnormalized.sum(dim=1)
+    offset_x = offset_y = 0
+    if resize.upscale == 'no_upscale' and max(image.size) < INPUT_SIZE[0]:
+        # Ignore the extra canvas when finding white border rows on a tiny crop.
+        offset_x, offset_y = map(int, padding)
+        summed = summed[:, offset_y:offset_y+image.height, offset_x:offset_x+image.width]
     rows, cols = summed.mean(dim=2) < 2.97, summed.mean(dim=1) < 2.97
-    def bounds(mask):
+    def bounds(mask, offset):
         first = mask.float().argmax(dim=1)
-        last = 383 - mask.flip(1).float().argmax(dim=1)
-        return torch.where(mask.any(1), first, 0), torch.where(mask.any(1), last, 383)
-    top, bottom = bounds(rows)
-    left, right = bounds(cols)
+        end = mask.shape[1] - 1
+        last = end - mask.flip(1).float().argmax(dim=1)
+        present = mask.any(1)
+        return offset + torch.where(present, first, 0), offset + torch.where(present, last, end)
+    top, bottom = bounds(rows, offset_y)
+    left, right = bounds(cols, offset_x)
     y, x = torch.arange(384, device=device)[None, :, None], torch.arange(384, device=device)[None, None, :]
     masks = (y >= top[:,None,None]) & (y <= bottom[:,None,None]) & (x >= left[:,None,None]) & (x <= right[:,None,None])
     return batch, keypoints, masks

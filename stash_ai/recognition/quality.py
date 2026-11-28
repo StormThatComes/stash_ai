@@ -83,15 +83,18 @@ def pose_measurements(landmarks, size=None):
 
 
 @pipeline_stage('quality')
-def assess(image,detection):
+def assess(image,detection,method='bilinear'):
     from .inference_cache import many,current
     from .foreground_quality import _diagnostics
-    if current() is None:return _assess(image,detection)
-    return many('face_quality',('face-quality-v11-landmark-region',_diagnostics.get()),[(image,tuple(detection.row))],
-        lambda values:[_assess(pixels,detection) for pixels,_ in values])[0]
+    if current() is None:return _assess(image,detection,method)
+    key = ('face-quality-v11-landmark-region', _diagnostics.get())
+    if method != 'bilinear':
+        key += (method,)
+    return many('face_quality',key,[(image,tuple(detection.row))],
+        lambda values:[_assess(pixels,detection,method) for pixels,_ in values])[0]
 
 
-def _assess(image, detection):
+def _assess(image, detection, method):
     import numpy as np
     x, y, width, height = detection.box
     complete = x >= 0 and y >= 0 and x + width <= image.width and y + height <= image.height
@@ -126,7 +129,7 @@ def _assess(image, detection):
         profile=False
     pose = pose_measurements(points,(width,height))
     from .foreground_quality import face_geometry, _diagnostics
-    foreground = face_geometry(image,detection,diagnostics=_diagnostics.get())
+    foreground = face_geometry(image,detection,diagnostics=_diagnostics.get(),method=method)
     return dict(complete=complete, landmarks_inside=inside and ordered, **alignment_measurements(detection, image),
                 pixels=float(min(width, height)), crop_sharpness=sharpness, exposure=exposure, **foreground,
                 clipped_fraction=clipped, **pose,

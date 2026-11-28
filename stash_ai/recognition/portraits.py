@@ -21,6 +21,7 @@ from .visibility import LazyVisibility, CONTRACT_ID
 from .expression import LazyExpression, CONTRACT_ID as EXPRESSION_CONTRACT_ID
 from .diagnostics import metadata as safe_metadata
 from .progress import tracking
+from .encoder_resize import face_filter
 from .backend import prepared_frame
 
 
@@ -282,7 +283,7 @@ def choose(database, client, config, scope, target, paths, backend_factory, deco
                         candidates = []
                         exclusions = []
                         for face in identity_backend().detect(image):
-                            quality = assess(image, face)
+                            quality = assess(image, face, face_filter(config.data))
                             similarity, runner = None, None
                             try:
                                 if not quality.get('alignment_valid', False):

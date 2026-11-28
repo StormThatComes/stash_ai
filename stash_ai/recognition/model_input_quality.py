@@ -1,11 +1,12 @@
 """Sharpness in encoder coordinates, with conservative resampled mask support."""
 import numpy as np
 
+from .encoder_resize import BodyResize, warp_face
 from .blur_quality import batch, records
 from .sharpness_policy import INPUT_SPACE as SPACE
 
 
-def face_input(image, face, affine, pixels=None):
+def face_input(image, face, affine, pixels=None, method='bilinear'):
     """Keep exact encoder pixels and map their centers into the FaceOcc mask.
 
     OpenCV uses integer pixel centers; PIL affine sampling uses half centers.
@@ -20,7 +21,7 @@ def face_input(image, face, affine, pixels=None):
         raise VisibilityGeometryError('Cannot align recognition sharpness input: '+str(error)) from error
     if pixels is None:
         with image.convert('RGB') as rgb:
-            pixels = cv2.warpAffine(np.asarray(rgb), matrix, (112, 112), borderValue=0.)
+            pixels = warp_face(np.asarray(rgb), matrix, method)
     gray = np.asarray(pixels, np.float32) @ np.array([.299, .587, .114], np.float32)
     if gray.shape != (112, 112):
         raise ValueError('Face sharpness requires the recognizer 112x112 RGB input.')
@@ -29,6 +30,12 @@ def face_input(image, face, affine, pixels=None):
     sx = source[0, 0]*x + source[0, 1]*y + source[0, 2]
     sy = source[1, 0]*x + source[1, 1]*y + source[1, 2]
     real = (sx >= 0) & (sy >= 0) & (sx <= image.width-1) & (sy <= image.height-1)
+    if method != 'bilinear':
+        # Exclude encoder samples that blend real pixels with the black warp border.
+        radius = {'bicubic': 2, 'spline36': 3, 'lanczos4': 4}[method]
+        for coord, length in ((sx, image.width), (sy, image.height)):
+            base = np.floor(coord)
+            real &= (coord == base) | ((base >= radius-1) & (base+radius < length))
     inverse = cv2.invertAffineTransform(np.asarray(affine, np.float64).reshape(2, 3))
     mx = inverse[0, 0]*(sx+.5) + inverse[0, 1]*(sy+.5) + inverse[0, 2] - .5
     my = inverse[1, 0]*(sx+.5) + inverse[1, 1]*(sy+.5) + inverse[1, 2] - .5
@@ -63,8 +70,8 @@ def faces(inputs, masks, *, diagnostics=True, xp=np):
             for value in records(summaries, diagnostics=diagnostics)]
 
 
-def body(image, mask=None, encoder_mask=None):
-    """Use the same square padding and float bilinear resize as SapiensID."""
+def body(image, mask=None, encoder_mask=None, resize=BodyResize()):
+    """Use the same square padding and resampling as SapiensID."""
     import torch
     from PIL import Image
     from .sapiensid_v1 import preprocess, square_resize
@@ -82,9 +89,9 @@ def body(image, mask=None, encoder_mask=None):
                        | cv2.erode((~encoder_mask).astype('uint8'), kernel))
         support &= homogeneous.astype(bool)
     with Image.fromarray(source) as pixels:
-        prepared = preprocess(pixels)[0]
+        prepared = preprocess(pixels, resize)[0]
     gray = (((prepared+1)*127.5)*prepared.new_tensor([.299, .587, .114])[:, None, None]).sum(dim=0)
-    valid = square_resize(torch.from_numpy(support.astype(np.float32))[None], fill=0)[0] >= 1-1e-6
+    valid = square_resize(torch.from_numpy(support.astype(np.float32))[None], fill=0, resize=resize, support=True)[0] >= 1-1e-6
     value = records(batch(gray[None], valid[None], torch).tolist(), diagnostics=True)[0]
     return dict(value, sharpness_space=SPACE, sharpness_input_size=[384, 384],
-                sharpness_source_size=list(image.size), sharpness_scale=384/max(image.size))
+                sharpness_source_size=list(image.size), sharpness_scale=384/resize.square_side(*image.size))

@@ -9,6 +9,7 @@ from .quality import sharpness_failed, blur_rejection
 import json
 import math
 import os
+from .encoder_resize import BodyResize, face_filter
 from pathlib import Path
 import statistics
 
@@ -86,7 +87,7 @@ def _png(image, path):
         path.chmod(0o600)
 
 
-def _images(image, detection, matrix, mask, path):
+def _images(image, detection, matrix, mask, path, method='bilinear'):
     """Save one annotated source and an exact black-padded 112px model crop."""
     import cv2
     import numpy as np
@@ -108,7 +109,8 @@ def _images(image, detection, matrix, mask, path):
     with image.convert('RGB') as converted:
         pixels = np.asarray(converted, dtype=np.uint8)
         bgr = np.ascontiguousarray(pixels[:, :, ::-1])
-    aligned = cv2.warpAffine(bgr, matrix, (112, 112), borderValue=0.)
+    from .encoder_resize import warp_face
+    aligned = warp_face(bgr, matrix, method)
     output = Image.fromarray(cv2.cvtColor(aligned, cv2.COLOR_BGR2RGB))
     coverage = Image.fromarray((mask.astype('uint8') * 255), mode='L')
     try:
@@ -150,6 +152,8 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
     """Export all passing VTT detections by default; optional cue/face caps are explicit."""
     from stash_ai.runtime.cleanup import closing
 
+    method = face_filter(config.data)
+    resize = BodyResize.from_data(config.data)
     total = len(source.cues)
     if cue_indices is not None:
         invalid = sorted(index for index in cue_indices if index >= total or index < 0)
@@ -172,7 +176,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                 faces = sorted(detector.detect(image), key=lambda item: tuple(item.row))
                 for face_index, face in enumerate(faces):
                     stats['faces_detected'] += 1
-                    quality = assess(image, face)
+                    quality = assess(image, face, method=method)
                     initial_policy = dict(policy,min_sharpness=0.) if measurement_required(config) else policy
                     reason = ('face_detection_score' if face.score <= policy['score_threshold']
                               else rejection(quality, initial_policy))
@@ -202,7 +206,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                     if measures.get('source_coverage') is not None:
                         coverages.append(measures['source_coverage'])
                     name = f'cue-{index:05d}-face-{face_index:03d}'
-                    suffixes = _images(image, face, matrix, mask, subdir / name)
+                    suffixes = _images(image, face, matrix, mask, subdir / name, method)
                     person_input = None
                     if hasattr(detector, 'audit_input'):
                         from .person_collection import audit_input
@@ -238,7 +242,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                         # Associated passing faces already have an exact person input.
                         face_index=next((i for i,m in enumerate(matches) if m==person_index),None)
                         if face_index is not None and any(s['cue_index']==index and s['face_index']==face_index for s in samples):continue
-                        measured,rejected=body_quality(image,person,people,config.data['sapiensid']['collection'])
+                        measured,rejected=body_quality(image,person,people,config.data['sapiensid']['collection'], resize)
                         if face_index is None and any(person_index in c for c in choices):rejected='person_face_association_ambiguous'
                         if (selected is not None and index not in selected) or (maximum is not None and len(body_samples)>=maximum):continue
                         name=f'cue-{index:05d}-body-{person_index:03d}'
@@ -248,6 +252,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                             evidence_kind='person',person_input=details))
     return {
         'scene_id': scene_id, 'total_selected_vtt_cues': total,
+        'face_alignment_filter': method, 'body_upscale': resize.upscale, 'body_downscale': resize.downscale,
         'sampling': ('explicit_indices' if cue_indices is not None else
                      'all_cues' if selected is None else 'evenly_spaced_indices'),
         'requested_sample_indices': None if selected is None else sorted(selected),

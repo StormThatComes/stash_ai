@@ -92,7 +92,8 @@ class OnnxEmbeddingFaces(YuNetDetector):
 
     def prepare_embedding(self, image, detection):
         transform = similarity_matrix(detection.landmarks)
-        aligned = self.cv.warpAffine(self._bgr(image), transform, (112, 112), borderValue=0.)
+        from .encoder_resize import warp_face
+        aligned = warp_face(self._bgr(image), transform, self.alignment_filter, cv=self.cv)
         tensor = input_blob(aligned, recognizer=self.recognizer_key)
         return tensor
 

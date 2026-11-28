@@ -205,7 +205,7 @@ class PreparedMeasurement(tuple):
 
 
 def prepare_measurement(image, face, minimum_source_fraction, *, recognition_pixels=None,
-                        defer_source_check=False, region_mode='ellipse'):
+                        defer_source_check=False, region_mode='ellipse', method='bilinear'):
     """Prepare upright pixels; model owners may defer coverage until contour selection."""
     from .model_input_quality import face_input
     if region_mode == 'mesh':
@@ -215,7 +215,7 @@ def prepare_measurement(image, face, minimum_source_fraction, *, recognition_pix
         blob, region, count, affine = prepare_aligned(image, face, 0. if defer_source_check else minimum_source_fraction)
     else:
         raise ValueError('Visibility region must be mesh or ellipse.')
-    quality = face_input(image, face, affine, recognition_pixels)
+    quality = face_input(image, face, affine, recognition_pixels, method)
     result = PreparedMeasurement((blob, region, count), quality)
     result.face, result.affine, result.source_size = face, affine, image.size
     result.region_mode = region_mode
@@ -348,6 +348,8 @@ def device_measurements(logits,regions,device,*,inputs=None,face_pixels=None,thr
 
 class FaceVisibility:
     def __init__(self, config, paths):
+        from .encoder_resize import face_filter
+        self.alignment_filter = face_filter(config.data)
         self.region_requested = config.data['detection']['visibility_region']
         self.diagnostics=config.data['detection'].get('quality_diagnostics',False)
         self.logit_threshold = config.data['detection']['faceocc_logit_threshold']
@@ -401,6 +403,7 @@ class FaceVisibility:
         prepared=[]
         for image,face in items:
             try:prepared.append(prepare_measurement(image, face, self.minimum_source_fraction, defer_source_check=True,
+                                                    method=getattr(self, 'alignment_filter', 'bilinear'),
                                                     region_mode=getattr(self, 'region_requested', 'ellipse')))
             except VisibilityGeometryError as error:prepared.append(error)
         result=self.measure_prepared_many(prepared)

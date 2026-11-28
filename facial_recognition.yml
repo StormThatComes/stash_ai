@@ -85,6 +85,8 @@ face:
     # Compute identity embeddings for accepted faces.
     backend: lvface_b
     # Face embedding model: sface, auraface, lvface_b or adaface_ir50.
+    alignment_filter: bilinear
+    # Single-pass 112px alignment: bilinear, bicubic, lanczos4 or spline36.
 
 pose:
   # Find people and estimate COCO17 keypoints in each VTT frame.
@@ -341,6 +343,10 @@ body:
     # SapiensID weights and person embedding batch.
     variant: wb12m
     # wb12m (more training data) or wb4m; each uses separate cached embeddings.
+    upscale: bilinear
+    # Small person crops: bilinear, bicubic, lanczos3, spline36 or no_upscale (center at native size).
+    downscale: bilinear
+    # Large person crops: bilinear (legacy), bilinear_aa, area, bicubic, lanczos3 or spline36.
     source_directory: recognition_models/sapiensid_v1/source
     # Directory for verified upstream SapiensID source; Git is not required.
     checkpoint_directory: ''

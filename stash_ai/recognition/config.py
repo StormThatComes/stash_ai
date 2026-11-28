@@ -22,7 +22,7 @@ def defaults():
     return {
         'sapiensid': person_defaults(),
         'version': 1,
-        'models': {'detector': 'scrfd_10g', 'recognizer': 'sface', 'device': 'cuda',
+        'models': {'detector': 'scrfd_10g', 'recognizer': 'sface', 'alignment_filter': 'bilinear', 'device': 'cuda',
                    'directory': 'recognition_models', 'download_missing': True},
         'detection': {**sharpness_defaults(), 'score_threshold': .9, 'nms_threshold': .3, 'pose_guided_rotation': False, 'candidate_score_threshold': None, 'alignment_retry_error': 0.,
                       'landmarks_from_facebox': False,
@@ -170,6 +170,9 @@ def validate(data, *, detection_preview=False):
             'sface', 'auraface', 'lvface_b', 'adaface_ir50'):
         raise ValueError('Supported detectors: scrfd_10g, scrfd_2_5g, yunet, retinaface_r50; '
                          'recognizers: sface, auraface, lvface_b, adaface_ir50.')
+    from .encoder_resize import FACE_FILTERS
+    if models['alignment_filter'] not in FACE_FILTERS:
+        raise ValueError(f'face.recognizer.alignment_filter must be one of {FACE_FILTERS}.')
     if models['device'] not in ('auto', 'cpu', 'cuda') or type(models['download_missing']) is not bool:
         raise ValueError('Invalid face device/download policy.')
     for section, names in {

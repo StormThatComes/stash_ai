@@ -1,5 +1,6 @@
 """Visualize measured person geometry on copies of source and model pixels."""
 import math
+from .encoder_resize import BodyResize
 
 BOX_COLOR = (255, 220, 0)
 POSE_COLOR = (255, 100, 255)
@@ -35,7 +36,7 @@ def _draw(image, bounds, points, *, face_only=False, labels=True, box_color=BOX_
     return drawn
 
 
-def export(image, model_image, face, person, normalized_points, path):
+def export(image, model_image, face, person, normalized_points, path, resize=BodyResize()):
     from .alignment_audit import _png
     source_path = path.with_name(path.name+'-person-source.png')
     input_path = path.with_name(path.name+'-person-input-annotated.png')
@@ -47,7 +48,7 @@ def export(image, model_image, face, person, normalized_points, path):
     # Match prepare_person_input exactly, including odd square-pad remainders.
     left, top, right, bottom = person['bounds']
     width, height = right-left, bottom-top
-    side = max(width, height)
+    side = resize.square_side(width, height)
     padx, pady = (side-width)//2, (side-height)//2
     sx, sy = model_image.width/side, model_image.height/side
     input_bounds = [padx*sx, pady*sy, (padx+width)*sx, (pady+height)*sy]

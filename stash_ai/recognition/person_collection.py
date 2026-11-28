@@ -4,6 +4,7 @@ from functools import cached_property
 from io import BytesIO
 import json
 
+from .encoder_resize import BodyResize
 from .models import checked_detection
 from .person_signal import contract, save
 from .progress import work
@@ -248,6 +249,7 @@ class PersonCollector:
 
     def _collect_body_batch(self):
         from .body_collection import collect, quality
+        resize = BodyResize.from_data(self.config.data)
         settings = self.config.data['sapiensid']['collection']
         frames = []
         for db, scan, cue, image, rows, seconds, fresh, _ in self.pose_frames:
@@ -258,7 +260,7 @@ class PersonCollector:
                 for person in frame[7])
         def measure(image, task):
             index, person, people = task
-            return index, quality(image, person, people, settings)
+            return index, quality(image, person, people, settings, resize)
         measured = [[] for _ in frames]
         with closing(self.pipeline.stage.ordered_frames(measure, jobs, extra=16384), name='close body quality') as stream:
             for index, value in stream:
@@ -377,19 +379,21 @@ def audit_input(detector,image,face,path):
     """Export exact pre-normalization RGB input and measured model geometry."""
     details=detector.observation_quality(image,face)
     if details['identity_rejection'] is not None:return details
-    return _audit_prepared(image,face,details,detector.audit_input(image,face),path)
+    resize = getattr(detector, 'resize', BodyResize())
+    return _audit_prepared(image,face,details,detector.audit_input(image,face),path,resize)
 
 
 def audit_person(detector,image,person,path,*,face=None,details=None):
     from .sapiensid_v1 import prepare_person_input
+    resize = getattr(detector, 'resize', BodyResize())
     bounds,points=detector.person_geometry(image,person,face)
     from .person_geometry import encoder_crop
     mask = person.get('pose_refinement', {}).get('encoder_mask')
-    with encoder_crop(image,bounds,mask) as crop:prepared=prepare_person_input(crop,points)
-    return _audit_prepared(image,face,dict(details or {},person=person),prepared,path)
+    with encoder_crop(image,bounds,mask) as crop:prepared=prepare_person_input(crop,points,resize)
+    return _audit_prepared(image,face,dict(details or {},person=person),prepared,path,resize)
 
 
-def _audit_prepared(image,face,details,prepared,path):
+def _audit_prepared(image,face,details,prepared,path,resize):
     from PIL import Image
     from .alignment_audit import _png
     from .person_audit import export as export_annotations
@@ -399,7 +403,7 @@ def _audit_prepared(image,face,details,prepared,path):
     normalized_points=points[0].detach().cpu().tolist()
     with Image.fromarray(pixels) as png:
         _png(png,target)
-        annotations=export_annotations(image,png,face,details['person'],normalized_points,path)
+        annotations=export_annotations(image,png,face,details['person'],normalized_points,path,resize)
     mask_path=path.with_name(path.name+'-person-mask.png')
     with Image.fromarray(mask[0].detach().cpu().numpy().astype('uint8')*255) as png:_png(png,mask_path)
     return dict(details,input_file=target.name,mask_file=mask_path.name,

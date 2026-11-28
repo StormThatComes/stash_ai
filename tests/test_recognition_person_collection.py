@@ -134,7 +134,7 @@ def test_multi_face_batches_are_bounded_and_failed_cue_is_atomic(tmp_path):
 def test_prepared_pipeline_batches_across_cues_on_one_inference_owner(tmp_path,monkeypatch):
     import threading
     owner=threading.get_ident();workers=[]
-    def prepare(image,points):
+    def prepare(image,points,resize):
         workers.append(threading.get_ident());return (np.zeros(1),np.zeros(1),np.ones(1))
     monkeypatch.setattr('stash_ai.recognition.sapiensid_v1.prepare_person_input',prepare)
     settings=config(tmp_path);data=plain(settings.data)

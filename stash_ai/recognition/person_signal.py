@@ -32,7 +32,7 @@ def defaults():
     from .body_identity import defaults as identity_defaults
     from .body_global import defaults as global_defaults
     return dict(enabled=False,collection=collection_defaults(),identities=identity_defaults(),global_matching=global_defaults(),
-        model=dict(variant='wb12m',source_directory='recognition_models/sapiensid_v1/source',
+        model=dict(variant='wb12m', upscale='bilinear', downscale='bilinear',source_directory='recognition_models/sapiensid_v1/source',
             checkpoint_directory='', model_yaml_sha256=MODEL_YAML_SHA256),
         pose=dict(path='recognition_models/sapiensid_v1/'+POSE_NAME,sha256=POSE_SHA256,score_threshold=.5,keypoint_score_threshold=.5,
                   nms_threshold=.7,max_people_per_frame=100,backend='yolo',detector='yolo',dfine_directory='',rfdetr_directory='',
@@ -134,6 +134,10 @@ def validate(settings, *, detection_preview=False):
             raise ValueError('Invalid sapiensid.global_matching.'+key)
     if global_matching['max_references']<global_matching['min_support']:
         raise ValueError('Global max_references must cover min_support.')
+    from .encoder_resize import UPSCALE, DOWNSCALE
+    for key, choices in (('upscale', UPSCALE), ('downscale', DOWNSCALE)):
+        if settings['model'][key] not in choices:
+            raise ValueError(f'body.encoder.{key} must be one of {choices}.')
     variant=settings['model']['variant']
     if not isinstance(variant,str) or variant not in MODELS:
         raise ValueError('sapiensid.model.variant must be wb12m or wb4m.')
@@ -189,6 +193,8 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
               if k not in ('refinement','deduplication','path','backend','vitpose_directory','batch_size','vitpose_batch_size',
                            'sapiens_variant','sapiens_directory','sapiens_batch_size','detector','dfine_directory','rfdetr_directory','rtmo_directory','rtmo_torso_nms',
                            'pmpose_directory','pmpose_batch_size','pmpose_presence_threshold','pmpose_visibility_threshold')})
+    from .encoder_resize import BodyResize
+    evidence.update(BodyResize.from_data(config.data).contract())
     if evidence['pose']['sha256'] != LEGACY_POSE_SHA256:
         evidence['pose_inference'] = POSE_INFERENCE
     if s['pose'].get('detector', 'yolo') != 'yolo':

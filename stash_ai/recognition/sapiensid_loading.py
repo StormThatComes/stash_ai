@@ -88,6 +88,7 @@ def load_encoder(config):
             cfg.get('rgb_mean') != [.5, .5, .5] or cfg.get('rgb_std') != [.5, .5, .5] or
             cfg.get('kp_preprocessor', {}).get('name') != 'kp19'):
         raise ValueError('Unsupported SapiensID v1 model.yaml architecture/preprocessing.')
+    from .encoder_resize import BodyResize
     from .sapiensid_v1 import verify_checkpoint
     try:
         verify_checkpoint(directory / 'model.pth', **integrity)
@@ -103,7 +104,8 @@ def load_encoder(config):
         load_verified_weights(model, directory / 'model.pth', **integrity)
         from .inference_contracts import body_encoder
         return SapiensIDV1Encoder(model, None, device=config.data['models']['device'],
-            max_batch_size=config.data['sapiensid']['execution']['batch_size'],cache_contract=body_encoder(config))
+            max_batch_size=config.data['sapiensid']['execution']['batch_size'],cache_contract=body_encoder(config),
+            resize=BodyResize.from_data(config.data))
     except ImportError as error:
         raise RuntimeError('Install requirements-cpu.txt or requirements-gpu.txt in the existing CPU/GPU environment.') from error
 

@@ -14,7 +14,7 @@ _GROUPS = (
     ('face.detector', 'detection', 'score_threshold nms_threshold max_faces_per_frame landmarks_from_facebox pose_guided_rotation candidate_score_threshold alignment_retry_error'),
     ('face.quality', 'detection',
      'min_face_pixels min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness sharpness_metric profile_min_sharpness quality_diagnostics min_visible_face_fraction faceocc_logit_threshold visibility_region min_face_source_fraction max_pose_deviation require_complete_face'),
-    ('face.recognizer', 'models', 'backend=recognizer'),
+    ('face.recognizer', 'models', 'backend=recognizer alignment_filter'),
 
     ('pose.detector', 'sapiensid.pose',
      'backend=detector score_threshold nms_threshold max_people_per_frame frame_batch_size=batch_size'),
@@ -44,7 +44,7 @@ _GROUPS = (
      'min_match_fraction'),
 
     ('body', 'sapiensid', 'enabled'),
-    ('body.encoder', 'sapiensid.model', 'variant source_directory checkpoint_directory model_yaml_sha256'),
+    ('body.encoder', 'sapiensid.model', 'variant upscale downscale source_directory checkpoint_directory model_yaml_sha256'),
     ('body.encoder', 'sapiensid.execution', 'batch_size'),
     ('body.collection', 'sapiensid.collection', 'enabled min_person_pixels min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_keypoints max_overlap'),
 

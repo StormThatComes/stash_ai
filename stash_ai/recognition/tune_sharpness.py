@@ -1,4 +1,5 @@
 """Optional, inference-free blur preview on encoder-sized inputs."""
+from .encoder_resize import BodyResize, face_filter
 from .sharpness_gates import FIELDS, failure
 
 EDITABLE = frozenset(scope+'.'+key for scope in ('face.quality', 'body.collection')
@@ -10,13 +11,13 @@ def preview(image, faces, people, data):
     if data['detection'].get('sharpness_mode') == 'split':
         from .foreground_quality import face_geometry
         for index, face in enumerate(faces):
-            quality = face_geometry(image, face)
+            quality = face_geometry(image, face, method=face_filter(data))
             result.append(dict(label=f'F{index}', region='ellipse preview (FaceOcc not applied)',
                                quality=quality, failed=failure(quality, data['detection'])))
     if data['sapiensid']['collection'].get('sharpness_mode') == 'split':
         from .body_collection import quality as body_quality
         for index, person in enumerate(people):
-            quality, _ = body_quality(image, person, people, data['sapiensid']['collection'])
+            quality, _ = body_quality(image, person, people, data['sapiensid']['collection'], BodyResize.from_data(data))
             result.append(dict(label=f'P{index}', region=quality['sharpness_method'],
                                quality=quality, failed=failure(quality, data['sapiensid']['collection'])))
     return result

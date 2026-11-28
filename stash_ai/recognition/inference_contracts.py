@@ -66,6 +66,6 @@ def pose(config):
 
 def body_encoder(config):
     from .sapiensid_registry import MODELS
-    from .sapiensid_v1 import PREPROCESSING
+    from .sapiensid_v1 import preprocessing_contract
     p=config.data['sapiensid']['model']
-    return ['person-encoder-v1',MODELS[p['variant']]['sha256'],p['model_yaml_sha256'],PREPROCESSING,config.data['models']['device']]
+    return ['person-encoder-v1',MODELS[p['variant']]['sha256'],p['model_yaml_sha256'],preprocessing_contract(config.data),config.data['models']['device']]

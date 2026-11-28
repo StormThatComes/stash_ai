@@ -114,7 +114,9 @@ class Stage:
 
 class Encoder(Stage):
     def __init__(self,config,loader,device):
+        from .encoder_resize import BodyResize
         from .inference_contracts import body_encoder
+        self.resize=BodyResize.from_data(config.data)
         super().__init__('person_encoder',loader,device)
         self.contract=body_encoder(config);self.max_batch_size=config.data['sapiensid']['execution']['batch_size']
 
@@ -128,4 +130,4 @@ class Encoder(Stage):
 
     def embed_person_batch(self,persons):
         from .sapiensid_v1 import prepare_person_input
-        return self.embed_prepared([prepare_person_input(image,points) for image,points in persons])
+        return self.embed_prepared([prepare_person_input(image,points,self.resize) for image,points in persons])
