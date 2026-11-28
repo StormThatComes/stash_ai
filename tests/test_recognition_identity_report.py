@@ -44,7 +44,7 @@ def seed(tmp_path, count=5):
                        'crop_bounds': [0, 0, 37, 43]}
             db.execute('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                        (observation, scans[scene], cue, float(cue) * 10, 'http://user:secret@stash/sprite?token=private',
-                        '[0,0,160,160]', json.dumps(FACE.row), json.dumps(quality), None, 4, b'\x00' * 16, blob))
+                        '[0,0,160,160]', json.dumps(FACE.row), json.dumps(quality), None, 4, b'\x00\x00\x80\x3f' + bytes(12), blob))
             db.execute('INSERT INTO members VALUES (?,?)', (observation, person))
             reason = 'known_identity' if index % 2 == 0 else 'auxiliary_identity'
             payload = {'observation': observation, 'reason': reason, 'scores': [.87, .61],
@@ -242,6 +242,71 @@ def test_export_consumes_real_scanning_and_cold_rebuild_records(tmp_path, monkey
     assert all(decision['recorded']['identity_basis'] == 'cold_selected_replay'
                for sample in result['samples'] for decision in sample['decisions'])
     assert config.database.read_bytes() == before
+
+
+def test_current_references_match_the_recognition_bank(tmp_path):
+    import struct
+    from stash_ai.recognition.clustering import _groups
+
+    config, person, _ = seed(tmp_path, count=4)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        ids = [r[0] for r in db.execute(
+            'SELECT o.id FROM observations o JOIN scans s ON s.id=o.scan ORDER BY CAST(s.scene AS INTEGER),o.id')]
+        for i, oid in enumerate(ids):
+            reason = 'final_recovery_identity' if i == 0 else 'known_identity'
+            vector = (0., 1., 0., 0.) if i == 3 else (1., 0., 0., 0.)
+            db.execute("UPDATE observations SET cue=?,seconds=?,embedding=?,quality=json_set(quality,"
+                       "'$.pose_deviation',.1,'$.sharpness',?,'$.pixels',?) WHERE id=?",
+                       (i, i*10, struct.pack('<4f', *vector), 20 + i*20, 100*(i+1), oid))
+            db.execute("UPDATE candidates SET payload=json_set(payload,'$.reason',?) "
+                       "WHERE json_extract(payload,'$.observation')=?", (reason, oid))
+        db.commit()
+        group, = _groups(db, 'scope', namespace(config), config.data['clustering'])
+        assert set(group.sample_ids) == set(ids[2:])
+
+    samples = export(config, tmp_path/'audit', identity_id=person)['samples']
+    assert samples[0]['assignment']['category'] == 'anchor-recovered'
+    assert samples[0]['current_anchor_eligible']
+    assert [row['current_reference_eligible'] for row in samples] == [False, True, True, True]
+    assert {row['observation_id'] for row in samples if row['current_reference_selected']} == set(group.sample_ids)
+
+
+def test_reference_eligibility_cost_is_bounded_by_reported_members(tmp_path):
+    from stash_ai.recognition.clustering import strict_reference_admission
+    from stash_ai.recognition.reference_compatibility import fallback_sql
+
+    config, person, _ = seed(tmp_path, count=1)
+    ns = namespace(config)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        eligible = strict_reference_admission(config.data['clustering'], scan_policy=scan_identity(config, ns),
+                                              compatibility=fallback_sql(db, config, ns))
+
+        def query_cost():
+            ticks = []
+            db.set_progress_handler(lambda: ticks.append(1), 100)
+            try:
+                assert db.execute('SELECT '+eligible+' FROM observations o JOIN members m ON m.observation=o.id '
+                                  'WHERE m.person=?', (person,)).fetchone()[0] == 1
+            finally:
+                db.set_progress_handler(None, 0)
+            return len(ticks)
+
+        initial = query_cost()
+        template = list(db.execute('SELECT * FROM scans LIMIT 1').fetchone())
+        other_scans = [(f'scan-{i}', template[1], str(100+i), *template[3:]) for i in range(200)]
+        db.executemany('INSERT INTO scans VALUES (?,?,?,?,?,?,?,?,?,?,?)', other_scans)
+        assert query_cost() <= initial + 2
+
+
+def test_invalid_reference_vector_keeps_identity_export_available(tmp_path):
+    config, person, _ = seed(tmp_path, count=1)
+    with sqlite3.connect(config.database) as db:
+        db.execute('UPDATE observations SET embedding=zeroblob(16)')
+    result = export(config, tmp_path/'audit', identity_id=person)
+    assert result['samples'][0]['current_reference_selected'] is None
+    assert 'embedding' in result['current_reference_selection_error']
 
 
 def test_output_refuses_existing_directory_and_write_failure_is_fatal(tmp_path, monkeypatch):
