@@ -99,11 +99,16 @@ def test_no_upscale_one_pixel_uses_only_source_for_foreground_mask():
 
 
 def test_native_audit_bounds_follow_no_upscale(tmp_path):
-    from stash_ai.recognition.person_audit import export
+    from stash_ai.recognition.person_collection import audit_input
     source = Image.new('RGB', (63, 95))
-    model = Image.new('RGB', (384, 384))
     person = dict(bounds=[0, 0, 63, 95], keypoints=[[-1, -1]]*17)
-    result = export(source, model, None, person, [[-1, -1]]*22, tmp_path/'person', BodyResize('no_upscale'))
+    resize = BodyResize('no_upscale')
+    detector = SimpleNamespace(
+        resize=resize,
+        observation_quality=lambda image, face: dict(person=person, identity_rejection=None),
+        audit_input=lambda image, face: prepare_person_input(image, [[-1, -1]]*22, resize),
+    )
+    result = audit_input(detector, source, None, tmp_path/'person')
     assert result['annotations']['input_person_bounds'] == [160, 144, 223, 239]
 
 

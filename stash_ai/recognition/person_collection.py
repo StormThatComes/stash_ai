@@ -375,15 +375,17 @@ class PersonCollector:
         self._write(db,pending)
 
 
-def audit_input(detector,image,face,path,*,resize=BodyResize()):
+def audit_input(detector,image,face,path):
     """Export exact pre-normalization RGB input and measured model geometry."""
     details=detector.observation_quality(image,face)
     if details['identity_rejection'] is not None:return details
+    resize = getattr(detector, 'resize', BodyResize())
     return _audit_prepared(image,face,details,detector.audit_input(image,face),path,resize)
 
 
-def audit_person(detector,image,person,path,*,resize,face=None,details=None):
+def audit_person(detector,image,person,path,*,face=None,details=None):
     from .sapiensid_v1 import prepare_person_input
+    resize = getattr(detector, 'resize', BodyResize())
     bounds,points=detector.person_geometry(image,person,face)
     from .person_geometry import encoder_crop
     mask = person.get('pose_refinement', {}).get('encoder_mask')

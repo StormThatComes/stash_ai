@@ -210,7 +210,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                     person_input = None
                     if hasattr(detector, 'audit_input'):
                         from .person_collection import audit_input
-                        person_input = audit_input(detector,image,face,subdir/name,resize=resize)
+                        person_input = audit_input(detector,image,face,subdir/name)
                     images = [f'scene-{scene_id}/{name}{suffix}' for suffix in suffixes]
                     if person_input:
                         images.extend(f'scene-{scene_id}/{person_input[key]}' for key in
@@ -247,7 +247,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                         if (selected is not None and index not in selected) or (maximum is not None and len(body_samples)>=maximum):continue
                         name=f'cue-{index:05d}-body-{person_index:03d}'
                         details=dict(person=person,quality=measured,identity_rejection=rejected,face_status='absent_or_rejected')
-                        if rejected is None:details=audit_person(detector,image,person,subdir/name,details=details,resize=resize)
+                        if rejected is None:details=audit_person(detector,image,person,subdir/name,details=details)
                         body_samples.append(dict(cue_index=index,seconds=float(cue.start),person_index=person_index,
                             evidence_kind='person',person_input=details))
     return {

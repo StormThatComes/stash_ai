@@ -100,6 +100,7 @@ class SapiensIDFaces(YuNetDetector):
         self.owner = get_ident()
         try:
             self.config=config
+            self.resize = BodyResize.from_data(config.data)
             self.provenance={}
             self.detector=self.ort_detector=None
             self.has_detector=load_detector
@@ -377,7 +378,7 @@ class SapiensIDFaces(YuNetDetector):
         self._owner()
         person = self._person(image, face)
         from .body_collection import quality, public_person
-        measured=quality(image,person,self.frame_people,self.config.data['sapiensid']['collection'], BodyResize.from_data(self.config.data))[0] if person else {}
+        measured=quality(image,person,self.frame_people,self.config.data['sapiensid']['collection'], self.resize)[0] if person else {}
         return {'identity_input': input_contract(self.config), 'person': public_person(person), 'quality': measured,
                 'identity_rejection': None if person else 'person_face_association_unavailable'}
 
@@ -442,7 +443,7 @@ class SapiensIDFaces(YuNetDetector):
         from .person_geometry import encoder_crop
         mask = self._person(image,face).get('pose_refinement', {}).get('encoder_mask')
         with encoder_crop(image,bounds,mask) as crop:
-            return prepare_person_input(crop, points, BodyResize.from_data(self.config.data))
+            return prepare_person_input(crop, points, self.resize)
 
 
     def release_frame(self, previous):
