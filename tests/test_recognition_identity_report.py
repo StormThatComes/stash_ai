@@ -272,6 +272,34 @@ def test_current_references_match_the_recognition_bank(tmp_path):
     assert {row['observation_id'] for row in samples if row['current_reference_selected']} == set(group.sample_ids)
 
 
+def test_reference_eligibility_cost_is_bounded_by_reported_members(tmp_path):
+    from stash_ai.recognition.clustering import strict_reference_admission
+    from stash_ai.recognition.reference_compatibility import fallback_sql
+
+    config, person, _ = seed(tmp_path, count=1)
+    ns = namespace(config)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        eligible = strict_reference_admission(config.data['clustering'], scan_policy=scan_identity(config, ns),
+                                              compatibility=fallback_sql(db, config, ns))
+
+        def query_cost():
+            ticks = []
+            db.set_progress_handler(lambda: ticks.append(1), 100)
+            try:
+                assert db.execute('SELECT '+eligible+' FROM observations o JOIN members m ON m.observation=o.id '
+                                  'WHERE m.person=?', (person,)).fetchone()[0] == 1
+            finally:
+                db.set_progress_handler(None, 0)
+            return len(ticks)
+
+        initial = query_cost()
+        template = list(db.execute('SELECT * FROM scans LIMIT 1').fetchone())
+        other_scans = [(f'scan-{i}', template[1], str(100+i), *template[3:]) for i in range(200)]
+        db.executemany('INSERT INTO scans VALUES (?,?,?,?,?,?,?,?,?,?,?)', other_scans)
+        assert query_cost() <= initial + 2
+
+
 def test_invalid_reference_vector_keeps_identity_export_available(tmp_path):
     config, person, _ = seed(tmp_path, count=1)
     with sqlite3.connect(config.database) as db:

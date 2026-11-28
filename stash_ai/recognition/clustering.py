@@ -81,9 +81,15 @@ def reference_admission(policy, *, scan_policy=None, label_scenes=(), compatibil
     from .scan_heads import predicate as current_scan
     anchor = anchor_sql('o', policy)
     if scan_policy is not None:
-        compatible = ('o.scan IN (SELECT current.id FROM scans current WHERE (current.policy_sha=' + repr(scan_policy) +
-            (' OR '+compatibility if compatibility else '') + ')' +
-            ' AND '+current_scan('current')+')')
+        current = current_scan('current')
+        policy_match = 'current.policy_sha=' + repr(scan_policy)
+        if compatibility:
+            # Compatibility reads o.quality. Probe the observation's scan by primary
+            # key instead of constructing a full scan list for every observation.
+            compatible = (f'EXISTS (SELECT 1 FROM scans current WHERE current.id=o.scan '
+                          f'AND ({policy_match} OR {compatibility}) AND {current})')
+        else:
+            compatible = f'o.scan IN (SELECT current.id FROM scans current WHERE {policy_match} AND {current})'
         if label_scenes:
             literal = "'" + encoded(list(label_scenes)).replace("'", "''") + "'"
             compatible += ' OR o.scan IN (SELECT id FROM scans WHERE scene IN (SELECT value FROM json_each(' + literal + ')))'
