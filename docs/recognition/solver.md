@@ -51,8 +51,10 @@ solution instead of treating unchanged fragmentation as stagnation. The best
 completed configuration is still saved immediately; interruption or a failed
 probe cannot replace it with an unverified boundary.
 
-Among fully solved configurations the ranking preserves collateral impact
-priorities, then **minimizes unassigned observations across the whole replay
+Among fully solved configurations the ranking first minimizes established outsiders
+attached to the goal sets, then outside assignment losses, split pairs and newly
+joined pairs, in that order. At equal collateral impact it prefers fewer extra
+goal fragments, then **fewer unassigned observations across the whole replay
 selection**, including observations outside the requested sets. At equal coverage
 it prefers restoring relaxed admission requirements,
 preserving face support of frozen face references, stronger face-core matching, face views/attachments, the hybrid face floor, and

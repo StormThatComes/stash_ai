@@ -3,7 +3,8 @@ from itertools import combinations
 
 from .config import digest
 from .merge_report_policy import patched, proposal, parameter
-from .merge_goals import assess, objective, unmet_conditions, goal_diagnostics
+from .merge_goals import assess, unmet_conditions, goal_diagnostics
+from .merge_solver_ranking import TrialScore
 from .replay_simulation import replay, impact
 from .merge_solver_search import (hybrid_neighbours as _hybrid_neighbours,
     interleave as _interleave, spread, BeamSearch, refinement, restart_probes, cadence, BASELINE_WARMUP, PREFIX, PERSON_PREFIX, GATES)
@@ -214,7 +215,6 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     from .merge_solver_feedback import QueryFeedback, pair_separation, quality_feedback, face_fallbacks
     from .merge_solver_diagnostics import diagnostic_record, latest_decisions
     from .merge_solver_targets import deficits
-    from .merge_solver_metrics import magnitude as mutation_magnitude
     from .merge_solver_constraints import component_proposals, crossovers, coupled_refinement, interaction_proposals
     from .merge_solver_preflight import boundary_probes, ordered
     from .merge_solver_bidirectional import BidirectionalSearch
@@ -280,19 +280,18 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     initial_hybrid = public(hybrid)
     hybrid_changes = list(hybrid['proposals'])
     initial_changes = tuple(hybrid_changes)
-    seen, patches, summaries, ranks = set(), {}, {}, {}
+    seen, patches, summaries, scores = set(), {}, {}, {}
     families, origins, durations = {}, {}, {}
     transitions = {'baseline': dict(previous_trial=None, changes_from_previous=[
         dict(parameter=key, previous=parameter(input_config.data, key), current=value)
         for key, value in sorted(baseline_changes.items())])}
     feedback, outcomes = {}, {}
-    fallback_references = {}
     query_feedback = QueryFeedback(goals)
     latest_feedback = {}
     search = None
     bidirectional = None
     stop_reason = None
-    best, best_rank, baseline = None, None, None
+    best, baseline = None, None
     baseline_outsiders = None
     robustness = {}
     restored_count = 0
@@ -319,16 +318,26 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     def check_proposal(changes):
         if strict_policy:
             strict_policy.verify(patched(input_config, changes))
+    def score_trial(name, status, outside):
+        patch = input_patch(name) if compare_input else patches.get(name, {})
+        threshold_preference = ()
+        if status['fully_solved']:
+            changes = changes_for(name)
+            tightening.begin(name, changes, latest_feedback)
+            admission, *matching = tightening.score(changes)
+            face_preference = tightening.face_preference(latest_feedback.get('fallback_references', 0))
+            threshold_preference = (admission, face_preference, *matching)
+        scores[name] = TrialScore.measure(status, outside, patch.get('changes', ()), threshold_preference)
+
     def ranking(name):
-        solved = summaries[name]['fully_solved']
-        # Hard goals/exclusions and collateral safety precede assignment coverage.
-        # Once solved, recover more retained observations before tightening gates.
-        safety = ranks[name][-7:-3] if solved else (0,)*4
-        coverage = (ranks[name][-3],) if solved else (0,)
-        strength = tightening.score(changes_for(name)) if solved else (0.,)*5
-        preference = tightening.face_preference(fallback_references[name]) if solved else 0
-        strength = strength[:1]+(preference,)+strength[1:]
-        return (solved,)+safety+coverage+strength+ranks[name][:-2]+(confidence(robustness.get(name,[])),)+ranks[name][-2:]
+        return scores[name].winner_key(confidence(robustness.get(name, ())))
+
+    def record_probe(name):
+        source = origins.get(name, {})
+        if source.get('search_strategy') == 'robustness_probe':
+            parent = source['search_parent']
+            robustness.setdefault(parent, []).append(scores[name].evidence >= scores[parent].evidence)
+
     def selected(name):
         status=summaries[name]
         patch = input_patch(name)
@@ -360,7 +369,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             return saved_baseline(journal.get('baseline')['state'])
         return None
     def consume(name, observations, retained, predicted):
-        nonlocal best, best_rank, baseline, baseline_outsiders, outside_comparison
+        nonlocal best, baseline, baseline_outsiders, outside_comparison
         status = assess(goals, observations, retained, predicted)
         summaries[name] = status
         if baseline is None:
@@ -380,24 +389,13 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             outside['new_outsider_observations']=len(attached-baseline_outsiders)
         apply_outside(status, outside, summaries['baseline'], outside_limits)
         from .merge_solver_coverage import measure as assignment_coverage
-        status['assignment_coverage'] = coverage = assignment_coverage(
+        status['assignment_coverage'] = assignment_coverage(
             baseline, predicted, target_ids, outside, status['groups'])
         status['construction'] = feasibility.assess(status, observations, predicted,
                                                     latest_feedback['provenance']['blocker_trace'])
-        patch = input_patch(name) if compare_input else patches.get(name, {'changes': []})
-        magnitude = mutation_magnitude(patch['changes'])
-        established_outsiders = sum(g['outsider_observations'] for g in status['groups']) - coverage['recovered_target_attachments']
-        rank = objective(status) + (-established_outsiders, -outside['coverage_lost'], -outside['split_pairs'],
-            -outside['newly_joined_pairs'], -coverage['goal_fragments'], -coverage['unassigned'], -len(patch['changes']), -magnitude)
-        ranks[name] = rank
-        fallback_references[name] = latest_feedback.get('fallback_references', 0)
-        if status['fully_solved']:
-            tightening.begin(name, changes_for(name), latest_feedback)
-        if origins.get(name,{}).get('search_strategy')=='robustness_probe':
-            parent=origins[name]['search_parent']
-            robustness.setdefault(parent,[]).append(rank[:-2]>=ranks[parent][:-2])
-        best=max(ranks,key=ranking)
-        best_rank=ranking(best)
+        score_trial(name, status, outside)
+        record_probe(name)
+        best = max(scores, key=ranking)
         # Canonicalize destination UUIDs so identical partitions share a beam slot.
         labels = {}
         outcomes[name] = digest([(oid, None if predicted.get(oid) is None else
@@ -540,8 +538,8 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             # Keep detailed hints only for parents that can still be expanded.
             for old in (set(feedback) - search.beam.keys() - bidirectional.frontier.keys() -
                         {'baseline', best} - set(robustness) -
-                        set(sorted(ranks,key=ranks.get,reverse=True)[:2]) - {bidirectional.safe['name'] if bidirectional.safe else 'baseline'} -
-                        set(sorted(ranks,key=ranking,reverse=True)[:2]) - set(pending_search) -
+                        set(sorted(scores, key=lambda n: scores[n].replay_key, reverse=True)[:2]) - {bidirectional.safe['name'] if bidirectional.safe else 'baseline'} -
+                        set(sorted(scores,key=ranking,reverse=True)[:2]) - set(pending_search) -
                         {v[3] for v in pending_search.values()}):
                 del feedback[old]
         retire = completed
@@ -598,7 +596,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                         yield name,patched(config,changes_for(name))
             while any(n not in summaries and n not in failures for runs in scene_trials.values() for n in runs):
                 yield None
-            qualified = [(label,runs[0]) for label,runs in scene_trials.items() if runs[0] in ranks]
+            qualified = [(label,runs[0]) for label,runs in scene_trials.items() if runs[0] in scores]
             unique = {}
             for label,name in qualified:
                 unique.setdefault(name,label)
@@ -677,7 +675,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                         if tpe_due:
                             sampled_for=trials
                             history=[({c['parameter']:c['proposed'] for c in patches.get(n,{}).get('changes',())},
-                                      ranking(n)) for n in ranks]
+                                      ranking(n)) for n in scores]
                             active=feedback[best]['provenance']['active_parameters']
                             changes=learned.suggest(config,history,options,active,trials)
                             family='hybrid' if any(k.startswith(PERSON_PREFIX) for k in changes) else 'face'
@@ -708,7 +706,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                 if polishing is not None:
                     try:
                         phase, parent, strategy, changes = polishing.next(best,
-                            sorted(ranks,key=ranking,reverse=True), changes_for, feedback)
+                            sorted(scores,key=ranking,reverse=True), changes_for, feedback)
                     except StopIteration:
                         if pending_search:
                             yield None
@@ -812,7 +810,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             return apply_baseline(state['baseline_delta'])
         return state['baseline']
     def restore(name,settings):
-        nonlocal baseline,baseline_outsiders,best,best_rank,restored_count,restored_name
+        nonlocal baseline,baseline_outsiders,best,restored_count,restored_name
         if journal is None or name not in journal.records:return None
         restored_name = name
         restored_names.add(name)
@@ -826,11 +824,9 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             query_feedback.visits = state['visits']
             restored_count += 1
             return deepcopy(record['item']), baseline
-        summaries[name]=state['status'];ranks[name]=tuple(state['rank']);outcomes[name]=state['outcome']
+        summaries[name]=state['status'];outcomes[name]=state['outcome']
         latest_feedback.clear();latest_feedback.update(state['feedback']);feedback[name]=latest_feedback.copy()
-        fallback_references[name] = latest_feedback.get('fallback_references', 0)
-        if summaries[name]['fully_solved']:
-            tightening.begin(name, changes_for(name), latest_feedback)
+        score_trial(name, summaries[name], record['item']['outside_impact'])
         query_feedback.visits = dict(latest_feedback['query'].get('sampling_visits', {}))
         query_feedback.priorities = dict(latest_feedback.get('targets', {}).get('priorities', {}))
         options.clear();options.update(state['options'])
@@ -840,7 +836,8 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             baseline = saved_baseline(state)
             if 'new_outsider_observations' in outside_limits:
                 baseline_outsiders=outsiders(summaries[name],baseline,target_ids)
-        best=max(ranks,key=ranking);best_rank=ranking(best);restored_count+=1
+        best = max(scores, key=ranking)
+        restored_count += 1
         return deepcopy(record['item']),baseline
     def record(name,settings,item,inputs):
         nonlocal written_winner
@@ -869,7 +866,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                         baseline_fields['baseline_delta'] = changes
                 else:
                     baseline_fields['baseline'] = baseline
-            state=deepcopy(dict(status=summaries[name],rank=ranks[name],outcome=outcomes[name],
+            state=deepcopy(dict(status=summaries[name],outcome=outcomes[name],
                 feedback=latest_feedback,options=options,hybrid=hybrid,hybrid_changes=hybrid_changes,
                 robustness=robustness,**baseline_fields))
             journal.record(name,settings,item,state,winner_text)
@@ -959,9 +956,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         # Ctrl-C can land after consume ranks a trial but before replay records it.
         robustness.clear()
         for name in result['trials']:
-            if origins.get(name,{}).get('search_strategy')=='robustness_probe':
-                parent=origins[name]['search_parent']
-                robustness.setdefault(parent,[]).append(ranks[name][:-2]>=ranks[parent][:-2])
+            record_probe(name)
         best = max(result['trials'], key=ranking, default=None)
         if best is not None and not compact_report:
             from .trial_report_compaction import expand
@@ -1017,7 +1012,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                 validated=bool(confidence(robustness.get(best,[]))),
                 candidates=robustness,interpretation='Local completed replays only; no global stability guarantee.'),
             search=dict(local_screen=local_screen.info,scene_finalists={k:{c['parameter']:c['proposed'] for c in input_patch(
-                            max((n for n in scene_trials[k] if n in ranks),key=ranking))['changes']}
+                            max((n for n in scene_trials[k] if n in scores),key=ranking))['changes']}
                                          for k in finalists},scene_families_tested=len(scene_trials),
                         max_trials=maximum,budget_history=list(budget_history),sampler=sampler_metadata, executed=len(result['trials']) + int('input_control' in result),restored_trials=restored_count + int(control_restored),
                         recovered_evaluations=sum(bool(t.get('recovered_evaluation')) for items in

@@ -72,6 +72,49 @@ def proposals(monkeypatch, values):
     monkeypatch.setattr(Tightener, 'next', offer)
 
 
+@pytest.mark.parametrize('parallel', [False, True], ids=['serial', 'parallel'])
+def test_established_outsiders_take_priority_over_recovery(tmp_path, monkeypatch, parallel):
+    import math
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.fragmentation_report import _open_readonly
+    from stash_ai.recognition.merge_goals import resolve
+    from stash_ai.recognition.merge_solver import solve
+    from stash_ai.recognition.merge_solver_checkpoint import winner_file
+    from tests.test_recognition_merge_report import seeded
+
+    # A and B are distinct established cores. C is withheld by the pose gate.
+    config, (person_a, _, person_c) = seeded(tmp_path, vectors=[
+        [1., 0., 0., 0.], [.7, math.sqrt(.51), 0., 0.], [0., 0., 1., 0.]])
+    with FaceDatabase(config.database) as state:
+        with state.connection as db:
+            db.execute("UPDATE observations SET quality=json_set(quality,'$.pose_deviation',.4) "
+                       "WHERE id IN (SELECT observation FROM members WHERE person=?)", (person_c,))
+
+    # One real alternative recovers all of C but assigns all of B to A.
+    alternative = {'recognition.match_threshold': .65, 'clustering.cohesion_threshold': .6,
+                   'clustering.max_anchor_pose_deviation': .5}
+    execution = dict(cpus=4, trials=2, scheduling='async', memory_bytes=128*1024**3) if parallel else None
+    winner = tmp_path / 'winner.yml'
+    with _open_readonly(config.database) as db:
+        goals = resolve(db, config, [[person_a]], by_performer=False, policy='identity')
+        for resume in (False, True):
+            proposals(monkeypatch, [alternative])
+            result = solve(config, goals, db, maximum=3, strict=True, execution=execution,
+                           checkpoint=tmp_path / 'checkpoint.json', resume=resume,
+                           winner_writer=winner_file(winner, resume=resume))
+            trials = result['simulation']['trials']
+            baseline = trials['baseline']['goal_result']
+            candidate = trials['trial-1']['goal_result']
+            assert baseline['fully_solved'] and candidate['fully_solved']
+            assert (baseline['assignment_coverage']['assigned'], baseline['groups'][0]['outsider_observations']) == (6, 0)
+            assert (candidate['assignment_coverage']['assigned'], candidate['groups'][0]['outsider_observations']) == (9, 3)
+            assert candidate['assignment_coverage']['recovered_target_attachments'] == 0
+            assert result['selected_trial'] == trials['trial-1']['best_trial'] == 'baseline'
+            assert 'best completed trial baseline ' in winner.read_text()
+            if resume:
+                assert result['search']['restored_trials'] == result['search']['executed']
+
+
 @pytest.mark.parametrize('policy', ['identity', 'strict'])
 def test_recovery_beats_stricter_solved_trial_and_survives_resume(tmp_path, monkeypatch, capsys, policy):
     from stash_ai.recognition.fragmentation_report import _open_readonly
