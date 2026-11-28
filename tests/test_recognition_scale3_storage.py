@@ -56,3 +56,32 @@ def test_decision_context_is_shared_and_round_trips_original_explanation(tmp_pat
             assert 'resource_limits' not in json.loads(compact)
             assert unpack(db,compact)==value
         assert db.execute('SELECT COUNT(*) FROM decision_contexts').fetchone()[0]==1
+
+
+def test_batched_contexts_expand_in_order_and_verify_nested_witnesses(tmp_path):
+    import hashlib
+    from stash_ai.recognition.decision_contexts import unpack_many
+    from tests.test_recognition_identity_report import seed
+    config, _, _ = seed(tmp_path, 1)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        def share(value):
+            raw = json.dumps(value)
+            key = hashlib.sha256(raw.encode()).hexdigest()
+            db.execute('INSERT INTO decision_contexts VALUES (?,?)', (key, raw))
+            return key
+        witnesses = share({'support_ids': ['retained']})
+        merge = share({'provisional_pool': {'witness_context': witnesses}, 'label': 'merge'})
+        policy = share({'merge_context': merge, 'label': 'policy'})
+        rows = [json.dumps({'decision_context': policy, 'label': 'inline'}), json.dumps({'decision_context': policy})]
+        first, second = unpack_many(db, rows)
+        assert [first['label'], second['label']] == ['inline', 'policy']
+        assert first['provisional_pool'] == second['provisional_pool'] == {'support_ids': ['retained']}
+        first['provisional_pool']['support_ids'].clear()
+        assert second['provisional_pool']['support_ids'] == ['retained']
+        db.execute("UPDATE decision_contexts SET payload='{}' WHERE id=?", (witnesses,))
+        with pytest.raises(ValueError, match='corrupt pooled witnesses'):
+            unpack_many(db, rows)
+        db.execute('DELETE FROM decision_contexts WHERE id=?', (merge,))
+        with pytest.raises(ValueError, match='corrupt candidate decision context'):
+            unpack_many(db, rows)
