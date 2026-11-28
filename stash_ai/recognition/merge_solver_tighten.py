@@ -75,6 +75,7 @@ def route_parameters(decisions):
             if row.get('body_global'):
                 keys.update(k for k in BODY if '.global_matching.' in k)
         else:
+            keys.update(MATCHING.intersection(row.get('recovery_parameters', ())))
             if reason in STRICT_REASONS or reason == 'auxiliary_identity':
                 keys.update(FACE)
             if reason == 'auxiliary_identity':

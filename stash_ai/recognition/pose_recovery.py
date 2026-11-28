@@ -1,4 +1,5 @@
 """Final frozen query recovery; neither route may train another appearance."""
+import json
 from .clustering import matching_policy, vector, co_presence_allows
 from .database import encoded
 from .historical_references import History, capture, rank, rank_many
@@ -42,6 +43,26 @@ def recover_final(durable, database, config, external, bank):
         views=tuple(replace(v,group=replace(v.group,identifier=alias(v.group.identifier))) for v in bank.views))
     return _recover(durable,database,config,external,appearance=config.data['clustering']['strict_appearance_matching'] or config.data['clustering'].get('anchor_outlier_quarantine'),
                     relaxed=True,final_bank=bank)
+
+
+def _comparison_parameters(proof, config):
+    """YAML gates that set the winning frozen comparison's actual cutoffs."""
+    recognition, clustering = config.data['recognition'], config.data['clustering']
+    if proof['mode'] == 'strict':
+        return ['recognition.match_threshold', 'clustering.cohesion_threshold', 'recognition.ambiguity_margin']
+    keys = []
+    for field in ('match_threshold', 'ambiguity_margin'):
+        view = 'view_' + field
+        if field == 'match_threshold' and proof['strict_appearance']:
+            keys.append('recognition.' + field)
+            continue
+        cutoff = proof['threshold' if field == 'match_threshold' else 'ambiguity_margin']
+        if recognition[field] == cutoff:
+            keys.append('recognition.' + field)
+        if clustering[view] == cutoff:
+            keys.append('clustering.' + view)
+    keys.append('clustering.cohesion_threshold' if proof['strict_appearance'] else 'clustering.view_cohesion_threshold')
+    return keys
 
 
 def _recover(durable, database, config, external, *, appearance, relaxed=False, final_bank=None):
@@ -112,12 +133,20 @@ def _recover(durable, database, config, external, *, appearance, relaxed=False, 
                     query_pose=pose_view(row['geometry']),
                     crossed_poses=sorted({v.pose for v in crossed}), minimum_query_support=max(proof.get('pose_query_support',2), grouping['view_attach_min_support']))
                 db.execute('INSERT INTO pose_recovery_claims VALUES (?,?,?,?)', (row['candidate'], row['id'], owner, encoded(proof)))
+        required = {r[0]:r[1] for r in db.execute(
+            "SELECT owner,MAX(json_extract(proof,'$.minimum_query_support')) FROM pose_recovery_claims GROUP BY owner")}
         for row in db.execute('SELECT * FROM pose_recovery_claims'):
+            proof = json.loads(row['proof'])
+            proof['minimum_query_support'] = required[row['owner']]
+            parameters = _comparison_parameters(proof, config)
+            if proof['minimum_query_support'] == grouping['view_attach_min_support']:
+                parameters.append('clustering.view_attach_min_support')
+            proof['recovery_parameters'] = parameters
             if row['owner'] in external.people:
                 db.execute('INSERT OR IGNORE INTO people VALUES (?,?,?,?,?,?)', external.people[row['owner']])
             db.execute("UPDATE candidates SET person=?,status='pending',payload=json_set(payload,"
                 f"'$.prior_reason',json_extract(payload,'$.reason'),'$.reason','{prefix}_pending',"
-                f"'$.{field}',json(?)) WHERE id=?", (row['owner'], row['proof'], row['candidate']))
+                f"'$.{field}',json(?)) WHERE id=?", (row['owner'], encoded(proof), row['candidate']))
         from .decision_resolution import resolve_pending
         resolve_pending(db, policy, config)
         from .query_support import eligible
@@ -126,8 +155,6 @@ def _recover(durable, database, config, external, *, appearance, relaxed=False, 
             'JOIN observations o ON o.id=' + observation_sql('c') +
             f" WHERE c.policy=? AND c.status='pending' AND json_extract(c.payload,'$.reason')='{prefix}_pending' "
             'ORDER BY o.embedding,o.geometry,o.id', (policy,))
-        required = {r[0]:r[1] for r in db.execute(
-            f"SELECT owner,MAX(json_extract(proof,'$.minimum_query_support')) FROM pose_recovery_claims GROUP BY owner")}
         supported = eligible(stream, config, key=lambda r:r['person'], prototype=lambda r:r['medoids'],
                              minimum=lambda owner:max(required.get(owner,2), grouping['view_attach_min_support']))
         db.execute(f"UPDATE candidates SET status='accepted',payload=json_set(payload,'$.reason','{prefix}_identity') "
