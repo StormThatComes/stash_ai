@@ -11,7 +11,8 @@ import json
 from pathlib import Path
 
 from .alignment_audit import _png, _private_directory, _write_json
-from .clustering import matching_policy
+from .clustering import _groups, matching_policy, strict_reference_admission
+from .reference_compatibility import fallback_sql
 from .config import plain
 from .fragmentation_report import _open_readonly
 from .models import namespace
@@ -193,15 +194,27 @@ def export(config, output_dir, *, identity_id=None, performer_id=None, scope=Non
             ],
             'samples': [],
         }
+        detection_policy = scan_identity(config, model_namespace)
+        grouping = config.data['clustering']
+        compatibility = fallback_sql(db, config, model_namespace)
+        reference_filter = strict_reference_admission(grouping, scan_policy=detection_policy, compatibility=compatibility)
+        try:
+            groups = _groups(db, person['scope'], model_namespace, grouping, people=[person['id']],
+                             scan_policy=detection_policy, compatibility=compatibility)
+            selected_ids = {oid for group in groups for oid in group.sample_ids}
+        except ValueError as error:
+            # A damaged retained vector or an exceeded budget must leave the audit readable.
+            selected_ids = None
+            report['current_reference_selection_error'] = str(error)
         rows = db.execute(
             'SELECT o.id,o.cue,o.seconds,o.rect,o.geometry,o.quality,o.rejected,o.crop,'
+            f"({reference_filter} AND s.status='complete') AS reference_eligible, "
             's.id AS scan_id,s.scene,s.status AS scan_status,s.policy_sha AS detection_policy '
             'FROM observations o JOIN members m ON m.observation=o.id JOIN scans s ON s.id=o.scan '
             'WHERE m.person=? ORDER BY CAST(s.scene AS INTEGER),s.scene,o.cue,o.seconds,o.geometry,o.embedding,o.id',
             (person['id'],))
         directory = _private_directory(directory)
-        counts, reference_count = Counter(), 0
-        detection_policy = scan_identity(config, model_namespace)
+        counts = Counter()
         for index, row in enumerate(rows, 1):
             scene, cue = row['scene'], row['cue']
             if (not scene.isascii() or not scene.isdecimal() or int(scene) <= 0
@@ -216,7 +229,8 @@ def export(config, output_dir, *, identity_id=None, performer_id=None, scope=Non
             image = _image(cold_crop(db,row['crop']) if row['crop'] is not None or client is None else crops.face(row['id']), directory / name,
                            annotate=lambda rgb, path: annotate(rgb, path, geometry, quality.get('crop_bounds')))
             eligible = assignment['category'] not in ('hybrid-attachment', 'body-merge-attachment') and row['rejected'] is None and row['scan_status'] == 'complete' and is_anchor(quality, config.data['clustering'])
-            reference_count += int(eligible)
+            reference_eligible = bool(row['reference_eligible'])
+            selected = row['id'] in selected_ids if selected_ids is not None else None
             sample = {
                 'observation_id': row['id'], 'scene_id': scene, 'scan_id': row['scan_id'],
                 'scan_status': row['scan_status'], 'cue_index': cue, 'seconds': row['seconds'],
@@ -229,7 +243,8 @@ def export(config, output_dir, *, identity_id=None, performer_id=None, scope=Non
                 'explanation': assignment_explanation.face(recorded, assignment, merge_index, person['id']),
                 'original_identity_ids': origins.get(row['id'], []),
                 'current_anchor_eligible': eligible,
-                'current_reference_selected': eligible and reference_count <= config.data['clustering']['max_samples_per_person'],
+                'current_reference_eligible': reference_eligible,
+                'current_reference_selected': reference_eligible and selected,
                 'image': image,
             }
             from .person_collection import retained_report

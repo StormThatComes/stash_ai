@@ -91,10 +91,16 @@ def reference_admission(policy, *, scan_policy=None, label_scenes=(), compatibil
     return anchor
 
 
+def strict_reference_admission(policy, *, scan_policy=None, label_scenes=(), compatibility=None):
+    admitted = reference_admission(policy, scan_policy=scan_policy, label_scenes=label_scenes,
+                                  compatibility=compatibility)
+    return f'{admitted} AND o.rejected IS NULL AND {strict_sql()}'
+
+
 @measured('references')
 def _groups(db, scope, namespace, policy, *, usage=None, stage='loading', scan_policy=None, label_scenes=(), compatibility=None, people=None):
-    anchor = reference_admission(policy,scan_policy=scan_policy,label_scenes=label_scenes,compatibility=compatibility) + ' AND o.rejected IS NULL'
-    strict = strict_sql()
+    eligible = strict_reference_admission(policy, scan_policy=scan_policy, label_scenes=label_scenes,
+                                         compatibility=compatibility)
     usage = usage or ReferenceUsage(policy['max_reference_bytes'])
     cache = evidence(db)
     if cache is not None:
@@ -112,7 +118,7 @@ def _groups(db, scope, namespace, policy, *, usage=None, stage='loading', scan_p
     rows = db.execute('SELECT id FROM people WHERE scope=? AND namespace=? '+wanted+
                       'AND NOT EXISTS (SELECT 1 FROM identity_merges WHERE source=people.id) '
                       f'AND EXISTS (SELECT 1 FROM members m JOIN observations o ON o.id=m.observation '
-                      f'WHERE m.person=people.id AND {anchor} AND {strict}) '
+                      f'WHERE m.person=people.id AND {eligible}) '
                       'ORDER BY created,id LIMIT ?',
                       (*args, maximum + 1)).fetchall()
     if len(rows) > maximum:
@@ -133,7 +139,7 @@ def _groups(db, scope, namespace, policy, *, usage=None, stage='loading', scan_p
             for person in tracked:
                 rows = db.execute('SELECT o.id,o.dimensions,o.embedding,o.quality,o.geometry,o.seconds,s.scene FROM observations o '
                     'JOIN members m ON m.observation=o.id JOIN scans s ON s.id=o.scan '
-                    f'WHERE m.person=? AND {anchor} AND {strict} '
+                    f'WHERE m.person=? AND {eligible} '
                     'ORDER BY CAST(s.scene AS INTEGER),s.scene,o.cue,o.seconds,o.geometry,o.embedding,o.id',
                     (person['id'],))
                 selected = select(rows, policy['max_samples_per_person'])

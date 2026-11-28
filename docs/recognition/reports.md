@@ -38,10 +38,13 @@ Cue indices are **0-based**, matching `audit-alignment --cue-index`; the final
 face ordinal makes names unique even for several faces in the same cue or
 multiple retained scans. Categories include `anchor`, `anchor-same-scene`,
 `anchor-view`, `anchor-cross-scene`, `auxiliary`, `auxiliary-view`, and `unknown`.
-They describe the recorded assignment path. A separate JSON field describes
-anchor eligibility and reference selection under the **current** configuration;
-neither category nor current reference selection reconstructs the historical
-reference set used to make the assignment.
+They describe the recorded assignment path. For faces, `current_anchor_eligible`
+describes the current anchor gate, and `current_reference_eligible` includes
+strict reference authority and scan compatibility. `current_reference_selected`
+marks the representatives chosen from those candidates by the production
+quality/diversity selector for this identity in the current snapshot. A selection
+error leaves eligible samples marked `null` and sets `current_reference_selection_error`.
+The recorded decision's `reference_selected`, when available, describes the earlier rebuild.
 
 Each manifest sample links its image to the scene, scan, cue, timestamp, geometry,
 quality measurements and recorded candidate decisions. Decisions expose their
