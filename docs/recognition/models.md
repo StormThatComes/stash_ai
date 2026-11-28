@@ -53,6 +53,31 @@ YAML configurations and **different new output directories**. Compare
 actual landmark positions and 112px aligned crops on same-person and
 different-person cues, not only face detection benchmark scores.
 
+## Encoder resampling on VTT observations
+
+`face.recognizer.alignment_filter` selects `bilinear` (default), `bicubic`,
+`lanczos4` or `spline36`. The five-point alignment samples the source frame
+directly into a 112 × 112 image, including rotation and translation.
+
+SapiensID chooses a filter by the longer side of the person crop before padding.
+
+| Setting | Values | When it applies |
+| --- | --- | --- |
+| `body.encoder.upscale` | `bilinear` (default), `bicubic`, `lanczos3`, `spline36`, `no_upscale` | Below 384 px |
+| `body.encoder.downscale` | `bilinear` (default), `bilinear_aa`, `area`, `bicubic`, `lanczos3`, `spline36` | Above 384 px |
+
+`no_upscale` centers small crops at native resolution on the white 384 × 384
+canvas and maps keypoints and masks to that position. A 384 px crop needs
+only square padding. The default bilinear downscale uses the upstream
+TorchVision transform. The other downscalers account for the source area
+covered by each output pixel.
+
+For a comparison, run recognition on the same scenes after changing one
+setting. The face filter selects a separate face embedding namespace and
+the body settings select a separate SapiensID evidence contract. Compare
+same-person recall at a fixed false-match rate. `recognition audit-alignment`
+exports the prepared images and records the filters in the scene report.
+
 ## Optional RetinaFace detector comparison
 
 `face.detector.backend: retinaface_r50` selects RetinaFace with a ResNet-50

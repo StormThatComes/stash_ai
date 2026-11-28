@@ -2,10 +2,11 @@
 import hashlib
 import numpy as np
 
+from .encoder_resize import BodyResize
 from .body_observations import contract, identifier
 
 
-def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None):
+def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None, resize=BodyResize()):
     left,top,right,bottom=bounds
     with image.crop(bounds) as crop, crop.convert('RGB') as rgb, rgb.convert('L') as gray:
         values=np.asarray(gray,dtype=np.float32)
@@ -13,7 +14,7 @@ def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None):
         measured=None
         if measure:
             from .model_input_quality import body
-            measured=body(rgb,mask,encoder_mask)
+            measured=body(rgb,mask,encoder_mask,resize)
             measured['portrait_sharpness']=measure_sharpness(values,mask)['sharpness']
         pixel_digest=hashlib.sha256(str(rgb.size).encode('ascii')+rgb.tobytes()).hexdigest()
         with gray.resize((9,8)) as thumb:
@@ -23,7 +24,7 @@ def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None):
     return measured,pixel_digest,appearance_hash
 
 
-def quality(image,person,people,settings):
+def quality(image,person,people,settings,resize=BodyResize()):
     from .inference_cache import many
     bounds=person['bounds'];left,top,right,bottom=bounds
     from .mask_usage import uses
@@ -37,10 +38,13 @@ def quality(image,person,people,settings):
     if mask is not None or packed:
         from .person_geometry import unpack_mask
         encoder_mask = unpack_mask(packed,right-left,bottom-top) if packed else None
-        sharp,pixel_digest,appearance_hash = _pixels(image,bounds,mask,encoder_mask=encoder_mask)
+        sharp,pixel_digest,appearance_hash = _pixels(image,bounds,mask,encoder_mask=encoder_mask,resize=resize)
     else:
-        sharp,pixel_digest,appearance_hash=many('body_quality','body-pixels-v6-equal-span-blur',[(image,bounds)],
-            lambda values:[_pixels(pixels,box) for pixels,box in values])[0]
+        key = 'body-pixels-v6-equal-span-blur'
+        if resize.contract():
+            key = [key, resize.contract()]
+        sharp,pixel_digest,appearance_hash=many('body_quality',key,[(image,bounds)],
+            lambda values:[_pixels(pixels,box,resize=resize) for pixels,box in values])[0]
     source_pixel_digest = pixel_digest
     if packed:
         from .person_geometry import encoder_crop
@@ -123,9 +127,10 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
     from .sapiensid_backend import association_choices
     choices=association_choices(faces,people)
     settings=config.data['sapiensid']['collection']
+    resize=BodyResize.from_data(config.data)
     if captured is None and len(people)>1 and config.data['execution']['scan_cpu_workers']>1:
-        measurements=list(pipeline.stage.ordered(lambda pixels,person:quality(pixels,person,people,settings),image,people,extra=16384))
-    elif captured is None:measurements=[quality(image,person,people,settings) for person in people]
+        measurements=list(pipeline.stage.ordered(lambda pixels,person:quality(pixels,person,people,settings,resize),image,people,extra=16384))
+    elif captured is None:measurements=[quality(image,person,people,settings,resize) for person in people]
     if people and image is not None:
         from .body_perspectives import frame_signature, orientation
         captured = getattr(image, '_recognition_cue_signature', None)

@@ -74,7 +74,7 @@ def test_durable_http_cache_revalidates_and_rejects_corrupt_body(tmp_path):
 def test_next_person_batch_prepares_while_gpu_owner_infers(tmp_path,monkeypatch):
     from threading import Event,get_ident
     started=Event();next_ready=Event();owner=get_ident()
-    def prepare(image,points):
+    def prepare(image,points,resize):
         if points[0]>=2:
             assert started.wait(5)
             next_ready.set()

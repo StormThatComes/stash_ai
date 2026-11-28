@@ -4,6 +4,7 @@ from collections import deque
 from functools import cached_property
 from concurrent.futures import Future
 from io import BytesIO
+from .encoder_resize import BodyResize
 from .person_signal import save, contract
 from .scan_pipeline import CpuStage
 
@@ -12,6 +13,7 @@ class PreparedCollector:
     def __init__(self, config, model, writer=None):
         self.config,self.model=config,model
         self.writer=writer
+        self.resize=BodyResize.from_data(config.data)
         settings=config.data['execution']
         self.stage=CpuStage(settings['scan_cpu_workers'],settings['scan_queue_bytes']//2)
         self.step=max(1,min(config.data['sapiensid']['execution']['batch_size'],
@@ -28,7 +30,7 @@ class PreparedCollector:
         from .sapiensid_v1 import prepare_person_input
         from .person_geometry import encoder_crop
         with encoder_crop(image,bounds,*mask) as input_crop:
-            prepared=prepare_person_input(input_crop,points)
+            prepared=prepare_person_input(input_crop,points,self.resize)
         if ready is not None:
             ready.set_result(prepared)
         encoded = None

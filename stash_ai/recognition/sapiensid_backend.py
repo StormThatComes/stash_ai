@@ -4,7 +4,8 @@ import math
 from threading import get_ident
 
 from .models import YuNetDetector
-from .sapiensid_v1 import EMBEDDING_DIMENSIONS, PREPROCESSING
+from .sapiensid_v1 import EMBEDDING_DIMENSIONS, preprocessing_contract
+from .encoder_resize import BodyResize
 from .sapiensid_loading import UPSTREAM_COMMIT, load_encoder, load_pose
 from .sapiensid_registry import POSE_SHA256, LEGACY_POSE_SHA256, POSE_INFERENCE, MODELS
 from .person_association import association_rejection, policy as association_policy
@@ -36,7 +37,7 @@ def identity_contract(config):
             'model_sha256': MODELS[settings['model']['variant']]['sha256'],
             'model_yaml_sha256': settings['model']['model_yaml_sha256'],
             'pose_sha256': settings['pose']['sha256'] or POSE_SHA256,
-            'pose_inference': POSE_INFERENCE, 'preprocessing': PREPROCESSING,
+            'pose_inference': POSE_INFERENCE, 'preprocessing': preprocessing_contract(config.data),
             'person_score_threshold': settings['pose']['score_threshold'],
             'keypoint_score_threshold': settings['pose']['keypoint_score_threshold'],
             'person_nms_threshold': settings['pose']['nms_threshold'],
@@ -376,7 +377,7 @@ class SapiensIDFaces(YuNetDetector):
         self._owner()
         person = self._person(image, face)
         from .body_collection import quality, public_person
-        measured=quality(image,person,self.frame_people,self.config.data['sapiensid']['collection'])[0] if person else {}
+        measured=quality(image,person,self.frame_people,self.config.data['sapiensid']['collection'], BodyResize.from_data(self.config.data))[0] if person else {}
         return {'identity_input': input_contract(self.config), 'person': public_person(person), 'quality': measured,
                 'identity_rejection': None if person else 'person_face_association_unavailable'}
 
@@ -441,7 +442,7 @@ class SapiensIDFaces(YuNetDetector):
         from .person_geometry import encoder_crop
         mask = self._person(image,face).get('pose_refinement', {}).get('encoder_mask')
         with encoder_crop(image,bounds,mask) as crop:
-            return prepare_person_input(crop, points)
+            return prepare_person_input(crop, points, BodyResize.from_data(self.config.data))
 
 
     def release_frame(self, previous):

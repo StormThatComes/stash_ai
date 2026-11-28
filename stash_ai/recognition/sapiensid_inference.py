@@ -7,6 +7,7 @@ from pathlib import Path
 import stat
 from threading import get_ident
 
+from .encoder_resize import BodyResize
 from .models import body_embedding
 from .sapiensid_v1 import (
     EMBEDDING_DIMENSIONS, INPUT_SIZE, preprocess,
@@ -88,7 +89,7 @@ class SapiensIDV1Encoder:
     `model` must return (N,4096) numeric torch features, not class logits.
     """
 
-    def __init__(self, model, aligner, *, device='auto', max_batch_size=4, cache_contract=None):
+    def __init__(self, model, aligner, *, device='auto', max_batch_size=4, cache_contract=None, resize=BodyResize()):
         import torch
 
         if not isinstance(model, torch.nn.Module) or (aligner is not None and not isinstance(aligner, torch.nn.Module)):
@@ -98,6 +99,7 @@ class SapiensIDV1Encoder:
         self.torch = torch
         self.device = resolve_device(device)
         self.max_batch_size = max_batch_size
+        self.resize = resize
         self.cache_contract=cache_contract
         from .adaptive_gpu import Batches
         self.batches=Batches(max_batch_size,'SapiensID')
@@ -128,7 +130,7 @@ class SapiensIDV1Encoder:
         self._check_owner()
         if not isinstance(persons,(list,tuple)) or not 1<=len(persons)<=self.max_batch_size:
             raise ValueError('SapiensID expects 1..max_batch_size associated persons.')
-        prepared=[prepare_person_input(image,points) for image,points in persons]
+        prepared=[prepare_person_input(image,points,self.resize) for image,points in persons]
         return self.embed_prepared(prepared)
 
     def embed_prepared(self, prepared):
@@ -168,7 +170,7 @@ class SapiensIDV1Encoder:
         if not isinstance(images, (list, tuple)) or not 1 <= len(images) <= self.max_batch_size:
             raise ValueError('SapiensID expects 1..max_batch_size person image crops.')
         from .gpu_transfers import to_device
-        batch = to_device(torch.cat([preprocess(image) for image in images], dim=0),self.device)
+        batch = to_device(torch.cat([preprocess(image, self.resize) for image in images], dim=0),self.device)
         if batch.shape != (len(images), 3, *INPUT_SIZE) or batch.dtype != torch.float32:
             raise ValueError('Invalid SapiensID input tensor.')
         if self.aligner is None:

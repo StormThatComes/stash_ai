@@ -190,6 +190,9 @@ def namespace(config):
         'adaface_ir50': 'adaface-ir50-arcface-112-similarity-bgr-127.5-v1',
         'sface': 'opencv-five-landmarks-v1',
     }[recognizer]
+    method = config.data['models'].get('alignment_filter', 'bilinear')
+    if method != 'bilinear':
+        alignment += '-'+method+'-v1'
     return policy_digest(config, ('namespace', alignment, ASSETS[config.data['models']['detector']],
                                  ASSETS[config.data['models']['recognizer']]), lambda: {
                    'format': 1, 'alignment': alignment,
@@ -258,6 +261,7 @@ class YuNetDetector:
         import cv2
         self.cv = cv2
         self.config = config
+        self.alignment_filter = config.data['models'].get('alignment_filter', 'bilinear')
         self.device = 'cpu'
         settings = config.data['detection']
         # Preserve the legacy YuNet interface used by all four recognizers.
@@ -297,6 +301,8 @@ class YuNetDetector:
         self.provenance = {'opencv': cv2.__version__, 'detector_device': self.detector_device}
         if self.ort_detector is not None:
             self.provenance['detector'] = self.ort_detector.provenance
+
+    alignment_filter = 'bilinear'
 
     def _bgr(self, image):
         prepared = getattr(self, '_prepared_frame', None)
@@ -411,6 +417,10 @@ class OpenCVFaces(YuNetDetector):
 
     def prepare_embedding(self, image, detection):
         import numpy as np
+        if self.alignment_filter != 'bilinear':
+            from .aura import similarity_matrix
+            from .encoder_resize import warp_face
+            return warp_face(self._bgr(image), similarity_matrix(detection.landmarks), self.alignment_filter)
         return self.recognizer.alignCrop(self._bgr(image), np.asarray(detection.row, dtype=np.float32))
 
     def embedding_pixels(self, aligned):

@@ -45,10 +45,10 @@ def face(blob, mask, method, *, diagnostics=True):
     return dict(measure(gray,mask,diagnostics=diagnostics),sharpness_method=method)
 
 
-def face_geometry(image, detection, *, diagnostics=False, recognition_pixels=None):
+def face_geometry(image, detection, *, diagnostics=False, recognition_pixels=None, method='bilinear'):
     from .visibility import prepare_measurement, VisibilityGeometryError
     try:
-        prepared = prepare_measurement(image,detection,0., recognition_pixels=recognition_pixels)
+        prepared = prepare_measurement(image,detection,0., recognition_pixels=recognition_pixels, method=method)
         blob, region, _ = prepared
     except (VisibilityGeometryError, ValueError):
         return dict(sharpness=0.,sharpness_pixels=0,sharpness_method='unavailable')

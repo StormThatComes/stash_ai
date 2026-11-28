@@ -1,4 +1,5 @@
 """Bounded CPU preparation/JPEG work around one caller-owned inference stage."""
+from .encoder_resize import face_filter
 from .profiling import pipeline_bind, pipeline_stage
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -199,7 +200,7 @@ def prepare_record(image,pair,config,cue,assess,rejection,geometry_contract):
     index,face=pair
     from .foreground_quality import diagnostics
     with diagnostics(config.data['detection'].get('quality_diagnostics',False)):
-        quality=assess(image,face)
+        quality=assess(image,face,face_filter(config.data))
     quality['geometry_contract']=geometry_contract(face,cue)
     policy=config.data['detection']
     # Admission uses the prepared encoder pixels, after optional FaceOcc masks.
@@ -245,7 +246,7 @@ def cue_visibility(frames,prepared,visibility,config,stage,backend=None):
     def pixels(image,entry):
         try:
             rgb = recognition_pixels(image, entry, backend)
-            return prepare_measurement(image, entry['face'], config.data['detection']['min_face_source_fraction'], recognition_pixels=rgb, defer_source_check=True, region_mode=config.data['detection']['visibility_region'])
+            return prepare_measurement(image, entry['face'], config.data['detection']['min_face_source_fraction'], recognition_pixels=rgb, defer_source_check=True, region_mode=config.data['detection']['visibility_region'], method=face_filter(config.data))
         except VisibilityGeometryError as error:
             return error
     for start in range(0,len(requests),step):
@@ -291,7 +292,7 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
         from .visibility import prepare_measurement
         try:
             rgb = recognition_pixels(pixels, entry, backend)
-            entry['visibility_input'] = prepare_measurement(pixels, entry['face'], config.data['detection']['min_face_source_fraction'], recognition_pixels=rgb, defer_source_check=True, region_mode=config.data['detection']['visibility_region'])
+            entry['visibility_input'] = prepare_measurement(pixels, entry['face'], config.data['detection']['min_face_source_fraction'], recognition_pixels=rgb, defer_source_check=True, region_mode=config.data['detection']['visibility_region'], method=face_filter(config.data))
         except VisibilityGeometryError as error:
             entry['visibility_input'] = error
         return entry
@@ -302,7 +303,7 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
         if not measurement_required(config) and callable(getattr(backend,'embedding_pixels',None)):
             from .foreground_quality import face_geometry
             entry['quality'].update(face_geometry(pixels, entry['face'],
-                recognition_pixels=backend.embedding_pixels(entry['tensor']),
+                recognition_pixels=backend.embedding_pixels(entry['tensor']), method=face_filter(config.data),
                 diagnostics=config.data['detection'].get('quality_diagnostics',False)))
         return entry
 

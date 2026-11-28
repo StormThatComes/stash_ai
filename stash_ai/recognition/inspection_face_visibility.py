@@ -166,7 +166,9 @@ def replay(previews, address, scope):
             result.fit_note = f'Landmark fit: {fitted.view}'
             if fitted.ignored:
                 result.fit_note += f'; ignored outlier: {fitted.ignored}'
-        prepared = prepare_measurement(image, face, minimum, defer_source_check=True, region_mode=mode)
+        from .encoder_resize import face_filter
+        prepared = prepare_measurement(image, face, minimum, defer_source_check=True, region_mode=mode,
+                                       method=face_filter(previews.config.data))
         blob, region, total = prepared
         affine = prepared.affine
     except VisibilityGeometryError as error:
