@@ -9,6 +9,8 @@ from .profiling import pipeline_stage
 from stash_ai.runtime.cleanup import closing
 import json
 import itertools
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 import time
@@ -16,8 +18,8 @@ from types import SimpleNamespace
 import uuid
 
 from .clustering import Group, _groups, _result, _similarities, cluster_scene, matching_policy, reference_context, vector, complete_candidates
-from .config import digest
-from .database import SCHEMA, encoded
+from .config import FaceConfig, digest
+from .database import FaceDatabase, SCHEMA, encoded
 from .reference_usage import ReferenceUsage
 from .progress import tracking, work, stage
 from .ranking import best_two
@@ -368,6 +370,7 @@ def _bind(database, replay, config, scope, namespace, *, usage=None, external_bi
 @measured('apply')
 @stage('Commit rebuilt identities')
 def _apply(database, replay, selected, config, scope, namespace, mapping, fingerprint, progress, *, usage=None,history=None):
+    """Publish the validated membership plan and its candidate evidence together."""
     db, policy = database.connection, matching_policy(config)
     usage = usage or ReferenceUsage(config.data['clustering']['max_reference_bytes'], progress)
     with work('Apply rebuilt identities', 1, unit='transaction', position=0) as committed:
@@ -520,8 +523,8 @@ def _rebuild_generation(database, selected, config, *, progress=None):
 def _rebuild_selected(database, selected, config, *, progress=None,excluded_views=()):
     """Replay selected scans, then reconcile against frozen external references.
 
-    The private SQLite stays in RAM, streaming vectors without
-    JPEGs. Only the final assignment replacement commits to the durable DB.
+    The private SQLite replay streams vectors without JPEGs. The final plan
+    publishes membership and decision changes within the rebuild transaction.
     """
     if not selected:
         return {}
@@ -570,7 +573,7 @@ def _rebuild_selected(database, selected, config, *, progress=None,excluded_view
                 database.face_rebuild_mode='warm'
                 usage.begin('cached')
                 return _results(db,selected,config) if getattr(database, 'collect_publication_results', True) else {}
-    from .corroborated_views import previous_queries,previous_strict,previous_hints,defer_new_groups
+    from .corroborated_views import previous_queries,previous_strict,previous_hints
     hints=previous_hints(db,config,scope,namespace)
     database._rebuild_corroboration_pending=False
     database._rebuild_corroborated_plan={row['id'] for row in hints}
@@ -634,114 +637,158 @@ def _rebuild_selected(database, selected, config, *, progress=None,excluded_view
                 from .ready_checkpoint import restore
                 database.face_rebuild_mode='partial'
                 mapping, history = restore(database, replay, ready.restored_payload)
-                _apply(database, replay, selected, config, scope, namespace, mapping, fingerprint, progress, usage=usage,history=history)
-                return _results(db,selected,config) if getattr(database, 'collect_publication_results', True) else {}
-            cursor, next_clock = late.restore(replay)
-            if late.restored_payload is None:
-                cursor, next_clock = checkpoints.restore(replay)
-        if cursor or late.restored_payload is not None:
-            database.face_rebuild_mode='partial'
-        if cursor < len(selected):
-            replay.execute('DROP TABLE IF EXISTS temp.local_core_order')
-        clock = ReplayClock(next_clock)
-        from . import scene_artifacts
-        local_keys=scene_artifacts.face_keys(replay,selected,config,source=db)
-        with stage('Prepare local face cohorts'):
-            if not replay.execute("SELECT 1 FROM sqlite_temp_master WHERE name='local_core_order'").fetchone():
-                scene_artifacts.prepare(replay,selected,config,local_keys)
-        # Stable replay identity removes installation-dependent UUID tie order.
-        temporary = SimpleNamespace(connection=replay,
-            installation=str(uuid.uuid5(uuid.NAMESPACE_URL, encoded([scope, namespace, 'cold-replay']))),
-            identity_clock=clock)
-        from .late_checkpoint import encode as encode_late, decode as decode_late
-        if late.restored_payload is not None:
-            early, deferred_hints = decode_late(replay, late.restored_payload)
-        else:
-            with addresses(replay), reference_scope(replay, scope, namespace, config), evidence_scope(replay, config):
-                pool=compute_current()
-                parallel=(config.data['execution']['rebuild_parallel_scenes'] and pool.workers>1
-                          and config.data['clustering']['anchor_view_matching'])
-                if parallel:
-                    from .local_scene_jobs import matches
-                    with closing(matches(temporary,selected,cursor,config,local_keys,pool,
-                            lambda item:cluster_scene(temporary,item['scan'],config,_cold_replay=True))) as results:
-                        with tracking(results,'Rebuild selected identities',total=len(selected),initial=cursor,unit='scene') as tracked:
-                            for index,item,reused in tracked:
-                                if reused:database.face_rebuild_mode='partial'
-                                pool.scenes_applied+=1;pool.publish()
-                                checkpoints.save(replay,index+1,clock.value)
-                else:
-                    with Lookahead(prefetch_uri, config) as lookahead:
-                        # Prime the first remaining scene as well: with explicit
-                        # prefetch enabled no selected scene may silently go serial.
-                        def prepare_local(index):
-                            if index>=len(selected):return None
-                            scan=selected[index]['scan']
-                            prepared=scene_artifacts.lookup(temporary,scan,config,local_keys.get(scan))
-                            if prepared[1] is None:lookahead.submit(scan)
-                            return prepared
-                        prepared=prepare_local(cursor)
-                        with tracking(
-                            selected[cursor:],
-                            'Rebuild selected identities',
-                            total=len(selected), initial=cursor,
-                            unit='scene',
-                            position=0,
-                        ) as tracked:
-                            for index, item in enumerate(tracked, start=cursor):
-                                with stage('Match selected scene', scene=item['scene']):
-                                    current_prepared=prepared
-                                    if current_prepared[1] is None:lookahead.take(item['scan'])
-                                    else:lookahead.release_prepared()
-                                    prepared=prepare_local(index+1)
-                                    local_progress=(lambda **values: progress(scene=item['scene'],**values)) if progress else None
-                                    reused=scene_artifacts.match(temporary,item['scan'],config,local_keys.get(item['scan']),
-                                        lambda: cluster_scene(temporary,item['scan'],config,progress=local_progress,_cold_replay=True),
-                                        prepared=current_prepared)
-                                    if reused:database.face_rebuild_mode='partial'
-                                    compute_current().scenes_applied += 1
-                                    compute_current().publish()
-                                    checkpoints.save(replay, index+1, clock.value)
-                # Freeze strict references after every selected scene has matched and
-                # merged. Contextual attachments cannot become another scene's anchors
-                # or bridge identities during the replay.
-                checkpoints.save(replay, len(selected), clock.value, final=True)
-                from .strict_partition import resolve as resolve_strict_partition
-                with stage('Consolidate strict identity cores'):
-                    resolve_strict_partition(temporary, selected, config, progress=progress)
-                from .cross_scene import apply_cross_scene_support
-                with stage('Confirm cross-scene provisional identities'):
-                    apply_cross_scene_support(temporary, selected, config, progress=progress)
-                with stage('Classify prior appearance hints'):
-                    deferred_hints=defer_new_groups(replay,config,hints,prior_strict)
-                from .shared_references import retry_strict, early_views
-                with stage('Retry strict identity assignments'):
-                    from .recovery_convergence import converge
-                    converge(replay, lambda: retry_strict(temporary, selected, config))
-                with stage('Build early verified appearance views'):
-                    early = early_views(temporary, selected, config,excluded_views=excluded_views)
-                with stage('Resolve same-scene identity context'):
-                    apply_scene_context(temporary, selected, config, progress=progress)
-                from .anchor_views import apply_anchor_views
-                with stage('Recover anchor appearance views'):
-                    apply_anchor_views(temporary, selected, config, progress=progress)
-                from .global_views import apply_global_views
-                with stage('Consolidate global appearance views'):
-                    global_state=apply_global_views(temporary, selected, config, progress=progress)
-                from .cohort_resolution import selected as resolve_selected_cohorts
-                from dataclasses import replace
-                from .identity_merges import canonical
-                early=tuple(replace(v,group=Group(canonical(replay,v.group.identifier),v.group.samples,True)) for v in early)
-                with stage('Resolve selected identity cohorts'):
-                    resolve_selected_cohorts(temporary,config,early,global_state)
-                with stage('Retry changed strict evidence'):
-                    from .recovery_convergence import converge
-                    converge(replay, lambda: retry_strict(temporary, selected, config))
-                global_state=None  # Release frozen exemplars before the historical bank.
+            else:
+                cursor, next_clock = late.restore(replay)
+                if late.restored_payload is None:
+                    cursor, next_clock = checkpoints.restore(replay)
+        if ready.restored_payload is None:
+            if cursor or late.restored_payload is not None:
+                database.face_rebuild_mode='partial'
+            if cursor < len(selected):
+                replay.execute('DROP TABLE IF EXISTS temp.local_core_order')
+            clock = ReplayClock(next_clock)
+            from . import scene_artifacts
+            local_keys=scene_artifacts.face_keys(replay,selected,config,source=db)
+            with stage('Prepare local face cohorts'):
+                if not replay.execute("SELECT 1 FROM sqlite_temp_master WHERE name='local_core_order'").fetchone():
+                    scene_artifacts.prepare(replay,selected,config,local_keys)
+            # Stable replay identity removes installation-dependent UUID tie order.
+            temporary = SimpleNamespace(connection=replay,
+                installation=str(uuid.uuid5(uuid.NAMESPACE_URL, encoded([scope, namespace, 'cold-replay']))),
+                identity_clock=clock)
+            phases = _SelectedFaceReplay(database, temporary, selected, config, scope, namespace, progress)
+            from .late_checkpoint import encode as encode_late, decode as decode_late
+            if late.restored_payload is not None:
+                early, deferred_hints = decode_late(replay, late.restored_payload)
+            else:
+                with addresses(replay), reference_scope(replay, scope, namespace, config), evidence_scope(replay, config):
+                    phases.match_scenes(cursor, prefetch_uri, local_keys, checkpoints)
+                    checkpoints.save(replay, len(selected), clock.value, final=True)
+                    early, deferred_hints = phases.freeze_selected(hints, prior_strict, excluded_views)
+                replay.commit()
+                if checkpoints.enabled:
+                    late.phase_payload = encode_late(early, deferred_hints)
+                    late.save(replay, len(selected), clock.value, final=True)
+            mapping, history = phases.recover(
+                early, deferred_hints, hints=hints, previous=previous, excluded_views=excluded_views,
+                external_context=external_context, usage=usage)
+            from .face_evidence_review import publish_proofs
+            publish_proofs(replay)
             replay.commit()
+            from .ready_checkpoint import encode as encode_ready
             if checkpoints.enabled:
-                late.phase_payload = encode_late(early, deferred_hints)
-                late.save(replay, len(selected), clock.value, final=True)
+                ready.phase_payload = encode_ready(database, mapping, history)
+                ready.save(replay, len(selected), clock.value, final=True)
+            report_pages(replay)
+        _apply(database, replay, selected, config, scope, namespace, mapping, fingerprint, progress, usage=usage,history=history)
+    return _results(db, selected, config) if getattr(database, 'collect_publication_results', True) else {}
+
+
+@dataclass(frozen=True, slots=True)
+class _SelectedFaceReplay:
+    """One selected replay shares its SQLite connection, stable identity clock and configuration."""
+    database: FaceDatabase | SimpleNamespace
+    temporary: SimpleNamespace
+    selected: list
+    config: FaceConfig
+    scope: str
+    namespace: str
+    progress: Callable | None
+
+    def match_scenes(self, cursor, prefetch_uri, local_keys, checkpoints):
+        from . import scene_artifacts
+        temporary, selected, config = self.temporary, self.selected, self.config
+        replay, progress = temporary.connection, self.progress
+        pool = compute_current()
+
+        def completed(index, reused):
+            if reused:
+                self.database.face_rebuild_mode = 'partial'
+            pool.scenes_applied += 1
+            pool.publish()
+            checkpoints.save(replay, index + 1, temporary.identity_clock.value)
+
+        parallel=(config.data['execution']['rebuild_parallel_scenes'] and pool.workers>1
+                  and config.data['clustering']['anchor_view_matching'])
+        if parallel:
+            from .local_scene_jobs import matches
+            with closing(matches(temporary,selected,cursor,config,local_keys,pool,
+                    lambda item:cluster_scene(temporary,item['scan'],config,_cold_replay=True))) as results:
+                with tracking(results,'Rebuild selected identities',total=len(selected),initial=cursor,unit='scene') as tracked:
+                    for index,item,reused in tracked:
+                        completed(index, reused)
+        else:
+            with Lookahead(prefetch_uri, config) as lookahead:
+                # Prime the first remaining scene as well: with explicit
+                # prefetch enabled no selected scene may silently go serial.
+                def prepare_local(index):
+                    if index>=len(selected):return None
+                    scan=selected[index]['scan']
+                    prepared=scene_artifacts.lookup(temporary,scan,config,local_keys.get(scan))
+                    if prepared[1] is None:lookahead.submit(scan)
+                    return prepared
+                prepared=prepare_local(cursor)
+                with tracking(
+                    selected[cursor:],
+                    'Rebuild selected identities',
+                    total=len(selected), initial=cursor,
+                    unit='scene',
+                    position=0,
+                ) as tracked:
+                    for index, item in enumerate(tracked, start=cursor):
+                        with stage('Match selected scene', scene=item['scene']):
+                            current_prepared=prepared
+                            if current_prepared[1] is None:lookahead.take(item['scan'])
+                            else:lookahead.release_prepared()
+                            prepared=prepare_local(index+1)
+                            local_progress=(lambda **values: progress(scene=item['scene'],**values)) if progress else None
+                            reused=scene_artifacts.match(temporary,item['scan'],config,local_keys.get(item['scan']),
+                                lambda: cluster_scene(temporary,item['scan'],config,progress=local_progress,_cold_replay=True),
+                                prepared=current_prepared)
+                            completed(index, reused)
+
+    def freeze_selected(self, hints, prior_strict, excluded_views):
+        """Consolidate cores before a contextual attachment can influence another scene."""
+        from .corroborated_views import defer_new_groups
+        temporary, selected, config = self.temporary, self.selected, self.config
+        replay, progress = temporary.connection, self.progress
+        from .strict_partition import resolve as resolve_strict_partition
+        with stage('Consolidate strict identity cores'):
+            resolve_strict_partition(temporary, selected, config, progress=progress)
+        from .cross_scene import apply_cross_scene_support
+        with stage('Confirm cross-scene provisional identities'):
+            apply_cross_scene_support(temporary, selected, config, progress=progress)
+        with stage('Classify prior appearance hints'):
+            deferred_hints=defer_new_groups(replay,config,hints,prior_strict)
+        from .shared_references import retry_strict, early_views
+        with stage('Retry strict identity assignments'):
+            from .recovery_convergence import converge
+            converge(replay, lambda: retry_strict(temporary, selected, config))
+        with stage('Build early verified appearance views'):
+            early = early_views(temporary, selected, config,excluded_views=excluded_views)
+        with stage('Resolve same-scene identity context'):
+            apply_scene_context(temporary, selected, config, progress=progress)
+        from .anchor_views import apply_anchor_views
+        with stage('Recover anchor appearance views'):
+            apply_anchor_views(temporary, selected, config, progress=progress)
+        from .global_views import apply_global_views
+        with stage('Consolidate global appearance views'):
+            global_state=apply_global_views(temporary, selected, config, progress=progress)
+        from .cohort_resolution import selected as resolve_selected_cohorts
+        from dataclasses import replace
+        from .identity_merges import canonical
+        early=tuple(replace(v,group=Group(canonical(replay,v.group.identifier),v.group.samples,True)) for v in early)
+        with stage('Resolve selected identity cohorts'):
+            resolve_selected_cohorts(temporary,config,early,global_state)
+        with stage('Retry changed strict evidence'):
+            converge(replay, lambda: retry_strict(temporary, selected, config))
+        return early, deferred_hints
+
+    def recover(self, early, deferred_hints, *, hints, previous, excluded_views, external_context, usage):
+        from . import historical_references
+        database, temporary, selected, config = self.database, self.temporary, self.selected, self.config
+        scope, namespace, progress = self.scope, self.namespace, self.progress
+        db, replay = database.connection, temporary.connection
         with stage('Freeze historical identity references'):
             history = historical_references.capture(db,selected,config,scope,namespace,external_context,resolve_aliases=False)
         with stage('Reconcile historical identities'):
@@ -799,16 +846,7 @@ def _rebuild_selected(database, selected, config, *, progress=None,excluded_view
                 mapping.setdefault(row[0],row[0])
             invalid=invalidated_sources(history,replay,config,mapping)
             if invalid:raise InvalidatedSourceViews(invalid)
-        from .face_evidence_review import publish_proofs
-        publish_proofs(replay)
-        replay.commit()
-        from .ready_checkpoint import encode as encode_ready
-        if checkpoints.enabled:
-            ready.phase_payload = encode_ready(database, mapping, history)
-            ready.save(replay, len(selected), clock.value, final=True)
-        report_pages(replay)
-        _apply(database, replay, selected, config, scope, namespace, mapping, fingerprint, progress, usage=usage,history=history)
-    return _results(db, selected, config) if getattr(database, 'collect_publication_results', True) else {}
+        return mapping, history
 
 
 @measured('results')

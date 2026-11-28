@@ -142,3 +142,82 @@ def test_parallel_write_during_preparation_invalidates_publication(tmp_path):
             database.connection.execute("INSERT INTO assignments VALUES ('interrupted')")
             raise RuntimeError
         assert list(raw.execute('SELECT * FROM assignments')) == [('newer',)]
+
+
+def test_face_decisions_match_cold_ready_checkpoint_and_solver(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from dataclasses import replace
+
+    from stash_ai.recognition import solver_feedback
+    from stash_ai.recognition.clustering import matching_policy
+    from stash_ai.recognition.merge_goals import resolve
+    from stash_ai.recognition.merge_solver import solve
+    from stash_ai.recognition.reference_roles import observation_sql
+    from tests.test_recognition_merge_report import seeded
+
+    config, people = seeded(tmp_path, vectors=[[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+                            recognition={'min_identity_support': 2}, clustering={'auxiliary_min_support': 2})
+    config = configured(config)
+    resumed = replace(config, database=tmp_path/'resumed.sqlite3')
+
+    def decisions(db):
+        # The first member in ID order identifies its partition even if replay UUIDs differ.
+        rows = db.execute(
+            "SELECT o.id,m.person,c.status,json_extract(c.payload,'$.reference_role'),"
+            "json_extract(c.payload,'$.reason'),json_extract(c.payload,'$.reference_selected') "
+            "FROM observations o LEFT JOIN members m ON m.observation=o.id LEFT JOIN candidates c "
+            "ON c.rowid=(SELECT c2.rowid FROM candidates c2 WHERE " + observation_sql('c2') +
+            "=o.id AND c2.policy=? ORDER BY c2.rowid DESC LIMIT 1) ORDER BY o.id",
+            (matching_policy(config),))
+        labels = {}
+        return {oid: (labels.setdefault(owner, oid) if owner else None, status, role, reason, selected)
+                for oid, owner, status, role, reason, selected in rows}
+
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        with db:
+            db.execute("UPDATE observations SET quality=json_set(quality,'$.pose_deviation',.4) "
+                       "WHERE id IN (SELECT observation FROM members WHERE person=?)", (people[-1],))
+        selected = [dict(scan=row[0], scene=row[1]) for row in db.execute('SELECT id,scene FROM scans ORDER BY scene')]
+        with closing(sqlite3.connect(resumed.database)) as copy:
+            db.backup(copy)
+        goals = resolve(db, config, [[people[0]]], by_performer=False)
+        solver_decisions = []
+        collect = solver_feedback.collect
+
+        def record(target, settings, *args, **kwargs):
+            assert matching_policy(settings) == matching_policy(config)
+            solver_decisions.append(decisions(target))
+            return collect(target, settings, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(solver_feedback, 'collect', record)
+            solve(config, goals, db, maximum=1)
+        rebuild.rebuild_selected(state, selected, config)
+        cold = decisions(db)
+        assert state.face_rebuild_mode == 'cold'
+        assert len(cold) == 9
+        assert len({owner for owner, *rest in cold.values() if owner}) == 2
+        assert sum(status == 'withheld' and bool(reason) for _, status, _, reason, _ in cold.values()) == 3
+        assert any(role == 'strict' and selected_ref for _, _, role, _, selected_ref in cold.values())
+        assert solver_decisions == [cold]
+
+    with FaceDatabase(resumed.database) as state:
+        before = decisions(state.connection)
+
+        def interrupt(*args, **kwargs):
+            raise RuntimeError('publication interrupted')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(rebuild, '_apply', interrupt)
+            with pytest.raises(RuntimeError, match='publication interrupted'):
+                rebuild.rebuild_selected(state, selected, resumed)
+        assert decisions(state.connection) == before
+
+    with FaceDatabase(resumed.database) as state:
+        with monkeypatch.context() as patch:
+            patch.setattr(historical_references, 'capture', lambda *a, **kw: pytest.fail('ready plan was recomputed'))
+            rebuild.rebuild_selected(state, selected, resumed)
+        assert state.face_rebuild_mode == 'partial'
+        assert decisions(state.connection) == cold
