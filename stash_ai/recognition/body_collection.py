@@ -172,7 +172,6 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
                     if not shared:
                         merged.add(index)
     items=[]
-    contact_masks = {}
     # Keep unavailable face projections for the existing hybrid/report path.
     for row,match in zip(rows,matches):
         if row['rejected'] is None and (match is None or match in merged):
@@ -225,7 +224,7 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         if face_accepted and len(people) > 1:
             from .contact_face_evidence import measure as contact_evidence
             measured['contact_face_evidence'] = contact_evidence(face, person, people,
-                face_id=row['id'], faces=faces, mask_cache=contact_masks)
+                face_id=row['id'], faces=faces, mask_cache=masks)
             proof = measured['contact_face_evidence']
             for peer in [*proof['peers'], *proof.get('upper_body', {}).get('peers', ())]:
                 peer['observation'] = identifier(scan, cue, people[peer['person_index']], expected)

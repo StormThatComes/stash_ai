@@ -74,16 +74,15 @@ def _separated(first, second):
 
 
 def _mask(person, cache):
+    if not uses(person, 'contact_confirmation'):
+        return None
     key = id(person)
     if key not in cache:
         from .body_overlap import foreground_mask
-        value = None
-        if uses(person, 'contact_confirmation'):
-            try:
-                value = foreground_mask(person)
-            except (ValueError, TypeError):
-                pass
-        cache[key] = value
+        try:
+            cache[key] = foreground_mask(person)
+        except (ValueError, TypeError):
+            cache[key] = None
     return cache[key]
 
 
