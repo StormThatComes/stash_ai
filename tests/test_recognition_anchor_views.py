@@ -49,6 +49,9 @@ def test_anchor_view_recovers_diverse_identity_without_weak_global_cohesion(tmp_
         assert {person for status, person, _ in rows if status == 'accepted'} == {rows[0][1]}
         assert [row[2]['reason'] for row in rows[-2:]] == ['anchor_view_identity']*2
         assert all(row[2]['anchor_view']['anchor_support'] >= 3 for row in rows[-2:])
+        gates = rows[-1][2]['anchor_view']['view_gates']
+        support = {key: config.data['clustering'][key] for key in ('view_min_support', 'same_scene_min_support')}
+        assert set(gates['construction']) == {'clustering.' + key for key, value in support.items() if value == max(support.values())}
         assert not db.connection.execute('SELECT 1 FROM identity_merges LIMIT 1').fetchone()
         # Turning off just the new policy invalidates matching, never scanning.
         data = plain(config.data)

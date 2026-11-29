@@ -171,7 +171,10 @@ def test_production_routes_keep_face_views_hybrid_and_body_distinct():
             dict(status='withheld', reason='same_scene_identity'),
             dict(status='accepted', evidence_kind='person', reason='measured_face_association')]
     active = route_parameters(rows)
-    assert set(FACE+VIEW+HYBRID) <= active.keys()
+    assert set(FACE+VIEW+HYBRID) - {'clustering.view_min_support'} <= active.keys()
+    assert 'clustering.view_min_support' not in active
+    anchor = route_parameters([dict(status='accepted', reason='anchor_view_identity')])
+    assert 'recognition.min_merge_support' not in anchor
     assert 'clustering.same_scene_match_bonus' not in active
     assert not any(k.startswith('sapiensid.identities.') for k in active)
     face_only = route_parameters([dict(status='accepted', reason='hybrid_query', hybrid_query={'signal':'face'})])

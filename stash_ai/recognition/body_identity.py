@@ -537,8 +537,15 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         good=best and best[0][0]>=settings['match_threshold'] and best[0][1]>=settings['cohesion_threshold'] and best[0][0]-runner>=settings['ambiguity_margin']
         decisions[row['id']]=dict(person=best[1] if good else None,status='accepted' if good else 'withheld',role='auxiliary',
             reason='body_core_attachment' if good else pixel_gate(row['quality'],settings)['reason'] or 'body_anchor_quality')
-        if good:
-            (mean, minimum), _, witnesses = best
+        if not good:
+            decisions[row['id']]['attachment_blocker'] = (
+                'no_eligible_core' if best is None else
+                'mean_below_match_threshold' if best[0][0] < settings['match_threshold'] else
+                'minimum_below_cohesion_threshold' if best[0][1] < settings['cohesion_threshold'] else
+                'insufficient_rival_margin')
+        if best:
+            (mean, minimum), candidate, witnesses = best
+            decisions[row['id']]['candidate_owner'] = candidate
             decisions[row['id']].update(score=mean, minimum=minimum, threshold=settings['match_threshold'],
                 cohesion_threshold=settings['cohesion_threshold'], required_margin=settings['ambiguity_margin'],
                 reference_count=len(witnesses), witness_ids=[w['id'] for w in witnesses[:8]])

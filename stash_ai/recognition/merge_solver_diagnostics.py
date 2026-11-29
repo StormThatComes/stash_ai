@@ -127,6 +127,7 @@ def latest_decisions(db, observation_ids):
         result.append(dict(observation=row['id'], scan=row['scan'], status=row['status'],
             owner=row['person'], rival=metrics.get('rival_cluster'), witnesses=list(samples)[:8],
             reason=payload.get('reason'), hybrid_merge=payload.get('hybrid_merge'),
+            view_gates=(payload.get('anchor_view') or {}).get('view_gates'),
             face_view=any(p.get('authority') == 'strict_view' for p in merge_proofs),
             cooccurring_merge=any(p.get('cooccurring') for p in merge_proofs),
             hybrid_query=proof if route == 'hybrid_query' else None, measurements=measurements,
@@ -146,6 +147,7 @@ def latest_decisions(db, observation_ids):
                 reason=proof.get('reason'),evidence_kind='person',owner=row['person'],
                 witnesses=witnesses, **({'source_tracks':tracks} if tracks else {}), rival=metrics.get('rival'),
                 references=refs[:24], reference_count_retained=len(refs),
+                attachment_blocker=proof.get('attachment_blocker'),
                 measurements={k:v for k,v in metrics.items()
                     if type(v) in (int,float,bool)},
                 turn_evidence={k:proof[k] for k in ('weakest_edge','margin_edge','margin_rival','rival_observation','view_rival','view_rival_observation','view_witnesses','view_roots') if k in proof},
@@ -171,16 +173,18 @@ def diagnostic_record(settings, decisions, queries, hybrid, quality, *, wrong=No
         conflict = (wrong or {}).get(row['observation'])
         if conflict and row['status'] == 'accepted':
             measured = row.get('measurements', {})
+            score = measured.get('score', measured.get('track_floor'))
             add('assignment', 'accepted_wrong_owner', row['observation'],
                 route=row['reason'], witnesses=row.get('witnesses', []),
+                **({'view_gates': row['view_gates']} if row.get('view_gates') else {}),
                 **({'references': row['references'], 'reference_count_retained': row['reference_count_retained']}
                    if 'references' in row else {}),
                 **({'source_tracks':row['source_tracks']} if row.get('source_tracks') else {}),
                 owner=row.get('owner'), rival=row.get('rival'), **conflict,
-                score=measured.get('score',measured.get('track_floor')), runner=measured.get('runner'),
+                score=score, runner=measured.get('runner'),
                 threshold=measured.get('threshold'), required_margin=measured.get('required_margin'),
-                margin=(measured['score'] - measured['runner']
-                        if 'score' in measured and 'runner' in measured else None))
+                margin=(score - measured['runner']
+                        if score is not None and 'runner' in measured else None))
         if row['status'] != 'accepted':
             blocker = row.get('track_blocker')
             if blocker:
@@ -191,6 +195,8 @@ def diagnostic_record(settings, decisions, queries, hybrid, quality, *, wrong=No
                 support = 'clustering.view_attach_min_support'
                 detail['parameters'] = [support] if support in row['recovery_parameters'] else []
                 detail['minimum_query_support'] = row['measurements'].get('minimum_query_support')
+            if row.get('attachment_blocker'):
+                add('body_core_attachment', row['attachment_blocker'], row['observation'], **row['measurements'])
             add('assignment', row['reason'], row['observation'], **detail)
     for row in queries.get('decisions', ()):
         add('hybrid_query.'+row['stage'], row['reason'], row['observation'], details=row.get('details', {}))

@@ -41,7 +41,7 @@ MEASUREMENTS = ('score', 'face_score', 'similarity', 'match_score', 'mean_score'
                 'track_floor', 'threshold', 'match_threshold', 'cohesion_threshold', 'ambiguity_margin',
                 'required_margin', 'independent_support', 'anchor_support', 'rival_score', 'runner', 'rival',
                 'signal', 'rival_scope', 'rival_cluster', 'perspective', 'required_support', 'reference_count', 'certified_floor', 'face_threshold')
-BODY_MEASUREMENTS = (*MEASUREMENTS, 'view_score', 'view_runner', 'view_rival', 'edge_margin')
+BODY_MEASUREMENTS = (*MEASUREMENTS, 'attachment_blocker', 'candidate_owner', 'view_score', 'view_runner', 'view_rival', 'edge_margin')
 
 
 def references(proof, kind, linked_face=None):
