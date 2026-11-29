@@ -78,3 +78,57 @@ def test_worker_reuses_only_pure_cache_and_same_goal_index(tmp_path):
         assert not reuse.prepare(request) and merge_goal_index.current() is not index
     finally:reuse.close()
     assert run_cache.current() is None and merge_goal_index.current() is None
+
+
+def _leave_worker_for_process_exit(root):
+    import sqlite3
+    import sys
+    import threading
+    from pathlib import Path
+    from stash_ai.recognition import solver_pool
+    from stash_ai.recognition.config import load
+    from stash_ai.recognition.offline_evaluation import private_target
+    from stash_ai.recognition.solver_worker_reuse import current_private
+
+    path = root / 'faces.yml'
+    path.write_text('version: 1\n')
+    config = load(path, database=root / 'faces.sqlite')
+    solver_pool.initialize(threading.Event())
+    solver_pool._reuse.prepare(SimpleNamespace(config=config, execution=None, seed_path='seed',
+                                              goals={'groups': []}, shared_directory=None, shared_bytes=0))
+    owner = current_private()
+    owner.db = private_target(config)
+    cursor = owner.db.execute('SELECT 1 UNION ALL SELECT 2')
+    directory = Path(owner.db.owned_path).parent
+    (root / 'worker-path').write_text(str(directory))
+
+    def check_removal(event, args):
+        if event == 'shutil.rmtree' and Path(args[0]) == directory:
+            try:
+                cursor.fetchone()
+            except sqlite3.ProgrammingError:
+                status = 'closed'
+            else:
+                status = 'open'
+            with (root / 'removals').open('a') as stream:
+                print(status, file=stream)
+
+    sys.addaudithook(check_removal)
+
+
+def test_worker_closes_private_database_before_removing_scratch_at_process_exit(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    # Start multiprocessing before tempfile installs its interpreter exit hook,
+    # as happens in spawned workers. Exercise the actual interpreter shutdown.
+    code = ('import multiprocessing.util, sys; from pathlib import Path; '
+            'from tests.test_recognition_cache_workers_r6 import _leave_worker_for_process_exit; '
+            '_leave_worker_for_process_exit(Path(sys.argv[1]))')
+    result = subprocess.run([sys.executable, '-c', code, str(tmp_path)],
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert 'Traceback' not in result.stderr, result.stderr
+    assert (tmp_path / 'removals').read_text().splitlines() == ['closed']
+    assert not Path((tmp_path / 'worker-path').read_text()).exists()
