@@ -41,6 +41,7 @@ MEASUREMENTS = ('score', 'face_score', 'similarity', 'match_score', 'mean_score'
                 'track_floor', 'threshold', 'match_threshold', 'cohesion_threshold', 'ambiguity_margin',
                 'required_margin', 'independent_support', 'anchor_support', 'rival_score', 'runner', 'rival',
                 'signal', 'rival_scope', 'rival_cluster', 'perspective', 'required_support', 'reference_count', 'certified_floor', 'face_threshold')
+BODY_MEASUREMENTS = (*MEASUREMENTS, 'view_score', 'view_runner', 'view_rival', 'edge_margin')
 
 
 def references(proof, kind, linked_face=None):
@@ -68,6 +69,12 @@ def references(proof, kind, linked_face=None):
         add(item.get('medoid'), 'View medoid')
         for address in item.get('support_ids', ()):
             add(address, 'View support')
+    if kind == 'body':
+        for field, label in (('view_roots', 'View root'), ('view_witnesses', 'View witness')):
+            for address in proof.get(field) or ():
+                add(address, label)
+        add(proof.get('rival_observation'), 'Track rival body')
+        add(proof.get('view_rival_observation'), 'View rival body')
     contact = proof.get('contact_confirmation', {})
     for address in contact.get('witness_ids', ()):
         add(address, 'Contact endpoint')
@@ -172,12 +179,24 @@ def face(decisions, assignment, merges, target):
                 role=assignment['role'], decisions=variants)
 
 
+def terminal_body_evidence(proof, linked_face=None):
+    """Read retained measurements and typed references from the final body proof."""
+    metrics = {key: value for key, value in proof.items() if value is not None
+               and (type(value) in (int, float, bool) or key in BODY_MEASUREMENTS)}
+    # A measured cosine can itself be -1. Keep it when a rival is identified.
+    for field, owner, observation in (('runner', 'rival', 'rival_observation'),
+                                      ('view_runner', 'view_rival', 'view_rival_observation')):
+        if metrics.get(field) == -1 and proof.get(owner) is None and proof.get(observation) is None:
+            del metrics[field]
+    if 'margin_rival' in proof and proof['margin_rival'] is None:
+        metrics.pop('edge_margin', None)
+    return metrics, references(proof, 'body', linked_face)
+
+
 def body(proof, *, linked_face, role, status, policy, current, merges, target):
     reason = proof.get('reason')
-    metrics = {k: proof[k] for k in MEASUREMENTS if proof.get(k) is not None}
-    # Body matchers use -1 as a sentinel when there was no competing owner.
-    if metrics.get('runner') == -1 and proof.get('rival') is None:
-        metrics.pop('runner')
+    metrics, refs = terminal_body_evidence(proof, linked_face)
+    metrics = {k: metrics[k] for k in BODY_MEASUREMENTS if k in metrics}
     summary = BODY_REASONS.get(proof.get('route'), BODY_REASONS.get(reason))
     reference_role = None
     if 'scene_anchor_check' in proof:
@@ -197,5 +216,5 @@ def body(proof, *, linked_face, role, status, policy, current, merges, target):
     return dict(evidence_status='recorded_current_policy' if current else 'recorded_other_policy',
                 status=status, role=role, decisions=[dict(reason=reason, summary=summary or
                 'See the retained body decision for this assignment.', policy=policy, metrics=metrics,
-                references=references(proof, 'body', linked_face), reference_role=reference_role, merge_source=source,
+                references=refs, reference_role=reference_role, merge_source=source,
                 merges=path, contact_confirmation=proof.get('contact_confirmation'))])

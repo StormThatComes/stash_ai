@@ -22,9 +22,9 @@ def turn_exclusion_proposals(config, row, owners):
     score = measured.get('view_score')
     if score is None:
         return
-    runner = measured.get('view_runner',-1.)
+    runner = measured.get('view_runner')
     seen = set()
-    for key,value in (('match_threshold',score),('ambiguity_margin',score-runner),
+    for key,value in (('match_threshold',score),('ambiguity_margin',score-runner if runner is not None else None),
                       ('ambiguity_margin',measured.get('edge_margin'))):
         if value is None:
             continue
