@@ -22,7 +22,7 @@ def defaults():
 
 
 def validate(pose):
-    from .config import _number
+    from .parameter_domains import MASK
     settings = pose['refinement']
     prefix = 'sapiensid.pose.refinement.'
     if type(settings['enabled']) is not bool:
@@ -50,32 +50,12 @@ def validate(pose):
         raise ValueError(prefix+'bidirectional_prompts requires a top-down estimator with an independent second pass.')
     if settings['mode'] not in ('all', 'overlap'):
         raise ValueError(prefix + 'mode must be all or overlap.')
-    _number(settings['max_mask_combinations'], prefix+'max_mask_combinations', 1, 4096, integer=True)
-    _number(settings['max_retry_jobs_per_cue'],prefix+'max_retry_jobs_per_cue',1,1024,integer=True)
-    _number(settings['max_retry_jobs_per_scene'],prefix+'max_retry_jobs_per_scene',1,1000000,integer=True)
-    _number(settings['max_limb_length_ratio'], prefix+'max_limb_length_ratio', 1, 10)
-    _number(settings['max_decoder_attempts'], prefix+'max_decoder_attempts', 1, 8, integer=True)
-    _number(settings['limb_peer_distance_fraction'], prefix+'limb_peer_distance_fraction', .001, .2)
-    _number(settings['limb_peer_min_pixels'], prefix+'limb_peer_min_pixels', 0, 32)
-    _number(settings['limb_contact_reach_ratio'], prefix+'limb_contact_reach_ratio', 1, 10)
-    for key in ('overlap_threshold', 'min_keypoint_score', 'min_presence', 'min_visibility',
-                'min_mask_score', 'min_prompt_coverage', 'max_foreign_coverage'):
-        _number(settings[key], prefix + key, 0, 1)
-    for key in ('min_island_fraction', 'max_island_gap_fraction', 'max_bridge_lobe_fraction', 'min_limb_path_coverage'):
-        _number(settings[key], prefix + key, 0, 1)
-    _number(settings['min_island_pixels'], prefix + 'min_island_pixels', 0, 1000000, integer=True)
-    _number(settings['min_limb_foreign_distance_pixels'], prefix + 'min_limb_foreign_distance_pixels', 0, 1000000)
-    _number(settings['min_foreign_island_points'], prefix + 'min_foreign_island_points', 1, 1000, integer=True)
-    _number(settings['bridge_radius_pixels'], prefix + 'bridge_radius_pixels', 0, 8, integer=True)
-    if settings['min_recovery_mask_score'] is not None:
-        _number(settings['min_recovery_mask_score'], prefix+'min_recovery_mask_score', 0, 1)
-    for key in ('min_prompt_points', 'max_prompt_points'):
-        _number(settings[key], prefix + key, 1, 8, integer=True)
-    _number(settings['max_negative_prompt_points_per_neighbor'], prefix + 'max_negative_prompt_points_per_neighbor', 0, 8, integer=True)
+    for key, domain in MASK.items():
+        if key == 'min_recovery_mask_score' and settings[key] is None:
+            continue
+        domain.validate(settings[key], prefix + key)
     if settings['min_prompt_points'] > settings['max_prompt_points']:
         raise ValueError(prefix + 'min_prompt_points exceeds max_prompt_points.')
-    _number(settings['max_box_area_ratio'], prefix + 'max_box_area_ratio', 1, 10)
-    _number(settings['max_side_expansion'], prefix + 'max_side_expansion', 0, 2)
     value = settings['directory']
     if not isinstance(value, str) or '\x00' in value or value and not value.strip():
         raise ValueError(prefix + 'directory requires a local path.')

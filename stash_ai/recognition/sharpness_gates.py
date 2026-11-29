@@ -61,8 +61,8 @@ def sql(alias, settings):
 
 
 def validate(settings, name, prefix=""):
-    from .config import _number
+    from .parameter_domains import SHARPNESS
     if settings.get(prefix+'sharpness_mode', 'legacy') not in ('legacy', 'split'):
         raise ValueError(name+'.'+prefix+'sharpness_mode must be legacy or split.')
     for key in FIELDS[1:]:
-        _number(settings.get(prefix+key, 0), name+'.'+prefix+key, 0, 100)
+        SHARPNESS.validate(settings.get(prefix+key, 0), name+'.'+prefix+key)

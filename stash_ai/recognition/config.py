@@ -145,12 +145,13 @@ def _merge(base, supplied, path=''):
 
 def _number(value, name, low, high, *, integer=False):
     valid = type(value) is int if integer else type(value) in (int, float)
-    if not valid or not low <= value <= high or not math.isfinite(value):
+    if not valid or not low <= value <= high or (type(value) is float and not math.isfinite(value)):
         raise ValueError(f'{name}: expected {"integer" if integer else "finite number"} in [{low}, {high}].')
 
 
 def validate(data, *, detection_preview=False):
     from .person_signal import validate as validate_person
+    from .parameter_domains import FACE_SHARPNESS, MAX_FACES, PROBABILITY
     validate_person(data['sapiensid'], detection_preview=detection_preview)
     output_directory = data['storage']['output_directory']
     if output_directory is not None and (not isinstance(output_directory, str) or not output_directory.strip()):
@@ -182,14 +183,14 @@ def validate(data, *, detection_preview=False):
         'portraits': ('max_pose_deviation', 'max_clipped_fraction', 'margin', 'min_visible_face_fraction'),
     }.items():
         for key in names:
-            _number(data[section][key], f'{section}.{key}', 0, 1)
+            PROBABILITY.validate(data[section][key], f'{section}.{key}')
     if data['detection']['visibility_region'] not in ('mesh', 'ellipse'):
         raise ValueError('detection.visibility_region must be mesh or ellipse.')
     _number(data['detection']['faceocc_logit_threshold'], 'detection.faceocc_logit_threshold', -MAX_FLOAT32, MAX_FLOAT32)
     data['detection']['faceocc_logit_threshold'] = float(data['detection']['faceocc_logit_threshold'])
     if data['detection']['candidate_score_threshold'] is not None:
         _number(data['detection']['candidate_score_threshold'],'detection.candidate_score_threshold',0,data['detection']['score_threshold'])
-    _number(data['detection']['alignment_retry_error'],'detection.alignment_retry_error',0,1)
+    PROBABILITY.validate(data['detection']['alignment_retry_error'], 'detection.alignment_retry_error')
     from .sharpness_gates import validate as validate_split
     validate_split(data['detection'], 'detection')
     validate_split(data['sapiensid']['collection'], 'sapiensid.collection')
@@ -320,7 +321,7 @@ def validate(data, *, detection_preview=False):
     if data['execution']['rebuild_cohort_backend'] not in ('threads','processes'):
         raise ValueError('execution.rebuild_cohort_backend must be threads or processes.')
     integers = {
-        'detection': {'min_face_pixels': (8, 4096), 'max_faces_per_frame': (1, 1000)},
+        'detection': {'min_face_pixels': (8, 4096), 'max_faces_per_frame': (MAX_FACES.low, MAX_FACES.high)},
         'recognition': {'min_identity_support': (1, 1000), 'min_merge_support': (1, 1000)},
         'clustering': {'same_scene_min_support': (1, 1000), 'auxiliary_min_support': (1, 1000),
                        'view_min_support': (2, 1000), 'view_attach_min_support': (1, 1000),
@@ -340,7 +341,7 @@ def validate(data, *, detection_preview=False):
         for key, bounds in fields.items():
             _number(data[section][key], f'{section}.{key}', *bounds, integer=True)
     for section in ('detection', 'portraits'):
-        _number(data[section]['min_sharpness'], f'{section}.min_sharpness', 0, 100000)
+        FACE_SHARPNESS.validate(data[section]['min_sharpness'], f'{section}.min_sharpness')
     for section in ('execution', 'portraits'):
         _number(data[section]['timeout_seconds'], f'{section}.timeout_seconds', 1, 600)
     if type(data['execution']['prefetch_portraits']) is not bool:
