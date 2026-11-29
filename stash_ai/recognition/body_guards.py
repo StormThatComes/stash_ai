@@ -1,6 +1,8 @@
 """Face contradictions and simultaneous claims veto body-only evidence."""
 from collections import defaultdict
 
+from .body_attempts import transition
+
 
 
 class FaceGuard:
@@ -140,6 +142,6 @@ def resolve_claims(rows, decisions, config, *, scores=None):
             for row in group:
                 decision = decisions[row['id']]
                 if decision['reason'] != 'measured_face_association':
-                    decision.update(person=None, status='withheld', reason='body_copresence_conflict')
+                    transition(decision, person=None, status='withheld', reason='body_copresence_conflict')
                     decision.pop('rooted_view', None)
                     decision.pop('rooted_track', None)

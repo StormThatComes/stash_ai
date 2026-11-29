@@ -1,4 +1,5 @@
 """Query-only recovery after independent scene cores obtain global support."""
+from .body_attempts import transition
 from .resource_errors import ResourceLimit
 import json
 from .database import encoded
@@ -82,7 +83,7 @@ def recover(database,selected,config):
             runner,rival = max(((item[5],item[2]) for item in ranking if item[2]!=person), default=(-1., None))
             if (rooted_owner in (None,person) and person in confirmed and mean>=settings['match_threshold'] and minimum>=settings['cohesion_threshold']
                     and mean-runner>=settings['ambiguity_margin']):
-                decisions[row['id']].update(person=person,status='accepted',role='auxiliary',
+                transition(decisions[row['id']], person=person,status='accepted',role='auxiliary',
                     reason='body_confirmed_core_attachment',score=mean,minimum=minimum,runner=runner,rival=rival,
                     threshold=settings['match_threshold'],cohesion_threshold=settings['cohesion_threshold'],
                     required_margin=settings['ambiguity_margin'],reference_count=len(witnesses),

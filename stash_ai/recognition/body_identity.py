@@ -1,4 +1,5 @@
 """Scene-local person identities, with frozen face seeds and independent body anchors."""
+from .body_attempts import transition
 from .resource_errors import ResourceLimit
 import json
 import time
@@ -563,7 +564,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     for oid,track in anonymous.items():
         d = decisions[oid]
         if d['status']!='accepted' and d.get('reason')!='different_face_root':
-            d.update(person=track,role='auxiliary',status='provisional',reason='anonymous_body_track')
+            transition(d, person=track,role='auxiliary',status='provisional',reason='anonymous_body_track')
     from .scene_fragments import preserve_fragments, attach_with_scene_support
     preserve_fragments(record,borderline,decisions,settings,scores,guard)
     from .roster_presence import EntrantPaths

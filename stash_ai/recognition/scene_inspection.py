@@ -185,7 +185,7 @@ class UnassignedReader:
                     face_evidence=retained_body_face(db, address, self.config.data['sapiensid']['identities']))
                 member = db.execute('SELECT * FROM body_members WHERE observation=?', (address,)).fetchone()
                 if member:
-                    proof = json.loads(member['proof'])
+                    proof = explain.terminal_body_proof(json.loads(member['proof']))
                     item = _decision(member, proof, self.body_policy)
                     decisions.append(item)
                     metrics, refs = explain.terminal_body_evidence(proof, row['face'])
@@ -222,4 +222,5 @@ def _variant(item, metrics, refs):
         metrics.pop('runner')
     return dict(reason=item['recorded'].get('reason', 'unknown'), summary='Recorded attempt: '+item['status'],
                 policy=item['policy'], metrics=metrics, references=refs, merges=[], merge_source=None,
+                previous_attempts=item['recorded'].get('previous_attempts', []),
                 contact_confirmation=item['recorded'].get('contact_confirmation'))
