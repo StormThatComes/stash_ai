@@ -1,6 +1,7 @@
 """Scene-local body appearances derived from disjoint, face-rooted VTT tracks."""
 from .body_numeric import body_similarity
 from collections import defaultdict
+from dataclasses import dataclass
 import math
 import json
 import numpy as np
@@ -63,6 +64,17 @@ def orientation(person):
     return orientation_measurement(person)['label']
 
 
+@dataclass
+class _PerspectiveScene:
+    rows: list
+    lookup: dict
+    root: dict
+    by_cue: dict
+    geometry: dict
+    shot_ids: dict
+    boundary: dict
+
+
 def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut_starts=(), entrants=None, graph=None, motion=''):
     """Build one generation of auxiliary claims. No recovered sample becomes an anchor."""
     from .body_identity import quality
@@ -104,130 +116,13 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
                           geometry[r['id']][0].get('expected_people',0)) != len(members)
                       for r in members)}
 
-    track_threshold = settings.get('track_similarity_threshold')
-    if track_threshold is None:
-        track_threshold = settings['cohesion_threshold']
-    outgoing_failures, incoming_failures = {}, {}
-    appearance_edges = {}
-    camera_offsets = {}
-    def transition(a, b, *, diagnose=False, raw=False):
-        def fail(order, reason, measured, limit):
-            if diagnose:
-                # Retain one candidate per endpoint, preferring the one that
-                # cleared the most gates and came closest to the failed gate.
-                priority = (order,-abs(measured-limit),a['id'],b['id'])
-                for row,peer,failures in ((a,b,outgoing_failures),(b,a,incoming_failures)):
-                    prior = failures.get(row['id'])
-                    if prior is None or priority > prior[0]:
-                        detail = dict(reason=reason,cue=peer['cue'],observation_cue=row['cue'],
-                                      peer=peer['id'],measured=round(float(measured),7),limit=limit)
-                        failures[row['id']] = priority,detail
-            return None
-        qa, ba, sa = geometry[a['id']]
-        qb, bb, sb = geometry[b['id']]
-        skipped = b['cue'] - a['cue'] > 1
-        from .track_geometry import rejection, translation
-        pair = a['cue'],b['cue']
-        if pair not in camera_offsets:
-            camera_offsets[pair] = translation(qa,qb,sa,sb)
-        if skipped:
-            continuous = (shot_ids[a['cue']] == shot_ids[b['cue']] and
-                          (np.abs(sa-sb).mean() <= 8 or camera_offsets[pair] is not None))
-        else:
-            continuous = shot_ids[a['cue']]==shot_ids[b['cue']] and boundary[b['cue']] == 'continuous'
-        if (not continuous and qa.get('view_shot') is not None and qa['view_shot']==qb.get('view_shot')
-                and 0<=a['cue']<b['cue']<len(motion)):
-            continuous = all(bit=='1' for bit in motion[a['cue']+1:b['cue']+1])
-        if not continuous:
-            if not diagnose:
-                return None
-            from .perspective_shots import measurements
-            difference,structure,colour = measurements(sa.reshape(-1,3),sb.reshape(-1,3))
-            if shot_ids[a['cue']]!=shot_ids[b['cue']]:
-                return fail(1,'shot_change',1,0)
-            if structure>16:
-                return fail(1,'cut_structure',structure,16)
-            if colour>30:
-                return fail(1,'cut_colour',colour,30)
-            return fail(1,'uncertain_shot',difference,8 if skipped else 20)
-        blocked = rejection(ba, bb, torsos.get(a['id'], {}), torsos.get(b['id'], {}),
-                            translation=camera_offsets[pair])
-        if blocked:
-            return fail(*blocked)
-        similarity = body_similarity(scores,a,b)
-        if diagnose:
-            appearance_edges[a['id'],b['id']] = similarity
-        return similarity if raw or similarity >= track_threshold else fail(
-            5,'body_similarity',similarity,track_threshold)
-
-    # Ambiguous transitions, cuts and sparse cue gaps end a track.
-    next_row, stops = {}, {}
-    occupied = set(occupied) | set(by_cue)
-    margin = max(.025, settings['ambiguity_margin'])
-    for cue, left in by_cue.items():
-        target = cue+1 if cue+1 in occupied else cue+2
-        right = by_cue.get(target, ())
-        default_stop = ('cut' if boundary.get(target)=='cut' else
-                        'cue_gap' if not right else 'geometry_or_appearance')
-        for row in left:
-            stops[row['id']] = dict(reason=default_stop, cue=target)
-
-        appearance_edges.clear()
-        forward, backward = defaultdict(list), defaultdict(list)
-        for a in left:
-            for b in right:
-                score = transition(a,b,diagnose=True)
-                score = appearance_edges.get((a['id'],b['id']))
-                if score is not None:
-                    forward[a['id']].append((score,b['id']))
-                    backward[b['id']].append((score,a['id']))
-        # Only alternatives passing the same time, cut and geometry gates
-        # bound a threshold proposal; keep one competitor per failed endpoint.
-        for members,failures,forward_order in ((left,outgoing_failures,True),(right,incoming_failures,False)):
-            for member in members:
-                failure = failures.get(member['id'])
-                if not failure or failure[1]['reason']!='body_similarity':
-                    continue
-                detail = failure[1]
-                source,target_id = ((member['id'],detail['peer']) if forward_order else
-                                    (detail['peer'],member['id']))
-                rivals = [(value,b if a==source else a) for (a,b),value in appearance_edges.items()
-                          if (a==source and b!=target_id) or (b==target_id and a!=source)]
-                if rivals:
-                    detail['partner_score'],detail['partner_observation'] = max(rivals)
-        for a in left:
-            edges = sorted(forward[a['id']], reverse=True)
-            if not edges or edges[0][0]<track_threshold:
-                if a['id'] in outgoing_failures and right:
-                    stops[a['id']] = outgoing_failures[a['id']][1]
-                continue
-            if len(edges)>1 and edges[0][0]-edges[1][0] < margin:
-                stops[a['id']] = dict(reason='competing_transition', cue=target, rival=edges[1][1],
-                                          measured=edges[0][0]-edges[1][0], limit=margin)
-                continue
-            _, bid = edges[0]
-            rivals = sorted(backward[bid], reverse=True)
-            if rivals[0][1] == a['id'] and (len(rivals)==1 or rivals[0][0]-rivals[1][0] >= margin):
-                next_row[a['id']] = bid
-            else:
-                stops[a['id']] = dict(reason='competing_transition', cue=target, rival=rivals[0][1],
-                                          measured=edges[0][0]-max((v for v,i in rivals if i!=a['id']),default=-1.), limit=margin)
-    if graph is not None:
-        # Rooted views consume the same certified physical edges. Retain the
-        # stricter perspective geometry gates and all independent root checks.
-        from bisect import bisect_right
-        cuts = sorted(cut_starts)
-        shared = {}
-        for chain,_ in graph:
-            for a,b in zip(chain,chain[1:]):
-                if (bisect_right(cuts,a['cue'])==bisect_right(cuts,b['cue'])
-                        and a['id'] in geometry and b['id'] in geometry and transition(a,b,raw=True) is not None):
-                    shared[a['id']] = b['id']
-        next_row = shared
+    lookup = {row['id']:row for row in rows}
+    scene = _PerspectiveScene(rows, lookup, root, by_cue, geometry, shot_ids, boundary)
+    next_row, stops, incoming_failures, transition, margin = _build_track_links(
+        scene, settings, scores, torsos, occupied, cut_starts, graph, motion)
     # A side/uncertain cue can query a rear bank only when bracketed by two
     # back observations on unique links. It never trains the rear bank.
     previous_links = {end:start for start,end in next_row.items()}
-    lookup = {r['id']:r for r in rows}
     from .crowd_context import torso
     for start,(measurement,_,_) in geometry.items():
         kind = measurement.get('orientation')
@@ -370,6 +265,180 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
                 if decision.get('track_blocker',{}).get('reason') not in ('different_face_root','competing_transition'):
                     decision['track_blocker'] = dict(reason='unresolved_partner',cue=cue)
 
+    banks = _build_witness_banks(looks, scene, decisions, scores, settings, seeds)
+
+    for row in rows:
+        decision = decisions[row['id']]
+        if not row.get('face_person') and decision.get('status') != 'accepted':
+            failure = incoming_failures.get(row['id'])
+            stop = stops.get(row['id']) if row['id'] not in next_row else None
+            if failure and (stop is None or stop['reason'] in ('cue_gap','geometry_or_appearance')):
+                stop = failure[1]
+            decision.setdefault('track_blocker', stop or dict(reason='no_independent_view',cue=row['cue']))
+    from .crossing_tracks import crossings
+    occluded = {cue for cue,members in by_cue.items() if len(members)==1
+                and boundary.get(cue)=='continuous'
+                and boundary.get(cue+1)=='continuous'
+                and shot_ids.get(cue-1)==shot_ids.get(cue)==shot_ids.get(cue+1)}
+    crossed = crossings({cue:members for cue,members in by_cue.items() if cue not in partial or cue in occluded},
+                        root,decisions,transition,margin,occluded=occluded,
+                        max_cues=settings.get('contact_max_cues',12), max_hidden=settings.get('contact_max_hidden',2),
+                        max_people=settings.get('contact_max_people',4),
+                        raw=lambda a,b:transition(a,b,raw=True),
+                        visible_single=lambda row: row['cue'] not in partial and len(torsos.get(row['id'],{}))>=3
+                        and not geometry[row['id']][0].get('query_only'))
+    for cue in partial:
+        for row in by_cue[cue]:
+            if geometry[row['id']][0].get('query_only_reason')=='unresolved_partner':
+                decisions[row['id']].update(person=None,status='withheld',role='auxiliary',
+                                            reason='unresolved_partner')
+    from .fragment_endpoints import nominations, open_nominations
+    from .fragment_endpoints import split_owner_nominations
+    endpoint_pairs = defaultdict(list)
+    for member,proof in split_owner_nominations(looks,lookup,root,shot_ids,scores,settings):
+        endpoint_pairs[member].append(proof)
+    bridges = nominations(looks,lookup,root,shot_ids,scores,settings)
+    opened = open_nominations(looks,lookup,decisions,root,shot_ids,scores,settings,guard)
+    for oid, proposal in opened.items():
+        bridges.setdefault(oid,proposal)
+    if not banks and not crossed and not bridges:
+        for oid,proofs in endpoint_pairs.items():
+            decisions[oid]['endpoint_pairs'] = proofs
+        return
+    candidates, owner_rows, rival_evidence = _score_owner_candidates(
+            scene, seeds, decisions, scores, settings, guard, banks, bridges, crossed, source_paths, entrants, margin)
+    _apply_owner_claims(candidates, decisions, lookup, margin, owner_rows, seeds, guard, settings,
+                            opened, geometry, rival_evidence, endpoint_pairs)
+
+
+
+def _build_track_links(scene, settings, scores, torsos, occupied, cut_starts, graph, motion):
+    by_cue, geometry, shot_ids, boundary = scene.by_cue, scene.geometry, scene.shot_ids, scene.boundary
+    track_threshold = settings.get('track_similarity_threshold')
+    if track_threshold is None:
+        track_threshold = settings['cohesion_threshold']
+    outgoing_failures, incoming_failures = {}, {}
+    appearance_edges = {}
+    camera_offsets = {}
+    def transition(a, b, *, diagnose=False, raw=False):
+        def fail(order, reason, measured, limit):
+            if diagnose:
+                # Retain one candidate per endpoint, preferring the one that
+                # cleared the most gates and came closest to the failed gate.
+                priority = (order,-abs(measured-limit),a['id'],b['id'])
+                for row,peer,failures in ((a,b,outgoing_failures),(b,a,incoming_failures)):
+                    prior = failures.get(row['id'])
+                    if prior is None or priority > prior[0]:
+                        detail = dict(reason=reason,cue=peer['cue'],observation_cue=row['cue'],
+                                      peer=peer['id'],measured=round(float(measured),7),limit=limit)
+                        failures[row['id']] = priority,detail
+            return None
+        qa, ba, sa = geometry[a['id']]
+        qb, bb, sb = geometry[b['id']]
+        skipped = b['cue'] - a['cue'] > 1
+        from .track_geometry import rejection, translation
+        pair = a['cue'],b['cue']
+        if pair not in camera_offsets:
+            camera_offsets[pair] = translation(qa,qb,sa,sb)
+        if skipped:
+            continuous = (shot_ids[a['cue']] == shot_ids[b['cue']] and
+                          (np.abs(sa-sb).mean() <= 8 or camera_offsets[pair] is not None))
+        else:
+            continuous = shot_ids[a['cue']]==shot_ids[b['cue']] and boundary[b['cue']] == 'continuous'
+        if (not continuous and qa.get('view_shot') is not None and qa['view_shot']==qb.get('view_shot')
+                and 0<=a['cue']<b['cue']<len(motion)):
+            continuous = all(bit=='1' for bit in motion[a['cue']+1:b['cue']+1])
+        if not continuous:
+            if not diagnose:
+                return None
+            from .perspective_shots import measurements
+            difference,structure,colour = measurements(sa.reshape(-1,3),sb.reshape(-1,3))
+            if shot_ids[a['cue']]!=shot_ids[b['cue']]:
+                return fail(1,'shot_change',1,0)
+            if structure>16:
+                return fail(1,'cut_structure',structure,16)
+            if colour>30:
+                return fail(1,'cut_colour',colour,30)
+            return fail(1,'uncertain_shot',difference,8 if skipped else 20)
+        blocked = rejection(ba, bb, torsos.get(a['id'], {}), torsos.get(b['id'], {}),
+                            translation=camera_offsets[pair])
+        if blocked:
+            return fail(*blocked)
+        similarity = body_similarity(scores,a,b)
+        if diagnose:
+            appearance_edges[a['id'],b['id']] = similarity
+        return similarity if raw or similarity >= track_threshold else fail(
+            5,'body_similarity',similarity,track_threshold)
+
+    # Ambiguous transitions, cuts and sparse cue gaps end a track.
+    next_row, stops = {}, {}
+    occupied = set(occupied) | set(by_cue)
+    margin = max(.025, settings['ambiguity_margin'])
+    for cue, left in by_cue.items():
+        target = cue+1 if cue+1 in occupied else cue+2
+        right = by_cue.get(target, ())
+        default_stop = ('cut' if boundary.get(target)=='cut' else
+                        'cue_gap' if not right else 'geometry_or_appearance')
+        for row in left:
+            stops[row['id']] = dict(reason=default_stop, cue=target)
+
+        appearance_edges.clear()
+        forward, backward = defaultdict(list), defaultdict(list)
+        for a in left:
+            for b in right:
+                score = transition(a,b,diagnose=True)
+                score = appearance_edges.get((a['id'],b['id']))
+                if score is not None:
+                    forward[a['id']].append((score,b['id']))
+                    backward[b['id']].append((score,a['id']))
+        # Only alternatives passing the same time, cut and geometry gates
+        # bound a threshold proposal; keep one competitor per failed endpoint.
+        for members,failures,forward_order in ((left,outgoing_failures,True),(right,incoming_failures,False)):
+            for member in members:
+                failure = failures.get(member['id'])
+                if not failure or failure[1]['reason']!='body_similarity':
+                    continue
+                detail = failure[1]
+                source,target_id = ((member['id'],detail['peer']) if forward_order else
+                                    (detail['peer'],member['id']))
+                rivals = [(value,b if a==source else a) for (a,b),value in appearance_edges.items()
+                          if (a==source and b!=target_id) or (b==target_id and a!=source)]
+                if rivals:
+                    detail['partner_score'],detail['partner_observation'] = max(rivals)
+        for a in left:
+            edges = sorted(forward[a['id']], reverse=True)
+            if not edges or edges[0][0]<track_threshold:
+                if a['id'] in outgoing_failures and right:
+                    stops[a['id']] = outgoing_failures[a['id']][1]
+                continue
+            if len(edges)>1 and edges[0][0]-edges[1][0] < margin:
+                stops[a['id']] = dict(reason='competing_transition', cue=target, rival=edges[1][1],
+                                          measured=edges[0][0]-edges[1][0], limit=margin)
+                continue
+            _, bid = edges[0]
+            rivals = sorted(backward[bid], reverse=True)
+            if rivals[0][1] == a['id'] and (len(rivals)==1 or rivals[0][0]-rivals[1][0] >= margin):
+                next_row[a['id']] = bid
+            else:
+                stops[a['id']] = dict(reason='competing_transition', cue=target, rival=rivals[0][1],
+                                          measured=edges[0][0]-max((v for v,i in rivals if i!=a['id']),default=-1.), limit=margin)
+    if graph is not None:
+        # Rooted views consume the same certified physical edges. Retain the
+        # stricter perspective geometry gates and all independent root checks.
+        from bisect import bisect_right
+        cuts = sorted(cut_starts)
+        shared = {}
+        for chain,_ in graph:
+            for a,b in zip(chain,chain[1:]):
+                if (bisect_right(cuts,a['cue'])==bisect_right(cuts,b['cue'])
+                        and a['id'] in geometry and b['id'] in geometry and transition(a,b,raw=True) is not None):
+                    shared[a['id']] = b['id']
+        next_row = shared
+    return next_row, stops, incoming_failures, transition, margin
+
+
+def _build_witness_banks(looks, scene, decisions, scores, settings, seeds):
+    geometry, lookup, shot_ids, boundary = scene.geometry, scene.lookup, scene.shot_ids, scene.boundary
     # Keep training routes independent by shot, face roots, pixels and cue.
     banks = {}
     for key, tracks in looks.items():
@@ -411,45 +480,14 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
                                                              roots=[start,end], scan=lookup[witness]['scan'], tracks=proof,
                                                              shot=shot_ids[lookup[witness]['cue']],
                                                              boundary=boundary[lookup[witness]['cue']])
+    return banks
 
-    for row in rows:
-        decision = decisions[row['id']]
-        if not row.get('face_person') and decision.get('status') != 'accepted':
-            failure = incoming_failures.get(row['id'])
-            stop = stops.get(row['id']) if row['id'] not in next_row else None
-            if failure and (stop is None or stop['reason'] in ('cue_gap','geometry_or_appearance')):
-                stop = failure[1]
-            decision.setdefault('track_blocker', stop or dict(reason='no_independent_view',cue=row['cue']))
-    from .crossing_tracks import crossings
-    occluded = {cue for cue,members in by_cue.items() if len(members)==1
-                and boundary.get(cue)=='continuous'
-                and boundary.get(cue+1)=='continuous'
-                and shot_ids.get(cue-1)==shot_ids.get(cue)==shot_ids.get(cue+1)}
-    crossed = crossings({cue:members for cue,members in by_cue.items() if cue not in partial or cue in occluded},
-                        root,decisions,transition,margin,occluded=occluded,
-                        max_cues=settings.get('contact_max_cues',12), max_hidden=settings.get('contact_max_hidden',2),
-                        max_people=settings.get('contact_max_people',4),
-                        raw=lambda a,b:transition(a,b,raw=True),
-                        visible_single=lambda row: row['cue'] not in partial and len(torsos.get(row['id'],{}))>=3
-                        and not geometry[row['id']][0].get('query_only'))
-    for cue in partial:
-        for row in by_cue[cue]:
-            if geometry[row['id']][0].get('query_only_reason')=='unresolved_partner':
-                decisions[row['id']].update(person=None,status='withheld',role='auxiliary',
-                                            reason='unresolved_partner')
-    from .fragment_endpoints import nominations, open_nominations
-    from .fragment_endpoints import split_owner_nominations
-    endpoint_pairs = defaultdict(list)
-    for member,proof in split_owner_nominations(looks,lookup,root,shot_ids,scores,settings):
-        endpoint_pairs[member].append(proof)
-    bridges = nominations(looks,lookup,root,shot_ids,scores,settings)
-    opened = open_nominations(looks,lookup,decisions,root,shot_ids,scores,settings,guard)
-    for oid, proposal in opened.items():
-        bridges.setdefault(oid,proposal)
-    if not banks and not crossed and not bridges:
-        for oid,proofs in endpoint_pairs.items():
-            decisions[oid]['endpoint_pairs'] = proofs
-        return
+
+def _score_owner_candidates(scene, seeds, decisions, scores, settings, guard, banks, bridges, crossed,
+                           source_paths, entrants, margin):
+    from .body_identity import copresent
+    rows, lookup, root = scene.rows, scene.lookup, scene.root
+    by_cue, geometry, shot_ids = scene.by_cue, scene.geometry, scene.shot_ids
     owner_rows = defaultdict(list)
     rival_evidence = {}
     entrant_banks = {}
@@ -530,6 +568,11 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
                 decision['track_blocker'] = dict(reason='competing_owner', cue=row['cue'], rival=rival)
             else:
                 candidates.append((row['id'],owner,perspective,[track for _,track in external],mean))
+    return candidates, owner_rows, rival_evidence
+
+
+def _apply_owner_claims(candidates, decisions, lookup, margin, owner_rows, seeds, guard, settings,
+                        opened, geometry, rival_evidence, endpoint_pairs):
     candidates = separated_proposals(candidates,decisions,lookup,margin)
     proposed = {oid: owner for oid, owner, *_ in candidates}
     # Check all core votes before moving anything. Weak satellites cannot
@@ -602,7 +645,6 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
     # the local attachment chosen for the row carrying the nomination.
     for oid,proofs in endpoint_pairs.items():
         decisions[oid]['endpoint_pairs'] = proofs
-
 
 def separated_proposals(candidates,decisions,lookup,margin):
     by_observation = defaultdict(lambda: defaultdict(list))
