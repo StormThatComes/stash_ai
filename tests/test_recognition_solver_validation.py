@@ -220,3 +220,22 @@ def test_solver_rejects_winner_that_joins_separate_holdout_people(tmp_path):
     assert all(row['scored'] == 5 for row in validation['omissions'])
     assert validation['verdict']['status'] == 'regressed'
     assert not winner.exists()
+
+
+@pytest.mark.parametrize('inactive', ['retired_contract', 'disabled_body_identities'])
+def test_holdout_refuses_explicit_body_outside_replay_contract(tmp_path, inactive):
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.solver_validation import resolve_holdout_labels
+    from tests.test_recognition_body_identity import configuration, scene
+
+    config = configuration(tmp_path)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        item, ids = scene(db, config)
+        if inactive == 'retired_contract':
+            db.execute("UPDATE body_observations SET contract='retired' WHERE id=?", (ids[0],))
+        else:
+            config.data['sapiensid']['identities']['enabled'] = False
+        with pytest.raises(ValueError, match='Every truth label must address an observation'):
+            resolve_holdout_labels(db, config, [dict(id=item['scan'], scene='1', total=3)],
+                                   {ids[0]: dict(truth='A', slices=[])}, {})

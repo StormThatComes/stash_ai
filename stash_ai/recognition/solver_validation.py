@@ -115,16 +115,23 @@ def _partition_delta(original, stressed, identifiers):
     return dict(lost_pairs=pairs(left)-common, joined_pairs=pairs(right)-common)
 
 
-def _locations(source, selected, ids, *, timing=None):
+def _locations(source, selected, ids, *, timing=None, config=None):
     result = {}
     args = (encoded(sorted(ids)),encoded([r['id'] for r in selected]))
     for table in ('observations','body_observations'):
         if not source.execute('SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=?',(table,)).fetchone():
             continue
+        extra, params = '', args
+        if table == 'body_observations' and config is not None:
+            from .body_reports import observation_contract
+            active = observation_contract(source, config)
+            if active is None:
+                continue
+            extra, params = ' AND o.contract=?', (*args, active)
         shot = '$.view_shot' if table == 'observations' else '$.quality.view_shot'
         for oid, scene, cue, seconds, shot_id in source.execute(f"SELECT o.id,s.scene,o.cue,o.seconds,json_extract(o.quality,'{shot}') FROM {table} o "
                 'JOIN scans s ON s.id=o.scan WHERE o.id IN (SELECT value FROM json_each(?)) '
-                'AND o.scan IN (SELECT value FROM json_each(?))',args):
+                'AND o.scan IN (SELECT value FROM json_each(?))' + extra, params):
             result[oid] = (scene,cue)
             if timing is not None:
                 timing[scene,cue] = seconds, shot_id if shot_id is not None else timing.get((scene,cue),(None,None))[1]
@@ -158,19 +165,15 @@ class HoldoutLabels:
 
 def resolve_holdout_labels(db, config, scans, samples, visible):
     """Combine explicit addresses, geometry-bound bodies and people without a detection."""
-    from .body_identity import enabled as body_enabled
     from .contact_holdout import physical_inputs
     explicit = {oid: row['truth'] for oid, row in samples.items()}
     timing = {}
-    locations = _locations(db, scans, explicit, timing=timing)
+    locations = _locations(db, scans, explicit, timing=timing, config=config)
     if explicit.keys() != locations.keys():
         raise ValueError('Every truth label must address an observation in the selected latest scans.')
     groups, cases = physical_inputs(db, config, scans, visible, explicit, locations)
     bindings = {(scene, int(cue), person['truth']): person for scene, cues in visible.items()
                 for cue, people in cues.items() for person in people}
-    if not body_enabled(config):
-        groups = {key: [oid for oid in ids if oid in explicit] for key, ids in groups.items()}
-        cases = []
     resolved = dict(samples)
     for key, addresses in groups.items():
         person = bindings[key]
@@ -179,7 +182,7 @@ def resolve_holdout_labels(db, config, scans, samples, visible):
             resolved[oid] = {**sample, 'slices': sorted(set(sample['slices']).union(person.get('slices', ())))}
     inferred = resolved.keys() - explicit.keys()
     if inferred:
-        locations.update(_locations(db, scans, inferred, timing=timing))
+        locations.update(_locations(db, scans, inferred, timing=timing, config=config))
     labels = {oid: row['truth'] for oid, row in resolved.items()}
     unbound = {key: bindings[key] for key, addresses in groups.items() if not addresses}
     return HoldoutLabels(resolved, labels, locations, timing, explicit, groups, bindings, unbound, cases)

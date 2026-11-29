@@ -2,13 +2,15 @@
 from collections import Counter, defaultdict
 import json
 
-from .body_observations import available, contract, repair_projections
+from .body_observations import repair_projections
+from .body_reports import observation_contract
 from .crowd_labels import labelled_cues, torso_owner
 from .reference_roles import STRICT_REASONS
 
 
 def physical_inputs(db, config, scans, visible, labels, locations):
     """Keep missed people as empty addresses. Human labels supersede geometry."""
+    active = observation_contract(db, config)
     groups = {}
     swap_cases = []
     annotations = defaultdict(list)
@@ -21,11 +23,11 @@ def physical_inputs(db, config, scans, visible, labels, locations):
             for label in people:
                 key = scan['scene'],cue,label['truth']
                 groups[key] = list(annotations[key])
-            if not available(db):
+            if active is None:
                 continue
             for oid,geometry,face,rejected,ready in db.execute(
                     'SELECT id,geometry,face,rejected,embedding IS NOT NULL FROM body_observations '
-                    'WHERE scan=? AND cue=? AND contract=? ORDER BY id',(scan['id'],cue,contract(config))):
+                    'WHERE scan=? AND cue=? AND contract=? ORDER BY id',(scan['id'],cue,active)):
                 truth = labels.get(oid) or torso_owner(json.loads(geometry),people)
                 if (scan['scene'],cue,truth) not in groups or (truth in manual and oid not in labels):
                     continue
