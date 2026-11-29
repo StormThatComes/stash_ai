@@ -340,6 +340,7 @@ def validate_winner(config, training, result, manifest_path, *, manifest=None, p
                 "WHERE b.id IN (SELECT value FROM json_each(?)) AND (o.embedding IS NULL OR o.rejected IS NOT NULL)",
                 (encoded(sorted(labels)),))} if source.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='body_observations'").fetchone() else set()
+            used_scenes, used_people = set(), set()
             for scenario in ('entangled','back','faceless'):
                 candidates = []
                 for oid,(scene,cue) in locations.items():
@@ -347,10 +348,14 @@ def validate_winner(config, training, result, manifest_path, *, manifest=None, p
                     belongs = (scenario in hard if scenario!='faceless' else
                                oid in faceless)
                     if belongs:
-                        candidates.append((scene,max(0,cue-1),min(counts[scene]-1,cue+1)))
-                window = next((candidate for candidate in sorted(candidates) if candidate not in windows),None)
-                if window:
+                        window = (scene, max(0, cue-1), min(counts[scene]-1, cue+1))
+                        if window not in windows:
+                            candidates.append((scene in used_scenes, labels[oid] in used_people, window, labels[oid]))
+                if candidates:
+                    _, _, window, person = min(candidates)
                     windows.append(window)
+                    used_scenes.add(window[0])
+                    used_people.add(person)
             # Derive omission windows from the actual winner's recorded face roots.
             tracks = sorted({tuple(track) for row in predicted.values()
                              for track in (row.get('evidence') or {}).get('source_tracks', [])})
@@ -369,6 +374,8 @@ def validate_winner(config, training, result, manifest_path, *, manifest=None, p
         from .crowd_labels import detection_counts
         from .body_observations import contract
         detections = detection_counts(source,scans,visible,contract(settings))
+        from .holdout_calibration import report as calibration_report
+        calibration = calibration_report(source, settings, scans, labels, predicted)
         stress = []
         for index, window in enumerate(windows, 1):
             if progress:
@@ -389,7 +396,7 @@ def validate_winner(config, training, result, manifest_path, *, manifest=None, p
                                    excluded_labels=len(excluded), damage=damage, **delta, reference=before, omitted=after))
     return dict(verdict=holdout_verdict(metrics, contamination, incremental, stress, require_slices=compare_strategies or any(
                 k.startswith('sapiensid.identities.scene_') or k.endswith(('tracklet_matching','endpoint_matching','body_first_matching')) for k in changes)),
-                scene_strategies=strategy_results, skipped_config_rules=skipped, stress_strategies=list(selected), selected_trial=result.get('selected_trial'), scenes=scenes, metrics=metrics, detection=detections, association_stress=contamination, omissions=stress, incremental=incremental,
+                input_calibration=calibration, scene_strategies=strategy_results, skipped_config_rules=skipped, stress_strategies=list(selected), selected_trial=result.get('selected_trial'), scenes=scenes, metrics=metrics, detection=detections, association_stress=contamination, omissions=stress, incremental=incremental,
                 omission_status='tested' if stress else 'no_series_identified', labelled=len(labels))
 
 
@@ -421,7 +428,7 @@ def holdout_verdict(metrics, contamination=None, incremental=None, omissions=(),
         results[label] = dict(baseline=before,winner=after,status=status)
     physical = [trial.get('physical', {}) for trial in (base, final)]
     covered = all(p.get('observations', 0) for p in physical)
-    for field in ('withheld', 'extra_fragments', 'false_merge_pairs', 'projection_conflicts'):
+    for field in ('withheld', 'extra_fragments', 'false_split_pairs', 'false_merge_pairs', 'projection_conflicts'):
         risk('physical_' + field, physical[0].get(field, 0), physical[1].get(field, 0), covered)
     sequences = [trial['sequences'] for trial in (base,final)]
     for key in ('scene_id_switches','unrecovered_at_end','wrong_reacquisitions','entrant_takeovers'):
@@ -457,7 +464,7 @@ def holdout_verdict(metrics, contamination=None, incremental=None, omissions=(),
         slices = [p.get('slices',{}).get(name,{}) for p in physical]
         count = min(s.get('observations',0) for s in slices)
         coverage[name] = dict(observations=count,performers=min(s.get('truth_identities',0) for s in slices))
-        for field in ('withheld','extra_fragments','false_merge_pairs'):
+        for field in ('withheld','extra_fragments','false_split_pairs','false_merge_pairs'):
             risk(f'{name}_{field}',slices[0].get(field,0),slices[1].get(field,0),count>0)
     states = {r['status'] for r in results.values()}
     status = next(s for s in ('regressed','improved','unchanged','no_coverage') if s in states)

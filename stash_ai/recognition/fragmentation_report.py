@@ -69,7 +69,7 @@ def _selected_scan(db, scene, model_namespace, policy, scope=None):
 
 def _scene_identities(db, scan, policy):
     return [dict(row) for row in db.execute(
-        'SELECT m.person AS identity_id,p.performer AS performer_id,COUNT(*) AS observations '
+        'SELECT m.person AS identity_id,p.performer AS performer_id,COUNT(DISTINCT o.id) AS observations '
         'FROM candidates c JOIN observations o ON o.id=json_extract(c.payload,\'$.observation\') '
         'JOIN members m ON m.observation=o.id JOIN people p ON p.id=m.person '
         'WHERE c.scan=? AND c.policy=? AND c.status=\'accepted\' '
@@ -170,18 +170,23 @@ def _reference_details(db, scan, person, representatives, limit, grouping, confi
 def _strict_scene_counts(db, scan, policy, grouping):
     anchor = anchor_sql('o', grouping)
     """Counts are only possible anchors; the local pass revalidates strict cores."""
+    from itertools import groupby
+    from .independent_evidence import Votes
     result = {}
     rows = db.execute(
-        "SELECT c.person,COUNT(DISTINCT o.seconds) AS strict_cues,"
-        "COUNT(*) AS strict_observations FROM candidates c "
+        "SELECT DISTINCT c.person,o.id,o.scan,o.seconds,o.cue,o.quality FROM candidates c "
         "JOIN observations o ON o.id=json_extract(c.payload,'$.observation') "
         "WHERE c.scan=? AND c.policy=? AND c.status='accepted' "
         "AND o.scan=c.scan AND o.rejected IS NULL "
         "AND json_extract(c.payload,'$.reason')<>'same_scene_identity' "
-        f"AND {anchor} AND EXISTS (SELECT 1 FROM members m WHERE m.observation=o.id AND m.person=c.person AND {strict_sql()}) GROUP BY c.person", (scan, policy))
-    for row in rows:
-        result[row['person']] = dict(strict_cues=row['strict_cues'],
-                                      strict_observations=row['strict_observations'])
+        f"AND {anchor} AND EXISTS (SELECT 1 FROM members m WHERE m.observation=o.id AND m.person=c.person AND {strict_sql()}) ORDER BY c.person", (scan, policy))
+    for person, members in groupby(rows, key=lambda row: row['person']):
+        votes, cues, total = Votes(), set(), 0
+        for row in members:
+            votes.add(row)
+            cues.add(row['cue'])
+            total += 1
+        result[person] = dict(strict_cues=len(cues), strict_observations=total, independent_support=len(votes))
     return result
 
 
@@ -292,12 +297,13 @@ def _local_pair(pair, first, second, config, strict_counts):
     minimum = clustering['same_scene_min_support']
     left, right = strict_counts.get(first, {}), strict_counts.get(second, {})
     left_cues, right_cues = left.get('strict_cues', 0), right.get('strict_cues', 0)
+    support = max(left.get('independent_support', 0), right.get('independent_support', 0))
     blockers = []
     if bonus <= 0:
         blockers.append('same_scene_context_disabled')
     if left_cues == 0 or right_cues == 0:
         blockers.append('both_identities_need_strict_accepted_scene_observations')
-    if max(left_cues, right_cues) < minimum:
+    if support < minimum:
         blockers.append('no_possible_strict_local_core_by_cue_count')
     if pair['cross_mean'] < match:
         blockers.append('local_cross_mean_below_match_threshold')
@@ -309,7 +315,8 @@ def _local_pair(pair, first, second, config, strict_counts):
             'effective_cohesion_threshold': round(cohesion, 6),
             'required_strict_core_cues': minimum,
             'strict_accepted_scene_cues': {'left': left_cues, 'right': right_cues},
-            'possible_core_by_count': max(left_cues, right_cues) >= minimum,
+            'independent_support': {'left': left.get('independent_support', 0), 'right': right.get('independent_support', 0)},
+            'possible_core_by_count': support >= minimum,
             'numeric_and_count_blockers': blockers,
             'strict_core_revalidation_complete': False,
             'can_merge': None,
@@ -340,9 +347,10 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
             identifier = person['identity_id']
             cues = strict_counts.get(identifier, {}).get('strict_cues', 0)
             person['strict_accepted_scene_cues'] = cues
+            person.update(strict_counts.get(identifier, dict(strict_observations=0, independent_support=0)))
             person['reference_status']='available' if references[identifier] else 'no_strict_references'
             person['same_scene_anchor_possible_by_count'] = (
-                cues >= clustering['same_scene_min_support'])
+                person['independent_support'] >= clustering['same_scene_min_support'])
             anchor = anchor_sql('o', clustering)
             anchored, auxiliary = db.execute(
                 f'SELECT COUNT(*) FILTER (WHERE {anchor}),COUNT(*) FILTER (WHERE NOT ({anchor})) '
@@ -398,7 +406,7 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
                     blockers.append('cross_sample_below_cohesion_threshold')
                 pairs.append({
                     'left': people[left], 'right': people[right],
-                    'cross_mean': round(mean, 6), 'cross_minimum': round(minimum, 6),
+                    'cross_mean': mean, 'cross_minimum': minimum,
                     'worst_representatives': {'left': worst[0], 'right': worst[1]},
                     'blockers': blockers,
                     'indicative_thresholds': {
