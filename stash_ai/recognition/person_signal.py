@@ -49,6 +49,7 @@ def defaults():
 
 def validate(settings, *, detection_preview=False):
     from .config import _number
+    from .parameter_domains import BODY_SHARPNESS, BATCH, MAX_PEOPLE, PROBABILITY
     pose = settings['pose']
     if pose['backend'] not in ('yolo', 'vitpose_plus_large', 'sapiens', 'pmpose', 'rtmo'):
         raise ValueError('sapiensid.pose.backend must be yolo, vitpose_plus_large, sapiens, pmpose or rtmo.')
@@ -61,13 +62,13 @@ def validate(settings, *, detection_preview=False):
         raise ValueError('sapiensid.pose.detector '+str(pose['detector'])+
                          ' requires pose.backend: sapiens, vitpose_plus_large or pmpose; '
                          'this detector supplies boxes, not keypoints.')
-    _number(pose['batch_size'], 'sapiensid.pose.batch_size', 1, 16, integer=True)
+    BATCH.validate(pose['batch_size'], 'sapiensid.pose.batch_size')
     if pose['sapiens_variant'] not in ('0.3b', '0.6b', '1b'):
         raise ValueError('sapiensid.pose.sapiens_variant must be 0.3b, 0.6b or 1b.')
-    _number(pose['sapiens_batch_size'], 'sapiensid.pose.sapiens_batch_size', 1, 16, integer=True)
-    _number(pose['pmpose_batch_size'], 'sapiensid.pose.pmpose_batch_size', 1, 16, integer=True)
+    BATCH.validate(pose['sapiens_batch_size'], 'sapiensid.pose.sapiens_batch_size')
+    BATCH.validate(pose['pmpose_batch_size'], 'sapiensid.pose.pmpose_batch_size')
     for key in ('pmpose_presence_threshold', 'pmpose_visibility_threshold'):
-        _number(pose[key], 'sapiensid.pose.' + key, 0, 1)
+        PROBABILITY.validate(pose[key], 'sapiensid.pose.' + key)
     from .pose_refinement_config import validate as validate_refinement
     from .pose_deduplication_config import validate as validate_deduplication
     validate_refinement(pose)
@@ -81,7 +82,7 @@ def validate(settings, *, detection_preview=False):
     for key,low,high in (('min_person_pixels',1,8192),('min_keypoints',1,17)):
         if type(collection[key]) is not int or not low<=collection[key]<=high:
             raise ValueError('Invalid sapiensid.collection.'+key)
-    _number(collection['min_sharpness'],'sapiensid.collection.min_sharpness',0,1000000)
+    BODY_SHARPNESS.validate(collection['min_sharpness'], 'sapiensid.collection.min_sharpness')
     _number(collection['max_overlap'],'sapiensid.collection.max_overlap',0,1)
     identity=settings['identities']
     for key in ('correct_contact_face_links','defer_contact_births'):
@@ -159,8 +160,9 @@ def validate(settings, *, detection_preview=False):
     for section,keys in (('pose',('score_threshold','keypoint_score_threshold','nms_threshold')),
                          ('matching',('face_floor','person_threshold','ambiguity_margin'))):
         for key in keys:
-            _number(settings[section][key],f'sapiensid.{section}.{key}',0,1)
-    for section,key in (('pose','max_people_per_frame'),('matching','min_support'),
+            PROBABILITY.validate(settings[section][key], f'sapiensid.{section}.{key}')
+    MAX_PEOPLE.validate(pose['max_people_per_frame'], 'sapiensid.pose.max_people_per_frame')
+    for section,key in (('matching','min_support'),
                         ('execution','batch_size'),('execution','reference_bytes'),
                         ('execution','plan_bytes'),('execution','max_candidate_pairs'),('execution','max_witness_comparisons')):
         value=settings[section][key]
@@ -254,9 +256,17 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     refinement = s['pose'].get('refinement',{})
     if not refinement.get('mask_sharpness', True):
         evidence['body_sharpness_source'] = 'source-person-crop-v1'
+    pre_contact_switch = (legacy_contact_masks or legacy_boundaries or legacy_association or legacy_mask_quality
+                          or legacy_mask_overlap or legacy_foreground_sharpness or legacy_drift_mask
+                          or legacy_mask_prompts or legacy_pair_fallback)
+    pre_sharpness = legacy_sharpness or pre_contact_switch
     if s['pose'].get('backend','yolo')!='pmpose' and refinement.get('enabled'):
         from .pose_refinement_config import contract as mask_contract, generic_contract
-        evidence['pose_mask'] = mask_contract(refinement, generic=True) if legacy_mask_precision else generic_contract(config)
+        # Every historical format predates the precision field, including when
+        # the caller selects it directly rather than via compatible_contracts.
+        historical_mask = (pre_sharpness or legacy_input_sharpness or legacy_split_sharpness
+                           or legacy_split_profiles or legacy_selective_pose or legacy_mask_precision)
+        evidence['pose_mask'] = mask_contract(refinement, generic=True) if historical_mask else generic_contract(config)
     if s['pose'].get('backend','yolo')!='pmpose' and s['pose'].get('deduplication',{}).get('enabled'):
         from .pose_deduplication_config import contract as dedup_contract
         evidence['pose_deduplication']=dedup_contract(s['pose']['deduplication'])
@@ -272,16 +282,12 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
                 evidence['quality_mask_on_drift'] = 'owned-original-crop-v1'
                 if not legacy_mask_prompts and not legacy_pair_fallback:
                     evidence['body_mask_overlap'] = 'directional-mask-admission-v2'
-    if (legacy_contact_masks or legacy_boundaries or legacy_association or legacy_mask_quality
-            or legacy_mask_overlap or legacy_foreground_sharpness or legacy_drift_mask or legacy_mask_prompts
-            or legacy_pair_fallback):
+    if pre_contact_switch:
         # Reproduce pre-switch hashes for frozen legacy rivals; adding a default
         # must not make previously collected contracts impossible to identify.
         for mask in (evidence.get('pose_mask', {}), evidence.get('pose_refiner', {}).get('refinement', {})):
             mask.pop('mask_contact_confirmation', None)
-    if not (legacy_sharpness or legacy_contact_masks or legacy_boundaries or legacy_association
-            or legacy_mask_quality or legacy_mask_overlap or legacy_foreground_sharpness
-            or legacy_drift_mask or legacy_mask_prompts or legacy_pair_fallback):
+    if not pre_sharpness:
         from .sharpness_policy import ALGORITHM
         evidence['sharpness_algorithm'] = ALGORITHM
         if not legacy_input_sharpness:

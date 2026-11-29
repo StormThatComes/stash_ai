@@ -208,6 +208,7 @@ def apply_v2(data, supplied):
     body = data['sapiensid']
     body['enabled'] = True
     body['pose'].update(detector='rfdetr_xl', backend='pmpose')
+    from .parameter_domains import BATCH, PROBABILITY
     shared = dict.fromkeys(POINT_FIELDS, .5)
     shared_paths = {f'pose.point_quality.{field}': field for field in POINT_FIELDS}
     seen = set()
@@ -217,7 +218,7 @@ def apply_v2(data, supplied):
         if key == 'version':
             continue
         if key in shared_paths:
-            _number(value, key, 0, 1)
+            PROBABILITY.validate(value, key)
             shared[shared_paths[key]] = value
             continue
         internal = PUBLIC_PATHS.get(key, LEGACY_BYTE_PATHS.get(key, LEGACY_MASK_PATHS.get(key)))
@@ -261,7 +262,7 @@ def apply_v2(data, supplied):
     # values so equivalent configurations keep historical hashes and snapshots.
     pose = data['sapiensid']['pose']
     batch = pose.get('vitpose_batch_size', 4)
-    _number(batch, VITPOSE_BATCH, 1, 16, integer=True)
+    BATCH.validate(batch, VITPOSE_BATCH)
     if batch == pose['batch_size']:
         pose.pop('vitpose_batch_size', None)
     else:

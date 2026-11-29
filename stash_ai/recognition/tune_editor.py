@@ -1,6 +1,4 @@
 """English detector parameter editor backed by the public recognition YAML layout."""
-import math
-import re
 import tkinter as tk
 
 import yaml
@@ -8,6 +6,7 @@ from tkinter import ttk
 
 from .config import defaults
 from .config_help import HELP
+from .parameter_domains import DETECTION_FIELDS
 from .config_layout import POINT_FIELDS, canonical_path, get, put, leaf_items, v2_document
 from .detection_parameters import apply_edits
 from .tune_sharpness import EDITABLE
@@ -64,15 +63,12 @@ class Settings:
         elif text.lower() in ('null', 'auto') and nullable(path):
             value = None
         else:
+            domain = DETECTION_FIELDS[path]
             try:
-                value = int(text) if type(default) is int else float(text)
+                value = domain.number_type(text)
             except ValueError as error:
                 raise ValueError(f'Enter a number for {path}.') from error
-            if not math.isfinite(value):
-                raise ValueError(f'Enter a finite number for {path}.')
-            limits = bounds(path)
-            if limits and not limits[0] <= value <= limits[1]:
-                raise ValueError(f'{path} must be in {limits[0]:g}..{limits[1]:g}.')
+            domain.validate(value, path)
         if path in ('pose.detector.backend','pose.estimator.backend'):
             peer='pose.estimator.backend' if path=='pose.detector.backend' else 'pose.detector.backend'
             if value=='rtmo':self.edits[peer]='rtmo'
@@ -113,8 +109,9 @@ def nullable(path):
 
 
 def bounds(path):
-    match = re.search(r'(?:Range: |\()(\d+(?:\.\d+)?)(?:\.\.|-)(\d+(?:\.\d+)?)', HELP.get(path, ''))
-    return tuple(map(float, match.groups())) if match else None
+    domain = DETECTION_FIELDS.get(path)
+    return domain.slider if domain else None
+
 
 
 class ParameterEditor(ttk.Frame):
@@ -234,7 +231,7 @@ class ParameterEditor(ttk.Frame):
         if self.path:
             lo, hi = bounds(self.path)
             value = lo + (hi-lo) * float(position)**self.power
-            integer = type(get(self.settings.schema, self.path)) is int
+            integer = DETECTION_FIELDS[self.path].number_type is int
             self.commit(str(round(value) if integer else round(value, 6)))
 
     def end_drag(self, _):

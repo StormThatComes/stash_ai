@@ -208,3 +208,32 @@ def test_budget_extension_event_survives_failure_before_snapshot(tmp_path, monke
     resumed = Journal(path, {'settings': {'maximum': 4}}, resume=True)
     assert resumed.budgets == (1, 4)
     resumed.close()
+
+
+@pytest.mark.parametrize('workers', [1, 8])
+def test_resumed_session_reproduces_continuous_winner_and_goal_partitions(tmp_path, monkeypatch, workers):
+    from stash_ai.recognition import solver_execution
+
+    monkeypatch.setattr(solver_execution.os, 'process_cpu_count', lambda: 16, raising=False)
+    config, goals = fixture(tmp_path/'input', 'disjoint')
+    execution = dict(cpus=16, trials=workers, scheduling='batch', memory_bytes=16*1024**3)
+    options = dict(maximum=10, execution=execution, seed=17)
+    continuous_path, resumed_path = tmp_path/'continuous.json', tmp_path/'resumed.json'
+
+    def interrupt(name, phase, item):
+        if name == 'trial-2' and phase == 'complete':
+            raise KeyboardInterrupt
+
+    def partitions(path):
+        directory = path.with_name(path.name + '.trials')
+        trials = [json.loads((directory / entry['file']).read_bytes())
+                  for entry in json.loads(path.read_bytes())['records']]
+        return {trial['name']: (trial['configuration'], trial['state']['outcome']) for trial in trials}
+
+    with _open_readonly(config.database) as db:
+        continuous = solve(config, goals, db, checkpoint=continuous_path, **options)
+        partial = solve(config, goals, db, checkpoint=resumed_path, progress=interrupt, **options)
+        assert partial['interrupted']
+        resumed = solve(config, goals, db, checkpoint=resumed_path, resume=True, **options)
+    assert resumed['best_result'] == continuous['best_result']
+    assert partitions(resumed_path) == partitions(continuous_path)
