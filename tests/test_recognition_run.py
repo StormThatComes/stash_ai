@@ -362,3 +362,28 @@ def test_model_switch_unlinks_old_namespace_and_reports_count(tmp_path,monkeypat
         assert summary['counts']['other_model_links_removed'] == 1
         assert summary['counts']['groups_withheld'] == 0
 
+
+
+@pytest.mark.parametrize('boundary', ['_scan_scenes', '_rebuild_scenes', '_publish_rebuilt_scenes'])
+def test_restart_after_committed_phase_keeps_one_publication(tmp_path, monkeypatch, boundary):
+    import importlib
+    pipeline = importlib.import_module('stash_ai.recognition.run')
+    config, client, services, backends = setup(tmp_path, monkeypatch)
+    stage = getattr(pipeline, boundary)
+
+    def interrupt(*args, **kwargs):
+        stage(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline, boundary, interrupt)
+        try:
+            run(config, services, '1')
+        except KeyboardInterrupt:
+            pass
+    published = list(client.writes)
+    assert run(config, services, '1') == 0
+    assert len(backends) == 1
+    assert len(client.links['1']) == len(set(client.links['1'])) == 2
+    if boundary == '_publish_rebuilt_scenes':
+        assert published and client.writes == published

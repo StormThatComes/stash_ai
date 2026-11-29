@@ -255,8 +255,6 @@ def _execute(args, config, *, services, display):
             display.gpu = gpu
             if resources is not None:
                 resources.gpu = gpu
-            model_policy = config.data['execution']['gpu_model_policy']
-            sequential = model_policy == 'sequential' and config.data['sapiensid']['enabled']
             try:
                 with pipeline_timing('asset_setup'), ui.phase('Recognition assets'):
                     with work('Configure lazy model loading', 1, unit='step', position=0) as assets:
@@ -287,210 +285,19 @@ def _execute(args, config, *, services, display):
                     person_collector = PersonCollector(config, paths)
                     runtime_services = replace(services, backend=backend.borrow)
                 if not portraits_only:
-                    selected = []
                     ordered = sorted(identifiers, key=int)
                     inputs = ScenePrefetch(client, config, services.source, report=report)
                     display.prefetch = inputs
                     if resources:
                         resources.prefetch = inputs
                     inputs.fill(ordered[:config.data['execution']['prefetch_scene_depth']])
-                    from .scan_pipeline import shared_workers
-                    with shared_workers(config.data['execution']['scan_cpu_workers']), gpu.phase('vtt'), ui.phase('Recognition VTT', errors=lambda: counts['scenes_failed']), WorkProgress(report, 'Recognition scenes', len(ordered), estimate=False) as scenes:
-                        from .scene_batches import Batches
-                        batch_size=config.data['execution']['sequential_scene_batch_size'] if sequential else 1
-                        def release_faces():
-                            if backend.model is None and visibility.model is None:return
-                            gpu.release('faces',[('unload face models',backend.unload),('unload face visibility',visibility.close)])
-                        def release_all():
-                            if backend.model is None and visibility.model is None and person_collector.model is None:return
-                            gpu.release('scene',[('close person models',person_collector.close),
-                                ('unload face models',backend.unload),('unload face visibility',visibility.close)])
-                        batches=Batches(ordered,batch_size,release_faces,release_all)
-                        with closing(batches.events(),name='close scene batches') as events:
-                            for pass_kind,position,identifier in events:
-                                if pass_kind != 'combined':
-                                    offset = position % batch_size
-                                    total = min(batch_size, len(ordered) - position + offset)
-                                    status(report, batch=f'{"pose" if pass_kind == "body" else "face"} {offset + 1}/{total}')
-                                cursor = initial = scan = cue_total = None
-                                operation = 'pose' if pass_kind == 'body' else 'face'
-                                scan_mode = None
-                                def started(mode, completed):
-                                    nonlocal cursor, initial, scan_mode
-                                    initial = cursor = completed
-                                    scan_mode = mode
-                                    display.scans[mode] += 1
-                                scene_work = False
-                                try:
-                                    with activity(report, 'prepare VTT input', scene=identifier):
-                                        prepared = batches.take(pass_kind,position,identifier,inputs)
-                                    with prepared:
-                                        scene, source = prepared.scene, prepared.source
-                                        cue_total = len(source.cues)
-                                        if pass_kind!='body':inputs.fill(ordered[position+1:position+1+config.data['execution']['prefetch_scene_depth']])
-                                        def progress(**values):
-                                            nonlocal cursor
-                                            cursor = values.get('scanned', values.get('reused', cursor))
-                                            status(report, checkpoint=cursor)
-                                            database.progress(run, 'scan', values)
-                                        if pass_kind=='body':scan,reused=batches.results[position]
-                                        else:
-                                            with activity(report, 'detect and embed VTT faces', scene=identifier), frame_progress(report, identifier, started) as frames:
-                                                scan, reused = scan_scene(database, scope, scene, config, model_namespace, source,
-                                                    backend.borrow, visibility=visibility, progress=progress, frame_progress=frames,
-                                                    on_cue=person_collector.collect_frame if config.data['sapiensid']['enabled'] and not sequential else None)
-                                            if scan_mode is None:
-                                                display.scans['reused' if reused else 'fresh'] += 1
-                                            new_cues = 0 if reused else cue_total - (initial or 0)
-                                            counts['face_cues'] += new_cues
-                                            if config.data['sapiensid']['enabled'] and not sequential:
-                                                counts['pose_cues'] += new_cues
-                                        scene_work = not reused
-                                        if pass_kind=='face':
-                                            batches.results[position]=(scan,reused)
-                                            continue
-                                        if sequential and batch_size==1 and (backend.model is not None or visibility.model is not None):
-                                            gpu.release('faces', [('unload face models', backend.unload),
-                                                ('unload face visibility', visibility.close)], scene=identifier)
-                                        operation = 'pose'
-                                        person_collector.flush()
-                                        filled = person_collector.enrich(database.connection, scan, source) or 0
-                                        from .rotated_faces import recover as recover_rotated_faces
-                                        def acquire_face_retry():
-                                            if sequential:
-                                                person_collector.close()
-                                            return backend.borrow()
-                                        recover_rotated_faces(database.connection,scan,source,config,acquire_face_retry,
-                                                             visibility,release_faces if sequential else lambda: None)
-                                        counts['pose_backfilled'] += filled
-                                        counts['pose_cues'] += filled
-                                        counts['vtt_complete'] += 1
-                                    from .solver_scan_sizes import retain
-                                    retain(database.connection, scan)
-                                    counts['scenes_reused' if reused else 'scenes_scanned'] += 1
-                                    from .rejection_summary import summary as rejection_summary
-                                    rejected=rejection_summary(database.connection,scan,config)
-                                    counts['observations_rejected']+=sum(rejected['face'].values())
-                                    counts['face_observations_rejected']+=sum(rejected['face'].values())
-                                    counts['body_observations_rejected']+=sum(rejected['body'].values())
-                                    counts['person_evidence_unavailable']+=sum(rejected['person_evidence_unavailable'].values())
-                                    for kind,reasons in rejected.items():rejection_totals[kind].update(reasons)
-                                    database.progress(run,'detection',dict(scene=identifier,scan=scan,
-                                        rejected=rejected['face'],body_rejected=rejected['body'],
-                                        person_evidence_unavailable=rejected['person_evidence_unavailable'],reused=reused))
-                                    for kind,reasons in rejected.items():
-                                        if reasons:
-                                            report.optional('recognition_quality',report.detail,
-                                                f'Recognition quality scene {identifier} ({kind}): '+
-                                                ' '.join(f'{reason}={total}' for reason,total in sorted(reasons.items())))
-                                    selected.append({'scene': identifier, 'scan': scan})
-                                except KeyboardInterrupt:
-                                    if operation == 'pose':
-                                        missing = None
-                                        if scan is not None and cue_total is not None:
-                                            missing = report.optional('pose_resume', person_collector.missing_cues,
-                                                                      database.connection, scan, cue_total)
-                                        display.pose_resume = identifier, missing
-                                    elif cursor is not None:
-                                        display.interrupted_cursor = identifier, cursor
-                                    scene_work = True
-                                    raise
-                                except Exception as error:
-                                    scene_work = True
-                                    counts['scenes_failed'] += 1
-                                    report.optional('recognition_error', report.issue, 'recognition', 'scan', identifier, error,
-                                                    safe_error(error, key))
-                                finally:
-                                    if scan is None and scan_mode in ('fresh', 'resumed'):
-                                        committed = max(0, cursor - initial)
-                                        counts['face_cues'] += committed
-                                        if config.data['sapiensid']['enabled'] and not sequential:
-                                            counts['pose_cues'] += committed
-                                    if sequential and batch_size==1 and (scene_work or backend.model is not None or
-                                                       visibility.model is not None or person_collector.model is not None):
-                                        cleanup([('release scene GPU models', lambda: gpu.release('scene', [
-                                            ('close person models', person_collector.close),
-                                            ('unload face models', backend.unload),
-                                            ('unload face visibility', visibility.close)], scene=identifier))], report=report)
-                                scenes.advance(fresh=display.scans['fresh'], resumed=display.scans['resumed'],
-                                               reused=display.scans['reused'], failed=counts['scenes_failed'],
-                                               face_cues=counts['face_cues'], pose_cues=counts['pose_cues'])
-                                if pass_kind!='body':inputs.fill(ordered[position+1:position+1+config.data['execution']['prefetch_scene_depth']])
-                                database.progress(run, 'run', dict(counts))
-                    inputs.close()
-                    person_collector.flush()
-                    releases = [('close person models', person_collector.close)]
-                    if model_policy != 'retain':
-                        releases += [('unload face models', backend.unload), ('unload face visibility', visibility.close)]
-                    gpu.release('vtt', releases)
+                    selected = _scan_scenes(database, config, scope, model_namespace, ordered, inputs, backend,
+                                            visibility, person_collector, display, gpu, ui, run, key)
                     if selected:
-                        def reference_progress(**values):
-                            values['peak_bytes'] = max(references.get('peak_bytes', 0), values['peak_bytes'])
-                            references.update(scene=values.pop('scene',None), recognizer=config.data['models']['recognizer'],
-                                              max_samples_per_person=config.data['clustering']['max_samples_per_person'], **values)
-                            status(report, references=usage_line(references), reference_people=values['people'],
-                                   reference_samples=values['samples'], reference_stage=values['stage'])
-                        counts['publication_selected'] = len(selected)
-                        reconciling = True
-                        reconcile_scene = 'selected scenes'
-                        try:
-                            with phase(report, 'Recognition Stash reconciliation'):
-                                with work('Reconcile previous merges', 1, unit='step', position=0) as merges:
-                                    reconcile_legacy_merges(database, client, scope, [s['scene'] for s in selected])
-                                    merges.advance()
-                                with tracking(
-                                    selected,
-                                    'Reconcile scene publications',
-                                    unit='scene',
-                                    position=0,
-                                ) as publications:
-                                    for item in publications:
-                                        reconcile_scene = item['scene']
-                                        reconcile_unlinks(database, client, scope, reconcile_scene)
-                            reconciling = False
-                            with gpu.phase('rebuild'), ui.phase('Recognition identity rebuild'):
-                                rebuilt = rebuild_selected(database, selected, config, progress=reference_progress)
-                                from .decision_evidence import summary as decision_summary
-                                database.progress(run, 'identity_decisions', decision_summary(
-                                    database.connection, matching_policy(config), [s['scan'] for s in selected]))
-                            face_mode=getattr(database,'face_rebuild_mode','cold')
-                            body_mode=getattr(database,'body_rebuild_mode','disabled')
-                            hybrid_mode=getattr(database,'hybrid_rebuild_mode','disabled')
-                            display.rebuild = dict(face=face_mode, body=body_mode, hybrid=hybrid_mode,
-                                                   scenes=len(getattr(database, 'last_rebuild_selection', selected)))
-                            phases={face_mode,body_mode,hybrid_mode}-{'disabled'}
-                            mode=next(iter(phases)) if len(phases)==1 else 'partial'
-                            database.progress(run, 'rebuild', {'mode': mode, 'face_mode':face_mode,'body_mode':body_mode,
-                                                             'hybrid_mode':hybrid_mode,'selection':selected,
-                                                             'rebuild_selection':getattr(database,'last_rebuild_selection',selected),
-                                                             'matching_policy': matching_policy(config)})
-                        except KeyboardInterrupt:
-                            raise
-                        except Exception as error:
-                            rebuilt = None
-                            if reconciling:
-                                counts['publication_aborted'] += 1
-                                report.optional('recognition_error', report.issue, 'recognition', 'publication',
-                                                reconcile_scene, error, safe_error(error, key))
-                            else:
-                                counts['scenes_failed'] += len(selected)
-                                report.optional('recognition_error', report.issue, 'recognition', 'rebuild',
-                                                'selected scenes', error, safe_error(error, key))
-                        finally:
-                            if references:
-                                database.progress(run, 'references', references)
-                                report.optional('recognition_references', report.detail,
-                                    ('Face references scene '+references['scene'] if references['scene'] else 'Face references global') + ': ' + usage_line(references) +
-                                    f" people={references['people']} samples={references['samples']} stage={references['stage']}")
+                        rebuilt = _rebuild_scenes(database, client, config, scope, selected, display, gpu, ui, run, key)
                         if rebuilt is not None:
-                            try:
-                                with ui.phase('Recognition Stash publication', errors=lambda: counts['people_failed']), WorkProgress(report, 'Publish recognition', len(selected)) as publication:
-                                    _publish_selection(database, client, report, config, scope, model_namespace,
-                                                       selected, rebuilt, ready, counts, key, run, publication)
-                            except Exception as error:
-                                counts['publication_aborted'] += 1
-                                report.optional('recognition_error', report.issue, 'recognition', 'publication',
-                                                'selected scenes', error, safe_error(error, key))
+                            _publish_rebuilt_scenes(database, client, report, config, scope, model_namespace,
+                                                    selected, rebuilt, ready, counts, key, run, ui)
                 with ui.phase('Recognition performer selection', errors=lambda: counts['metadata_failed']):
                     def blocked_metadata(person, error):
                         counts['metadata_failed'] += 1
@@ -649,6 +456,221 @@ def _execute(args, config, *, services, display):
                     # fail independently; only refresh telemetry after its attempt.
                     report.optional('recognition_profile_finalize', _finish_pipeline_profile,
                                     database, run, display.retention)
+
+
+
+
+def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, backend, visibility,
+                 person_collector, display, gpu, ui, run, key):
+    report, counts, rejection_totals = display.report, display.counts, display.rejections
+    model_policy = config.data['execution']['gpu_model_policy']
+    sequential = model_policy == 'sequential' and config.data['sapiensid']['enabled']
+    selected = []
+    from .scan_pipeline import shared_workers
+    with shared_workers(config.data['execution']['scan_cpu_workers']), gpu.phase('vtt'), ui.phase('Recognition VTT', errors=lambda: counts['scenes_failed']), WorkProgress(report, 'Recognition scenes', len(ordered), estimate=False) as scenes:
+        from .scene_batches import Batches
+        batch_size=config.data['execution']['sequential_scene_batch_size'] if sequential else 1
+        def release_faces():
+            if backend.model is None and visibility.model is None:return
+            gpu.release('faces',[('unload face models',backend.unload),('unload face visibility',visibility.close)])
+        def release_all():
+            if backend.model is None and visibility.model is None and person_collector.model is None:return
+            gpu.release('scene',[('close person models',person_collector.close),
+                ('unload face models',backend.unload),('unload face visibility',visibility.close)])
+        batches=Batches(ordered,batch_size,release_faces,release_all)
+        with closing(batches.events(),name='close scene batches') as events:
+            for pass_kind,position,identifier in events:
+                if pass_kind != 'combined':
+                    offset = position % batch_size
+                    total = min(batch_size, len(ordered) - position + offset)
+                    status(report, batch=f'{"pose" if pass_kind == "body" else "face"} {offset + 1}/{total}')
+                cursor = initial = scan = cue_total = None
+                operation = 'pose' if pass_kind == 'body' else 'face'
+                scan_mode = None
+                def started(mode, completed):
+                    nonlocal cursor, initial, scan_mode
+                    initial = cursor = completed
+                    scan_mode = mode
+                    display.scans[mode] += 1
+                scene_work = False
+                try:
+                    with activity(report, 'prepare VTT input', scene=identifier):
+                        prepared = batches.take(pass_kind,position,identifier,inputs)
+                    with prepared:
+                        scene, source = prepared.scene, prepared.source
+                        cue_total = len(source.cues)
+                        if pass_kind!='body':inputs.fill(ordered[position+1:position+1+config.data['execution']['prefetch_scene_depth']])
+                        def progress(**values):
+                            nonlocal cursor
+                            cursor = values.get('scanned', values.get('reused', cursor))
+                            status(report, checkpoint=cursor)
+                            database.progress(run, 'scan', values)
+                        if pass_kind=='body':scan,reused=batches.results[position]
+                        else:
+                            with activity(report, 'detect and embed VTT faces', scene=identifier), frame_progress(report, identifier, started) as frames:
+                                scan, reused = scan_scene(database, scope, scene, config, model_namespace, source,
+                                    backend.borrow, visibility=visibility, progress=progress, frame_progress=frames,
+                                    on_cue=person_collector.collect_frame if config.data['sapiensid']['enabled'] and not sequential else None)
+                            if scan_mode is None:
+                                display.scans['reused' if reused else 'fresh'] += 1
+                            new_cues = 0 if reused else cue_total - (initial or 0)
+                            counts['face_cues'] += new_cues
+                            if config.data['sapiensid']['enabled'] and not sequential:
+                                counts['pose_cues'] += new_cues
+                        scene_work = not reused
+                        if pass_kind=='face':
+                            batches.results[position]=(scan,reused)
+                            continue
+                        if sequential and batch_size==1 and (backend.model is not None or visibility.model is not None):
+                            gpu.release('faces', [('unload face models', backend.unload),
+                                ('unload face visibility', visibility.close)], scene=identifier)
+                        operation = 'pose'
+                        person_collector.flush()
+                        filled = person_collector.enrich(database.connection, scan, source) or 0
+                        from .rotated_faces import recover as recover_rotated_faces
+                        def acquire_face_retry():
+                            if sequential:
+                                person_collector.close()
+                            return backend.borrow()
+                        recover_rotated_faces(database.connection,scan,source,config,acquire_face_retry,
+                                             visibility,release_faces if sequential else lambda: None)
+                        counts['pose_backfilled'] += filled
+                        counts['pose_cues'] += filled
+                        counts['vtt_complete'] += 1
+                    from .solver_scan_sizes import retain
+                    retain(database.connection, scan)
+                    counts['scenes_reused' if reused else 'scenes_scanned'] += 1
+                    from .rejection_summary import summary as rejection_summary
+                    rejected=rejection_summary(database.connection,scan,config)
+                    counts['observations_rejected']+=sum(rejected['face'].values())
+                    counts['face_observations_rejected']+=sum(rejected['face'].values())
+                    counts['body_observations_rejected']+=sum(rejected['body'].values())
+                    counts['person_evidence_unavailable']+=sum(rejected['person_evidence_unavailable'].values())
+                    for kind,reasons in rejected.items():rejection_totals[kind].update(reasons)
+                    database.progress(run,'detection',dict(scene=identifier,scan=scan,
+                        rejected=rejected['face'],body_rejected=rejected['body'],
+                        person_evidence_unavailable=rejected['person_evidence_unavailable'],reused=reused))
+                    for kind,reasons in rejected.items():
+                        if reasons:
+                            report.optional('recognition_quality',report.detail,
+                                f'Recognition quality scene {identifier} ({kind}): '+
+                                ' '.join(f'{reason}={total}' for reason,total in sorted(reasons.items())))
+                    selected.append({'scene': identifier, 'scan': scan})
+                except KeyboardInterrupt:
+                    if operation == 'pose':
+                        missing = None
+                        if scan is not None and cue_total is not None:
+                            missing = report.optional('pose_resume', person_collector.missing_cues,
+                                                      database.connection, scan, cue_total)
+                        display.pose_resume = identifier, missing
+                    elif cursor is not None:
+                        display.interrupted_cursor = identifier, cursor
+                    scene_work = True
+                    raise
+                except Exception as error:
+                    scene_work = True
+                    counts['scenes_failed'] += 1
+                    report.optional('recognition_error', report.issue, 'recognition', 'scan', identifier, error,
+                                    safe_error(error, key))
+                finally:
+                    if scan is None and scan_mode in ('fresh', 'resumed'):
+                        committed = max(0, cursor - initial)
+                        counts['face_cues'] += committed
+                        if config.data['sapiensid']['enabled'] and not sequential:
+                            counts['pose_cues'] += committed
+                    if sequential and batch_size==1 and (scene_work or backend.model is not None or
+                                       visibility.model is not None or person_collector.model is not None):
+                        cleanup([('release scene GPU models', lambda: gpu.release('scene', [
+                            ('close person models', person_collector.close),
+                            ('unload face models', backend.unload),
+                            ('unload face visibility', visibility.close)], scene=identifier))], report=report)
+                scenes.advance(fresh=display.scans['fresh'], resumed=display.scans['resumed'],
+                               reused=display.scans['reused'], failed=counts['scenes_failed'],
+                               face_cues=counts['face_cues'], pose_cues=counts['pose_cues'])
+                if pass_kind!='body':inputs.fill(ordered[position+1:position+1+config.data['execution']['prefetch_scene_depth']])
+                database.progress(run, 'run', dict(counts))
+    inputs.close()
+    person_collector.flush()
+    releases = [('close person models', person_collector.close)]
+    if model_policy != 'retain':
+        releases += [('unload face models', backend.unload), ('unload face visibility', visibility.close)]
+    gpu.release('vtt', releases)
+    return selected
+
+
+def _rebuild_scenes(database, client, config, scope, selected, display, gpu, ui, run, key):
+    report, counts, references = display.report, display.counts, display.references
+    def reference_progress(**values):
+        values['peak_bytes'] = max(references.get('peak_bytes', 0), values['peak_bytes'])
+        references.update(scene=values.pop('scene',None), recognizer=config.data['models']['recognizer'],
+                          max_samples_per_person=config.data['clustering']['max_samples_per_person'], **values)
+        status(report, references=usage_line(references), reference_people=values['people'],
+               reference_samples=values['samples'], reference_stage=values['stage'])
+    counts['publication_selected'] = len(selected)
+    reconciling = True
+    reconcile_scene = 'selected scenes'
+    try:
+        with phase(report, 'Recognition Stash reconciliation'):
+            with work('Reconcile previous merges', 1, unit='step', position=0) as merges:
+                reconcile_legacy_merges(database, client, scope, [s['scene'] for s in selected])
+                merges.advance()
+            with tracking(
+                selected,
+                'Reconcile scene publications',
+                unit='scene',
+                position=0,
+            ) as publications:
+                for item in publications:
+                    reconcile_scene = item['scene']
+                    reconcile_unlinks(database, client, scope, reconcile_scene)
+        reconciling = False
+        with gpu.phase('rebuild'), ui.phase('Recognition identity rebuild'):
+            rebuilt = rebuild_selected(database, selected, config, progress=reference_progress)
+            from .decision_evidence import summary as decision_summary
+            database.progress(run, 'identity_decisions', decision_summary(
+                database.connection, matching_policy(config), [s['scan'] for s in selected]))
+        face_mode=getattr(database,'face_rebuild_mode','cold')
+        body_mode=getattr(database,'body_rebuild_mode','disabled')
+        hybrid_mode=getattr(database,'hybrid_rebuild_mode','disabled')
+        display.rebuild = dict(face=face_mode, body=body_mode, hybrid=hybrid_mode,
+                               scenes=len(getattr(database, 'last_rebuild_selection', selected)))
+        phases={face_mode,body_mode,hybrid_mode}-{'disabled'}
+        mode=next(iter(phases)) if len(phases)==1 else 'partial'
+        database.progress(run, 'rebuild', {'mode': mode, 'face_mode':face_mode,'body_mode':body_mode,
+                                         'hybrid_mode':hybrid_mode,'selection':selected,
+                                         'rebuild_selection':getattr(database,'last_rebuild_selection',selected),
+                                         'matching_policy': matching_policy(config)})
+    except KeyboardInterrupt:
+        raise
+    except Exception as error:
+        rebuilt = None
+        if reconciling:
+            counts['publication_aborted'] += 1
+            report.optional('recognition_error', report.issue, 'recognition', 'publication',
+                            reconcile_scene, error, safe_error(error, key))
+        else:
+            counts['scenes_failed'] += len(selected)
+            report.optional('recognition_error', report.issue, 'recognition', 'rebuild',
+                            'selected scenes', error, safe_error(error, key))
+    finally:
+        if references:
+            database.progress(run, 'references', references)
+            report.optional('recognition_references', report.detail,
+                ('Face references scene '+references['scene'] if references['scene'] else 'Face references global') + ': ' + usage_line(references) +
+                f" people={references['people']} samples={references['samples']} stage={references['stage']}")
+    return rebuilt
+
+
+def _publish_rebuilt_scenes(database, client, report, config, scope, model_namespace, selected, rebuilt,
+                            ready, counts, key, run, ui):
+    try:
+        with ui.phase('Recognition Stash publication', errors=lambda: counts['people_failed']), WorkProgress(report, 'Publish recognition', len(selected)) as publication:
+            _publish_selection(database, client, report, config, scope, model_namespace,
+                               selected, rebuilt, ready, counts, key, run, publication)
+    except Exception as error:
+        counts['publication_aborted'] += 1
+        report.optional('recognition_error', report.issue, 'recognition', 'publication',
+                        'selected scenes', error, safe_error(error, key))
 
 
 def _finish_pipeline_profile(database, run, retention):
