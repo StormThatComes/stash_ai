@@ -197,3 +197,16 @@ def test_solver_focus_skips_unrelated_positive_pair_but_keeps_exact_outsider(tmp
         assert result['nearest_competitors']==expected['nearest_competitors']
     finally:
         state.__exit__(None,None,None)
+
+
+def test_banks_compute_compatible_contracts_once_per_build(tmp_path, monkeypatch):
+    from stash_ai.recognition import body_global_banks
+    from unittest.mock import Mock
+    config, state = fixture(tmp_path, np.eye(8).tolist(), samples=4)
+    try:
+        contracts = Mock(wraps=body_global_banks.compatible_contracts)
+        monkeypatch.setattr(body_global_banks, 'compatible_contracts', contracts)
+        assert len(banks(state.connection, config, 'scope', 'ns')) == 8
+        contracts.assert_called_once_with(config)
+    finally:
+        state.__exit__(None, None, None)

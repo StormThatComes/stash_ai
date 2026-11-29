@@ -30,7 +30,9 @@ def detector(config):
 
 
 def pose(config):
+    from .inference_precision import contract as precision_contract
     p=config.data['sapiensid']['pose'];backend=p['backend']
+    precision = precision_contract(config).get('inference_precision', {})
     if backend=='rtmo':
         from .rtmo_registry import contract
         model=[contract(p),detector(config)]
@@ -50,13 +52,13 @@ def pose(config):
             # Older cached refined poses did not retain a quality mask.
             # Raw PMPose/SAM caches remain valid and can rebuild this output.
             model['quality_mask'] = 'owned-crop-bits-v2'
-        from .inference_precision import contract as precision_contract
-        numerical=precision_contract(config).get('inference_precision',{})
-        active={key:value for key,value in numerical.items() if key in ('pmpose_precision','sam_precision')}
+        active={key:value for key,value in precision.items() if key in ('pmpose_precision','sam_precision')}
         if active:model['inference_precision']=active
     if backend != 'pmpose' and p.get('refinement',{}).get('enabled'):
         from .pose_refinement_config import contract as mask_contract
-        model = [model, mask_contract(p['refinement'], generic=True), 'confidence-proxy-mask-v2']
+        # Old generic entries could contain a mask from any SAM precision.
+        model = [model, mask_contract(p['refinement'], generic=True), 'confidence-proxy-mask-v3',
+                 precision.get('sam_precision', 'fp32')]
     if backend!='pmpose' and p.get('deduplication',{}).get('enabled'):
         from .pose_deduplication_config import contract
         model=[model,contract(p['deduplication'])]
