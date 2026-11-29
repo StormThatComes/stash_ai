@@ -23,7 +23,11 @@ def admission_overlap(quality):
     return quality.get('admission_overlap', quality.get('overlap'))
 
 
-def measure(person, people, *, report_above=None):
+def cue_masks(people):
+    return {id(person): foreground_mask(person) for person in people}
+
+
+def measure(person, people, *, report_above=None, masks=None):
     """Use intersection / this person's area, never IoU or summed overlaps.
 
     Masks are crop-local. Align only the shared rectangle in
@@ -33,6 +37,7 @@ def measure(person, people, *, report_above=None):
     """
     import numpy as np
     from .mask_usage import uses
+    read = foreground_mask if masks is None else lambda p: masks[id(p)]
     use_masks = uses(person, 'overlap')
     left, top, right, bottom = person['bounds']
     area = (right-left)*(bottom-top)
@@ -54,9 +59,9 @@ def measure(person, people, *, report_above=None):
         box_fraction = (x1-x0)*(y1-y0)/area
         box_overlap = max(box_overlap, box_fraction)
         if not decoded:
-            own = foreground_mask(person) if use_masks else None
+            own = read(person) if use_masks else None
             decoded = True
-        peer = foreground_mask(other) if use_masks and uses(other, 'overlap') else None
+        peer = read(other) if use_masks and uses(other, 'overlap') else None
         peer_pixels = peer[0][y0-b:y1-b, x0-a:x1-a] if peer is not None else None
         if own is not None and peer_pixels is not None:
             own_pixels = own[0][y0-top:y1-top, x0-left:x1-left]

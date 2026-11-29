@@ -68,7 +68,7 @@ def warp_face(image, matrix, method='bilinear', *, cv=None):
         for offset in range(-2, 4):
             index = base + offset
             weight = spline36(coord - index) * ((index >= 0) & (index < size))
-            result.append((index.clip(0, size-1), weight.astype(np.float32)))
+            result.append((index.clip(0, size-1).astype(np.float32), weight.astype(np.float32)))
         return result
 
     horizontal = taps(sx, width)
@@ -76,7 +76,8 @@ def warp_face(image, matrix, method='bilinear', *, cv=None):
     for iy, wy in taps(sy, height):
         row = np.zeros_like(pixels)
         for ix, wx in horizontal:
-            row += image[iy, ix] * wx[:, :, None]
+            sample = cv.remap(image, ix, iy, cv.INTER_NEAREST) if max(width, height) < 32767 else image[iy.astype(int), ix.astype(int)]
+            row += sample * wx[:, :, None]
         pixels += row * wy[:, :, None]
     return np.rint(pixels).clip(0, 255).astype(np.uint8)
 

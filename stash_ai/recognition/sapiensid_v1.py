@@ -29,6 +29,30 @@ def preprocessing_contract(data):
     return PREPROCESSING
 
 
+# Bounded handoff between quality workers and encoder preparation workers.
+from collections import OrderedDict
+from threading import Lock
+
+_quality_pixels = OrderedDict()
+_quality_lock = Lock()
+
+
+def _input_key(image, resize):
+    from hashlib import sha256
+    return image.mode, image.size, resize, sha256(image.tobytes()).digest()
+
+
+def quality_input(image, resize):
+    tensor = preprocess(image, resize)
+    key = _input_key(image, resize)
+    with _quality_lock:
+        _quality_pixels[key] = tensor
+        _quality_pixels.move_to_end(key)
+        if len(_quality_pixels) > 8:
+            _quality_pixels.popitem(last=False)
+    return tensor
+
+
 def preprocess(image, resize=BodyResize()):
     """Prepare RGB inputs; the bilinear defaults match SapiensModel.make_test_transform.
 
@@ -113,7 +137,10 @@ def prepare_person_input(image, points, resize=BodyResize(), *, device="cpu"):
         raise ValueError('SapiensID pixel landmarks must be inside the crop or (-1,-1).')
     normalized = (raw + padding) / side
     normalized[missing] = -1
-    batch = preprocess(image, resize).to(device)
+    key = _input_key(image, resize)
+    with _quality_lock:
+        prepared = _quality_pixels.pop(key, None)
+    batch = (preprocess(image, resize) if prepared is None else prepared).to(device)
     keypoints = torch.from_numpy(normalized[None]).to(device)
     # Official whitespace mask: exclude square white padding and contiguous
     # white border rows/columns, retaining the content rectangle.

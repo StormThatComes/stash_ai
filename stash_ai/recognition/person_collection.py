@@ -256,19 +256,21 @@ class PersonCollector:
             faces, people, matches = self._collect_frame(db, scan, cue, image, rows=rows,
                 fresh=fresh, seconds=seconds, capture=True)
             frames.append((db, scan, cue, image, rows, seconds, faces, people, matches))
+        from .body_overlap import cue_masks
+        masks = [cue_masks(frame[7]) for frame in frames]
         jobs = ((frame[3], (index, person, frame[7])) for index, frame in enumerate(frames)
                 for person in frame[7])
         def measure(image, task):
             index, person, people = task
-            return index, quality(image, person, people, settings, resize)
+            return index, quality(image, person, people, settings, resize, masks=masks[index])
         measured = [[] for _ in frames]
         with closing(self.pipeline.stage.ordered_frames(measure, jobs, extra=16384), name='close body quality') as stream:
             for index, value in stream:
                 measured[index].append(value)
-        for frame, values in zip(frames, measured):
+        for frame, values, frame_masks in zip(frames, measured, masks):
             db, scan, cue, image, rows, seconds, faces, people, matches = frame
             collect(self.pipeline, db, self.model, self.config, scan, cue, seconds, image, rows, faces,
-                    expected=self.body_contract, captured=(people, matches, values))
+                    expected=self.body_contract, captured=(people, matches, values, frame_masks))
 
     def pending_bytes(self):
         # Completed inference waits for the same atomic face/body checkpoint.
