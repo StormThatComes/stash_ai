@@ -158,3 +158,19 @@ def test_holdout_blocks_promotion_but_preserves_report(tmp_path,verdict):
     export(config,result,output,policy)
     assert not policy.exists()
     assert json.loads(output.read_text())['yaml_withheld_reason']=='holdout_'+verdict
+
+
+def test_holdout_penalizes_more_split_pairs_with_the_same_fragment_count():
+    from stash_ai.recognition.evaluation import evaluate_identities
+    from stash_ai.recognition.solver_validation import holdout_verdict
+
+    def trial(boundary, prefix):
+        physical = evaluate_identities([
+            dict(observation=str(i), scene='1', truth='A', predicted=prefix + str(i < boundary))
+            for i in range(10)])
+        return dict(physical=physical, sequences={}, visible={}, partners={})
+
+    def verdict(boundary):
+        return holdout_verdict({'baseline/joint': trial(9, 'old'), 'winner/joint': trial(boundary, 'new')})
+    assert verdict(5)['status'] == 'regressed'
+    assert verdict(9)['status'] == 'unchanged'
