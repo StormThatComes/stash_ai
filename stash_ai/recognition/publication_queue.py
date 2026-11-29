@@ -10,7 +10,7 @@ import uuid
 from .clustering import matching_policy,vector
 from .config import digest
 from .database import encoded
-from .reference_roles import observation_sql
+from .reference_roles import latest_candidate_rowid
 from .rebuild_cache import _hash_row
 from .scan_heads import predicate as current_scan
 
@@ -87,8 +87,8 @@ def snapshot(db,scope,namespace,scene,config=None):
         'm.person,p.scope AS person_scope,p.namespace AS person_namespace,p.token,'
         'c.person AS decision_person,c.status,c.payload,c.policy AS decision_policy FROM observations o '
         'LEFT JOIN members m ON m.observation=o.id LEFT JOIN people p ON p.id=m.person '
-        'LEFT JOIN candidates c ON c.rowid=(SELECT n.rowid FROM candidates n WHERE '+observation_sql('n')+
-        '=o.id ORDER BY n.rowid DESC LIMIT 1) WHERE o.scan=? ORDER BY o.id',(scan['id'],))
+        'LEFT JOIN candidates c ON c.rowid='+latest_candidate_rowid('o.id')+
+        ' WHERE o.scan=? ORDER BY o.id',(scan['id'],))
     for row in rows:
         _hash_row(h,row)
         if row['rejected'] is not None:

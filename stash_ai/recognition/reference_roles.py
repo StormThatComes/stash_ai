@@ -14,6 +14,12 @@ def observation_sql(alias):
             f"json_extract({alias}.payload,'$.observation') END AS TEXT)")
 
 
+def latest_candidate_rowid(observation):
+    """Look up the terminal decision across policies using the observation index."""
+    return (f"(SELECT n.rowid FROM candidates n WHERE {observation_sql('n')}={observation} "
+            "ORDER BY n.rowid DESC LIMIT 1)")
+
+
 def strict_sql(observation='o', member='m'):
     reasons = ','.join(repr(reason) for reason in STRICT_REASONS)
     return (f"COALESCE((SELECT CASE WHEN c.status='accepted' AND c.person={member}.person "

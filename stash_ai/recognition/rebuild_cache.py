@@ -229,6 +229,7 @@ def validate_vectors(rows):
 
 @measured('cached_candidate_integrity')
 def complete(db,selected,policy,context):
+    from .reference_roles import latest_candidate_rowid
     performers={}
     try:
         for start in range(0,len(selected),256):
@@ -238,7 +239,8 @@ def complete(db,selected,policy,context):
             rows=streamed_rows(db,"SELECT c.id,c.person,c.status,c.scan,json_extract(c.payload,'$.observation') AS observation,"
                 "json_extract(c.payload,'$.reference_context') AS context,o.scan AS actual_scan,o.rejected,"
                 'o.dimensions,o.embedding,m.person AS member,p.performer,p.scope AS member_scope,'
-                'p.namespace AS member_namespace,s.scope AS scan_scope,s.namespace AS scan_namespace FROM candidates c '
+                'p.namespace AS member_namespace,s.scope AS scan_scope,s.namespace AS scan_namespace,'
+                'c.rowid='+latest_candidate_rowid('o.id')+' AS terminal FROM candidates c '
                 "LEFT JOIN observations o ON o.id=json_extract(c.payload,'$.observation') "
                 'LEFT JOIN scans s ON s.id=o.scan LEFT JOIN members m ON m.observation=o.id '
                 'LEFT JOIN people p ON p.id=m.person '
@@ -251,7 +253,7 @@ def complete(db,selected,policy,context):
                         expected=str(uuid.uuid5(uuid.UUID(row['observation']),policy))
                     except (ValueError,TypeError,AttributeError):
                         return False
-                    if (row['id']!=expected or row['scan']!=row['actual_scan'] or row['rejected'] is not None
+                    if (not row['terminal'] or row['id']!=expected or row['scan']!=row['actual_scan'] or row['rejected'] is not None
                             or row['context']!=context or row['status'] not in ('accepted','withheld')):
                         return False
                     if row['status']=='accepted':
