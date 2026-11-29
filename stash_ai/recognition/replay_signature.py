@@ -9,8 +9,8 @@ _immutable = ContextVar('recognition_immutable_fingerprints', default=())
 
 
 @contextmanager
-def immutable_scope(db):
-    token = _immutable.set((*_immutable.get(), (db, {})))
+def immutable_scope(db, scan_hashes=None):
+    token = _immutable.set((*_immutable.get(), (db, {}, scan_hashes or {})))
     try:
         yield
     finally:
@@ -18,7 +18,7 @@ def immutable_scope(db):
 
 
 def fingerprint(db, scope, namespace):
-    for connection, cache in reversed(_immutable.get()):
+    for connection, cache, _ in reversed(_immutable.get()):
         if connection is db:
             key = (scope, namespace)
             if key not in cache:
@@ -60,6 +60,13 @@ def _fingerprint(db, scope, namespace):
     def add(value):
         raw=b'b'+value if isinstance(value,bytes) else b'j'+json.dumps(value,allow_nan=False,separators=(',',':')).encode()
         result.update(str(len(raw)).encode()+b':'+raw)
+    from .replay_scan_inputs import TABLES, calculate, stored
+    from .dependency_schema import validate_triggers
+    supplied = next((values for connection, _, values in reversed(_immutable.get()) if connection is db), {})
+    audited = db.execute('PRAGMA user_version').fetchone()[0] >= 12
+    if audited:
+        validate_triggers(db, required=True)
+    scans = [r[0] for r in db.execute(scan+' ORDER BY id', scoped)]
     for table in sorted(rules):
         schema=db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone()
         add(table)
@@ -67,18 +74,17 @@ def _fingerprint(db, scope, namespace):
             add(None);continue
         add(schema[0])
         columns=[r[1] for r in db.execute(f'PRAGMA table_info({table})') if r[1] not in ('crop','rowid')]
+        if table in TABLES:
+            for scan_id in scans:
+                value = supplied.get((table, scan_id))
+                if value is None and audited:
+                    value = stored(db, table, scan_id)
+                add([scan_id, value or calculate(db, table, scan_id)])
+            # Keep original insertion ordering visible without rereading vector/quality payloads.
+            columns = ['observation', 'contract'] if table == 'person_evidence' else ['id']
         where,args=rules[table]
         for row in db.execute(f'SELECT {",".join(columns)} FROM {table} WHERE {where} ORDER BY rowid',args):
             add('row')
-            for column,value in zip(columns,row):
-                if (table,column) in (('person_evidence','metadata'),('body_observations','quality')):
-                    # These artifact-only fields are also excluded by the
-                    # audited matching dependency triggers. Preserve all other
-                    # fields, including unknown future evidence measurements.
-                    document=json.loads(value)
-                    if isinstance(document,dict):
-                        document.pop('crop_status',None)
-                        document.pop('crop_attempt_limit',None)
-                        value=json.dumps(document,sort_keys=True,separators=(',',':'),allow_nan=False)
+            for value in row:
                 add(value)
     return result.hexdigest()

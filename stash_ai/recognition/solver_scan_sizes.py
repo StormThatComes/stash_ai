@@ -53,6 +53,9 @@ def retain(db, scan):
         row = records(db, 's.id=?', (scan,)).fetchone()
         if row is None:
             return
+        if db.execute('PRAGMA user_version').fetchone()[0] >= 12:
+            from .replay_scan_inputs import retain as retain_inputs
+            retain_inputs(db, scan)
         amounts, hit = counts(db, row)
         if not hit:
             db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)',

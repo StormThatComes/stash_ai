@@ -117,3 +117,27 @@ def test_checkpoint_includes_aliases_and_explicit_scan_heads(tmp_path):
         scan=db.execute('SELECT id FROM scans LIMIT 1').fetchone()[0]
         db.execute('INSERT INTO metadata VALUES (?,?)',('recognition-scan-head:test',encoded(dict(scan=scan,latest_created_scan=scan))))
         assert fingerprint(db,'scope',ns)!=before
+
+
+def test_replay_hashes_reuse_unchanged_scans_and_recheck_modified_inputs(tmp_path, monkeypatch):
+    from stash_ai.recognition import replay_scan_inputs
+    from stash_ai.recognition.solver_scan_sizes import retain
+    config, _ = seeded(tmp_path)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        scans = list(db.execute('SELECT id,namespace FROM scans ORDER BY id'))
+        assert len(scans) >= 2
+        for scan, _ in scans:
+            retain(db, scan)
+        calls = []
+        calculate = replay_scan_inputs.calculate
+        def measured(conn, table, scan):
+            calls.append((table, scan))
+            return calculate(conn, table, scan)
+        monkeypatch.setattr(replay_scan_inputs, 'calculate', measured)
+        changed, ns = scans[0]
+        original = fingerprint(db, 'scope', ns)
+        assert calls == []
+        db.execute("UPDATE observations SET quality=json_set(quality,'$.sharpness',81) WHERE scan=?", (changed,))
+        assert fingerprint(db, 'scope', ns) != original
+        assert calls and {scan for _, scan in calls} == {changed}

@@ -137,8 +137,6 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         raise ValueError('targeted_trials must be a nonnegative integer.')
     if yaml_mode not in ('full', 'diff'):
         raise ValueError('YAML mode must be full or diff.')
-    from .scanning import scan_identity
-    from .person_signal import same_contract
     from .merge_solver_sampler import create
     learned=create(sampler,seed)
     sampler_metadata=learned.metadata if learned else dict(name='heuristic',seed=seed)
@@ -146,7 +144,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     from .merge_solver_robustness import confidence
     from .merge_solver_polish import Polisher, allowance
     from .merge_solver_tighten import Tightener
-    from .merge_solver_domains import normalize, support_baseline_changes
+    from .merge_solver_domains import support_baseline_changes
     input_config = config
     baseline_changes = support_baseline_changes(config)
     if strict is None:
@@ -388,7 +386,9 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         bidirectional.observe('baseline', {}, summaries['baseline'], ranking('baseline'), outcomes['baseline'])
         polishing = None
         tightening_reserve = None
-        sampled_for=None
+        from .solver_trial_schedule import Exploration, admit_trial
+        exploration = Exploration(config, search, bidirectional, learned, plans, scores, ranking,
+                                  feedback, summaries, options)
         normal_exhausted = False
         alternate_streak = 0
         def completed(name):
@@ -442,49 +442,9 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         while pending_search:
             yield None
         if compare_scene_strategies:
-            from .scene_strategy_validation import training_profiles, tuning_profiles
-            def scene_trial(label,parent,changes,phase):
-                nonlocal trials
-                changes = normalize(config,changes)
-                if strict_policy and strict_policy.violations(patched(config, changes), record=True):
-                    return None
-                patch = proposal(config,changes)
-                if not patch['changes']:
-                    return 'baseline'
-                if not plans.reserve(patch):
-                    return None
-                name = f'trial-{trials}'
-                trials += 1
-                plans.register(name, patch, family='hybrid', phase=phase, parent=parent, strategy=label)
-                return name
-            request.independent = True
-            for label,changes in training_profiles(config):
-                if trials>=search_limit:
-                    break
-                name = scene_trial(label,'baseline',changes,'scene_strategy')
-                if name:
-                    scene_trials[label] = [name]
-                    if name!='baseline':
-                        yield name,patched(config,plans.changes_for(name))
-            while any(n not in summaries and n not in failures for runs in scene_trials.values() for n in runs):
-                yield None
-            qualified = [(label,runs[0]) for label,runs in scene_trials.items() if runs[0] in scores]
-            unique = {}
-            for label,name in qualified:
-                unique.setdefault(name,label)
-            leaders = [(unique[name],name) for name in sorted(unique,key=ranking,reverse=True)[:2]]
-            finalists.extend(label for label,_ in leaders)
-            boundaries = {n: feedback.get(n,{}).get('scene_boundaries',()) for _,n in leaders}
-            for label,parent,changes in tuning_profiles(config,[(k,n,plans.changes_for(n)) for k,n in leaders],boundaries):
-                if trials>=search_limit:
-                    break
-                name = scene_trial(label,parent,changes,'scene_refinement')
-                if name and name!='baseline':
-                    scene_trials[label].append(name)
-                    yield name,patched(config,plans.changes_for(name))
-            while any(n not in summaries and n not in failures for runs in scene_trials.values() for n in runs):
-                yield None
-            request.independent = False
+            from .solver_trial_schedule import schedule_scene_trials
+            trials = yield from schedule_scene_trials(config, plans, strict_policy, request, trials,
+                search_limit, scene_trials, summaries, failures, scores, ranking, finalists, feedback)
         for epoch, total_budget in enumerate(budget_history):
             if epoch:
                 previous_limit = search_limit
@@ -537,26 +497,9 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                     family = 'hybrid' if any(k.startswith(PERSON_PREFIX) for k in changes) else 'face'
                     phase, parent = 'feasibility', 'baseline'
                 elif polishing is None and trials < search_limit-reserve:
-                    period = cadence(search.operators.get('tpe', {}), 5)
-                    tpe_due = (learned and not normal_exhausted and trials >= BASELINE_WARMUP and
-                        (trials % period == 0 if sampled_for is None else trials-sampled_for >= period))
-                    alternate = (bidirectional.next(trials, feedback, solved=summaries[best]['fully_solved'],
-                        force=normal_exhausted, interval=cadence(search.lanes.get('bidirectional', {}), 2))
-                        if not tpe_due and (alternate_streak < 2 or normal_exhausted) else None)
                     try:
-                        if tpe_due:
-                            sampled_for=trials
-                            history = [(plans.changes_for(n), ranking(n)) for n in scores]
-                            active=feedback[best]['provenance']['active_parameters']
-                            changes=learned.suggest(config,history,options,active,trials)
-                            family='hybrid' if any(k.startswith(PERSON_PREFIX) for k in changes) else 'face'
-                            phase,parent,strategy='adaptive',best,'tpe'
-                        elif alternate is not None:
-                            family, phase, parent, strategy, changes = alternate
-                        elif normal_exhausted:
-                            raise StopIteration
-                        else:
-                            family, phase, parent, strategy, changes = search.next()
+                        family, phase, parent, strategy, changes = exploration.next(
+                            trials, best, alternate_streak, normal_exhausted)
                     except StopIteration:
                         if pending_search:
                             # Completed workers may introduce new parents, blockers
@@ -586,30 +529,11 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                         break
                     family='hybrid' if any(k.startswith(PERSON_PREFIX) for k in changes) else 'face'
                 attempts += 1
-                try:
-                    changes = normalize(config, changes)
-                    if strict_policy:
-                        candidates = strict_policy.repairs(config, changes)
-                        if not candidates:
-                            search.rejected(family, strategy)
-                            continue
-                        changes = candidates[0]
-                except ValueError:
-                    search.rejected(family,strategy)
+                admitted = admit_trial(config, goals['namespace'], changes, strict_policy, plans)
+                if admitted is None:
+                    search.rejected(family, strategy)
                     continue
-                patch = proposal(config, changes)
-                if not plans.reserve(patch):
-                    search.rejected(family,strategy)
-                    continue
-                try:
-                    variant = patched(config, changes)
-                except ValueError:
-                    search.rejected(family,strategy)
-                    continue
-                if (scan_identity(variant, goals['namespace']) != scan_identity(config, goals['namespace']) or
-                        not same_contract(config, variant)):
-                    search.rejected(family,strategy)
-                    continue
+                patch, variant = admitted
                 name = f'trial-{trials}'
                 plan = plans.register(name, patch, family=family, phase=phase, parent=parent, strategy=strategy)
                 normalized = plan.changes

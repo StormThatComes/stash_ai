@@ -54,6 +54,10 @@ def fingerprint(config,goals,db,settings):
     source=source_fingerprint(db,goals['scope'],goals['namespace'])
     code=hashlib.sha256()
     for path in sorted(Path(__file__).parent.glob('*.py')):
+        # These modules only render interactive windows. Analytical inspection
+        # helpers remain part of the checkpoint contract.
+        if path.stem.endswith('_window') or path.stem in {'solver_display', 'tune_editor', 'tune_images', 'tune_phases'}:
+            continue
         code.update(path.name.encode());code.update(path.read_bytes())
     return dict(format=2,source=source,code=code.hexdigest(),
                 configuration=digest(plain(config.data)),document_version=config.document_version,
