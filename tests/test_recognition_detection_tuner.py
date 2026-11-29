@@ -500,3 +500,26 @@ def test_prompt_edits_coalesce_and_full_verification_bypasses_preview(root):
         assert 'A' in ui.cache
     finally:
         ui.close()
+
+
+def test_worker_async_close_queues_one_release_behind_running_inference():
+    from stash_ai.recognition.tune_worker import Worker
+    from threading import Event, get_ident
+    entered, unblock = Event(), Event()
+    calls = []
+    worker = Worker('async-close')
+    def infer():
+        calls.append(get_ident())
+        entered.set()
+        assert unblock.wait(5)
+    try:
+        worker.request(infer, pytest.fail, pytest.fail)
+        assert entered.wait(5)
+        closed = worker.close(lambda: calls.append(get_ident()), wait=False)
+        assert closed is worker.close(pytest.fail, wait=False)
+        assert not closed.done()
+    finally:
+        unblock.set()
+    closed.result(timeout=5)
+    worker.poll()
+    assert len(calls) == 2 and calls[0] == calls[1]

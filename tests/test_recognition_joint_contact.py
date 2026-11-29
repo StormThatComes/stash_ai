@@ -58,3 +58,13 @@ def test_decoded_candidate_cache_is_bounded_and_immutable():
         assert a.crop() is first and not first.flags.writeable
         b.crop()
         assert a.crop() is not first
+
+
+def test_large_component_explores_single_substitutions_within_budget():
+    # The option domains interact even though only one local winner conflicts.
+    selected = {i: candidate(i*4, i*4+4) for i in range(9)}
+    selected[1] = candidate(0, 4)
+    options = {i: [candidate(0, 36)] for i in selected}
+    options[1].append(candidate(4, 8))
+    assert not resolve_options(selected, options, [np.empty((0, 2))]*9, maximum=16)
+    assert selected[1].extent == (4, 0, 8, 4)
