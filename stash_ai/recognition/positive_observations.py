@@ -167,15 +167,17 @@ def assess(goals, status, observations, predicted):
         status.update(admissible=False, fully_solved=False)
 
 
-def measure(db, goals, expected, decisions):
+def measure(db, goals, expected, decisions, config):
     """Bound diagnostics to user-labelled cues and a small frozen scene roster."""
     import numpy as np
     from .database import encoded
     labels = {oid for item in goals['positive_observations'] for oid in item['observation_ids']}
+    from .body_identity import contract, policy
+    stamp, active_contract = policy(config), contract(config)
     selected = {row['observation']:row for row in decisions if row['observation'] in labels}
     sql = ('SELECT id,scan,cue FROM body_observations WHERE id IN (SELECT value FROM json_each(?)) '
-           'AND embedding IS NOT NULL ORDER BY scan,cue,id')
-    for scan,items in groupby(db.execute(sql,(encoded(sorted(selected)),)),key=lambda r:r[1]):
+           'AND contract=? AND embedding IS NOT NULL ORDER BY scan,cue,id')
+    for scan,items in groupby(db.execute(sql,(encoded(sorted(selected)),active_contract)),key=lambda r:r[1]):
         addresses = defaultdict(dict)
         # Keep the embedding reads bounded. Rank by cue, then interleave
         # shots within a perspective and perspectives within the owner's bank.
@@ -186,7 +188,7 @@ def measure(db, goals, expected, decisions):
                      json_extract(b.quality,'$.quality.orientation') view,
                      json_extract(b.quality,'$.quality.sharpness') sharp
               FROM body_observations b JOIN body_members m ON m.observation=b.id
-              WHERE b.scan=? AND m.status='accepted' AND m.role='anchor' AND b.embedding IS NOT NULL
+              WHERE b.scan=? AND b.contract=? AND m.policy=? AND m.status='accepted' AND m.role='anchor' AND b.embedding IS NOT NULL
                 AND b.id NOT IN (SELECT value FROM json_each(?))
             ), cues AS (
               SELECT *,row_number() OVER (PARTITION BY person,cue ORDER BY sharp DESC,id) slot FROM inputs
@@ -201,7 +203,7 @@ def measure(db, goals, expected, decisions):
               FROM views
             ) SELECT id,cue,person FROM ranked WHERE priority<=8 ORDER BY person,priority
         """
-        for ref,at,owner in db.execute(bank_sql,(scan,encoded(sorted(labels)))):
+        for ref,at,owner in db.execute(bank_sql,(scan,active_contract,stamp,encoded(sorted(labels)))):
             addresses[owner][at] = ref
         refs = [ref for bank in addresses.values() for ref in bank.values()]
         vectors = {oid:np.frombuffer(blob,dtype='<f4') for oid,blob in db.execute(
@@ -299,12 +301,17 @@ def proposals(config, goals, decisions, membership):
         witnesses = row.get('witnesses') or []
         measures = row.get('measurements') or {}
         expected = probe['expected']
-        if witnesses and all(membership.get(k)==expected for k in witnesses):
+        recorded = measures.get('reference_count')
+        complete = bool(witnesses) and recorded == len(set(witnesses))
+        probe['witness_coverage'] = 'complete' if complete else 'partial' if witnesses else 'missing'
+        basis = 'verified_bank'
+        if complete and all(membership.get(k)==expected for k in witnesses):
             for gate,field in (('match_threshold','score'),('cohesion_threshold','minimum')):
                 threshold = measures.get(field)
                 if threshold is not None and 0<threshold<parameter(config.data,prefix+gate):
                     patch[prefix+gate] = at_or_below(threshold)
         if not patch and row.get('track_blocker',{}).get('reason')=='body_similarity':
+            basis = 'measured_track'
             blocker = row['track_blocker']
             measured = blocker.get('measured')
             if (isinstance(measured,(int,float)) and 0<measured<parameter(config.data,prefix+'track_similarity_threshold')
@@ -312,6 +319,7 @@ def proposals(config, goals, decisions, membership):
                     measured-blocker.get('partner_score',-1)>=parameter(config.data,prefix+'ambiguity_margin')):
                 patch[prefix+'track_similarity_threshold'] = at_or_below(measured)
         if not patch:
+            basis = 'nearest_witness_hypothesis'
             # Try the direct body threshold as a hypothesis; full replay still
             # checks minimum cohesion, all competitors and independent support.
             for gate in ('match_threshold','cohesion_threshold'):
@@ -322,7 +330,7 @@ def proposals(config, goals, decisions, membership):
         patch = normalize(config,patch)
         if patch:
             key = index[oid],tuple(sorted(patch.items()))
-            options.setdefault(key,dict(set=index[oid],observation=oid,stage=probe['stage'],patch=patch))
+            options.setdefault(key,dict(set=index[oid],observation=oid,stage=probe['stage'],basis=basis,patch=patch))
     # Round-robin the sets before spending a bounded trial budget.
     from .merge_solver_diagnostics import round_robin
     groups = defaultdict(list)

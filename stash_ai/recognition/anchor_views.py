@@ -314,7 +314,18 @@ def apply_anchor_views(database, selected, config, *, progress=None):
                     'match_score': score, 'threshold': threshold, 'minimum': lowest,
                     'cohesion_threshold': grouping['view_cohesion_threshold'],
                     **({'rival_cluster': ranked[1][0], 'runner': ranked[1][1][0]} if len(ranked)>1 else {}),
-                    'ambiguity_margin': margin}
+                    'ambiguity_margin': margin,
+                    'view_gates': {
+                        'construction': ['clustering.view_min_support'],
+                        'match': [key for key, value in (
+                            ('recognition.match_threshold', settings['match_threshold']),
+                            ('clustering.view_match_threshold', grouping['view_match_threshold']))
+                            if value == threshold] + ['clustering.view_cohesion_threshold'],
+                        'competition': [key for key, value in (
+                            ('recognition.ambiguity_margin', settings['ambiguity_margin']),
+                            ('clustering.view_ambiguity_margin', grouping['view_ambiguity_margin']))
+                            if value == margin],
+                        'attachment': ['clustering.view_attach_min_support']}}
                 db.execute("UPDATE candidates SET person=?,status='pending',"
                            "payload=json_set(payload,'$.reason','anchor_view_pending',"
                            "'$.anchor_view',json(?),'$.anchor_view_probe','pending_support') WHERE id=?",

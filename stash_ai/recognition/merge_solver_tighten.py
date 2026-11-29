@@ -80,8 +80,15 @@ def route_parameters(decisions):
                 keys.update(FACE)
             if reason == 'auxiliary_identity':
                 keys.update(AUXILIARY)
-            if 'view' in reason or row.get('face_view'):
-                keys.update(FACE+VIEW)
+            if row.get('view_gates') and reason == 'anchor_view_identity':
+                for stage in ('match', 'competition', 'attachment'):
+                    keys.update(row['view_gates'].get(stage, ()))
+            elif reason in ('anchor_view_identity', 'view_identity'):
+                keys.update(('recognition.match_threshold', 'clustering.view_match_threshold',
+                             'clustering.view_cohesion_threshold', 'clustering.view_attach_min_support',
+                             'recognition.ambiguity_margin', 'clustering.view_ambiguity_margin'))
+            if row.get('face_view'):
+                keys.update(('clustering.view_match_threshold', 'clustering.view_cohesion_threshold'))
             if reason == 'same_scene_identity':
                 keys.update(FACE+CONTEXT)
             if row.get('cooccurring_merge'):
