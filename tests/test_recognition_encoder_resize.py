@@ -136,3 +136,36 @@ def test_invalid_interpolators_rejected_on_config_load(group, key, value):
     settings[key] = value
     with pytest.raises(ValueError, match=key):
         validate(data)
+
+
+@pytest.mark.parametrize('method', ['lanczos4', 'spline36'])
+def test_accepted_sharpness_pixels_exclude_outside_source_impulse(method):
+    from stash_ai.recognition.model_input_quality import project_masks
+    rng = np.random.default_rng(59)
+    pixels = rng.integers(32, 224, (160, 160, 3), dtype=np.uint8)
+    mask = np.zeros((160, 160), bool)
+    mask[37:113, 42:117] = True
+    reference = face_input(Image.fromarray(pixels), FACE, [1, 0, 0, 0, 1, 0], method=method)
+    support = project_masks(mask[None], [reference])[0]
+    assert support.any()
+    pixels[~mask] = 255
+    altered = face_input(Image.fromarray(pixels), FACE, [1, 0, 0, 0, 1, 0], method=method)
+    np.testing.assert_array_equal(altered[0][support], reference[0][support])
+    torch_support = project_masks(torch.from_numpy(mask[None]), [reference], torch)
+    np.testing.assert_array_equal(support, torch_support[0].numpy())
+
+
+def test_body_sharpness_handoff_reuses_matching_encoder_pixels(monkeypatch):
+    from stash_ai.recognition import sapiensid_v1 as model
+    from stash_ai.recognition.model_input_quality import body
+    from unittest.mock import Mock
+    resize = BodyResize('no_upscale', 'area')
+    prepare = Mock(wraps=model.preprocess)
+    monkeypatch.setattr(model, 'preprocess', prepare)
+    with Image.new('RGB', (19, 31), (36, 54, 81)) as image:
+        body(image, resize=resize)
+        model.prepare_person_input(image, [[-1, -1]]*22, resize)
+        assert prepare.call_count == 1
+        image.putpixel((2, 3), (36, 55, 81))
+        model.prepare_person_input(image, [[-1, -1]]*22, resize)
+        assert prepare.call_count == 2
