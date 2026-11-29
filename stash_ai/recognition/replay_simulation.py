@@ -118,7 +118,7 @@ def prepared_replay(db, config, scope, ns, installation, reuse_history, progress
 
 def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=None, variant_stream=None, inspect_trial=None,
             progress=None, allow_partial_selection=False, reuse_history=True, restore_trial=None, record_trial=None,
-            prepared_selection=None, trial_error=None, parallel_request=None, parallel_accept=None, journal=None,
+            prepared_selection=None, trial_error=None, lifecycle=None, parallel_request=None, parallel_accept=None, journal=None,
             compact_trial_reports=False, followup_variants=None, trial_context=None, input_control=None, prepare_private_trial=None):
     """Stream one trial at a time; retain only baseline and compact summaries.
 
@@ -128,6 +128,12 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
     Serial callers may generate followup_variants from their record_trial results.
     These use the same baseline, snapshot and contract checks as initial variants.
     """
+    def finish_trial(name, item):
+        if lifecycle is not None:
+            lifecycle.finish(name, item)
+        if progress:
+            progress(name, 'failed' if item.get('failed') else 'complete', item)
+
     if (trial_context or prepare_private_trial) and (parallel_request or restore_trial or variant_stream):
         raise ValueError('Stage interventions require fresh serial trials.')
     ns = namespace(config)
@@ -221,6 +227,8 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                             raise ValueError('Simulation variants must preserve model, person and VTT scan contracts.')
                         from .trial_evaluation import settings_for_replay
                         settings = settings_for_replay(settings, runtime)
+                        if lifecycle is not None:
+                            lifecycle.start(name)
                         if progress and (not pool or name == 'baseline'):
                             progress(name, 'start', None)
                         restored = restore_trial(name,settings) if restore_trial else None
@@ -233,10 +241,10 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                                 context['baseline_body_identities'] = item.get('independent_person', {}).get('identities', [])
                             if item.get('failed'):
                                 result.setdefault('failed_trials', {})[name] = item
-                                if progress:progress(name, 'failed', item)
+                                finish_trial(name, item)
                                 continue
                             result['trials'][name]=item
-                            if progress:progress(name,'complete',item)
+                            finish_trial(name, item)
                             continue
                         started = time.perf_counter()
                         cpu_started = time.process_time()
@@ -297,7 +305,7 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                                 failure['recovered_evaluation'] = True
                             result.setdefault('failed_trials', {})[name] = failure
                             if record_trial:record_trial(name, settings, failure, inputs)
-                            if progress:progress(name, 'failed', failure)
+                            finish_trial(name, failure)
                             continue
                         if baseline is None:
                             baseline = predictions
@@ -346,8 +354,7 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                             record_trial(name,settings,item,inputs)
                             if runtime and runtime.profile:
                                 result['performance']['journal_seconds'] += time.perf_counter()-journal_started
-                        if progress:
-                            progress(name, 'complete', item)
+                        finish_trial(name, item)
                 except KeyboardInterrupt:
                     if variant_stream is None:
                         raise
