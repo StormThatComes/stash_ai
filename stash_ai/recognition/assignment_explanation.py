@@ -34,6 +34,9 @@ FACE_PROOF = {
     'selected_cohort_identity': 'shared_reference', 'historical_cohort_identity': 'historical_reference',
     'late_strict_identity': 'shared_reference',
 }
+RECOVERY_PROOFS = {'pose_uncertain': 'pose_recovery', 'strict_appearance': 'strict_appearance',
+                   'final_recovery': 'final_recovery'}
+FACE_PROOF.update({prefix + '_insufficient_support': field for prefix, field in RECOVERY_PROOFS.items()})
 MEASUREMENTS = ('score', 'face_score', 'similarity', 'match_score', 'mean_score', 'minimum',
                 'track_floor', 'threshold', 'match_threshold', 'cohesion_threshold', 'ambiguity_margin',
                 'required_margin', 'independent_support', 'anchor_support', 'rival_score', 'runner', 'rival',
@@ -94,6 +97,44 @@ def merge_path(source, merges, target):
     return result if source == target else []
 
 
+def terminal_face_evidence(payload):
+    """Resolve the recorded assignment route before reading any measurements."""
+    reason = payload.get('reason')
+    origin = payload.get('body_merge_origin') or {}
+    original = origin.get('reason') or (payload.get('prior_reason') if reason in ('hybrid_identity', 'body_global_identity') else None)
+    route = original or reason
+    proof = payload.get(FACE_PROOF.get(route)) or {}
+    if route == 'late_strict_identity' and not proof:
+        proof = payload.get('provisional_pool') or payload.get('historical_reference') or {}
+    if route in ('candidate_group', 'known_identity') and payload.get('compared_references'):
+        proof = dict(proof, scoring_references=payload['compared_references'])
+    data = {k: proof[k] for k in (*MEASUREMENTS, 'ranking_score', 'minimum_query_support') if proof.get(k) is not None}
+    for field, gate in (('threshold','match_gate_range'), ('cohesion_threshold','cohesion_gate_range')):
+        if gate in proof:
+            low, high = proof[gate]
+            data[field] = low if low == high else f'{low:g} to {high:g} across this cohort'
+    # Historical strict and relaxed-pose decisions stored a base view threshold;
+    # its exact effective gate was not recorded for each scoring route.
+    if 'match_gate_range' not in proof and proof.get('mode') in ('view','strict') and 'ranking_score' in proof:
+        for field in ('threshold','cohesion_threshold'):
+            if field in data:
+                data['base_view_' + field] = data.pop(field)
+    # The score that passed can differ from the initial ranking score.
+    for alias, fields in (('score', ('mean_score', 'match_score')), ('runner', ('rival_score',)),
+                          ('threshold', ('match_threshold',)), ('required_margin', ('ambiguity_margin',))):
+        for field in fields:
+            if field in data:
+                data.setdefault(alias, data[field])
+                break
+    local_scores = ('known_identity', 'candidate_group', 'same_scene_identity', 'auxiliary_identity', 'view_identity',
+                    'ambiguous_identity', 'insufficient_match_or_cohesion', 'auxiliary_ambiguous', 'auxiliary_unmatched')
+    if route in local_scores and proof.get('stage') != 'seed' and payload.get('scores'):
+        data.setdefault('score', payload['scores'][0])
+        if len(payload['scores']) > 1:
+            data.setdefault('runner', payload['scores'][1])
+    return route, proof, data
+
+
 def face(decisions, assignment, merges, target):
     variants = []
     for item in decisions:
@@ -102,30 +143,8 @@ def face(decisions, assignment, merges, target):
             continue
         payload = item['recorded']
         reason = payload.get('reason')
+        route, proof, data = terminal_face_evidence(payload)
         origin = payload.get('body_merge_origin') or {}
-        original = origin.get('reason') or (payload.get('prior_reason') if reason in ('hybrid_identity', 'body_global_identity') else None)
-        route = original or reason
-        proof = payload.get(FACE_PROOF.get(route)) or {}
-        if route == 'late_strict_identity' and not proof:
-            proof = payload.get('provisional_pool') or payload.get('historical_reference') or {}
-        if route in ('candidate_group', 'known_identity') and payload.get('compared_references'):
-            proof = dict(proof, scoring_references=payload['compared_references'])
-        data = {k: proof[k] for k in MEASUREMENTS if proof.get(k) is not None}
-        for field, gate in (('threshold','match_gate_range'), ('cohesion_threshold','cohesion_gate_range')):
-            if gate in proof:
-                low, high = proof[gate]
-                data[field] = low if low == high else f'{low:g} to {high:g} across this cohort'
-        # Historical strict and relaxed-pose decisions stored a base view threshold;
-        # its exact effective gate was not recorded for each scoring route.
-        if 'match_gate_range' not in proof and proof.get('mode') in ('view','strict') and 'ranking_score' in proof:
-            for field in ('threshold','cohesion_threshold'):
-                if field in data:
-                    data['base_view_' + field] = data.pop(field)
-        if (route in ('known_identity', 'candidate_group', 'same_scene_identity', 'auxiliary_identity', 'view_identity')
-                and payload.get('scores')):
-            data['score'] = payload['scores'][0]
-            if len(payload['scores']) > 1:
-                data['runner'] = payload['scores'][1]
         source = origin.get('person') or payload.get('merged_from') or item['person_id']
         path = merge_path(source, merges, target)
         local_edges = payload.get('replay_merge_chain') or ()

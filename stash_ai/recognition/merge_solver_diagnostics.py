@@ -104,6 +104,7 @@ def latest_decisions(db, observation_ids):
     import json
     from .reference_roles import observation_sql, index
     from .decision_contexts import unpack
+    from .assignment_explanation import FACE_PROOF, RECOVERY_PROOFS, references, terminal_face_evidence
     index(db)  # The solver calls this only on its disposable replay database.
     rows = db.execute('SELECT o.id,c.scan,c.person,c.status,c.payload FROM observations o '
         'JOIN candidates c ON c.rowid=(SELECT c2.rowid FROM candidates c2 WHERE '+
@@ -114,21 +115,18 @@ def latest_decisions(db, observation_ids):
         payload = unpack(db, row['payload'])
         merge_proofs = [payload[k] for k in ('strict_partition', 'global_view_merge', 'final_subcomponent_merge')
                         if isinstance(payload.get(k), dict)]
-        evidence = payload.get('hybrid_query') or payload.get('view_prototype') or payload.get('strict_confirmation') or {}
-        samples = evidence.get('core_observations') or evidence.get('support_examples') or evidence.get('support_ids') or ()
-        scores = payload.get('scores') or ()
-        measurements = {k:v for k,v in payload.items() if type(v) in (int,float,bool)
-                        and any(t in k for t in ('score','similarity','threshold','support','margin'))}
-        for key,value in [('score',evidence.get('score',evidence.get('match_score',scores[0] if scores else None))),
-                          ('runner',evidence.get('rival_score',scores[1] if len(scores)>1 else None))]:
-            if type(value) in (int,float):
-                measurements[key] = value
+        route, proof, metrics = terminal_face_evidence(payload)
+        samples = dict.fromkeys(ref['observation'] for ref in references(proof, 'face'))
+        measurements = {key: value for key, value in metrics.items() if type(value) in (int, float, bool)
+                        or key in ('threshold', 'cohesion_threshold') and isinstance(value, str)}
+        recovery = FACE_PROOF.get(route) in RECOVERY_PROOFS.values()
         result.append(dict(observation=row['id'], scan=row['scan'], status=row['status'],
-            owner=row['person'], witnesses=list(samples)[:8],
+            owner=row['person'], rival=metrics.get('rival_cluster'), witnesses=list(samples)[:8],
             reason=payload.get('reason'), hybrid_merge=payload.get('hybrid_merge'),
             face_view=any(p.get('authority') == 'strict_view' for p in merge_proofs),
             cooccurring_merge=any(p.get('cooccurring') for p in merge_proofs),
-            hybrid_query=payload.get('hybrid_query'), measurements=measurements))
+            hybrid_query=proof if route == 'hybrid_query' else None, measurements=measurements,
+            **({'recovery_parameters': proof.get('recovery_parameters', [])} if recovery else {})))
     from .body_identity import available
     if available(db):
         for row in db.execute('SELECT b.id,b.scan,m.status,m.person,m.proof FROM body_members m '
@@ -153,8 +151,9 @@ def latest_decisions(db, observation_ids):
 
 def diagnostic_record(settings, decisions, queries, hybrid, quality, *, wrong=None):
     trace, active = [], Counter()
-    def add(stage, reason, observation=None, **detail):
-        parameters = GATES.get(reason, ())
+    def add(stage, reason, observation=None, *, parameters=None, **detail):
+        if parameters is None:
+            parameters = GATES.get(reason, ())
         active.update(parameters)
         trace.append(dict(stage=stage, reason=reason, observation=observation,
             parameters=list(parameters), requires_evidence=reason in HARD, **detail))
@@ -177,8 +176,12 @@ def diagnostic_record(settings, decisions, queries, hybrid, quality, *, wrong=No
             if blocker:
                 details = {k:blocker[k] for k in ('scene','cue','observation_cue','rival','peer','measured','limit','partner_score','partner_observation') if k in blocker}
                 add('body_track','track_' + blocker['reason'],row['observation'],**details)
-            add('assignment', row['reason'], row['observation'],
-                **({'keypoint_rules':row['keypoint_rules']} if 'keypoint_rules' in row else {}))
+            detail = {'keypoint_rules': row['keypoint_rules']} if 'keypoint_rules' in row else {}
+            if 'recovery_parameters' in row and row['reason'].endswith('_insufficient_support'):
+                support = 'clustering.view_attach_min_support'
+                detail['parameters'] = [support] if support in row['recovery_parameters'] else []
+                detail['minimum_query_support'] = row['measurements'].get('minimum_query_support')
+            add('assignment', row['reason'], row['observation'], **detail)
     for row in queries.get('decisions', ()):
         add('hybrid_query.'+row['stage'], row['reason'], row['observation'], details=row.get('details', {}))
     for q in queries.get('queries', ()):

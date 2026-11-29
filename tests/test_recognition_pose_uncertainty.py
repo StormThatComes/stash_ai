@@ -89,3 +89,92 @@ def test_neutral_boundary_preserves_yaw_direction(offset,side,opposite):
     g = [16,16,128,128,49,60,111,60,80+62*offset,84,56,108,104,108,.99]
     assert pose_matches(g, 'neutral') and pose_matches(g, side)
     assert not pose_matches(g, opposite)
+
+
+@pytest.mark.parametrize('options, accepted', [
+    ({}, True), ({'view_attach_min_support': 3}, False), ({'view_match_threshold': .94}, False),
+])
+def test_recovery_measurements_follow_the_terminal_replay(tmp_path, options, accepted):
+    from stash_ai.recognition.assignment_explanation import face
+    from stash_ai.recognition.clustering import matching_policy
+    from stash_ai.recognition.identity_report import _assignment, _decisions
+    from stash_ai.recognition.merge_solver_diagnostics import diagnostic_record, latest_decisions
+    from stash_ai.recognition.merge_solver_tighten import route_parameters
+
+    config = config_for(tmp_path, **options)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        first, _ = scan(state, config, '1', [A]*3 + [X]*3, count=6)
+        second, _ = scan(state, config, '2', [C]*2, count=2)
+        queries = set()
+        for oid, raw in db.execute('SELECT id,geometry FROM observations WHERE scan=?', (second,)).fetchall():
+            geometry = json.loads(raw)
+            geometry[8] = 80 + .16*62
+            db.execute('UPDATE observations SET geometry=? WHERE id=?', (json.dumps(geometry), oid))
+            queries.add(oid)
+        db.commit()
+        rebuild_selected(state, [dict(scene='1', scan=first), dict(scene='2', scan=second)], config)
+        feedback = latest_decisions(db, queries)
+        assert len(feedback) == 2
+        assert {r['status'] for r in feedback} == {'accepted' if accepted else 'withheld'}
+        active = route_parameters(feedback)
+        if not accepted:
+            assert not active
+            if 'view_attach_min_support' in options:
+                for row in feedback:
+                    assert row['reason'] == 'pose_uncertain_insufficient_support'
+                    assert row['measurements']['minimum_query_support'] == 3
+                    assert len(row['witnesses']) == 3
+                diagnostics = diagnostic_record(config, feedback, {}, {}, [])
+                assert diagnostics['active_parameters'] == {'clustering.view_attach_min_support': 2}
+            return
+
+        assert active['clustering.view_attach_min_support'] == active['clustering.view_match_threshold'] == 2
+        assert 'clustering.cohesion_threshold' not in active and 'recognition.min_merge_support' not in active
+        owner = feedback[0]['owner']
+        decisions = _decisions(db, {'id': owner}, {owner}, matching_policy(config))
+        for row in feedback:
+            samples = decisions[row['observation']]
+            step, = face(samples, _assignment(samples), {}, owner)['decisions']
+            assert step['reason'] == row['reason'] == 'pose_uncertain_identity'
+            metrics = row['measurements']
+            for field, expected in (('score', .913973093), ('threshold', .824),
+                                    ('cohesion_threshold', .8), ('required_margin', .12)):
+                assert metrics[field] == step['metrics'][field] == pytest.approx(expected)
+            assert len(row['witnesses']) == 3
+            assert set(row['witnesses']) == {r['observation'] for r in step['references']}
+
+
+def test_old_recovery_keeps_base_gates_and_competitors_separate():
+    from stash_ai.recognition.assignment_explanation import terminal_face_evidence
+    proof = dict(mode='strict', mean_score=.87, ranking_score=.95, threshold=.9,
+                 cohesion_threshold=.8, rival_score=.71)
+    payload = dict(reason='final_recovery_identity', final_recovery=proof, scores=[1., .99])
+    _, _, metrics = terminal_face_evidence(payload)
+    assert (metrics['score'], metrics['runner'], metrics['base_view_threshold']) == (.87, .71, .9)
+    assert 'threshold' not in metrics and 'cohesion_threshold' not in metrics
+    proof.update(match_gate_range=[.79, .83], cohesion_gate_range=[.74, .74])
+    _, _, metrics = terminal_face_evidence(payload)
+    assert metrics['threshold'] == '0.79 to 0.83 across this cohort'
+    assert metrics['cohesion_threshold'] == .74
+
+
+def test_seed_and_unrelated_probe_do_not_supply_match_scores():
+    from stash_ai.recognition.assignment_explanation import terminal_face_evidence
+    seed = dict(reason='candidate_group', face_comparison={'stage': 'seed', 'required_support': 3},
+                scores=[.6, .59], hybrid_query={'score': 1.})
+    assert terminal_face_evidence(seed)[2] == {'required_support': 3}
+
+
+@pytest.mark.parametrize('mode, appearance, expected', [
+    ('strict', False, {'recognition.match_threshold', 'clustering.cohesion_threshold', 'recognition.ambiguity_margin'}),
+    ('view', True, {'recognition.match_threshold', 'clustering.cohesion_threshold', 'clustering.view_ambiguity_margin'}),
+    ('view', False, {'recognition.match_threshold', 'clustering.view_match_threshold',
+                     'clustering.view_cohesion_threshold', 'clustering.view_ambiguity_margin'}),
+])
+def test_recovery_credits_only_parameters_setting_the_cutoff(tmp_path, mode, appearance, expected):
+    from stash_ai.recognition.pose_recovery import _comparison_parameters
+    threshold = config_for(tmp_path).data['recognition']['match_threshold']
+    config = config_for(tmp_path, view_match_threshold=threshold, view_ambiguity_margin=.2)
+    proof = dict(mode=mode, strict_appearance=appearance, threshold=threshold, ambiguity_margin=.2)
+    assert set(_comparison_parameters(proof, config)) == expected
