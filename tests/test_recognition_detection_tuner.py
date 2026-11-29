@@ -523,3 +523,36 @@ def test_worker_async_close_queues_one_release_behind_running_inference():
     closed.result(timeout=5)
     worker.poll()
     assert len(calls) == 2 and calls[0] == calls[1]
+
+
+@pytest.mark.parametrize(('path', 'maximum'), [('face.quality.min_sharpness', 100000),
+                                               ('body.collection.min_sharpness', 1000000)])
+def test_legacy_sharpness_text_and_yaml_share_domain_without_extending_slider(tmp_path, monkeypatch, path, maximum):
+    pytest.importorskip('tkinter')
+    from stash_ai.recognition.config import load
+    from stash_ai.recognition.config_help import HELP
+    from stash_ai.recognition.config_layout import get, v2_document
+    from stash_ai.recognition.tune_editor import Settings, bounds
+
+    source = tmp_path/'config.yml'
+    source.write_text('version: 2\nface: {quality: {sharpness_metric: raw}}\n')
+    settings = Settings(load(source))
+    monkeypatch.setitem(HELP, path, 'Translated operator help (0..1).')
+    assert bounds(path) == (0, 100)
+    for value in (150, maximum):
+        settings.edit(path, str(value))
+        assert get(v2_document(settings.effective().data), path) == value
+    with pytest.raises(ValueError):
+        settings.edit(path, str(maximum + 1))
+
+
+def test_all_numeric_tuner_fields_have_typed_domains():
+    pytest.importorskip('tkinter')
+    from stash_ai.recognition.config import load
+    from stash_ai.recognition.parameter_domains import DETECTION_FIELDS
+    from stash_ai.recognition.tune_editor import Settings
+
+    settings = Settings(load(Path(__file__).resolve().parents[1] / 'facial_recognition.yml'))
+    for path, value in settings.base.items():
+        if value is None or type(value) in (float, int):
+            assert path in DETECTION_FIELDS

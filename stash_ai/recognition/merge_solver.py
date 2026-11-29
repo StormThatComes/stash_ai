@@ -207,7 +207,6 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     # Keep room for ordinary tuning; a two-trial run can still try one probe.
     probe_budget = min(feasibility_trials, search_limit-1, max(1, (search_limit-1)//2))
     probes = deque(profiles(config)) if probe_budget else deque()
-    failures = {}
     from .merge_solver_targeted import TargetedSearch
     targeted = TargetedSearch(min(targeted_trials, search_limit-1, max(1, (search_limit-1)//3)))
     selected_scans = {s['id'] for s in scans}
@@ -241,20 +240,19 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     hybrid_changes = list(hybrid['proposals'])
     initial_changes = tuple(hybrid_changes)
     plans = TrialPlans(input_config, config, baseline_changes)
-    summaries, scores, durations = {}, {}, {}
+    summaries, scores = {}, {}
     feedback, outcomes = {}, {}
     query_feedback = QueryFeedback(goals)
-    latest_feedback = {}
+    from .solver_trial_session import TrialSession
+    session = TrialSession(plans, options, hybrid, hybrid_changes, query_feedback,
+                           parallel=bool(runtime and runtime.trials > 1))
+    latest_feedback = session.feedback
     search = None
     bidirectional = None
     stop_reason = None
     best = None
     robustness = {}
-    restored_count = 0
-    restored_name = None
-    restored_names = set()
     written_winner = None
-    probe_state = None
     def check_proposal(changes):
         if strict_policy:
             strict_policy.verify(patched(input_config, changes))
@@ -360,14 +358,13 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             query_feedback.visits[key] = query_feedback.visits.get(key, 0) + amount
         latest_feedback['query']['sampling_visits'] = dict(query_feedback.visits)
         query_feedback.priorities = dict(latest_feedback.get('targets', {}).get('priorities', {}))
-    retire = lambda name: None
     pending_search = {}
     scene_trials = {}
     finalists = []
     from .solver_local_screen import LocalScreen
     local_screen = LocalScreen(journal)
     def stream():
-        nonlocal search, bidirectional, stop_reason, retire, search_limit, rule_profiles
+        nonlocal search, bidirectional, stop_reason, search_limit, rule_profiles
         trials, attempts, probes_attempted = 1, 0, 0
         search_families = ('hybrid', 'face') if config.data['sapiensid']['enabled'] else ('face',)
         def screen(candidates, family):
@@ -396,7 +393,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             if name not in pending_search:
                 return
             normalized, family, phase, parent, strategy = pending_search.pop(name)
-            if name in failures:
+            if name in session.failures:
                 search.rejected(family, strategy)
                 return
             tightening.observe(normalized, summaries[name]['fully_solved'] and
@@ -405,7 +402,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             alternate_streak = alternate_streak+1 if phase == 'bidirectional' else 0
             search.completed(phase, parent=parent)
             improved = search.observe(name, normalized, ranking(name), outcomes[name], family=family, operator=strategy,
-                elapsed=durations.get(name,0.), blockers=sorted({r['reason'] for r in feedback[name]['provenance']['blocker_trace']}), phase=phase,
+                elapsed=session.durations.get(name,0.), blockers=sorted({r['reason'] for r in feedback[name]['provenance']['blocker_trace']}), phase=phase,
                 mechanisms=feedback[name].get('mechanisms'), admissible=summaries[name]['admissible'],
                 intermediate=milestones(summaries[name], feedback[name].get('mechanisms')))
             if improved or search.last_progress or (search.stop_reason == 'frontier_exhausted' and name in search.beam):
@@ -423,7 +420,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                         set(sorted(scores,key=ranking,reverse=True)[:2]) - set(pending_search) -
                         {v[3] for v in pending_search.values()}):
                 del feedback[old]
-        retire = completed
+        session.retire = completed
         for repair in repair_alternatives:
             if trials >= search_limit:
                 break
@@ -444,7 +441,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         if compare_scene_strategies:
             from .solver_trial_schedule import schedule_scene_trials
             trials = yield from schedule_scene_trials(config, plans, strict_policy, request, trials,
-                search_limit, scene_trials, summaries, failures, scores, ranking, finalists, feedback)
+                search_limit, scene_trials, summaries, session.failures, scores, ranking, finalists, feedback)
         for epoch, total_budget in enumerate(budget_history):
             if epoch:
                 previous_limit = search_limit
@@ -580,46 +577,38 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             if stop_reason is None:
                 stop_reason = 'max_trials' if trials >= search_limit else 'proposal_limit'
     def restore(name,settings):
-        nonlocal best,restored_count,restored_name
+        nonlocal best
         if journal is None or name not in journal.records:return None
-        restored_name = name
-        restored_names.add(name)
         record=journal.get(name)
         if record['configuration']!=digest(settings.data):
             raise ValueError('Checkpoint search reconstruction diverged; completed trials were not reused.')
         state=deepcopy(record['state'])
+        session.restored.add(name)
         if state.get('failed'):
-            failures[name] = deepcopy(record['item'])
-            query_feedback.reset()
-            query_feedback.visits = state['visits']
-            restored_count += 1
+            session.restore_failure(name, deepcopy(record['item']), state)
             return deepcopy(record['item']), baseline.predictions
         summaries[name]=state['status'];outcomes[name]=state['outcome']
-        latest_feedback.clear();latest_feedback.update(state['feedback']);feedback[name]=latest_feedback.copy()
+        session.restore_feedback(state)
+        feedback[name] = latest_feedback.copy()
         score_trial(name, summaries[name], record['item']['outside_impact'])
-        query_feedback.visits = dict(latest_feedback['query'].get('sampling_visits', {}))
-        query_feedback.priorities = dict(latest_feedback.get('targets', {}).get('priorities', {}))
-        options.clear();options.update(state['options'])
-        hybrid.clear();hybrid.update(state['hybrid']);hybrid_changes[:]=state['hybrid_changes']
         robustness.clear();robustness.update(state['robustness'])
         if name=='baseline' and not compare_input:
             baseline.capture(summaries[name], journal.restore_baseline(state))
         best = max(scores, key=ranking)
-        restored_count += 1
         return deepcopy(record['item']),baseline.predictions
     def record(name,settings,item,inputs):
         nonlocal written_winner
         if item.get('failed'):
             if journal is not None:
-                journal.record(name, settings, item, dict(failed=True, visits=dict(query_feedback.visits)), None)
+                journal.record(name, settings, item, dict(failed=True, visits=dict(query_feedback.visits), priorities=dict(query_feedback.priorities)), None)
             return
         winner_text=(configuration_document(input_config,selected(best),inputs,mode=yaml_mode)
                      if winner_writer and written_winner!=best else None)
         if journal is not None:
             baseline_fields = journal.baseline_state(baseline.predictions) if name == 'baseline' else {}
-            state=deepcopy(dict(status=summaries[name],outcome=outcomes[name],
-                feedback=latest_feedback,options=options,hybrid=hybrid,hybrid_changes=hybrid_changes,
-                robustness=robustness,**baseline_fields))
+            state = session.snapshot()
+            state.update(deepcopy(dict(status=summaries[name], outcome=outcomes[name],
+                                       robustness=robustness, **baseline_fields)))
             journal.record(name,settings,item,state,winner_text)
         elif winner_text is not None:winner_writer.write(winner_text)
         if winner_text is not None:written_winner=best
@@ -627,7 +616,6 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     reported_best = None
     winner_state = {}
     def trial_progress(name, stage, item):
-        nonlocal probe_state
         nonlocal last_stage_progress, reported_best, winner_state
         if stage.startswith('stage: '):
             import time
@@ -635,16 +623,8 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             if now - last_stage_progress < 1.:
                 return
             last_stage_progress = now
-        if stage == 'complete':
-            durations[name]=item['elapsed_seconds']
-            retire(name)
-        elif stage == 'failed':
-            retire(name)
         if stage == 'start':
             plan = plans.trials[name]
-            probe_state = (deepcopy(dict(options=options, hybrid=hybrid, hybrid_changes=hybrid_changes,
-                feedback=latest_feedback, visits=query_feedback.visits, priorities=query_feedback.priorities))
-                if plan.origin.get('search_phase') == 'feasibility' else None)
             item = {**plan.transition, 'search_parent': None, **plan.origin}
         try:
             if progress:
@@ -652,7 +632,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                 if stage == 'complete':
                     report_coverage(hybrid)
                 if getattr(progress, 'show_winner', False) and stage in ('complete', 'failed'):
-                    event = dict(item, restored_result=name == restored_name or item.get('recovered_evaluation', False))
+                    event = dict(item, restored_result=name in session.restored or item.get('recovered_evaluation', False))
                     if stage == 'complete' and best != reported_best:
                         previous = reported_best
                         reported_best = best
@@ -682,22 +662,14 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     def trial_error(name, settings, exc, stage):
         if name == 'baseline' or not resource_limit(exc):
             return None
-        query_feedback.reset()
-        if probe_state is not None and not (runtime and runtime.trials > 1):
-            options.clear(); options.update(probe_state['options'])
-            hybrid.clear(); hybrid.update(probe_state['hybrid'])
-            hybrid_changes[:] = probe_state['hybrid_changes']
-            latest_feedback.clear(); latest_feedback.update(probe_state['feedback'])
-            query_feedback.visits = probe_state['visits']
-            query_feedback.priorities = probe_state['priorities']
         item = dict(reason='resource_limit', error=str(exc), diagnostics=list(getattr(exc, '__notes__', ())),
                     trial_profile=getattr(exc,'trial_profile',None), resource=exc.document(),
                     stage=stage, **plans.trials[name].origin, **plans.input_patch(name))
-        failures[name] = item
+        session.fail(name, item)
         return item
     with observe_queries(query_feedback):
         result = replay(config, {}, source=db, scope=goals['scope'], consume=consume, variant_stream=stream,
-            inspect_trial=inspect, progress=trial_progress, allow_partial_selection=True,
+            inspect_trial=inspect, lifecycle=session, progress=trial_progress, allow_partial_selection=True,
             restore_trial=restore,record_trial=record,prepared_selection=replay_selection,trial_error=trial_error,
             parallel_request=request if runtime and runtime.trials > 1 else None,
             parallel_accept=accept, journal=journal, compact_trial_reports=True,
@@ -764,10 +736,10 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             search=dict(local_screen=local_screen.info,scene_finalists={k:{c['parameter']:c['proposed'] for c in plans.input_patch(
                             max((n for n in scene_trials[k] if n in scores),key=ranking))['changes']}
                                          for k in finalists},scene_families_tested=len(scene_trials),
-                        max_trials=maximum,budget_history=list(budget_history),sampler=sampler_metadata, executed=len(result['trials']) + int('input_control' in result),restored_trials=restored_count + int(control_restored),
+                        max_trials=maximum,budget_history=list(budget_history),sampler=sampler_metadata, executed=len(result['trials']) + int('input_control' in result),restored_trials=len(session.restored) + int(control_restored),
                         recovered_evaluations=sum(bool(t.get('recovered_evaluation')) for items in
-                            (result['trials'], failures) for n,t in items.items() if n not in restored_names),
-                        attempted=len(result['trials'])+len(failures) + int('input_control' in result), failed_trials=len(failures),
+                            (result['trials'], session.failures) for n,t in items.items() if n not in session.restored),
+                        attempted=len(result['trials'])+len(session.failures) + int('input_control' in result), failed_trials=len(session.failures),
                         scheduling='targeted_then_feasibility_and_bidirectional_beam_then_tightening',
                         tightening=tightening.report(plans.changes_for(best) if best is not None else None),
                         execution=runtime.document() if runtime else None,
@@ -794,7 +766,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                         executed_by_phase={phase: sum(plans.trials[name].origin.get('search_phase') == phase
                             for name in result['trials']) for phase in phases},
                         tested_hybrid_values=tested_hybrid,
-                        budget_exhausted=len(result['trials'])+len(failures) >= candidate_budget,
+                        budget_exhausted=len(result['trials'])+len(session.failures) >= candidate_budget,
                         selection_scope='completed_trials_including_baseline',
                         proves_optimality=False, proves_infeasibility=False))
 

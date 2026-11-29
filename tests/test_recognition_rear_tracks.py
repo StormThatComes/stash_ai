@@ -207,6 +207,8 @@ def test_two_different_face_roots_veto_independent_local_gallery():
     recover(rows,decisions,seeds,defaults(),scores,SimpleNamespace(allows=lambda *args:True))
     assert decisions['11']['person'] is None
     assert decisions['11']['track_blocker']['reason']=='different_face_root'
+    assert decisions['11']['reason'] == 'different_face_root'
+    assert decisions['11']['previous_attempts'][-1]['reason'] == 'body_anchor_quality'
 
 
 def test_two_separately_rooted_scenes_build_one_external_view(tmp_path):
