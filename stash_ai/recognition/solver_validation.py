@@ -1,7 +1,7 @@
 """Labelled, scene-disjoint evaluation of one frozen solver finalist."""
 from collections import Counter, defaultdict
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 
@@ -131,6 +131,60 @@ def _locations(source, selected, ids, *, timing=None):
     return result
 
 
+@dataclass
+class HoldoutLabels:
+    """One resolved population for every replay of a frozen holdout selection."""
+    samples: dict[str, dict]
+    labels: dict[str, str]
+    locations: dict[str, tuple[str, int]]
+    timing: dict
+    explicit: dict[str, str]
+    groups: dict[tuple[str, int, str], list[str]]
+    bindings: dict[tuple[str, int, str], dict]
+    unbound: dict[tuple[str, int, str], dict]
+    swap_cases: list[tuple[str, int, str, str]]
+
+    def visible_scores(self, decisions):
+        from .contact_holdout import visible_scores
+        references = (oid for oid in self.explicit if self.samples[oid].get('reference'))
+        return visible_scores(self.groups, decisions, self.explicit, references, self.bindings)
+
+    def metrics(self, decisions, *, partner_sets=()):
+        scores = _metrics(self.labels, self.samples, self.locations, decisions,
+                          partner_sets=partner_sets, timing=self.timing, unbound=self.unbound)
+        scores['visible'] = self.visible_scores(decisions)
+        return scores
+
+
+def resolve_holdout_labels(db, config, scans, samples, visible):
+    """Combine explicit addresses, geometry-bound bodies and people without a detection."""
+    from .body_identity import enabled as body_enabled
+    from .contact_holdout import physical_inputs
+    explicit = {oid: row['truth'] for oid, row in samples.items()}
+    timing = {}
+    locations = _locations(db, scans, explicit, timing=timing)
+    if explicit.keys() != locations.keys():
+        raise ValueError('Every truth label must address an observation in the selected latest scans.')
+    groups, cases = physical_inputs(db, config, scans, visible, explicit, locations)
+    bindings = {(scene, int(cue), person['truth']): person for scene, cues in visible.items()
+                for cue, people in cues.items() for person in people}
+    if not body_enabled(config):
+        groups = {key: [oid for oid in ids if oid in explicit] for key, ids in groups.items()}
+        cases = []
+    resolved = dict(samples)
+    for key, addresses in groups.items():
+        person = bindings[key]
+        for oid in addresses:
+            sample = samples.get(oid, {'truth': person['truth'], 'slices': []})
+            resolved[oid] = {**sample, 'slices': sorted(set(sample['slices']).union(person.get('slices', ())))}
+    inferred = resolved.keys() - explicit.keys()
+    if inferred:
+        locations.update(_locations(db, scans, inferred, timing=timing))
+    labels = {oid: row['truth'] for oid, row in resolved.items()}
+    unbound = {key: bindings[key] for key, addresses in groups.items() if not addresses}
+    return HoldoutLabels(resolved, labels, locations, timing, explicit, groups, bindings, unbound, cases)
+
+
 def read_manifest(manifest_path):
     path = Path(manifest_path)
     def unique(pairs):
@@ -175,12 +229,18 @@ def read_manifest(manifest_path):
             cues[str(cue)].append(dict(truth=truth,binding='unbound'))
         visible = {scenes[0]:dict(cues)}
     validate(visible,scenes)
+    for cues in visible.values():
+        for people in cues.values():
+            for person in people:
+                slices = person.get('slices', [])
+                if not isinstance(slices, list) or any(not isinstance(name, str) for name in slices):
+                    raise ValueError('Expected a list of slice names for a visible person.')
     return (scenes, samples, labels, (path.parent/database).resolve() if database else None,
             document.get('series', []), triples, visible)
 
 
 def validate_winner(config, training, result, manifest_path, *, manifest=None, progress=None, compare_strategies=False):
-    scenes, samples, labels, database, series, triples, visible = manifest or read_manifest(manifest_path)
+    scenes, samples, _, database, series, triples, visible = manifest or read_manifest(manifest_path)
     conflict = training.execute('SELECT DISTINCT scene FROM scans WHERE scope=? AND namespace=? AND '
                                 'scene IN (SELECT value FROM json_each(?)) LIMIT 1',
                                 (result['scope'],result['namespace'],encoded(scenes))).fetchone()
@@ -222,27 +282,13 @@ def validate_winner(config, training, result, manifest_path, *, manifest=None, p
         def announce(name):
             if progress:
                 progress(f'Holdout {name} · {len(scans)} scenes · {len(labels)} labels')
-        from .contact_holdout import physical_inputs, visible_scores, spread
-        timing = {}
-        locations = _locations(source,scans,labels,timing=timing)
-        groups,cases = physical_inputs(source,settings,scans,visible,labels,locations)
-        bindings = {(scene,int(cue),p['truth']):p for scene,cues in visible.items()
-                    for cue,people in cues.items() for p in people}
-        from .body_identity import enabled as body_enabled
-        replay_labels = dict(labels)
-        if body_enabled(settings):
-            for (_,_,truth),addresses in groups.items():
-                for oid in addresses:
-                    replay_labels.setdefault(oid,truth)
-        else:
-            groups = {k:[oid for oid in ids if oid in labels] for k,ids in groups.items()}
-            cases = []
-        unbound = {key:bindings[key] for key,ids in groups.items() if not ids}
-        if not replay_labels:
+        population = resolve_holdout_labels(source, settings, scans, samples, visible)
+        samples, labels, locations = population.samples, population.labels, population.locations
+        timing, unbound = population.timing, population.unbound
+        if not labels:
             from .crowd_labels import detection_counts
             from .body_observations import contract
-            measured = _metrics({}, {}, {}, {}, unbound=unbound)
-            measured['visible'] = visible_scores(groups,{}, {},bindings=bindings)
+            measured = population.metrics({})
             return dict(verdict=dict(status='insufficient_coverage',measures={}),scenes=scenes,labelled=0,
                         detection=detection_counts(source,scans,visible,contract(settings)),
                         metrics={'baseline/joint':measured,'winner/joint':measured},omissions=[],incremental={},
@@ -282,28 +328,26 @@ def validate_winner(config, training, result, manifest_path, *, manifest=None, p
                     selected[name] = controls[name]
         stress_variants = {'winner':winner, **selected}
         tested = ('baseline', *stress_variants)
-        full = evaluate(settings,replay_labels,variants={'winner':winner,**strategies},variant_started=announce,**options)
+        full = evaluate(settings,labels,variants={'winner':winner,**strategies},variant_started=announce,**options)
         predicted = full['trials']['winner/joint']['decisions']
-        references = [oid for oid,row in samples.items() if row.get('reference')]
-        metrics = {name:dict(_metrics(labels,samples,locations,trial['decisions'],partner_sets=triples,timing=timing,unbound=unbound),
-                             visible=visible_scores(groups,trial['decisions'],labels,references,bindings)) for name,trial in full['trials'].items()}
+        metrics = {name: population.metrics(trial['decisions'], partner_sets=triples)
+                   for name, trial in full['trials'].items()}
         strategy_results = {name:strategy_summary(cfg,metrics.pop(name+'/joint'),labels,locations,
                             full['trials'][name+'/joint']['decisions']) for name,cfg in strategies.items()}
         contamination = dict(status='no_labelled_contact_pair')
-        if cases:
-            from .contact_holdout import stress_cases
-            all_locations = _locations(source,scans,replay_labels)
+        if population.swap_cases:
+            from .contact_holdout import stress_cases, spread
             episodes = []
-            for kind,case in stress_cases(cases,visible,scans,samples,locations):
+            for kind,case in stress_cases(population.swap_cases,visible,scans,samples,locations):
                 scene = next(s['scene'] for s in scans if s['id']==case[0])
-                stressed = evaluate(settings,replay_labels,variants=stress_variants,swapped_bodies=case,**options)
+                stressed = evaluate(settings,labels,variants=stress_variants,swapped_bodies=case,**options)
                 item = dict(kind=kind,scene=scene,cue=case[1],bodies=list(case[2:]))
                 for name in tested:
                     key = name+'/joint'
                     decisions = stressed['trials'][key]['decisions']
                     before = full['trials'][key]['decisions']
-                    item[name] = dict(visible=visible_scores(groups,decisions,labels,references,bindings),
-                        **spread(before,decisions,all_locations,scene,case[1],replay_labels))
+                    item[name] = dict(visible=population.visible_scores(decisions),
+                        **spread(before,decisions,locations,scene,case[1],labels))
                 episodes.append(item)
             first = episodes[0]
             contamination = dict(status='tested',episodes=episodes,scene=first['scene'],cue=first['cue'],
