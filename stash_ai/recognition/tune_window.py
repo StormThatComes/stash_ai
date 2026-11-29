@@ -361,14 +361,20 @@ class Tuner:
     def close(self):
         self.root.after_cancel(self.poll_id)
         self.stop.set()
-        try:
-            try:
-                self.media.close(self.browser.close)
-            finally:
-                self.inference.close(self.detector.close)
-        finally:
-            self.live.close()
-            self.body.destroy()
+        cleanup = [self.media.close(self.browser.close, wait=False),
+                   self.inference.close(self.detector.close, wait=False), *self.live.close()]
+        self.body.destroy()
+        # Keep Tcl and its UI-owned objects alive while inference releases on its owner.
+        done = tk.BooleanVar(master=self.root)
+        def check():
+            if all(job.done() for job in cleanup):
+                done.set(True)
+            else:
+                self.root.after(20, check)
+        self.root.after_idle(check)
+        self.root.wait_variable(done)
+        for job in cleanup:
+            job.result()
 
 
 def execute(args, config, *, services=None):

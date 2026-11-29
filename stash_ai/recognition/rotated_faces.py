@@ -93,7 +93,7 @@ def restore(face, box, ccw):
     return checked_detection([min(a[0],c[0]),min(a[1],c[1]),(w if type(ccw) is int else h),(h if type(ccw) is int else w),*marks,face.score])
 
 
-def detect_head(backend, image, box, turn, people, owner, faces, *, contact=False):
+def detect_head(backend, image, box, turn, people, owner, faces, *, contact=False, outcome=None):
     from .quality import alignment_measurements
     from .sapiensid_backend import associate
     from .face_landmark_repair import same_box
@@ -125,6 +125,8 @@ def detect_head(backend, image, box, turn, people, owner, faces, *, contact=Fals
             if any(conflicting_duplicate(face, other, measured, owner) for other in faces):
                 continue
         elif any(same_box(face, other) or duplicate_face(face, other) for other in faces):
+            if outcome is not None:
+                outcome[0] = "duplicate"
             continue
         if associate(faces+[face], measured)[-1] == owner:
             options.append(candidate)
@@ -178,16 +180,18 @@ def recover(db, scan, source, config, acquire, visibility, release):
     expected = contract(config)
     from .dependencies import supported, version, store
     durable = supported(db)
+    def generation():
+        return encoded(['accepted-capacity-v1', version(db, 'raw-body', scan), version(db, 'raw-observations', scan)])
     def certify():
         if durable:
             with db:
-                store(db,CONTRACT,scan,expected,version(db,'raw-body',scan),expected)
+                store(db,CONTRACT,scan,expected,version(db,'raw-body',scan),generation())
     if durable and db.execute('SELECT 1 FROM evidence_fingerprints WHERE kind=? AND key=? AND policy=? AND version=? AND digest=?',
-                              (CONTRACT,scan,expected,version(db,'raw-body',scan),expected)).fetchone():
+                              (CONTRACT,scan,expected,version(db,'raw-body',scan),generation())).fetchone():
         return
     planned = {}
     for row in db.execute("""SELECT id,cue,geometry FROM body_observations WHERE scan=? AND contract=?
-            AND face IS NULL AND json_extract(quality,'$.rotated_face_checked') IS NULL ORDER BY cue,id""",(scan,expected)):
+            AND face IS NULL AND COALESCE(json_extract(quality,'$.rotated_face_outcome'),'legacy') IN ('legacy','capacity') ORDER BY cue,id""",(scan,expected)):
         cue = source.cues[row['cue']]
         geometry = json.loads(row['geometry'])
         crop = head_crop(geometry,cue.rect[2:])
@@ -208,17 +212,22 @@ def recover(db, scan, source, config, acquire, visibility, release):
                         rows = list(db.execute('SELECT id,geometry FROM body_observations WHERE scan=? AND contract=? AND cue=? ORDER BY id',
                                                (scan,expected,index)))
                         people = [json.loads(row['geometry']) for row in rows]
-                        faces = [checked_detection(json.loads(raw)) for raw, in db.execute(
-                            'SELECT geometry FROM observations WHERE scan=? AND cue=? ORDER BY id',(scan,index))]
+                        stored = db.execute('SELECT geometry,rejected FROM observations WHERE scan=? AND cue=? ORDER BY id',
+                                            (scan, index)).fetchall()
+                        faces = [checked_detection(json.loads(raw)) for raw, _ in stored]
+                        accepted_count = sum(reason is None for _, reason in stored)
                         with db:
                             for i,row in enumerate(rows):
                                 if row['id'] not in planned[index]:
                                     continue
                                 box,ccw = planned[index][row['id']]
-                                db.execute("UPDATE body_observations SET quality=json_set(quality,'$.rotated_face_checked',1) WHERE id=?",(row['id'],))
-                                if len(faces)>=config.data['detection']['max_faces_per_frame']:
+                                if accepted_count >= config.data['detection']['max_faces_per_frame']:
+                                    db.execute("UPDATE body_observations SET quality=json_set(json_remove(quality,'$.rotated_face_checked'),'$.rotated_face_outcome','capacity') WHERE id=?", (row['id'],))
                                     continue
-                                recovered = detect_head(backend,image,box,ccw,people,i,faces)
+                                outcome = ['attempted']
+                                recovered = detect_head(backend,image,box,ccw,people,i,faces,outcome=outcome)
+                                db.execute("UPDATE body_observations SET quality=json_set(quality,'$.rotated_face_checked',1,'$.rotated_face_outcome',?) WHERE id=?",
+                                           ('detected' if recovered else outcome[0],row['id']))
                                 if recovered is None:
                                     continue
                                 face,ccw = recovered
@@ -226,7 +235,9 @@ def recover(db, scan, source, config, acquire, visibility, release):
                                 if store_recovered(db, scan, index, cue, image, config, backend, visibility, face, row,
                                                    contract_key=CONTRACT,
                                                    provenance=dict(rotated_head_source=row['id'], rotated_head_degrees=degrees)):
+                                    db.execute("UPDATE body_observations SET quality=json_set(quality,'$.rotated_face_outcome','accepted') WHERE id=?", (row['id'],))
                                     faces.append(face)
+                                    accepted_count += 1
                             repair_projections(db,config,scan,cue=index)
                         completed.add(index)
             if completed != planned.keys():

@@ -36,6 +36,7 @@ def record(history, raw, score, title, box, prompts, own, foreign, limbs, attemp
     history.bytes += charge
     history.samples.append(MaskSample(title, raw.shape, np.packbits(raw, axis=None).tobytes(), float(score),
                                       tuple(box), *(a.copy() for a in arrays), attempt_key))
+    return history.samples[-1]
 
 
 def preview(source, sample, settings, view):

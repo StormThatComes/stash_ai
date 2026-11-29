@@ -136,5 +136,4 @@ class LiveMasks(ttk.Frame):
             worker.poll()
 
     def close(self):
-        for worker in self.workers.values():
-            worker.close(lambda: None)
+        return [worker.close(lambda: None, wait=False) for worker in self.workers.values()]

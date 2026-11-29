@@ -134,7 +134,7 @@ def _apply(db, scan, index, cue, image, config, model, visibility, inputs):
         crop = head_crop(inputs.people[owner], image.size)
         if crop is None:
             continue
-        db.execute("UPDATE body_observations SET quality=json_set(quality,'$.rotated_face_checked',1) WHERE id=?",
+        db.execute("UPDATE body_observations SET quality=json_set(quality,'$.rotated_face_checked',1,'$.rotated_face_outcome','contact_attempted') WHERE id=?",
                    (bodies[owner]['id'],))
         result = detect_head(model(), image, *crop, inputs.people, owner, existing + blockers, contact=True)
         if result and store(owner, result[0]):

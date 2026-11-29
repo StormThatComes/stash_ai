@@ -266,12 +266,22 @@ def _resolve_group(candidates, options, evidence, maximum):
     from itertools import product
     keys = sorted(candidates)
     domains = [[candidates[i], *options.get(i,())] for i in keys]
-    if math.prod(map(len,domains)) > maximum:
-        return shared_masks(candidates,evidence)
+    choices_to_test = product(*domains)
+    if math.prod(map(len, domains)) > maximum:
+        # Test each person's first alternative before its second alternative.
+        from itertools import islice
+        def substitutions():
+            original = [domain[0] for domain in domains]
+            yield original
+            for depth in range(1, max(map(len, domains))):
+                for index, domain in enumerate(domains):
+                    if depth < len(domain):
+                        yield [*original[:index], domain[depth], *original[index+1:]]
+        choices_to_test = islice(substitutions(), maximum)
     best = None
     selected = None
     pair_cache={}
-    for choices in product(*domains):
+    for choices in choices_to_test:
         proposal = dict(zip(keys,choices))
         conflicts=set()
         for n,i in enumerate(keys):
@@ -296,6 +306,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
     active = list(jobs)
     candidates = {}
     options_by_person = {}
+    alternative_samples = {}
     blocked = set()
     conflicts = set()
     rejected = set()
@@ -456,6 +467,12 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                         if packed_bytes + alt.bits.nbytes <= 16 * 1024**2:
                             options_by_person.setdefault(i, []).append(alt)
                             packed_bytes += alt.bits.nbytes
+                            if history is not None:
+                                sample = record_sample(history, variants[v][0], variants[v][1],
+                                    f'P{i} · attempt {attempt} · candidate {v}', bounds[i], positive,
+                                    evidence[i], foreign, limbs, (i, attempt, v))
+                                if sample is not None:
+                                    alternative_samples[i, attempt, v] = sample
             supplied = None
             conflicts = resolve_options(candidates, options_by_person, evidence, settings.get('max_mask_combinations',256)) | blocked
             active = [(i, available, foreign) for i, available, foreign in jobs
@@ -475,6 +492,14 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
             from .mask_uncertainty import boundary_fraction
             records[i]['mask_boundary_fraction']=boundary_fraction(mask)
             if records[i]['mask_variant'] != candidate.variant:
+                key = i, records[i]['mask_attempts'], candidate.variant
+                if key in alternative_samples:
+                    from dataclasses import replace
+                    history = phases.active(image)
+                    sample = alternative_samples[key]
+                    index = next(j for j, item in enumerate(history.samples) if item is sample)
+                    history.samples.pop(index)
+                    history.samples.insert(0, replace(sample, title='Final cross-person choice · ' + sample.title))
                 records[i].update(mask_variant=candidate.variant, mask_score=candidate.quality,
                                   mask_pixels=candidate.pixels, separated=False)
                 records[i].pop('component_edits', None)
