@@ -7,7 +7,7 @@ from contextlib import closing
 import hashlib
 import json
 from . import assignment_explanation as explain
-from .identity_inspection import TABLES, RelatedMerges
+from .identity_inspection import TABLES
 from .identity_report import _select, _decisions, _assignment
 from .inspection_members import query
 from .inspection_runtime import open_readonly, stamp, check_cancelled
@@ -24,6 +24,33 @@ def key(kind, address):
 
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+def _family(db, person):
+    rows = db.execute('WITH RECURSIVE family(id) AS (SELECT ? UNION '
+        'SELECT m.source FROM identity_merges m JOIN family f ON m.target=f.id '
+        'JOIN people p ON p.id=m.source WHERE p.scope=? AND p.namespace=?) '
+        "SELECT f.id,m.target,json_extract(m.evidence,'$.route') AS route FROM family f "
+        'LEFT JOIN identity_merges m ON m.source=f.id',
+        (person['id'], person['scope'], person['namespace']))
+    family, merges = set(), {}
+    for source, target, route in rows:
+        family.add(source)
+        if target is not None:
+            merges[source] = dict(target=target, evidence=dict(route=route))
+    return family, merges
+
+
+def _locate_references(db, person, nodes):
+    for kind, (table, _) in TABLES.items():
+        ids = [n['observation'] for n in nodes.values() if n.get('kind') == kind and not n['current_member']]
+        if not ids:
+            continue
+        check_cancelled()
+        for address, scene, cue in db.execute(f'SELECT o.id,s.scene,o.cue FROM {table} o JOIN scans s ON s.id=o.scan '
+                'WHERE o.id IN (SELECT value FROM json_each(?)) AND s.scope=? AND s.namespace=?',
+                (json.dumps(ids), person['scope'], person['namespace'])):
+            nodes[key(kind, address)].update(scene=scene, cue=cue, availability='retained_context')
 
 
 def build(reader, *, scene=None, kind=None, state=None, offset=0, limit=PAGE_SIZE):
@@ -54,41 +81,42 @@ def build(reader, *, scene=None, kind=None, state=None, offset=0, limit=PAGE_SIZ
         total = db.execute('SELECT COUNT(*) FROM ('+sql+')', args).fetchone()[0]
         rows = [dict(r) for r in db.execute(sql+' ORDER BY CAST(scene AS INTEGER),scene,cue,kind,id LIMIT ? OFFSET ?',
                                           [*args,limit,offset])]
-        family = {r[0] for r in db.execute('WITH RECURSIVE family(id) AS (SELECT ? UNION '
-            'SELECT m.source FROM identity_merges m JOIN family f ON m.target=f.id '
-            'JOIN people p ON p.id=m.source WHERE p.scope=? AND p.namespace=?) SELECT id FROM family',
-            (person['id'],person['scope'],person['namespace']))}
-        merges = RelatedMerges(db, family)
+        check_cancelled()
+        family, merges = _family(db, person)
+        face_ids = [r['id'] for r in rows if r['kind'] == 'face']
+        body_ids = [r['id'] for r in rows if r['kind'] == 'body']
+        face_decisions, authority, body_members = {}, {}, {}
+        if face_ids:
+            face_decisions = _decisions(db, person, family, reader.face_policy, observation_ids=face_ids)
+            authority = {r[0]: r[1:] for r in db.execute('SELECT o.id,'+strict_sql()+','+verified_sql()+
+                ' FROM observations o JOIN members m ON m.observation=o.id WHERE o.id IN (SELECT value FROM json_each(?))',
+                (json.dumps(face_ids),))}
+        if body_ids:
+            body_members = {r['observation']: r for r in db.execute('SELECT m.*,o.face FROM body_members m '
+                'JOIN body_observations o ON o.id=m.observation WHERE o.id IN (SELECT value FROM json_each(?))',
+                (json.dumps(body_ids),))}
         for row in rows:
             node(dict(row,id=key(row['kind'],row['id']),observation=row['id'],type='observation',
                       current_member=True,authority='unknown',provenance='current_membership'))
         def reference(ref):
             identifier = key(ref['kind'],ref['observation'])
             if identifier in nodes: return identifier
-            table = TABLES[ref['kind']][0]
-            found = db.execute(f'SELECT o.id,s.scene,o.cue FROM {table} o JOIN scans s ON s.id=o.scan '
-                'WHERE o.id=? AND s.scope=? AND s.namespace=?',
-                (ref['observation'],person['scope'],person['namespace'])).fetchone()
             node(dict(id=identifier,type='observation',kind=ref['kind'],observation=ref['observation'],
-                      scene=found['scene'] if found else None,cue=found['cue'] if found else None,
-                      state='reference',authority='unknown',current_member=False,
-                      availability='retained_context' if found else 'unavailable_in_scope',
-                      provenance='recorded_reference'))
+                      scene=None,cue=None,state='reference',authority='unknown',current_member=False,
+                      availability='unavailable_in_scope',provenance='recorded_reference'))
             return identifier
         for row in rows:
             check_cancelled()
             target = key(row['kind'],row['id'])
             if row['kind']=='face':
-                decisions = _decisions(db,person,family,reader.face_policy,observation=row['id']).get(row['id'],[])
+                decisions = face_decisions.get(row['id'], [])
                 trace = explain.face(decisions,_assignment(decisions),merges,person['id'])
-                authority = db.execute('SELECT '+strict_sql()+','+verified_sql()+' FROM observations o '
-                    'JOIN members m ON m.observation=o.id WHERE o.id=?',(row['id'],)).fetchone()
+                strict, verified = authority[row['id']]
                 # Legacy SQL admits missing decisions. The graph never invents authority from it.
-                nodes[target]['authority'] = ('strict_route' if authority[0] else 'direct_auxiliary' if authority[1]
+                nodes[target]['authority'] = ('strict_route' if strict else 'direct_auxiliary' if verified
                                                else 'attachment_only') if decisions else 'unknown'
             else:
-                member = db.execute('SELECT m.*,o.face FROM body_members m JOIN body_observations o '
-                                    'ON o.id=m.observation WHERE o.id=?',(row['id'],)).fetchone()
+                member = body_members[row['id']]
                 proof = json.loads(member['proof'])
                 trace = explain.body(proof,linked_face=member['face'],role=member['role'],status=member['status'],
                     policy=member['policy'],current=member['policy']==reader.body_policy,merges=merges,target=person['id'])
@@ -134,6 +162,7 @@ def build(reader, *, scene=None, kind=None, state=None, offset=0, limit=PAGE_SIZ
                         edge(rid,view,'medoid' if label=='View medoid' else 'view_support',provenance)
                     else:
                         edge(rid,did,relation,provenance)
+        _locate_references(db, person, nodes)
         result = dict(nodes=list(nodes.values()),edges=list(edges.values()),total=total,offset=offset,
                       more=offset+len(rows)<total,omitted=omitted,person=person,requested=requested,revision=revision,
                       complete=False,coverage='Retained references only; absent links do not prove independence.')

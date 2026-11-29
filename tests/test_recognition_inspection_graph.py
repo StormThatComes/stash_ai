@@ -166,3 +166,44 @@ def test_graph_bounds_and_rejects_revision_changes(tmp_path,monkeypatch):
     stamps=iter([('before',),('after',)])
     monkeypatch.setattr(graph,'stamp',lambda _:next(stamps))
     with pytest.raises(ValueError,match='changed'):graph.build(reader)
+
+
+def test_page_batches_packed_history_and_external_references(tmp_path, monkeypatch):
+    from stash_ai.recognition import inspection_graph as graph
+    from stash_ai.recognition.decision_contexts import Packer
+
+    config, person, _ = seed(tmp_path, 101)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        pack = Packer(db)
+        rows = db.execute('SELECT * FROM candidates').fetchall()
+        for row in rows:
+            payload = json.loads(row['payload'])
+            oid = payload['observation']
+            payload.update(reason='known_identity', compared_references=['missing-' + oid],
+                           same_scene_merge={'source': 'old'})
+            db.execute('UPDATE candidates SET payload=?,policy=? WHERE id=?',
+                       (pack(json.dumps(payload)), 'old-policy', row['id']))
+        db.commit()
+
+    statements = []
+    original = graph.open_readonly
+    def counted(path):
+        db = original(path)
+        db.set_trace_callback(statements.append)
+        return db
+    monkeypatch.setattr(graph, 'open_readonly', counted)
+    reader = IdentityReader(config, identity_id=person)
+    counts = []
+    for size in (1, 10, 100):
+        statements.clear()
+        page = build(reader, kind='face', limit=size)
+        counts.append(sum(sql.lstrip().upper().startswith(('SELECT', 'WITH')) for sql in statements))
+        members = [n for n in page['nodes'] if n.get('current_member')]
+        assert page['total'] == 101 and page['more'] and len(members) == size
+        assert len(page['edges']) == 2*size
+        assert all(n['authority'] == 'strict_route' and n['evidence_status'] == 'recorded_other_policy'
+                   for n in members)
+        missing = [n for n in page['nodes'] if n.get('availability') == 'unavailable_in_scope']
+        assert {n['observation'] for n in missing} == {'missing-' + n['observation'] for n in members}
+    assert counts[0] == counts[1] == counts[2] <= 12

@@ -79,20 +79,29 @@ def _merges(db, person):
                                status=row['status'], evidence=_object(row['evidence'])) for row in rows]
 
 
-def _decisions(db, person, family, policy, *, observation=None):
+def _decisions(db, person, family, policy, *, observation=None, observation_ids=None):
     from .reference_roles import observation_sql
-    condition = "" if observation is None else " AND " + observation_sql("c") + "=?"
-    args = (person["id"],) if observation is None else (person["id"], observation)
+    from .decision_contexts import unpack, unpack_many
+    source, args = 'observations o', []
+    if observation_ids is not None:
+        # Drive indexed lookups from the page even for a very large identity.
+        source = 'json_each(?) page CROSS JOIN observations o ON o.id=page.value'
+        args.append(json.dumps(observation_ids))
+    condition = ''
+    args.append(person['id'])
+    if observation is not None:
+        condition = " AND o.id=?"
+        args.append(observation)
     result = defaultdict(list)
-    # One metadata pass over this person's members; avoid a full candidate-table
-    # lookup for every exported image. Historical policies remain separate.
-    rows = db.execute(
-        "SELECT c.* FROM candidates c JOIN observations o ON o.scan=c.scan "
+    rows = db.execute(f'SELECT c.* FROM {source} JOIN candidates c ON o.scan=c.scan '
         f"AND o.id={observation_sql('c')} "
         'JOIN members m ON m.observation=o.id WHERE m.person=?' + condition + ' ORDER BY c.policy,c.id', args)
-    for row in rows:
-        from .decision_contexts import unpack
-        payload = unpack(db,row['payload'])
+    if observation_ids is None:
+        decisions = ((row, unpack(db, row['payload'])) for row in rows)
+    else:
+        page = list(rows)
+        decisions = zip(page, unpack_many(db, (row['payload'] for row in page)))
+    for row, payload in decisions:
         result[payload['observation']].append({
             'candidate_id': row['id'], 'policy': row['policy'],
             'matches_current_policy': row['policy'] == policy,

@@ -231,8 +231,10 @@ def test_hover_tracks_phase_zoom_scroll_and_clears_without_model_calls(root, tmp
         def hover():
             x = round(35*panel.zoom-panel.canvas.canvasx(0))
             y = round(20*panel.zoom-panel.canvas.canvasy(0))
-            panel.canvas.event_generate('<Motion>', x=x, y=y)
-            root.update()
+            # Dispatch this test's motion synchronously. Only flush layout
+            # before asserting: native pointer events can dismiss the tooltip.
+            panel.canvas.event_generate('<Motion>', x=x, y=y, when='now')
+            root.update_idletasks()
         hover()
         assert 'nose (#0)' in panel.hover.text and '0.9500' in panel.hover.text
         assert panel.hover.window.winfo_viewable()
@@ -249,8 +251,8 @@ def test_hover_tracks_phase_zoom_scroll_and_clears_without_model_calls(root, tmp
         root.update()
         hover()
         assert 'Score (expected OKS): 0.7200' in panel.hover.text
-        panel.canvas.event_generate('<Leave>')
-        root.update()
+        panel.canvas.event_generate('<Leave>', when='now')
+        root.update_idletasks()
         assert not panel.hover.text and not panel.hover.window.winfo_viewable()
         hover()
         ui.edited()
