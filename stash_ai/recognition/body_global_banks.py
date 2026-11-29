@@ -95,7 +95,9 @@ def _banks(db,config,scope,namespace):
     limit=config.data['sapiensid']['execution']['reference_bytes']
     where=("s.scope=? AND s.namespace=? AND s.status='complete' AND b.contract IN (SELECT value FROM json_each(?)) AND b.rejected IS NULL "
            "AND m.status IN ('accepted','provisional') AND "+global_body_anchor_sql()+" AND "+current_scan())
-    args=(scope,namespace,encoded(compatible_contracts(config)))
+    compatible = compatible_contracts(config)
+    compatible_json = encoded(compatible)
+    args = (scope, namespace, compatible_json)
     source=' FROM body_observations b JOIN body_members m ON m.observation=b.id JOIN scans s ON s.id=b.scan '
     owners={}
     for row in db.execute('SELECT DISTINCT m.person'+source+'WHERE '+where,args):
@@ -108,6 +110,7 @@ def _banks(db,config,scope,namespace):
     for row in db.execute('SELECT source,target FROM identity_merges'):
         target=canonical(db,row['target'])
         if target in owners:proofs.setdefault(target,[]).append(row['source'])
+    expected_policy = policy(config) if owners else None
     for person,aliases in owners.items():
         def source_rows():
             for raw in db.execute('SELECT b.id,b.scan,b.cue,b.quality,m.policy,m.status,length(b.embedding) AS bytes'+source+
@@ -124,7 +127,7 @@ def _banks(db,config,scope,namespace):
         references={r['id']:r for r in core if r['id'] in selected_ids}
         bank=dict(refs=[references[r['id']] for r in selected],cores=[core],missing_original=False,
             support=len(witnesses),faces=[],face_ids=[],cues=page_cues(),witnesses=witnesses,
-            provisional=all(r['status']=='provisional' for r in rows),stale_policy=any(r['policy']!=policy(config) for r in rows))
+            provisional=all(r['status']=='provisional' for r in rows),stale_policy=any(r['policy']!=expected_policy for r in rows))
         # Hash the ordered identifiers incrementally, matching digest(list(ids)).
         import hashlib
         signature=hashlib.sha256();signature.update(b'[')
@@ -149,14 +152,14 @@ def _banks(db,config,scope,namespace):
                 if proof.get('body_witness_format',0)<2:
                     extra=[r[0] for r in db.execute('SELECT b.id FROM body_observations b JOIN body_members m ON m.observation=b.id '
                         'WHERE b.contract IN (SELECT value FROM json_each(?)) AND json_extract(m.proof,\'$.global_merge.source\')=? '
-                        "AND json_extract(m.proof,'$.role')='anchor' AND json_extract(m.proof,'$.reference_scope') IS NOT 'scene'",(encoded(compatible_contracts(config)),owner))]
+                        "AND json_extract(m.proof,'$.role')='anchor' AND json_extract(m.proof,'$.reference_scope') IS NOT 'scene'",(compatible_json,owner))]
                     ids=list(dict.fromkeys([*ids,*extra]))
                 signature=digest(ids)
                 if signature in signatures:
                     if signatures[signature]:bank['cores'].append(signatures[signature])
                     continue
                 core=[]
-                for row in metadata_rows(db,ids,body=True,contracts=compatible_contracts(config),reserve=reserve):
+                for row in metadata_rows(db,ids,body=True,contracts=compatible,reserve=reserve):
                     if row is None:bank['missing_original']=True
                     else:core.append(row)
                 signatures[signature]=page_rows(core)
@@ -178,7 +181,7 @@ def _banks(db,config,scope,namespace):
         bank['faces'] = page_rows(face_rows())
         bank['face_ids'] = page_rows(row['id'] for row in bank['faces'])
         extra=[]
-        for row in metadata_rows(db,sorted(confirmation),body=True,contracts=compatible_contracts(config),reserve=reserve):
+        for row in metadata_rows(db,sorted(confirmation),body=True,contracts=compatible,reserve=reserve):
             if row is None:bank['missing_original']=True
             else:extra.append(row)
         if extra:bank['witnesses']=page_rows(independent(bank['witnesses']+extra,settings))

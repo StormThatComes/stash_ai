@@ -56,3 +56,47 @@ def test_bf16_checks_the_selected_device(monkeypatch):
     monkeypatch.setattr(torch.cuda,'is_bf16_supported',lambda:False)
     with pytest.raises(ValueError,match='does not support bf16'):inference_precision.validate('cuda:1','bf16')
     assert devices==['cuda:1']
+
+
+@pytest.mark.parametrize('backend', ['vitpose_plus_large', 'sapiens', 'rtmo', 'pmpose'])
+def test_masked_pose_disk_cache_separates_sam_precisions(tmp_path, backend):
+    from PIL import Image
+    from stash_ai.recognition import cached_pose, inference_cache
+    from stash_ai.recognition.config import effective_data
+
+    pose = {'detector': {'backend': 'rtmo' if backend == 'rtmo' else 'rfdetr_xl'},
+            'estimator': {'backend': backend},
+            'mask': {'enabled': True, 'recover_prompt_points': False,
+                     'apply_to': {'pose_refinement': False}}}
+    calls = []
+    for precision in ('fp32', 'fp16', 'fp32', 'fp16'):
+        _, data = effective_data({'version': 2, 'body': {'enabled': True}, 'pose': pose,
+            'execution': {'gpu': {'sam_precision': precision}, 'scan': {'inference_cache_mb': 1}}},
+            device='cuda')
+        config = SimpleNamespace(data=data, database=tmp_path/'recognition.sqlite')
+
+        def predict(image, bounds):
+            calls.append(precision)
+            return precision
+
+        with inference_cache.scope(config):
+            model = cached_pose.Pose(SimpleNamespace(predict=predict), config, 'cuda')
+            assert model.predict(Image.new('RGB', (32, 32)), (2, 2, 24, 28)) == precision
+    assert calls == ['fp32', 'fp16']
+
+
+def test_generic_mask_provenance_refreshes_observations_and_recognizes_old_banks(monkeypatch):
+    from stash_ai.recognition import body_observations, pose_refinement_config
+    from stash_ai.recognition.config import effective_data
+    pose = {'detector': {'backend': 'rfdetr_xl'}, 'estimator': {'backend': 'vitpose_plus_large'},
+            'mask': {'enabled': True, 'recover_prompt_points': False, 'apply_to': {'pose_refinement': False}}}
+    _, data = effective_data({'version': 2, 'pose': pose, 'execution': {'gpu': {'sam_precision': 'fp16'}}},
+                             device='cuda')
+    config = SimpleNamespace(data=data)
+    with monkeypatch.context() as before:
+        before.setattr(pose_refinement_config, 'generic_contract',
+                       lambda cfg: pose_refinement_config.contract(cfg.data['sapiensid']['pose']['refinement'], generic=True))
+        old = body_observations.contract(config)
+    assert old != body_observations.contract(config)
+    assert old in body_observations.compatible_contracts(config)
+    assert identity_contract(config)['pose_mask']['sam_precision'] == 'fp16'

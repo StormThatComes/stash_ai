@@ -186,7 +186,7 @@ def validate(settings, *, detection_preview=False):
 def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_mask_quality=False,
              legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,legacy_mask_prompts=False,
              legacy_pair_fallback=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
-             legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False):
+             legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False,legacy_mask_precision=False):
     """Version collected evidence; omit paths, identity thresholds and budgets."""
     s=config.data['sapiensid']
     variant=s['model']['variant'];model=MODELS[variant]
@@ -256,9 +256,17 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     refinement = s['pose'].get('refinement',{})
     if not refinement.get('mask_sharpness', True):
         evidence['body_sharpness_source'] = 'source-person-crop-v1'
+    pre_contact_switch = (legacy_contact_masks or legacy_boundaries or legacy_association or legacy_mask_quality
+                          or legacy_mask_overlap or legacy_foreground_sharpness or legacy_drift_mask
+                          or legacy_mask_prompts or legacy_pair_fallback)
+    pre_sharpness = legacy_sharpness or pre_contact_switch
     if s['pose'].get('backend','yolo')!='pmpose' and refinement.get('enabled'):
-        from .pose_refinement_config import contract as mask_contract
-        evidence['pose_mask']=mask_contract(refinement, generic=True)
+        from .pose_refinement_config import contract as mask_contract, generic_contract
+        # Every historical format predates the precision field, including when
+        # the caller selects it directly rather than via compatible_contracts.
+        historical_mask = (pre_sharpness or legacy_input_sharpness or legacy_split_sharpness
+                           or legacy_split_profiles or legacy_selective_pose or legacy_mask_precision)
+        evidence['pose_mask'] = mask_contract(refinement, generic=True) if historical_mask else generic_contract(config)
     if s['pose'].get('backend','yolo')!='pmpose' and s['pose'].get('deduplication',{}).get('enabled'):
         from .pose_deduplication_config import contract as dedup_contract
         evidence['pose_deduplication']=dedup_contract(s['pose']['deduplication'])
@@ -274,16 +282,12 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
                 evidence['quality_mask_on_drift'] = 'owned-original-crop-v1'
                 if not legacy_mask_prompts and not legacy_pair_fallback:
                     evidence['body_mask_overlap'] = 'directional-mask-admission-v2'
-    if (legacy_contact_masks or legacy_boundaries or legacy_association or legacy_mask_quality
-            or legacy_mask_overlap or legacy_foreground_sharpness or legacy_drift_mask or legacy_mask_prompts
-            or legacy_pair_fallback):
+    if pre_contact_switch:
         # Reproduce pre-switch hashes for frozen legacy rivals; adding a default
         # must not make previously collected contracts impossible to identify.
         for mask in (evidence.get('pose_mask', {}), evidence.get('pose_refiner', {}).get('refinement', {})):
             mask.pop('mask_contact_confirmation', None)
-    if not (legacy_sharpness or legacy_contact_masks or legacy_boundaries or legacy_association
-            or legacy_mask_quality or legacy_mask_overlap or legacy_foreground_sharpness
-            or legacy_drift_mask or legacy_mask_prompts or legacy_pair_fallback):
+    if not pre_sharpness:
         from .sharpness_policy import ALGORITHM
         evidence['sharpness_algorithm'] = ALGORITHM
         if not legacy_input_sharpness:
