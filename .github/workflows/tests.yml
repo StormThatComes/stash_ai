@@ -67,13 +67,13 @@ jobs:
   pytest:
     needs: plan
     if: needs.plan.outputs.pytest == 'true'
-    name: pytest (Linux ${{ matrix.shard }}/3)
+    name: pytest (Linux ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

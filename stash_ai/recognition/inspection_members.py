@@ -4,7 +4,7 @@ from .inspection_policy import selection
 from .reference_roles import observation_sql
 
 
-def query(person, policy, kinds, *, filters, accepted_only, config):
+def query(person, policy, kinds, *, filters, accepted_only, config, addresses=None, metadata_only=False):
     ctes, queries, args = [], [], []
     for kind in kinds:
         body = kind == 'body'
@@ -17,12 +17,20 @@ def query(person, policy, kinds, *, filters, accepted_only, config):
         current, current_args = selection(config, kind)
         base += ' AND ' + current
         base_args = [person['id'], person['scope'], person['namespace'], *current_args]
+        if addresses is not None:
+            from .database import encoded
+            base += ' AND m.observation IN (SELECT value FROM json_each(?))'
+            base_args.append(encoded(addresses))
         if accepted_only and body:
             base += " AND m.status='accepted'"
         for column, value in zip(('s.scene', 'o.cue', 'o.id'), filters):
             if value is not None:
                 base += f' AND {column}=?'
                 base_args.append(value)
+        if metadata_only:
+            queries.append('SELECT kind,id,scene,cue FROM (' + base + ')')
+            args.extend(base_args)
+            continue
         if body:
             queries.append("SELECT kind,id,scene,cue,seconds,status,role,CASE WHEN status='accepted' THEN role ELSE status END AS state FROM ("+base+')')
             # All CTE parameters precede the final UNION parameters.
@@ -47,7 +55,7 @@ def query(person, policy, kinds, *, filters, accepted_only, config):
                 "WHEN category IN ('hybrid-attachment','body-merge-attachment') THEN 'attachment' ELSE 'unknown' END")
         queries.append('SELECT o.kind,o.id,o.scene,o.cue,o.seconds,o.status,'+role+' AS role,'+role+
                        ' AS state FROM face_members o LEFT JOIN categories r ON r.id=o.id')
-    if 'body' in kinds:
+    if 'body' in kinds and not metadata_only:
         args.extend(body_args)
     return (('WITH RECURSIVE '+','.join(ctes)+' ' if ctes else '') + 'SELECT * FROM ('+
             ' UNION ALL '.join(queries)+')', args)

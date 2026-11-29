@@ -43,15 +43,20 @@ class IdentityReader:
             kinds = [k for k in TABLES if (kind is None or kind == k) and (k == 'face' or bodies_available(db))]
             if not kinds:
                 return [], False
-            sql, args = member_query(person, self.face_policy, kinds, filters=(scene,cue,observation), accepted_only=accepted_only, config=self.config)
+            options = dict(filters=(scene, cue, observation), accepted_only=accepted_only, config=self.config)
+            sql, args = member_query(person, self.face_policy, kinds, metadata_only=state is None, **options)
             if state is not None:
                 sql += ' WHERE state=?'
                 args.append(state)
             if after is not None:
                 sql += (' AND ' if state is not None else ' WHERE ')+ '(CAST(scene AS INTEGER),scene,cue,kind,id)>(?,?,?,?,?)'
                 args.extend((int(after['scene']),after['scene'],after['cue'],after['kind'],after['id']))
-            sql += ' ORDER BY CAST(scene AS INTEGER),scene,cue,kind,id LIMIT ? OFFSET ?'
-            rows = [dict(row) for row in db.execute(sql, [*args, PAGE_SIZE+1, offset])]
+            order = ' ORDER BY CAST(scene AS INTEGER),scene,cue,kind,id'
+            rows = [dict(row) for row in db.execute(sql + order + ' LIMIT ? OFFSET ?', [*args, PAGE_SIZE+1, offset])]
+            if state is None and rows:
+                wanted = {(r['kind'], r['id']) for r in rows}
+                sql, args = member_query(person, self.face_policy, kinds, addresses=[r['id'] for r in rows], **options)
+                rows = [dict(row) for row in db.execute(sql + order, args) if (row['kind'], row['id']) in wanted]
             return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
 
     @cached
