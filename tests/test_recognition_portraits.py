@@ -103,6 +103,64 @@ def test_refresh_reframes_owned_vtt_image_without_recognition_models_or_names(tm
     assert stash.writes == writes
 
 
+def interrupt_rescan(config, stash, services, monkeypatch):
+    # Change the selected pixels so run creates a new scan before inference fails.
+    with monkeypatch.context() as patch:
+        patch.setattr(stash, 'vtt', stash.vtt.replace(b',350', b',345'))
+        patch.setattr(services, 'backend', lambda *args: Backend(fail_at=1))
+        assert run(config, services, '1') == 1
+    with FaceDatabase(config.database) as state:
+        assert [r[0] for r in state.connection.execute(
+            "SELECT status FROM scans WHERE scene='1' ORDER BY rowid")] == ['complete', 'partial']
+
+
+def test_partial_head_blocks_portrait_writes_until_complete_scan_is_reactivated(tmp_path, monkeypatch):
+    config, stash, services, _ = setup(tmp_path, monkeypatch)
+    assert run(config, services, '1') == 0
+    performer = stash.links['1'][-1]
+    interrupt_rescan(config, stash, services, monkeypatch)
+    writes, images = list(stash.writes), dict(stash.images)
+    reframed = change(config, margin=.5, aspect_ratio=.8)
+    assert refresh(reframed, services) == 0
+    assert last_counts(reframed)['portrait_people_selected'] == 0
+    disabled = change(config, enabled=False)
+    assert refresh(disabled, services, '--scene-id', '1', '--performer-id', performer) == 0
+    assert last_counts(disabled)['portrait_people_selected'] == 0
+    assert stash.writes == writes and stash.images == images
+
+    # Verify the original source again. Its older complete scan becomes current.
+    assert run(config, services, '1') == 0
+    assert refresh(reframed, services, '--scene-id', '1') == 0
+    assert last_counts(reframed)['portrait_people_selected'] == 1
+    assert image_size(stash.images[performer]) == (200, 250)
+    assert refresh(disabled, services, '--performer-id', performer) == 0
+    assert last_counts(disabled)['portraits_removed'] == 1
+    assert performer not in stash.images
+
+
+def test_partial_head_cannot_supply_a_prior_for_another_eligible_scene(tmp_path, monkeypatch):
+    from stash_ai.recognition.models import checked_detection
+
+    config, stash, services, _ = setup(tmp_path, monkeypatch, min_face_pixels=100)
+    assert run(config, services, '1') == 0
+    performer = stash.links['1'][-1]
+    original = stash.images[performer]
+    smaller = checked_detection([v * .7 for v in FACE.row[:-1]] + [FACE.row[-1]])
+    with monkeypatch.context() as patch:
+        patch.setattr(stash, 'vtt', stash.vtt.replace(b'500,350', b'480,350'))
+        backend = Backend()
+        backend.detect = lambda image: [smaller]
+        patch.setattr(services, 'backend', lambda *args: backend)
+        assert run(config, services, '2') == 0
+        assert stash.links['2'] == [performer] and stash.images[performer] == original
+        interrupt_rescan(config, stash, services, monkeypatch)
+        assert refresh(config, services, '--scene-id', '2') == 0
+        assert last_counts(config)['portraits_updated'] == 1
+        assert stash.images[performer] != original
+        assert refresh(config, services, '--scene-id', '2') == 0
+        assert last_counts(config).get('portraits_updated', 0) == 0
+
+
 def test_selection_deduplicates_people_and_limits_evidence_to_requested_scenes(tmp_path, monkeypatch):
     config, stash, services, _ = setup(tmp_path, monkeypatch)
     assert run(config, services, '1', '2') == 0

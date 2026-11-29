@@ -5,6 +5,7 @@ from stash_ai.runtime.console import activity
 from .database import encoded
 from .models import namespace, ensure_assets, asset_selection
 from .progress import tracking
+from .scan_heads import predicate as current_scan
 
 
 class LazyAssets(Mapping):
@@ -82,6 +83,7 @@ def retained_targets(database, config, scope, scene_ids=None, *, performer_ids=N
         rows = database.connection.execute('SELECT DISTINCT p.id,p.performer,s.scene,s.id AS scan FROM '+source+
             " WHERE p.scope=? AND p.namespace=? AND p.performer IS NOT NULL AND s.scope=p.scope "
             "AND s.namespace=p.namespace AND s.status='complete' AND o.rejected IS NULL "
+            f"AND {current_scan()} "
             'AND NOT EXISTS (SELECT 1 FROM identity_merges a WHERE a.source=p.id)'+selected_filter+
             ' ORDER BY p.id,s.scene,s.id',parameters)
         with tracking(rows,'Read retained portrait identities',unit='assignment',position=0) as assignments:
@@ -92,7 +94,6 @@ def retained_targets(database, config, scope, scene_ids=None, *, performer_ids=N
     from .body_identity import enabled,available,policy
     from .body_observations import contract
     if enabled(config) and available(database.connection):
-        from .scan_heads import predicate as current_scan
         rows=database.connection.execute("SELECT DISTINCT p.id,p.performer,s.scene,s.id AS scan FROM people p "
             "JOIN body_members m ON m.person=p.id JOIN body_observations b ON b.id=m.observation "
             "JOIN scans s ON s.id=b.scan WHERE p.scope=? AND p.namespace=? AND p.performer IS NOT NULL "
