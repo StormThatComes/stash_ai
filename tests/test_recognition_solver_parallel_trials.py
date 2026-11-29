@@ -11,7 +11,8 @@ from stash_ai.recognition.merge_goals import evaluate
 
 @pytest.mark.parametrize('scheduling', ['batch', 'async'])
 @pytest.mark.parametrize('sampler', ['heuristic', 'tpe'])
-def test_parallel_replay_resume_and_winner_verification(tmp_path, scheduling, sampler):
+def test_parallel_replay_resume_and_winner_verification(tmp_path, scheduling, sampler, capfd):
+    from stash_ai.recognition.work_locations import work_root
     config, goals = fixture(tmp_path/'input', 'disjoint')
     checkpoint = tmp_path/'checkpoint.json'
     execution = dict(cpus=4, trials=2, scheduling=scheduling, profile=True, memory_bytes=128*1024**3)
@@ -23,6 +24,7 @@ def test_parallel_replay_resume_and_winner_verification(tmp_path, scheduling, sa
         first = solve(config, goals, db, maximum=8, execution=execution, sampler=sampler,
             checkpoint=checkpoint, progress=interrupt)
         assert first['interrupted']
+        assert not list(work_root(config).glob('recognition-scratch-*'))
         resumed = solve(config, goals, db, maximum=8, execution=execution, sampler=sampler,
             checkpoint=checkpoint, resume=True)
         repeated = solve(config, goals, db, maximum=8, execution=execution, sampler=sampler,
@@ -32,6 +34,8 @@ def test_parallel_replay_resume_and_winner_verification(tmp_path, scheduling, sa
         patch = {r['parameter']:r['proposed'] for r in resumed['best_result']['changes']}
         verification = evaluate(patched(config, patch), goals, db)
         assert verification['trials']['baseline']['goal_result']['fully_solved']
+    assert not list(work_root(config).glob('recognition-scratch-*'))
+    assert 'WinError 32' not in capfd.readouterr().err
     trials = resumed['simulation']['trials']
     assert len(trials) <= 8
     assert len({t["worker"]["worker_pid"] for n,t in trials.items() if n != "baseline"}) >= 2

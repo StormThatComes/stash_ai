@@ -1,11 +1,12 @@
 """One spawned worker owns immutable indices and a bounded numerical cache."""
 from contextlib import ExitStack
+from weakref import finalize
 from .config import digest, plain
 
 
 class Reuse:
     def __init__(self):
-        self.stack, self.contract, self.cache = None, None, None
+        self._cleanup, self.contract, self.cache = None, None, None
 
     def prepare(self, request):
         contract=(request.seed_path,id(request.goals),request.execution,
@@ -31,7 +32,11 @@ class Reuse:
         except BaseException:
             stack.close()
             raise
-        self.stack,self.contract=stack,contract
+        # TemporaryDirectory registers a weakref exit callback. Register the
+        # whole session afterwards so its ExitStack closes SQLite first, even
+        # when weakref shutdown runs before multiprocessing finalizers.
+        self._cleanup = finalize(self, stack.close)
+        self.contract = contract
         return False
 
     def completed(self):
@@ -43,9 +48,10 @@ class Reuse:
         if self.cache is not None:self.cache.retain_numeric()
 
     def close(self):
-        stack,self.stack=self.stack,None
-        self.contract=self.cache=None
-        if stack is not None:stack.close()
+        cleanup, self._cleanup = self._cleanup, None
+        self.contract = self.cache = None
+        if cleanup is not None:
+            cleanup()
 
 
 from contextlib import contextmanager
