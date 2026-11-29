@@ -95,6 +95,12 @@ def fair_queries(db, config, goals, selected, births, limit, *, visits=None, pri
     return set(islice(ordered,max(0,limit))), eligible
 
 
+def _face_payloads(db, rows):
+    from .decision_contexts import unpack_many
+    while batch := rows.fetchmany(128):
+        yield from zip(batch, unpack_many(db, (row['payload'] for row in batch)), strict=True)
+
+
 def latest_decisions(db, observation_ids):
     """Use the production observation index and explicit rowid ordering.
 
@@ -103,16 +109,14 @@ def latest_decisions(db, observation_ids):
     """
     import json
     from .reference_roles import observation_sql, index
-    from .decision_contexts import unpack
-    from .assignment_explanation import FACE_PROOF, RECOVERY_PROOFS, references, terminal_face_evidence
+    from .assignment_explanation import FACE_PROOF, RECOVERY_PROOFS, references, terminal_body_evidence, terminal_face_evidence
     index(db)  # The solver calls this only on its disposable replay database.
     rows = db.execute('SELECT o.id,c.scan,c.person,c.status,c.payload FROM observations o '
         'JOIN candidates c ON c.rowid=(SELECT c2.rowid FROM candidates c2 WHERE '+
         observation_sql('c2')+'=o.id ORDER BY c2.rowid DESC LIMIT 1) '
         'WHERE o.id IN (SELECT value FROM json_each(?)) ORDER BY o.id', (encoded(sorted(observation_ids)),))
     result = []
-    for row in rows:
-        payload = unpack(db, row['payload'])
+    for row, payload in _face_payloads(db, rows):
         merge_proofs = [payload[k] for k in ('strict_partition', 'global_view_merge', 'final_subcomponent_merge')
                         if isinstance(payload.get(k), dict)]
         route, proof, metrics = terminal_face_evidence(payload)
@@ -129,16 +133,20 @@ def latest_decisions(db, observation_ids):
             **({'recovery_parameters': proof.get('recovery_parameters', [])} if recovery else {})))
     from .body_identity import available
     if available(db):
-        for row in db.execute('SELECT b.id,b.scan,m.status,m.person,m.proof FROM body_members m '
+        for row in db.execute('SELECT b.id,b.scan,b.face,m.status,m.person,m.proof FROM body_members m '
             'JOIN body_observations b ON b.id=m.observation WHERE b.id IN (SELECT value FROM json_each(?)) ORDER BY b.id',
             (encoded(sorted(observation_ids)),)):
             proof=json.loads(row['proof'])
+            metrics, refs = terminal_body_evidence(proof, row['face'])
+            # Only the original bank/track witnesses establish ownership for solver proposals.
+            # The explanation also retains linked faces, competing bodies and contact evidence.
             tracks = (proof.get('source_tracks') or [])[:8]
             witnesses = list(dict.fromkeys(oid for track in tracks for oid in track)) if tracks else (proof.get('witness_ids') or [])[:8]
             result.append(dict(observation=row['id'],scan=row['scan'],status=row['status'],
                 reason=proof.get('reason'),evidence_kind='person',owner=row['person'],
-                witnesses=witnesses, **({'source_tracks':tracks} if tracks else {}), rival=proof.get('rival'),
-                measurements={k:v for k,v in proof.items()
+                witnesses=witnesses, **({'source_tracks':tracks} if tracks else {}), rival=metrics.get('rival'),
+                references=refs[:24], reference_count_retained=len(refs),
+                measurements={k:v for k,v in metrics.items()
                     if type(v) in (int,float,bool)},
                 turn_evidence={k:proof[k] for k in ('weakest_edge','margin_edge','margin_rival','rival_observation','view_rival','view_rival_observation','view_witnesses','view_roots') if k in proof},
                 scene_probe=proof.get('scene_probe'), body_global=bool(proof.get('global_merge')), endpoint_body_gate=proof.get('endpoint_body_gate',False),
@@ -165,6 +173,8 @@ def diagnostic_record(settings, decisions, queries, hybrid, quality, *, wrong=No
             measured = row.get('measurements', {})
             add('assignment', 'accepted_wrong_owner', row['observation'],
                 route=row['reason'], witnesses=row.get('witnesses', []),
+                **({'references': row['references'], 'reference_count_retained': row['reference_count_retained']}
+                   if 'references' in row else {}),
                 **({'source_tracks':row['source_tracks']} if row.get('source_tracks') else {}),
                 owner=row.get('owner'), rival=row.get('rival'), **conflict,
                 score=measured.get('score',measured.get('track_floor')), runner=measured.get('runner'),

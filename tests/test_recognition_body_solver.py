@@ -130,11 +130,10 @@ def test_body_goals_and_global_banks_count_same_timestamp_distinct_cues(tmp_path
         assert len(goals['groups'][0]['members'][0]['identity_evidence']['core_units'])==3
 
 
-def test_solver_repairs_face_bank_attachment_support(tmp_path):
+def _face_bank_with_one_owner(tmp_path):
     from tests.test_recognition_body_identity import configuration,scene
     from stash_ai.recognition.rebuild import rebuild_selected
     from stash_ai.recognition.scanning import scan_identity
-    from stash_ai.recognition.merge_solver import solve
     c=configuration(tmp_path)
     with FaceDatabase(c.database) as state:
         db=state.connection
@@ -151,7 +150,32 @@ def test_solver_repairs_face_bank_attachment_support(tmp_path):
         rebuild_selected(state,[item],c)
         row=db.execute('SELECT person,status FROM body_members WHERE observation=?',(ids[-1],)).fetchone()
         assert row['status']=='accepted'
-        db.execute('UPDATE people SET performer=? WHERE id=?',('900',row['person']));db.commit()
+    return c, ids[-1], row['person']
+
+
+def test_frozen_bank_without_rival_reports_no_margin_in_solver_or_inspect(tmp_path):
+    from stash_ai.recognition.identity_inspection import IdentityReader
+    from stash_ai.recognition.merge_solver_diagnostics import diagnostic_record, latest_decisions
+
+    config, oid, owner = _face_bank_with_one_owner(tmp_path)
+    step, = IdentityReader(config, identity_id=owner).detail('body', oid)['trace']['decisions']
+    with FaceDatabase(config.database) as state:
+        row, = latest_decisions(state.connection, [oid])
+    diag, = diagnostic_record(config, [row], {}, {}, [], wrong={oid: {'constraint': 'exclusion'}})['blocker_trace']
+    assert step['reason'] == row['reason'] == 'frozen_face_body_bank'
+    assert diag['score'] == step['metrics']['score'] == 1.
+    assert diag['runner'] is None and diag['margin'] is None
+    assert 'runner' not in step['metrics'] and 'runner' not in row['measurements']
+    assert diag['references'] == step['references']
+    assert len(diag['witnesses']) == diag['reference_count_retained'] == 3
+
+
+def test_solver_repairs_face_bank_attachment_support(tmp_path):
+    from stash_ai.recognition.merge_solver import solve
+    c, _, owner = _face_bank_with_one_owner(tmp_path)
+    with FaceDatabase(c.database) as state:
+        db = state.connection
+        db.execute('UPDATE people SET performer=? WHERE id=?',('900',owner));db.commit()
     c.data['sapiensid']['identities']['attach_min_support']=4
     before=c.database.read_bytes()
     with _open_readonly(c.database) as db:
