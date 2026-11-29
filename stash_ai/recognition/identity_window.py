@@ -38,6 +38,13 @@ def describe(trace):
         scores = metrics.get('recorded_scores') or ()
         if not any(k.rsplit('.',1)[-1] in ('runner','rival','rival_score','rival_cluster') for k in metrics) and len(scores)<2:
             lines.append('No competitor result retained.')
+        for attempt in decision.get('previous_attempts', ()):
+            label = attempt.get('reason') or 'Earlier comparison'
+            details = [str(attempt[key]) for key in ('status', 'attachment_blocker') if attempt.get(key)]
+            for key in ('score', 'threshold'):
+                if attempt.get(key) is not None:
+                    details.append(f"{key} {attempt[key]:.4f}")
+            lines.append('Previous attempt · ' + ' · '.join([label, *details]))
         for edge in decision['merges']:
             route = edge.get('route') or 'recorded identity merge'
             lines.append(f"Merge: {edge['source'] or 'unknown'} → {edge['target'] or 'replay survivor'} ({route})")

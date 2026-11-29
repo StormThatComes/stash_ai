@@ -2,6 +2,7 @@
 from collections import defaultdict
 from uuid import NAMESPACE_URL, uuid5
 
+from .body_attempts import transition
 from .body_identity import copresent, independent, quality, scene_bonus
 from .body_origins import physical_key
 
@@ -145,7 +146,7 @@ def preserve_fragments(record, rows, decisions, settings, scores, guard):
         for row in group:
             prior = decisions[row['id']]
             if prior.get('reason')=='ambiguous_or_insufficient_face_body_bank':
-                prior.update(person=owner,role='auxiliary',status='provisional',reason='anonymous_body_track',
+                transition(prior, person=owner,role='auxiliary',status='provisional',reason='anonymous_body_track',
                              fragment_support=len(votes))
 
 
@@ -320,7 +321,7 @@ def attach_with_scene_support(rows, groups, seeds, decisions, config, scores, gu
             for i in set(ids)-allowed:
                 proposals.pop(i,None)
     for oid,(mean,owner,runner,weight,witnesses,entrant) in proposals.items():
-        decisions[oid].update(person=owner,status='accepted',role='auxiliary',reason='scene_body_attachment',
+        transition(decisions[oid], person=owner,status='accepted',role='auxiliary',reason='scene_body_attachment',
                               score=mean,runner=runner,entrant_score=entrant,threshold=settings['match_threshold']-bonus*weight,
                               required_margin=settings['ambiguity_margin'],witness_ids=witnesses)
         if mean<settings['match_threshold']:

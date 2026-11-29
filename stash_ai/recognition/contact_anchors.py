@@ -1,4 +1,5 @@
 """Corroborate a crowded face/body link before it can train a person's bank."""
+from .body_attempts import transition
 from .body_numeric import body_similarity
 from collections import defaultdict
 import json
@@ -192,10 +193,13 @@ def joint_body_claims(rows, decisions, rankings, settings, *, reflection_thresho
             for row,(owner,score,bank) in zip(members,winner):
                 target = decisions[row['id']]
                 if owner is None:
-                    target.update(person=None,status='withheld',role='auxiliary',reason='body_copresence_conflict')
+                    transition(target, person=None,status='withheld',role='auxiliary',reason='body_copresence_conflict')
                 else:
-                    target.update(person=owner,status='accepted',role='auxiliary',reason='joint_body_claim',
-                                  score=score,witness_ids=[r['id'] for r in bank[:8]])
+                    minimum = next(entry[1] for entry in rankings[row['id']] if entry[2] == owner)
+                    transition(target, person=owner, status='accepted', role='auxiliary', reason='joint_body_claim',
+                               score=score, minimum=minimum, threshold=settings['match_threshold'],
+                               cohesion_threshold=settings['cohesion_threshold'], required_margin=margin,
+                               reference_count=len(bank), witness_ids=[r['id'] for r in bank[:8]])
 
 
 def bridge_faces(graph, decisions, settings, uncertain, guard):

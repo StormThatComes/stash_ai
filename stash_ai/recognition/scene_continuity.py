@@ -1,4 +1,5 @@
 """Two-sided local turn evidence from a frozen, physically separated partner."""
+from .body_attempts import transition
 from collections import defaultdict
 import json
 
@@ -165,7 +166,7 @@ def recover_turns(rows, decisions, seeds, settings, scores, guard, retained, *, 
             runner,rival,peer = rival_proof(row,target,donor)
             if corroboration and corroboration['view_score']-runner>=margin:
                 corroboration.update(view_runner=runner,view_rival=rival,view_rival_observation=peer)
-                decisions[oid].update(person=target,role='auxiliary',reason='bracketed_scene_core',
+                transition(decisions[oid], person=target,role='auxiliary',reason='bracketed_scene_core',
                                       original_core=donor,witness_ids=list(roots),**proof,**corroboration)
                 occupied[target].add(row['cue'])
 

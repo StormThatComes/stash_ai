@@ -109,7 +109,7 @@ def latest_decisions(db, observation_ids):
     """
     import json
     from .reference_roles import observation_sql, index
-    from .assignment_explanation import FACE_PROOF, RECOVERY_PROOFS, references, terminal_body_evidence, terminal_face_evidence
+    from .assignment_explanation import FACE_PROOF, RECOVERY_PROOFS, references, terminal_body_evidence, terminal_body_proof, terminal_face_evidence
     index(db)  # The solver calls this only on its disposable replay database.
     rows = db.execute('SELECT o.id,c.scan,c.person,c.status,c.payload FROM observations o '
         'JOIN candidates c ON c.rowid=(SELECT c2.rowid FROM candidates c2 WHERE '+
@@ -137,7 +137,7 @@ def latest_decisions(db, observation_ids):
         for row in db.execute('SELECT b.id,b.scan,b.face,m.status,m.person,m.proof FROM body_members m '
             'JOIN body_observations b ON b.id=m.observation WHERE b.id IN (SELECT value FROM json_each(?)) ORDER BY b.id',
             (encoded(sorted(observation_ids)),)):
-            proof=json.loads(row['proof'])
+            proof=terminal_body_proof(json.loads(row['proof']))
             metrics, refs = terminal_body_evidence(proof, row['face'])
             # Only the original bank/track witnesses establish ownership for solver proposals.
             # The explanation also retains linked faces, competing bodies and contact evidence.

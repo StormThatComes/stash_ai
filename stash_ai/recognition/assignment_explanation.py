@@ -1,4 +1,5 @@
 """Project retained evidence into observation-level explanations without replay."""
+from .body_attempts import terminal as terminal_body_proof
 from .decision_evidence import REASONS
 
 BODY_REASONS = {
@@ -181,6 +182,7 @@ def face(decisions, assignment, merges, target):
 
 def terminal_body_evidence(proof, linked_face=None):
     """Read retained measurements and typed references from the final body proof."""
+    proof = terminal_body_proof(proof)
     metrics = {key: value for key, value in proof.items() if value is not None
                and (type(value) in (int, float, bool) or key in BODY_MEASUREMENTS)}
     # A measured cosine can itself be -1. Keep it when a rival is identified.
@@ -194,6 +196,7 @@ def terminal_body_evidence(proof, linked_face=None):
 
 
 def body(proof, *, linked_face, role, status, policy, current, merges, target):
+    proof = terminal_body_proof(proof)
     reason = proof.get('reason')
     metrics, refs = terminal_body_evidence(proof, linked_face)
     metrics = {k: metrics[k] for k in BODY_MEASUREMENTS if k in metrics}
@@ -217,4 +220,4 @@ def body(proof, *, linked_face, role, status, policy, current, merges, target):
                 status=status, role=role, decisions=[dict(reason=reason, summary=summary or
                 'See the retained body decision for this assignment.', policy=policy, metrics=metrics,
                 references=refs, reference_role=reference_role, merge_source=source,
-                merges=path, contact_confirmation=proof.get('contact_confirmation'))])
+                merges=path, previous_attempts=proof.get('previous_attempts', []), contact_confirmation=proof.get('contact_confirmation'))])

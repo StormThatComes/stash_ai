@@ -104,3 +104,46 @@ def test_sparse_singletons_do_not_trigger_an_all_pairs_rival_pass():
         r['_vector'] = v
     # Comparisons are impossible both as winners and as rivals.
     preserve_fragments({},rows,{},defaults(),SimpleNamespace(),SimpleNamespace())
+
+
+def test_recovered_attachment_retains_prior_gate_only_in_history(tmp_path):
+    import pytest
+    from stash_ai.recognition.assignment_explanation import body
+    from stash_ai.recognition.body_identity import rebuild
+    from stash_ai.recognition.merge_solver_diagnostics import latest_decisions
+
+    cfg = configuration(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        item, ids = scene(db, cfg, vectors=[[1., 0.]]*3 + [[.83, (1-.83**2)**.5]])
+        for i, oid in enumerate(ids):
+            db.execute("UPDATE body_observations SET quality=json_set(quality,'$.quality.view_shot',?) WHERE id=?", (i, oid))
+        db.execute("UPDATE body_observations SET quality=json_set(quality,'$.quality.keypoints',4) WHERE id=?", (ids[-1],))
+        rebuild(state, [item], cfg, {item['scan']: []})
+        member = db.execute('SELECT * FROM body_members WHERE observation=?', (ids[-1],)).fetchone()
+        proof = json.loads(member['proof'])
+        previous, = proof['previous_attempts']
+        assert previous['status'] == 'withheld'
+        assert previous['attachment_blocker'] == 'mean_below_match_threshold'
+        assert previous['threshold'] == pytest.approx(.85)
+        assert previous['witness_ids']
+        trace = body(proof, linked_face=None, role=member['role'], status=member['status'],
+                     policy=member['policy'], current=True, merges={}, target=member['person'])
+        assert trace['decisions'][0]['previous_attempts'] == [previous]
+        decision, = latest_decisions(db, {ids[-1]})
+        assert decision['status'] == 'accepted' and decision['reason'] == 'scene_body_attachment'
+        assert decision['attachment_blocker'] is None
+        assert decision['measurements']['score'] == pytest.approx(.83)
+        assert decision['measurements']['threshold'] == pytest.approx(.82)
+        assert 'minimum' not in trace['decisions'][0]['metrics']
+
+
+def test_legacy_mixed_scene_proof_reports_only_terminal_measurements():
+    from stash_ai.recognition.body_attempts import terminal
+    proof = dict(reason='scene_body_attachment', score=.83, threshold=.82, minimum=.78,
+                 witness_ids=['scene-ref'], attachment_blocker='mean_below_match_threshold')
+    result = terminal(proof)
+    assert result['previous_attempts'] == [dict(minimum=.78, attachment_blocker='mean_below_match_threshold')]
+    assert 'attachment_blocker' not in result and 'minimum' not in result
+    assert result['witness_ids'] == ['scene-ref'] and result['threshold'] == .82
+    assert 'previous_attempts' not in proof

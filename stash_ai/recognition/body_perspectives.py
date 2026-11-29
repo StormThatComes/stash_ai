@@ -1,4 +1,5 @@
 """Scene-local body appearances derived from disjoint, face-rooted VTT tracks."""
+from . import body_attempts
 from .body_numeric import body_similarity
 from collections import defaultdict
 from dataclasses import dataclass
@@ -205,7 +206,7 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
                     continue
                 decision['track_blocker'] = stop
                 if stop['reason'] == 'different_face_root':
-                    decision.update(person=None, role='auxiliary', status='withheld', reason='different_face_root')
+                    body_attempts.transition(decision, person=None, role='auxiliary', status='withheld', reason='different_face_root')
                 if stop['reason'] not in ('competing_transition','different_face_root'):
                     decisions[member['id']]['open_face_root'] = dict(owner=owner, observation=start)
             continue
@@ -238,7 +239,7 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
                 break
             hint = decision.get('open_face_root')
             if hint and hint['owner']!=owner:
-                decision.update(person=None,status='withheld',role='auxiliary',reason='different_face_root',
+                body_attempts.transition(decision, person=None,status='withheld',role='auxiliary',reason='different_face_root',
                                 track_blocker=dict(reason='different_face_root',cue=lookup[end]['cue']))
                 break
             if not row.get('face_person') and before not in source_paths:
@@ -290,7 +291,7 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
     for cue in partial:
         for row in by_cue[cue]:
             if geometry[row['id']][0].get('query_only_reason')=='unresolved_partner':
-                decisions[row['id']].update(person=None,status='withheld',role='auxiliary',
+                body_attempts.transition(decisions[row['id']], person=None,status='withheld',role='auxiliary',
                                             reason='unresolved_partner')
     from .fragment_endpoints import nominations, open_nominations
     from .fragment_endpoints import split_owner_nominations
