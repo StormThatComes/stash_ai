@@ -39,7 +39,12 @@ def face_input(image, face, affine, pixels=None, method='bilinear'):
     inverse = cv2.invertAffineTransform(np.asarray(affine, np.float64).reshape(2, 3))
     mx = inverse[0, 0]*(sx+.5) + inverse[0, 1]*(sy+.5) + inverse[0, 2] - .5
     my = inverse[1, 0]*(sx+.5) + inverse[1, 1]*(sy+.5) + inverse[1, 2] - .5
-    return gray, real, mx.astype(np.float32), my.astype(np.float32)
+    coords = gray, real, mx.astype(np.float32), my.astype(np.float32)
+    if method == 'bilinear':
+        return coords
+    # Map the source kernel's full square footprint to the mask lattice.
+    reach = np.ceil(radius * np.abs(inverse[:, :2]).sum(axis=1)).astype(int)
+    return (*coords, tuple(reach))
 
 
 def project_masks(masks, inputs, xp=np):
@@ -50,6 +55,26 @@ def project_masks(masks, inputs, xp=np):
     left = xp.floor(x).astype(np.int64) if xp is np else xp.floor(x).long()
     top = xp.floor(y).astype(np.int64) if xp is np else xp.floor(y).long()
     n, height, width = masks.shape
+    if any(len(item) > 4 for item in inputs):
+        # Erode each native mask before applying the usual bilinear projection.
+        filtered = []
+        for mask, item in zip(masks, inputs):
+            if len(item) == 4:
+                filtered.append(mask)
+                continue
+            rx, ry = item[4]
+            if 2*rx >= width or 2*ry >= height:
+                filtered.append(xp.zeros_like(mask))
+            elif xp is np:
+                import cv2
+                kernel = np.ones((2*ry+1, 2*rx+1), np.uint8)
+                filtered.append(cv2.erode(mask.astype(np.uint8), kernel,
+                    borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool))
+            else:
+                from torch.nn import functional as F
+                invalid = F.pad((~mask)[None,None].float(), (rx,rx,ry,ry), value=1.)
+                filtered.append(F.max_pool2d(invalid, (2*ry+1,2*rx+1), stride=1)[0,0] == 0)
+        masks = xp.stack(filtered)
     index = np.arange(n)[:, None, None] if xp is np else xp.arange(n, device=masks.device)[:, None, None]
     valid = array(np.stack([item[1] for item in inputs]))
     for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1)):
@@ -74,7 +99,7 @@ def body(image, mask=None, encoder_mask=None, resize=BodyResize()):
     """Use the same square padding and resampling as SapiensID."""
     import torch
     from PIL import Image
-    from .sapiensid_v1 import preprocess, square_resize
+    from .sapiensid_v1 import quality_input, square_resize
     with image.convert('RGB') as rgb:
         source = np.asarray(rgb).copy()
     support = np.ones(source.shape[:2], bool) if mask is None else np.asarray(mask, bool).copy()
@@ -89,7 +114,7 @@ def body(image, mask=None, encoder_mask=None, resize=BodyResize()):
                        | cv2.erode((~encoder_mask).astype('uint8'), kernel))
         support &= homogeneous.astype(bool)
     with Image.fromarray(source) as pixels:
-        prepared = preprocess(pixels, resize)[0]
+        prepared = quality_input(pixels, resize)[0]
     gray = (((prepared+1)*127.5)*prepared.new_tensor([.299, .587, .114])[:, None, None]).sum(dim=0)
     valid = square_resize(torch.from_numpy(support.astype(np.float32))[None], fill=0, resize=resize, support=True)[0] >= 1-1e-6
     value = records(batch(gray[None], valid[None], torch).tolist(), diagnostics=True)[0]

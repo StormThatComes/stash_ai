@@ -234,3 +234,16 @@ def test_contact_scan_cache_isolated_by_body_and_detector(tmp_path,monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(contact,'CONTRACT','previous')
             assert (scan_identity(config,'recognizer') != before) == invalidate
+
+def test_contact_reuses_cue_mask_and_respects_its_own_switch(monkeypatch):
+    from stash_ai.recognition import body_overlap
+    from stash_ai.recognition.contact_face_evidence import _mask
+    person = {'mask_usage': {'contact_confirmation': True}}
+    decoded = object()
+    calls = []
+    monkeypatch.setattr(body_overlap, 'foreground_mask', lambda target: calls.append(target) or decoded)
+    masks = body_overlap.cue_masks([person])
+    assert _mask(person, masks) is decoded
+    person['mask_usage']['contact_confirmation'] = False
+    assert _mask(person, masks) is None
+    assert len(calls) == 1

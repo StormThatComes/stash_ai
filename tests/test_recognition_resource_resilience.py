@@ -82,7 +82,7 @@ def test_rejected_body_with_accepted_face_skips_encoder_but_keeps_metadata(tmp_p
     from tests.test_recognition_body_collection import settings
     config=settings(tmp_path); person=dict(bounds=[0,0,100,100],keypoints=[[10,10]]*17,score=1)
     monkeypatch.setattr('stash_ai.recognition.sapiensid_backend.association_choices',lambda *a:[[0]])
-    monkeypatch.setattr('stash_ai.recognition.body_collection.quality',lambda *a:({'sharpness':0},reason))
+    monkeypatch.setattr('stash_ai.recognition.body_collection.quality',lambda *args, masks=None: ({'sharpness': 0}, reason))
     calls=[];items=[]
     model=SimpleNamespace(frame_people=[person],face_matches=[0],person_geometry=lambda *a:calls.append(a) or 'input')
     pipeline=SimpleNamespace(collect_items=lambda db,image,rows:items.extend(rows))

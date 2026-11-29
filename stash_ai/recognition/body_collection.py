@@ -24,13 +24,13 @@ def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None, resize=B
     return measured,pixel_digest,appearance_hash
 
 
-def quality(image,person,people,settings,resize=BodyResize()):
+def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
     from .inference_cache import many
     bounds=person['bounds'];left,top,right,bottom=bounds
     from .mask_usage import uses
     packed = person.get('pose_refinement',{}).get('encoder_mask') if uses(person, 'body_encoder_input') else None
     from .body_overlap import foreground_mask
-    foreground = foreground_mask(person)
+    foreground = foreground_mask(person) if masks is None else masks[id(person)]
     masked_sharpness = uses(person, 'sharpness')
     mask = foreground[0] if foreground is not None and masked_sharpness else None
     # Match encoder pixels while excluding synthetic replacement outlines;
@@ -58,7 +58,7 @@ def quality(image,person,people,settings,resize=BodyResize()):
     sharpness=sharp['sharpness']
     sharp['sharpness_method']=('sam_mask' if mask is not None else 'unavailable') if masked_sharpness else 'person_crop'
     from .body_overlap import admission_overlap, measure
-    overlaps=measure(person,people,report_above=settings['max_overlap'])
+    overlaps=measure(person,people,report_above=settings['max_overlap'],masks=masks)
     overlap=admission_overlap(overlaps)
     from .person_geometry import used_keypoints
     detected=sum(x>=0 and y>=0 for x,y in person['keypoints'])
@@ -123,14 +123,16 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
     if captured is None:
         people, matches = model.frame_people, model.face_matches
     else:
-        people, matches, measurements = captured
+        people, matches, measurements, *prepared_masks = captured
     from .sapiensid_backend import association_choices
     choices=association_choices(faces,people)
     settings=config.data['sapiensid']['collection']
     resize=BodyResize.from_data(config.data)
+    from .body_overlap import cue_masks
+    masks = prepared_masks[0] if captured is not None and prepared_masks else cue_masks(people)
     if captured is None and len(people)>1 and config.data['execution']['scan_cpu_workers']>1:
-        measurements=list(pipeline.stage.ordered(lambda pixels,person:quality(pixels,person,people,settings,resize),image,people,extra=16384))
-    elif captured is None:measurements=[quality(image,person,people,settings,resize) for person in people]
+        measurements=list(pipeline.stage.ordered(lambda pixels,person:quality(pixels,person,people,settings,resize,masks=masks),image,people,extra=16384))
+    elif captured is None:measurements=[quality(image,person,people,settings,resize,masks=masks) for person in people]
     if people and image is not None:
         from .body_perspectives import frame_signature, orientation
         captured = getattr(image, '_recognition_cue_signature', None)
@@ -170,7 +172,6 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
                     if not shared:
                         merged.add(index)
     items=[]
-    contact_masks = {}
     # Keep unavailable face projections for the existing hybrid/report path.
     for row,match in zip(rows,matches):
         if row['rejected'] is None and (match is None or match in merged):
@@ -190,7 +191,7 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         from .mask_usage import uses, admission_conflict
         if not refinement.get('encoder_mask'):
             measured['embedding_mask_reason'] = ('disabled' if not uses(person, 'body_encoder_input')
-                else 'mask_not_separated' if foreground_mask_available(person) else 'mask_unavailable')
+                else 'mask_not_separated' if masks[id(person)] is not None else 'mask_unavailable')
         separated = uses(person, 'body_admission') and refinement.get('separated') and (
             refinement.get('mask_valid') or refinement.get('status') in ('refined','masked'))
         if separated and (ambiguous or reason == 'person_overlap'):
@@ -223,7 +224,7 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         if face_accepted and len(people) > 1:
             from .contact_face_evidence import measure as contact_evidence
             measured['contact_face_evidence'] = contact_evidence(face, person, people,
-                face_id=row['id'], faces=faces, mask_cache=contact_masks)
+                face_id=row['id'], faces=faces, mask_cache=masks)
             proof = measured['contact_face_evidence']
             for peer in [*proof['peers'], *proof.get('upper_body', {}).get('peers', ())]:
                 peer['observation'] = identifier(scan, cue, people[peer['person_index']], expected)
@@ -234,7 +235,7 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             _body=dict(scan=scan,cue=cue,seconds=seconds,contract=expected,
                        face=row['id'] if row is not None else None,
                        face_accepted=face_accepted,rejected=reason))
-        if foreground_mask_available(person) and config.data['sapiensid']['storage']['retain_body_masks']:
+        if masks[id(person)] is not None and config.data['sapiensid']['storage']['retain_body_masks']:
             from .retained_body_masks import compress_mask
             metadata['_quality_mask'] = compress_mask(refinement['overlap_mask'])
         record=[identifier(scan,cue,person,expected),metadata,None,None]
