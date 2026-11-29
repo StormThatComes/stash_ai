@@ -168,7 +168,7 @@ def test_explicit_address_wins_over_torso_point_and_face_body_share_one_physical
         visible = {'1': {'0': [dict(truth='A', point=[0, 0], slices=['entangled']),
                                dict(truth='B', point=[50, 50], binding='ambiguous')],
                          '1': [dict(truth='A', point=[50, 50], slices=['entrant'])]}}
-        population = resolve_holdout_labels(db, config, [dict(scene='1', id=scan['scan'])], samples, visible)
+        population = resolve_holdout_labels(db, config, [dict(scene='1', id=scan['scan'], total=3)], samples, visible)
     decisions = {oid: dict(accepted_identity='owner', evidence_kind='person',
                            evidence=dict(reason='known_identity')) for oid in (*bodies[:2], 'face')}
     decisions['face']['evidence_kind'] = 'face'

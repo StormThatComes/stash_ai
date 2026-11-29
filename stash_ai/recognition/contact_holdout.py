@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 
 from .body_observations import available, contract, repair_projections
-from .crowd_labels import torso_owner
+from .crowd_labels import labelled_cues, torso_owner
 from .reference_roles import STRICT_REASONS
 
 
@@ -15,8 +15,7 @@ def physical_inputs(db, config, scans, visible, labels, locations):
     for oid,(scene,cue) in locations.items():
         annotations[scene,cue,labels[oid]].append(oid)
     for scan in scans:
-        for number,people in sorted(visible.get(scan['scene'],{}).items(),key=lambda x:int(x[0])):
-            cue = int(number)
+        for cue,people in labelled_cues(scan,visible):
             pairs = []
             manual = {p['truth'] for p in people if p.get('binding') is not None}
             for label in people:
