@@ -316,7 +316,8 @@ def apply_anchor_views(database, selected, config, *, progress=None):
                     **({'rival_cluster': ranked[1][0], 'runner': ranked[1][1][0]} if len(ranked)>1 else {}),
                     'ambiguity_margin': margin,
                     'view_gates': {
-                        'construction': ['clustering.view_min_support'],
+                        'construction': ['clustering.' + key for key in ('view_min_support', 'same_scene_min_support')
+                                         if grouping[key] == max(grouping['view_min_support'], grouping['same_scene_min_support'])],
                         'match': [key for key, value in (
                             ('recognition.match_threshold', settings['match_threshold']),
                             ('clustering.view_match_threshold', grouping['view_match_threshold']))

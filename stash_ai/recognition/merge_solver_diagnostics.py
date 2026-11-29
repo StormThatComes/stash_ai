@@ -176,6 +176,7 @@ def diagnostic_record(settings, decisions, queries, hybrid, quality, *, wrong=No
             score = measured.get('score', measured.get('track_floor'))
             add('assignment', 'accepted_wrong_owner', row['observation'],
                 route=row['reason'], witnesses=row.get('witnesses', []),
+                **({'view_gates': row['view_gates']} if row.get('view_gates') else {}),
                 **({'references': row['references'], 'reference_count_retained': row['reference_count_retained']}
                    if 'references' in row else {}),
                 **({'source_tracks':row['source_tracks']} if row.get('source_tracks') else {}),

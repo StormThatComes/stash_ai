@@ -188,8 +188,8 @@ class UnassignedReader:
                     proof = json.loads(member['proof'])
                     item = _decision(member, proof, self.body_policy)
                     decisions.append(item)
-                    variants.append(_variant(item, {k: proof[k] for k in explain.MEASUREMENTS if proof.get(k) is not None},
-                                             explain.references(proof, 'body', row['face'])))
+                    metrics, refs = explain.terminal_body_evidence(proof, row['face'])
+                    variants.append(_variant(item, {k: metrics[k] for k in explain.BODY_MEASUREMENTS if k in metrics}, refs))
                 elif row['face']:
                     associations.append(dict(kind='face', observation=row['face'], label='Linked face'))
             trace = dict(status='unassigned', role='no accepted membership', decisions=variants,
