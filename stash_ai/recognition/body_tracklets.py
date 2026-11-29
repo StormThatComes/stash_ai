@@ -1,4 +1,5 @@
 """Short, mutually separated SapiensID paths on retained VTT observations."""
+from .body_attempts import transition
 from .body_numeric import body_similarity
 from collections import defaultdict
 import json
@@ -249,7 +250,7 @@ def plan(record, rows, seeds, decisions, settings, scores, guard, frozen, *, gra
                 units = {unit(dict(scan=r['scan'],seconds=r['seconds'],quality=r.get('face_quality') or '{}'))
                          for r in endpoints}
                 if len(units)<2 or min(route[i][0] for route in (left_routes,right_routes) if i in route)-rival < max(.025,settings['ambiguity_margin']):
-                    weak.update(person=None,status='withheld',reason='weak_face_track_conflict',face_track=proof)
+                    transition(weak, person=None,status='withheld',reason='weak_face_track_conflict',face_track=proof)
                     continue
                 proof['witness_ids'] = [r['id'] for r in endpoints]
             decisions[row['id']] = dict(person=owner,status='accepted',role='auxiliary',

@@ -9,6 +9,9 @@ COMPARISON_FIELDS = (
 
 
 def transition(proof, **outcome):
+    if all(proof.get(key) == outcome.get(key, proof.get(key)) for key in ('reason', 'status', 'person')):
+        proof.update(outcome)
+        return
     previous = {key: proof[key] for key in ('reason', 'status', 'person', 'role') if key in proof}
     for key in COMPARISON_FIELDS:
         if key in proof:
@@ -23,12 +26,15 @@ def terminal(proof):
     if 'previous_attempts' in proof:
         return proof
     reason = proof.get('reason')
-    if reason not in ('scene_body_attachment', 'body_confirmed_core_attachment'):
+    legacy_joint = reason == 'joint_body_claim' and 'query_owner' in proof
+    if not legacy_joint and reason not in ('scene_body_attachment', 'body_confirmed_core_attachment'):
         return proof
     previous = {key: proof[key] for key in ('attachment_blocker', 'candidate_owner', 'query_owner',
                                             'anchor_keypoint_rules', 'independent_support',
                                             'required_support', 'certified_floor') if key in proof}
-    if reason == 'scene_body_attachment':
+    if legacy_joint:
+        previous.update({key: proof[key] for key in ('runner', 'threshold', 'required_margin') if key in proof})
+    if legacy_joint or reason == 'scene_body_attachment':
         previous.update({key: proof[key] for key in ('minimum', 'rival', 'cohesion_threshold',
                                                      'reference_count') if key in proof})
     if not previous:

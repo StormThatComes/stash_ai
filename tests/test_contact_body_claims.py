@@ -36,11 +36,16 @@ def test_two_interval_split_keeps_unknown_middle():
 
 def test_joint_contact_explains_second_winner_with_the_other_body():
     rows=[body('x',0,30),body('y',0,140)]
-    d={r['id']:dict(person=None,status='withheld') for r in rows}
+    d={r['id']:dict(person=None, status='withheld', reason='ambiguous_or_insufficient_face_body_bank',
+                    query_owner='A', minimum=.94, witness_ids=['prior-A']) for r in rows}
     options={r['id']:[(v,v,p,[r],True,v) for p,v in zip('AB',scores)]
              for r,scores in zip(rows,[(.99,.86),(.94,.93)])}
     joint_body_claims(rows,d,options,defaults())
     assert [d[r['id']]['person'] for r in rows]==['A','B']
+    assert d['y']['minimum'] == .93 and d['y']['witness_ids'] == ['y']
+    assert 'query_owner' not in d['y']
+    assert d['y']['previous_attempts'][0]['query_owner'] == 'A'
+    assert d['y']['previous_attempts'][0]['witness_ids'] == ['prior-A']
 
 
 def test_joint_resolution_also_uses_faceless_scene_banks_with_bonus_disabled(tmp_path):
@@ -85,3 +90,13 @@ def test_pan_compensation_confirms_crowded_face():
     rows = [body('a',0,40,'A',frame_size=[400,200],frame_signature=before.tobytes().hex()),
             body('b',1,140,'A',frame_size=[400,200],frame_signature=after.tobytes().hex(),detected_people=2,overlap=.3)]
     assert not questionable_links(rows,defaults(),SimpleNamespace(face_similarity=np.dot))
+
+
+def test_legacy_joint_claim_preserves_only_the_final_score_and_witnesses():
+    from stash_ai.recognition.body_attempts import terminal
+    proof = dict(reason='joint_body_claim', person='B', query_owner='A', minimum=.94,
+                 threshold=.85, score=.93, witness_ids=['B1'])
+    result = terminal(proof)
+    assert result['previous_attempts'] == [dict(query_owner='A', minimum=.94, threshold=.85)]
+    assert result['person'] == 'B' and result['witness_ids'] == ['B1']
+    assert 'minimum' not in result
