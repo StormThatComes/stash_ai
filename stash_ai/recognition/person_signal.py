@@ -184,7 +184,7 @@ def validate(settings, *, detection_preview=False):
 def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_mask_quality=False,
              legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,legacy_mask_prompts=False,
              legacy_pair_fallback=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
-             legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False):
+             legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False,legacy_mask_precision=False):
     """Version collected evidence; omit paths, identity thresholds and budgets."""
     s=config.data['sapiensid']
     variant=s['model']['variant'];model=MODELS[variant]
@@ -255,8 +255,8 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     if not refinement.get('mask_sharpness', True):
         evidence['body_sharpness_source'] = 'source-person-crop-v1'
     if s['pose'].get('backend','yolo')!='pmpose' and refinement.get('enabled'):
-        from .pose_refinement_config import contract as mask_contract
-        evidence['pose_mask']=mask_contract(refinement, generic=True)
+        from .pose_refinement_config import contract as mask_contract, generic_contract
+        evidence['pose_mask'] = mask_contract(refinement, generic=True) if legacy_mask_precision else generic_contract(config)
     if s['pose'].get('backend','yolo')!='pmpose' and s['pose'].get('deduplication',{}).get('enabled'):
         from .pose_deduplication_config import contract as dedup_contract
         evidence['pose_deduplication']=dedup_contract(s['pose']['deduplication'])

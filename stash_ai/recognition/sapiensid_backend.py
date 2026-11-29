@@ -60,8 +60,8 @@ def identity_contract(config):
         from .pmpose_registry import contract as pmpose_contract
         result['pose_refiner'] = pmpose_contract(settings['pose'])
     if settings['pose'].get('backend', 'yolo') in ('vitpose_plus_large', 'sapiens', 'rtmo') and settings['pose'].get('refinement',{}).get('enabled'):
-        from .pose_refinement_config import contract
-        result['pose_mask'] = contract(settings['pose']['refinement'], generic=True)
+        from .pose_refinement_config import generic_contract
+        result['pose_mask'] = generic_contract(config)
     if settings['pose'].get('backend','yolo')!='pmpose' and settings['pose'].get('deduplication',{}).get('enabled'):
         from .pose_deduplication_config import contract
         result['pose_deduplication']=contract(settings['pose']['deduplication'])

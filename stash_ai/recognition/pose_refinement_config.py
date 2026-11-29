@@ -101,3 +101,11 @@ def contract(settings, *, generic=False):
                 source_revision=registry.SOURCE_REVISION, weights_sha256=registry.SHA256,
                 mask_background_alpha=.25,
                 **active)
+
+
+def generic_contract(config):
+    """Version masked poses and downstream observations with the SAM execution precision."""
+    from .inference_precision import contract as precision_contract
+    settings = config.data['sapiensid']['pose']['refinement']
+    precision = precision_contract(config).get('inference_precision', {})
+    return dict(contract(settings, generic=True), sam_precision=precision.get('sam_precision', 'fp32'))
