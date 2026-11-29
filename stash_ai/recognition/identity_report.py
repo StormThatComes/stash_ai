@@ -155,11 +155,30 @@ def _image(blob, path, *, annotate=None):
             **({'annotations': annotations} if annotations is not None else {})}
 
 
-def export(config, output_dir, *, identity_id=None, performer_id=None, scope=None, client=None, source_factory=None):
-    """Export every membership, never capped by the recognition reference limit."""
+def export(config, output_dir, *, identity_id=None, performer_id=None, scope=None, client=None, source_factory=None,
+           stream=False):
+    """Publish one complete directory; failed exports leave the destination available."""
+    import tempfile
+    from contextlib import nullcontext
     directory = Path(output_dir).expanduser()
     if directory.exists():
         raise FileExistsError(f'Identity report output directory already exists: {directory}')
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.identity-export-', dir=directory.parent) as temporary:
+        stage = _private_directory(Path(temporary) / 'export')
+        with (stage / 'manifest.json').open('x', encoding='utf8') if stream else nullcontext() as sink:
+            if sink:
+                import os
+                if os.name == 'posix':
+                    os.fchmod(sink.fileno(), 0o600)
+            report = _export(config, stage, identity_id, performer_id, scope, client, source_factory, sink)
+        if directory.exists():
+            raise FileExistsError(f'Identity report output directory already exists: {directory}')
+        stage.rename(directory)
+        return report
+
+
+def _export(config, directory, identity_id, performer_id, scope, client, source_factory, sink):
     policy, model_namespace = matching_policy(config), namespace(config)
     from .demand_crops import Crops
     from .media import SpriteInput
@@ -173,12 +192,6 @@ def export(config, output_dir, *, identity_id=None, performer_id=None, scope=Non
             (person['id'], person['scope'], model_namespace)).fetchone()
         if invalid:
             raise ValueError('Identity has incompatible retained membership evidence.')
-        decisions = _decisions(db, person, family, policy)
-        origins = defaultdict(list)
-        for row in db.execute('SELECT i.observation,i.person FROM identity_origins i '
-                              'JOIN members m ON m.observation=i.observation WHERE m.person=? '
-                              'ORDER BY i.observation,i.person', (person['id'],)):
-            origins[row['observation']].append(row['person'])
         report = {
             'format': 1, 'kind': 'recognition_identity',
             'requested_identity': requested, 'identity': person,
@@ -222,15 +235,33 @@ def export(config, output_dir, *, identity_id=None, performer_id=None, scope=Non
             'FROM observations o JOIN members m ON m.observation=o.id JOIN scans s ON s.id=o.scan '
             'WHERE m.person=? ORDER BY CAST(s.scene AS INTEGER),s.scene,o.cue,o.seconds,o.geometry,o.embedding,o.id',
             (person['id'],))
-        directory = _private_directory(directory)
+        def pages():
+            while batch := rows.fetchmany(32):
+                ids = [row['id'] for row in batch]
+                decisions = _decisions(db, person, family, policy, observation_ids=ids)
+                origins = defaultdict(list)
+                for oid, owner in db.execute('SELECT observation,person FROM identity_origins WHERE observation '
+                        'IN (SELECT value FROM json_each(?)) ORDER BY observation,person', (json.dumps(ids),)):
+                    origins[oid].append(owner)
+                for row in batch:
+                    yield row, decisions.get(row['id'], []), origins[row['id']]
         counts = Counter()
-        for index, row in enumerate(rows, 1):
+        if sink:
+            sink.write('{"samples":[')
+        def append(sample):
+            if sink:
+                if counts['members']:
+                    sink.write(',')
+                json.dump(sample, sink, ensure_ascii=False, allow_nan=False)
+            else:
+                report['samples'].append(sample)
+            counts['members'] += 1
+        for index, (row, recorded, origins) in enumerate(pages(), 1):
             scene, cue = row['scene'], row['cue']
             if (not scene.isascii() or not scene.isdecimal() or int(scene) <= 0
                     or type(cue) is not int or cue < 0):
                 raise ValueError('Invalid retained scene/cue identifier.')
             quality = _object(row['quality'])
-            recorded = decisions.get(row['id'], [])
             assignment = _assignment(recorded)
             name = f'scene-{int(scene)}_cue-{cue:06d}_{assignment["category"]}_face-{index:06d}.png'
             geometry = json.loads(row['geometry'])
@@ -250,7 +281,7 @@ def export(config, output_dir, *, identity_id=None, performer_id=None, scope=Non
                 'geometry': geometry, 'source_rect': json.loads(row['rect']),
                 'assignment': assignment, 'decisions': recorded,
                 'explanation': assignment_explanation.face(recorded, assignment, merge_index, person['id']),
-                'original_identity_ids': origins.get(row['id'], []),
+                'original_identity_ids': origins,
                 'current_anchor_eligible': eligible,
                 'current_reference_eligible': reference_eligible,
                 'current_reference_selected': reference_eligible and selected,
@@ -268,22 +299,30 @@ def export(config, output_dir, *, identity_id=None, performer_id=None, scope=Non
                 evidence['image']['thresholds'] = admission_panel.export(evidence['image'], evidence['admission'], directory, 'person-'+name,
                     observation=row['id'], role='face-associated '+assignment['role'],
                     rejection=evidence['metadata'].get('identity_rejection'))
-            report['samples'].append(sample)
+            append(sample)
             counts[image['status']] += 1
             counts[assignment['role']] += 1
-        from .body_reports import export_members
-        for sample in export_members(db,config,person,directory,policies=policies,crops=crops,merges=merge_index):
-            report['samples'].append(sample)
+        from .body_reports import iter_export_members
+        for sample in iter_export_members(db,config,person,directory,policies=policies,crops=crops,merges=merge_index):
+            append(sample)
             counts[sample['image']['status']]+=1
             counts[sample['assignment']['role']]+=1
         report['summary'] = {
-            'members': len(report['samples']), 'pngs_exported': counts['exported'],
+            'members': counts['members'], 'pngs_exported': counts['exported'],
             'missing_crops': counts['missing_crop'], 'invalid_crops': counts['invalid_crop'],
             'roles': {role: counts[role] for role in ('anchor', 'auxiliary', 'unknown')+
                       (('attachment',) if counts['attachment'] else ())},
-            'complete': counts['exported'] == len(report['samples']),
+            'complete': counts['exported'] == counts['members'],
         }
-        _write_json(directory / 'manifest.json', report)
+        if sink:
+            sink.write(']')
+            for key, value in report.items():
+                if key != 'samples':
+                    sink.write(',' + json.dumps(key) + ':')
+                    json.dump(value, sink, ensure_ascii=False, allow_nan=False)
+            sink.write('}\n')
+        else:
+            _write_json(directory / 'manifest.json', report)
         return report
 
 
@@ -295,7 +334,7 @@ def execute(args, config):
             if getattr(args,'restore_crops',False) else None)
     with closing(client) if client is not None else nullcontext():
         result = export(config, args.output_dir, identity_id=args.identity_id,
-                        performer_id=args.performer_id, scope=args.scope,client=client)
+                        performer_id=args.performer_id, scope=args.scope,client=client,stream=True)
     summary = result['summary']
     print(f'Identity report written: {Path(args.output_dir).expanduser() / "manifest.json"} '
           f'({summary["pngs_exported"]}/{summary["members"]} sample PNGs)')

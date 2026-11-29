@@ -323,7 +323,11 @@ def test_output_refuses_existing_directory_and_write_failure_is_fatal(tmp_path, 
     monkeypatch.setattr(identity_report, '_png', fail)
     with pytest.raises(OSError, match='disk full'):
         export(config, tmp_path / 'failure', identity_id=person)
-    assert not (tmp_path / 'failure' / 'manifest.json').exists()
+    assert not (tmp_path / 'failure').exists()
+    monkeypatch.undo()
+    retried = export(config, tmp_path / 'failure', identity_id=person, stream=True)
+    manifest = json.loads((tmp_path / 'failure' / 'manifest.json').read_text())
+    assert len(manifest['samples']) == retried['summary']['members']
 
 
 def test_missing_database_or_invalid_selection_never_creates_outputs(tmp_path):

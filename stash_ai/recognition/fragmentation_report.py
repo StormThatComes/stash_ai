@@ -391,9 +391,12 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
                 example[field]=json.loads(example[field]) if example[field] else None
         people = {item['identity_id']: item for item in identities}
         ids = list(people)
+        import heapq
         pairs = []
+        above_minimum = 0
         for n, left in enumerate(ids):
-            for right in ids[n + 1:]:
+            for j in range(n + 1, len(ids)):
+                right = ids[j]
                 if not references[left] or not references[right]:
                     continue
                 mean, minimum, worst, _ = _score(references[left], references[right])
@@ -404,7 +407,11 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
                     blockers.append('cross_mean_below_match_threshold')
                 if minimum < clustering['cohesion_threshold']:
                     blockers.append('cross_sample_below_cohesion_threshold')
-                pairs.append({
+                above_minimum += 1
+                key = (mean, minimum, -n, -j)
+                if len(pairs) == limit and key <= pairs[0][0]:
+                    continue
+                pair = {
                     'left': people[left], 'right': people[right],
                     'cross_mean': mean, 'cross_minimum': minimum,
                     'worst_representatives': {'left': worst[0], 'right': worst[1]},
@@ -412,9 +419,11 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
                     'indicative_thresholds': {
                         'match_threshold_at_most': round(mean, 6),
                         'cohesion_threshold_at_most': round(minimum, 6)},
-                })
-        pairs.sort(key=lambda pair: (-pair['cross_mean'], -pair['cross_minimum'],
-                                     pair['left']['identity_id'], pair['right']['identity_id']))
+                }
+                if len(pairs) < limit:
+                    heapq.heappush(pairs, (key, pair))
+                else:
+                    heapq.heapreplace(pairs, (key, pair))
         views=()
         if clustering['anchor_view_matching']:
             from .global_views import catalogue
@@ -437,7 +446,7 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
         registry=History(tuple(bank),views,labels,reference_context(bank),views)
         registry_plan(db,registry,config,registry_usage)
         component_by_person={person:decision for decision in consolidation_decisions for person in decision['people']}
-        selected_pairs = pairs[:limit]
+        selected_pairs = [pair for _, pair in sorted(pairs, reverse=True)]
         view_owners={}
         for view in views:
             view_owners.setdefault(view.group.identifier,[]).append(view)
@@ -524,7 +533,7 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
                          'admission_roles': {'anchor':anchored,'auxiliary':admitted_auxiliary,
                                              'below_auxiliary_visibility':auxiliary-admitted_auxiliary},
                         'identities': len(identities), 'pairs_checked': len(ids)*(len(ids)-1)//2,
-                        'pairs_above_min_mean': len(pairs), 'pairs_reported': len(selected_pairs)},
+                        'pairs_above_min_mean': above_minimum, 'pairs_reported': len(selected_pairs)},
             'decisions': decisions, 'rejected_reasons': rejected_reasons,
             'rejected_examples': _rejected_examples(db, scan['id']),
             'observation_quality': _scene_quality(db, scan['id']),

@@ -68,18 +68,21 @@ def report(db,config,scans,*,input_counts=None):
 
 
 def export_members(db,config,person,directory,*,policies=None,crops=None,merges=None):
+    return list(iter_export_members(db, config, person, directory, policies=policies, crops=crops, merges=merges))
+
+
+def iter_export_members(db,config,person,directory,*,policies=None,crops=None,merges=None):
     from . import assignment_explanation
     from .identity_report import _image
     from .person_audit import _draw
     from .alignment_audit import _png
-    if not available(db):return []
+    if not available(db):return
     from . import admission_report, admission_panel
     policies = policies or admission_report.Policies(db,config,person['scope'],person['namespace'])
     invalid=db.execute('SELECT 1 FROM body_members m JOIN body_observations b ON b.id=m.observation '
         'JOIN scans s ON s.id=b.scan WHERE m.person=? AND (s.scope<>? OR s.namespace<>?) LIMIT 1',
         (person['id'],person['scope'],person['namespace'])).fetchone()
     if invalid:raise ValueError('Identity has incompatible retained person evidence.')
-    samples=[]
     rows=db.execute('SELECT '+body_face_sql(settings=config.data['sapiensid']['identities'])+',b.*,m.role,m.status AS assignment_status,m.policy,m.proof,s.scene,s.status AS scan_status '
         "FROM body_observations b JOIN body_members m ON m.observation=b.id JOIN scans s ON s.id=b.scan "
         "WHERE m.person=? ORDER BY s.scene,b.cue,b.id",(person['id'],))
@@ -107,7 +110,7 @@ def export_members(db,config,person,directory,*,policies=None,crops=None,merges=
         description = assignment_explanation.body(proof, linked_face=row['face'], role=row['role'],
             status=row['assignment_status'], policy=row['policy'], current=row['policy']==policy(config),
             merges=merges or {}, target=person['id'])
-        samples.append(dict(explanation=description, observation_id=row['id'],evidence_kind='person',linked_face=row['face'],
+        yield dict(explanation=description, observation_id=row['id'],evidence_kind='person',linked_face=row['face'],
             scene_id=scene,scan_id=row['scan'],scan_status=row['scan_status'],cue_index=cue,seconds=row['seconds'],
             contract=row['contract'],contract_matches_current=row['contract']==contract(config),
             quality=quality,geometry=geometry,retained_rejection=row['rejected'],image=image,admission=admission,
@@ -116,5 +119,4 @@ def export_members(db,config,person,directory,*,policies=None,crops=None,merges=
             anchor_gate=admission['anchor_gate'],
             policy_matches_current=row['policy']==policy(config),
             current_anchor_eligible=(row['assignment_status']=='accepted' and row['role']=='anchor' and
-                row['policy']==policy(config) and row['contract']==contract(config) and row['rejected'] is None)))
-    return samples
+                row['policy']==policy(config) and row['contract']==contract(config) and row['rejected'] is None))
