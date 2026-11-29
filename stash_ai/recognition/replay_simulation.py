@@ -89,7 +89,8 @@ def prepared_history(db, config, scope, ns, installation, *, excluded_scenes=())
             token = _prepared_sources.set((*_prepared_sources.get(), (seed, (scope, ns, installation))))
             try:
                 from .replay_signature import immutable_scope
-                with immutable_scope(seed):
+                from .replay_scan_inputs import snapshot_hashes
+                with immutable_scope(seed, snapshot_hashes(db, seed)):
                     yield seed
             finally:
                 _prepared_sources.reset(token)

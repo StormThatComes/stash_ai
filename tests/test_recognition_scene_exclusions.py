@@ -240,3 +240,17 @@ def test_negative_hint_comparisons_respect_budget(tmp_path):
         goals = resolve(db, c, [['900', '901']], scene_exclusions=[('900', '3')])
         feedback = analyse(db, c, goals)
     assert feedback['comparisons'] <= 2 and feedback['truncated']
+
+
+def test_budget_four_covers_both_exclusions_before_expanding_banks(tmp_path):
+    from stash_ai.recognition.merge_exclusion_feedback import analyse
+    from stash_ai.recognition.merge_report_policy import patched
+    c, _ = fixture(tmp_path)
+    c = patched(c, {'sapiensid.execution.max_candidate_pairs': 4})
+    with _open_readonly(c.database) as db:
+        goals = resolve(db, c, [['900', '901']], scene_exclusions=[('900', '3')])
+        first, = goals['scene_exclusions']
+        goals['scene_exclusions'] = [first, dict(first, set=first['set']+1)]
+        feedback = analyse(db, c, goals)
+    assert {row['set'] for row in feedback['evidence']} == {first['set'], first['set']+1}
+    assert sum(feedback['comparisons_by_kind'].values()) == feedback['comparisons'] <= 4

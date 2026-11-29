@@ -59,3 +59,29 @@ def test_parallel_cli_and_joint_memory_limit(tmp_path):
     assert parsed.solver_cpus == 16 and parsed.solver_trials == 4
     with pytest.raises(SystemExit):
         parser().parse_args(args + ['--solver-cpus', '17'])
+
+
+@pytest.mark.parametrize('slots', [1, 8])
+def test_fixed_seed_resume_reconstructs_trial_patches_and_winner(tmp_path, slots, monkeypatch):
+    import os
+    # Resource admission is normally machine dependent. Exercise both scheduler
+    # widths on CI hosts using the small synthetic replay fixture.
+    monkeypatch.setattr(os, 'process_cpu_count', lambda: 16, raising=False)
+    config, goals = fixture(tmp_path/'inputs', 'disjoint')
+    options = dict(maximum=10, seed=17, execution=dict(cpus=16, trials=slots, scheduling='batch',
+                                                        memory_bytes=128*1024**3))
+
+    def interrupt(name, stage, item):
+        if name == 'trial-2' and stage == 'complete':
+            raise KeyboardInterrupt
+
+    with _open_readonly(config.database) as db:
+        uninterrupted = solve(config, goals, db, **options)
+        path = tmp_path/'resume.json'
+        stopped = solve(config, goals, db, checkpoint=path, progress=interrupt, **options)
+        assert stopped['interrupted']
+        resumed = solve(config, goals, db, checkpoint=path, resume=True, **options)
+    def schedule(run):
+        return [(name, trial.get('yaml_patch', {})) for name, trial in run['simulation']['trials'].items()]
+    assert schedule(resumed) == schedule(uninterrupted)
+    assert resumed['selected_trial'] == uninterrupted['selected_trial']

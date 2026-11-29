@@ -43,25 +43,32 @@ def analyse(db, config, goals):
     def bank(ids, table, oid, where, params, vector, limit):
         column = oid or 'id'
         guard = '' if table == 'person_evidence' else ' AND o.rejected IS NULL'
-        rows = db.execute(f'SELECT o.* FROM {table} o WHERE o.{column} IN '
+        projection = 'o.dimensions, o.embedding' if table == 'observations' else 'o.embedding'
+        if table == 'person_evidence':
+            from .shared_person_evidence import available as shared, expression
+            if shared(db):
+                projection = expression('embedding', 'o') + ' AS embedding'
+        rows = db.execute(f'SELECT {projection} FROM {table} o WHERE o.{column} IN '
             f'(SELECT value FROM json_each(?)) AND o.embedding IS NOT NULL{guard}{where} '
             f'ORDER BY o.{column} LIMIT ?', (encoded(ids), *params, limit+1)).fetchall()
-        if table=='person_evidence':
-            from .shared_person_evidence import resolve
-            rows=[resolve(db,r) for r in rows]
         return [vector(r) for r in rows[:limit]], len(rows) > limit
     from .merge_scene_exclusions import constraints
-    for item in constraints(goals):
+    exclusions = list(constraints(goals))
+    coverage = defaultdict(int)
+    for index, item in enumerate(exclusions):
+        # Reserve capacity for later exclusions before distributing this share across modes.
+        share = (budget - comparisons + len(exclusions)-index-1) // (len(exclusions)-index)
+        ceiling = comparisons + share
         joint = {}
-        for kind, table, oid, where, params, vector, keys in modes:
+        for position, (kind, table, oid, where, params, vector, keys) in enumerate(modes):
             keys = [k for k in keys if k in domains]
             if not keys:
                 continue
-            remaining = budget-comparisons
+            remaining = ceiling-comparisons
             if remaining <= 0:
                 truncated = True
                 break
-            limit = min(32, max(1, int(remaining**.5)))
+            limit = min(32, max(1, int(((remaining+len(modes)-position-1)//(len(modes)-position))**.5)))
             left, a = bank(item['target_observation_ids'], table, oid, where, params, vector, limit)
             right, b = bank(item['observation_ids'], table, oid, where, params, vector, limit)
             truncated |= a or b
@@ -69,6 +76,7 @@ def analyse(db, config, goals):
                 continue
             low, mean, high, _ = reference_stats(left, right, max_bytes=working)
             comparisons += len(left)*len(right)
+            coverage[kind] += len(left)*len(right)
             evidence.append(dict(set=item['set'], scene=item['scene'], evidence_kind=kind,
                 **({'requested_observation_ids': item['requested_observation_ids']}
                    if 'requested_observation_ids' in item else {}),
@@ -88,5 +96,5 @@ def analyse(db, config, goals):
             # Close face, hybrid and independent body routes together too.
             proposals = {digest(joint): joint, **proposals}
     return dict(proposals=list(proposals.values()), options={k: sorted(v) for k, v in options.items()},
-        evidence=evidence, comparisons=comparisons, truncated=truncated,
+        evidence=evidence, comparisons_by_kind={mode[0]: coverage[mode[0]] for mode in modes}, comparisons=comparisons, truncated=truncated,
         interpretation='Sampled rejection boundaries; all exclusions require full production replay.')
