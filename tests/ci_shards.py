@@ -2,16 +2,18 @@
 from bisect import bisect_right
 
 
-# First file of shards 2 and 3, based on elapsed time in Actions runs
-# 1013, 1024 and 1026. The Linux JUnit artifacts carry timings for rebalancing.
+# Each boundary starts a new shard. The last boundary halves the measured
+# runtime of the replay and solver shard in Actions run 46219479633.
 BOUNDARIES = (
     'tests/test_recognition_gpu_memory.py',
     'tests/test_recognition_replay_checkpoints.py',
+    'tests/test_recognition_solver_diagnostics.py',
 )
 
 
 def pytest_addoption(parser):
-    parser.addoption('--ci-shard', choices=('1', '2', '3'), help='Linux CI shard to collect')
+    choices = tuple(str(i) for i in range(1, len(BOUNDARIES) + 2))
+    parser.addoption('--ci-shard', choices=choices, help='Linux CI shard to collect')
 
 
 def shard_number(relative_path):
