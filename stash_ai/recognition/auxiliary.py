@@ -20,9 +20,19 @@ from .replay_addresses import address
 def apply_auxiliary(database, selected, config, *, progress=None, reference_groups=None, reference_views=(),
                     reference_confirmations=()):
     grouping, settings = config.data['clustering'], config.data['recognition']
-    if not restricted(grouping) or not selected:
+    if not selected:
         return
     db, policy = database.connection, matching_policy(config)
+    if restricted(grouping):
+        condition = 'NOT (' + anchor_sql('o', grouping) + ')'
+    else:
+        # Weak detections and faces demoted during replay cannot seed an identity,
+        # even when ordinary faces have no additional anchor quality floors.
+        condition = "json_extract(o.quality,'$.query_only')"
+        scans = encoded([item['scan'] for item in selected])
+        if not db.execute(f'SELECT 1 FROM observations o WHERE o.scan IN (SELECT value FROM json_each(?)) '
+                          f'AND o.rejected IS NULL AND {condition} LIMIT 1', (scans,)).fetchone():
+            return
     cache = evidence_for(db)
     first = db.execute('SELECT scope,namespace FROM scans WHERE id=?', (selected[0]['scan'],)).fetchone()
     usage = ReferenceUsage(grouping['max_reference_bytes'], progress)
@@ -43,7 +53,6 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
             usage.add(view.examples,kind='Historical confirmation evidence')
         groups=list(groups)+[Group(v.group.identifier,v.examples,True,v.support)
                             for v in tuple(cohorts)+tuple(reference_confirmations)]
-    condition = 'NOT ('+anchor_sql('o',grouping)+')'
     for item in selected:
         scan = item['scan']
         rows = db.execute(
