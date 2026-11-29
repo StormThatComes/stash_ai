@@ -528,6 +528,7 @@ def test_worker_async_close_queues_one_release_behind_running_inference():
 @pytest.mark.parametrize(('path', 'maximum'), [('face.quality.min_sharpness', 100000),
                                                ('body.collection.min_sharpness', 1000000)])
 def test_legacy_sharpness_text_and_yaml_share_domain_without_extending_slider(tmp_path, monkeypatch, path, maximum):
+    pytest.importorskip('tkinter')
     from stash_ai.recognition.config import load
     from stash_ai.recognition.config_help import HELP
     from stash_ai.recognition.config_layout import get, v2_document
@@ -546,6 +547,7 @@ def test_legacy_sharpness_text_and_yaml_share_domain_without_extending_slider(tm
 
 
 def test_all_numeric_tuner_fields_have_typed_domains():
+    pytest.importorskip('tkinter')
     from stash_ai.recognition.config import load
     from stash_ai.recognition.parameter_domains import DETECTION_FIELDS
     from stash_ai.recognition.tune_editor import Settings
