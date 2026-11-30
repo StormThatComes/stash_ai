@@ -703,8 +703,14 @@ Body-track diagnostics include the scene, cue, peer, measured value and its actu
 
 The holdout report includes one vote per scene, cue and labelled performer in
 `metrics.physical`. A face and body assigned to different IDs produce a
-projection conflict and an unresolved physical vote. Sequence reports keep
-the continuity count and also report `own_id_turns` out of `anchored_turns`.
+projection conflict and an unresolved physical vote. The baseline and finalist
+also record distinct labelled people whose accepted projections share any ID
+in the same cue. The verdict lists each newly affected scene, cue and pair of
+people under `measures.new_shared_owner_pairs.pairs`. Any new pair blocks YAML
+export, including when the finalist fixes a different pair. This check applies
+to all resolved observation labels and works without `partner_sets`.
+
+Sequence reports keep the continuity count and also report `own_id_turns` out of `anchored_turns`.
 The latter requires an independent accepted strict face reference and checks
 whether a partner shares that ID during the annotated turn.
 

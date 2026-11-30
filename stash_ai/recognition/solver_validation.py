@@ -156,9 +156,18 @@ class HoldoutLabels:
         references = (oid for oid in self.explicit if self.samples[oid].get('reference'))
         return visible_scores(self.groups, decisions, self.explicit, references, self.bindings)
 
-    def metrics(self, decisions, *, partner_sets=()):
+    def metrics(self, decisions, *, partner_sets=(), include_shared_ownership=True):
+        from .scene_strategy_validation import projection_errors
+
         scores = _metrics(self.labels, self.samples, self.locations, decisions,
                           partner_sets=partner_sets, timing=self.timing, unbound=self.unbound)
+        if include_shared_ownership:
+            # A conflicted physical vote can still share one of its accepted owners with a peer.
+            _, shared = projection_errors(self.labels, self.locations, self.labels, decisions)
+            scores['physical']['shared_owner_pairs'] = sorted((*location, left, right) for location, left, right in shared)
+            appearances = {(self.locations[oid], truth) for oid, truth in self.labels.items()}
+            people_per_cue = Counter(location for location, _ in appearances)
+            scores['physical']['co_visible_pairs'] = sum(n * (n - 1) // 2 for n in people_per_cue.values())
         scores['visible'] = self.visible_scores(decisions)
         return scores
 
@@ -333,7 +342,8 @@ def validate_winner(config, training, result, manifest_path, *, manifest=None, p
         tested = ('baseline', *stress_variants)
         full = evaluate(settings,labels,variants={'winner':winner,**strategies},variant_started=announce,**options)
         predicted = full['trials']['winner/joint']['decisions']
-        metrics = {name: population.metrics(trial['decisions'], partner_sets=triples)
+        metrics = {name: population.metrics(trial['decisions'], partner_sets=triples,
+                                            include_shared_ownership=name in ('baseline/joint', 'winner/joint'))
                    for name, trial in full['trials'].items()}
         strategy_results = {name:strategy_summary(cfg,metrics.pop(name+'/joint'),labels,locations,
                             full['trials'][name+'/joint']['decisions']) for name,cfg in strategies.items()}
@@ -477,6 +487,11 @@ def holdout_verdict(metrics, contamination=None, incremental=None, omissions=(),
     covered = all(p.get('observations', 0) for p in physical)
     for field in ('withheld', 'extra_fragments', 'false_split_pairs', 'false_merge_pairs', 'projection_conflicts'):
         risk('physical_' + field, physical[0].get(field, 0), physical[1].get(field, 0), covered)
+    before, after = (set(map(tuple, trial.get('shared_owner_pairs', ()))) for trial in physical)
+    introduced = sorted(after - before)
+    risk('new_shared_owner_pairs', 0, len(introduced), all(trial.get('co_visible_pairs', 0) for trial in physical))
+    results['new_shared_owner_pairs']['pairs'] = [
+        dict(scene=scene, cue=cue, people=[left, right]) for scene, cue, left, right in introduced]
     sequences = [trial['sequences'] for trial in (base,final)]
     for key in ('scene_id_switches','unrecovered_at_end','wrong_reacquisitions','entrant_takeovers'):
         risk(key, sequences[0].get(key,0), sequences[1].get(key,0),
