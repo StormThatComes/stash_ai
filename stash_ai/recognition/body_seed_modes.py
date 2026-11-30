@@ -53,6 +53,7 @@ class FrozenSeeds:
                       and self.support[id(mode)]>=settings['attach_min_support'])
                 choices.append((mean,minimum,person,mode,good))
             valid=[c for c in choices if c[4]]
+            chosen=max(valid or choices,key=lambda c:(c[0],c[1]))
             if not valid and len(choices)>1:
                 from .body_identity import independent
                 # Every contributing look must beat the eventual rival itself.
@@ -64,9 +65,8 @@ class FrozenSeeds:
                         low=min(body_similarity(self.scores,row,r) for r in refs)
                         # All selected looks must pass, including a weaker one
                         # that could otherwise be discarded to beat a rival.
-                        if low >= max(settings['match_threshold'], settings['cohesion_threshold']):
-                            valid.append((low,low,person,refs,True))
-            chosen=max(valid or choices,key=lambda c:(c[0],c[1]))
+                        admissible = low >= max(settings['match_threshold'], settings['cohesion_threshold'])
+                        chosen = (low, low, person, refs, admissible)
             ranked.append((*chosen,max(c[0] for c in choices)))
         return sorted(ranked,key=lambda c:(-c[0],c[2]))
 

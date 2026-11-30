@@ -132,8 +132,7 @@ def test_independent_strict_looks_respect_the_inclusive_minimum(tmp_path, minimu
         assert proof['role'] == 'auxiliary'
         assert proof['minimum'] == COS_30
         assert (proof['person'], proof['status']) == (('A', 'accepted') if accepted else (None, 'withheld'))
-        if accepted:
-            assert set(proof['witness_ids']) == set(ids[:2])
+        assert set(proof['witness_ids']) == set(ids[:2])
 
 
 def test_weak_independent_look_cannot_be_dropped_to_beat_a_rival(tmp_path):
@@ -151,3 +150,5 @@ def test_weak_independent_look_cannot_be_dropped_to_beat_a_rival(tmp_path):
         proof = saved(state, item, config)[ids[2]]
         assert (proof['status'], proof['person'], proof['rival']) == ('withheld', None, 'B')
         assert proof['runner'] == pytest.approx(.88)
+        assert proof['score'] == proof['minimum'] == pytest.approx(.84)
+        assert set(proof['witness_ids']) == {ids[0], ids[1], ids[3]}

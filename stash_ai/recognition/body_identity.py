@@ -279,14 +279,14 @@ class Scores:
     def compare_query(self, row, witnesses):
         """Score one query in witness order, including paged banks, without retaining their vectors."""
         from .body_numeric import domain
-        weighted = _weighted_witnesses(witnesses)
         if self.mask_penalty:
-            return self._compare_weighted(((row['_vector'], domain(row), True),), weighted)
+            return self._compare_weighted(((row['_vector'], domain(row), True),),
+                                          self._distinct_witnesses(witnesses))
 
         # The unpenalized in-memory bank accumulates by feature in insertion
         # order. Preserve its rounding at thresholds, storing scores instead of vectors.
         features = {}
-        for vector, _, fresh in weighted:
+        for vector, _, fresh in _weighted_witnesses(witnesses):
             key = self._digest(vector)
             if key not in features:
                 features[key] = [self.face_similarity(row['_vector'], vector), 0]
@@ -483,7 +483,10 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         ranked=frozen.rank(row,guard)
         if ranked and max(r[5] for r in ranked)>=settings['match_threshold']-settings['ambiguity_margin']:
             choices=[r for r in ranked if r[4]]
-            mean,minimum,person,bank,admissible,_=(choices or ranked)[0]
+            # If every owner failed, explain the strongest competitor with
+            # its actual assessed witnesses, including a failed cross-look minimum.
+            chosen = choices[0] if choices else max(ranked, key=lambda entry: entry[5])
+            mean,minimum,person,bank,admissible,_=chosen
             runner,rival=max(((r[5],r[2]) for r in ranked if r[2]!=person),default=(-1.,None))
             good=admissible and mean-runner>=settings['ambiguity_margin']
             decisions[row['id']]=dict(person=person if good else None,status='accepted' if good else 'withheld',

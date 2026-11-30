@@ -70,6 +70,23 @@ def test_masks_do_not_expand_equal_pixel_and_feature_pairs(monkeypatch):
     assert calls == 1
 
 
+def test_exact_replicas_do_not_spend_more_comparisons_after_cache_eviction():
+    from stash_ai.recognition.resource_errors import ResourceLimit
+    config = settings()
+    config.data['sapiensid']['identities']['mixed_mask_score_penalty'] = .1
+    config.data['sapiensid']['execution'].update(reference_bytes=65536, max_witness_comparisons=2)
+    query = witness('q', [1, 0], 'full')
+    originals = [witness('a', [1, 0], 'full', 'a'), witness('b', [0, 1], 'full', 'b')]
+    copies = [dict(row, id='repeat-' + row['id']) for row in originals]
+    for bank in (originals, originals + copies):
+        scores = Scores(config)
+        assert scores.compare_query(query, iter(bank)) == (.5, 0.)
+        assert scores.count == 2
+    conflict = witness('another-pose', [-1, 0], 'full', 'a')
+    with pytest.raises(ResourceLimit):
+        Scores(config).compare([query], originals + copies + [conflict])
+
+
 def test_paged_unpenalized_query_preserves_grouped_rounding_at_zero():
     tiny = 2.**-54
     query = witness('q', [1, 0], None)
