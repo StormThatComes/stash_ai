@@ -3,6 +3,7 @@ import json
 import math
 from collections import Counter
 
+from .body_observations import available
 from .crowd_context import torso
 
 
@@ -50,19 +51,27 @@ def torso_owner(pose,people):
     return ranked[0][1]
 
 
+def labelled_cues(scan, labels):
+    cues = labels.get(scan['scene'], {})
+    for number, people in sorted(cues.items(), key=lambda item: int(item[0])):
+        cue = int(number)
+        if cue >= scan['total']:
+            raise ValueError(f"Label outside VTT range for scene {scan['scene']} cue {cue}.")
+        yield cue, people
+
+
 def detection_counts(db,scans,labels,contract=None):
     counts = dict(labelled_cues=0,expected_people=0,missing_poses=0,duplicate_poses=0,
                   poses_without_face=0,ambiguous_poses=0)
+    has_bodies = available(db)
     for scan in scans:
-        for raw_cue,people in labels.get(scan['scene'],{}).items():
-            cue = int(raw_cue)
-            if cue>=scan['total']:
-                raise ValueError(f"Label outside VTT range for scene {scan['scene']} cue {cue}.")
+        for cue,people in labelled_cues(scan,labels):
             detected = Counter()
             counts['labelled_cues'] += 1
             counts['expected_people'] += len(people)
-            for geometry,face in db.execute('SELECT geometry,face FROM body_observations WHERE scan=? AND cue=? '
-                    'AND (? IS NULL OR contract=?)',(scan['id'],cue,contract,contract)):
+            bodies = db.execute('SELECT geometry,face FROM body_observations WHERE scan=? AND cue=? '
+                                'AND (? IS NULL OR contract=?)', (scan['id'], cue, contract, contract)) if has_bodies else ()
+            for geometry,face in bodies:
                 truth = torso_owner(json.loads(geometry),people)
                 if truth is None:
                     counts['ambiguous_poses'] += 1

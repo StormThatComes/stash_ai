@@ -148,3 +148,32 @@ def test_turn_exclusion_uses_current_owned_witnesses_and_both_margins():
     patches = list(turn_exclusion_proposals(config,row,owners))
     assert {next(iter(p.values())) for p in patches}=={.920001,.220001,.120001}
     assert not list(turn_exclusion_proposals(config,row,dict(owners,w='B')))
+
+
+def test_explicit_address_wins_over_torso_point_and_face_body_share_one_physical_label(tmp_path):
+    from stash_ai.recognition.database import FaceDatabase, encoded
+    from stash_ai.recognition.solver_validation import resolve_holdout_labels
+    from tests.test_recognition_body_identity import configuration, scene
+
+    config = configuration(tmp_path)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        scan, bodies = scene(db, config)
+        geometry = dict(bounds=[0, 0, 100, 100], keypoints=[[50, 50]] * 17)
+        db.execute('UPDATE body_observations SET geometry=?', (encoded(geometry),))
+        db.execute('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                   ('face', scan['scan'], 0, 0., '', '[]', '[]', '{}', None, 2, bytes(8), None))
+        samples = {'face': dict(truth='A', slices=[], reference=True),
+                   bodies[0]: dict(truth='A', slices=['back'])}
+        visible = {'1': {'0': [dict(truth='A', point=[0, 0], slices=['entangled']),
+                               dict(truth='B', point=[50, 50], binding='ambiguous')],
+                         '1': [dict(truth='A', point=[50, 50], slices=['entrant'])]}}
+        population = resolve_holdout_labels(db, config, [dict(scene='1', id=scan['scan'], total=3)], samples, visible)
+    decisions = {oid: dict(accepted_identity='owner', evidence_kind='person',
+                           evidence=dict(reason='known_identity')) for oid in (*bodies[:2], 'face')}
+    decisions['face']['evidence_kind'] = 'face'
+    metrics = population.metrics(decisions)
+    physical = metrics['physical']
+    assert (physical['observations'], physical['assigned'], physical['projection_conflicts']) == (3, 2, 0)
+    assert all(physical['slices'][name]['observations'] == 1 for name in ('back', 'entangled', 'entrant'))
+    assert (metrics['visible']['correct'], metrics['visible']['ambiguous']) == (2, 1)

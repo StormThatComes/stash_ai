@@ -717,8 +717,12 @@ IDs and zero-based cue numbers. For example:
 ```
 
 The `detection` report counts expected people, missing and duplicate poses,
-and ambiguous poses independently of the membership replay. Existing
-`observations` still label the samples used to evaluate identity decisions.
+and ambiguous poses independently of the membership replay. Identity evaluation uses explicit
+observation labels and bodies that can be bound to a labelled torso point.
+An explicit observation label takes precedence over geometry. Face and body
+labels for one person in a cue share a physical vote. A person without an
+observation counts toward the coverage denominator. Only a labelled strict
+face can establish a reference identity.
 Explicit omission windows take precedence over automatic scenario selection.
 
 The holdout groups each labelled visible performer and cue into one outcome. The

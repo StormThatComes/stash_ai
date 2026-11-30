@@ -174,3 +174,96 @@ def test_holdout_penalizes_more_split_pairs_with_the_same_fragment_count():
         return holdout_verdict({'baseline/joint': trial(9, 'old'), 'winner/joint': trial(boundary, 'new')})
     assert verdict(5)['status'] == 'regressed'
     assert verdict(9)['status'] == 'unchanged'
+
+
+def test_solver_rejects_winner_that_joins_separate_holdout_people(tmp_path):
+    import math
+
+    import yaml
+
+    from stash_ai.recognition.cli import main
+    from stash_ai.recognition.config import plain
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.models import namespace
+    from stash_ai.recognition.scanning import scan_identity
+    from tests.test_recognition_body_identity import scene
+    from tests.test_recognition_body_integration import seeded
+
+    # The three training scenes favor joining performers 900 and 901. The same
+    # change on the two held-out scenes joins two separately labelled people.
+    config, _, _, _ = seeded(tmp_path)
+    config.source_path.write_text(yaml.safe_dump(plain(config.data)))
+    visible = {}
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        for scene_id, truth, vector in [('11', 'A', [1, 0]), ('12', 'B', [.88, math.sqrt(1-.88**2)])]:
+            scan, _ = scene(db, config, scene_id, vectors=[vector] * 3)
+            db.execute('UPDATE scans SET namespace=?, policy_sha=? WHERE id=?',
+                       (namespace(config), scan_identity(config, namespace(config)), scan['scan']))
+            db.execute('UPDATE body_observations SET geometry=? WHERE scan=?',
+                       (json.dumps(dict(bounds=[0, 0, 100, 100], keypoints=[[50, 50]] * 17)), scan['scan']))
+            visible[scene_id] = {str(cue): [dict(truth=truth, point=[50, 50], slices=['back'])] for cue in range(3)}
+        db.commit()
+    manifest, report, winner = (tmp_path / name for name in ('labels.json', 'report.json', 'winner.yml'))
+    manifest.write_text(json.dumps(dict(scenes=list(visible), observations={}, visible_people=visible,
+                                        series=[['11', 0, 0]])))
+    assert main(['report-merge', '--solve', '--max-trials', '6', '--face-config', str(config.source_path),
+                 '--faces-db', str(config.database), '--performer-set', '900,901', '--performer-set', '902',
+                 '--solver-validation', str(manifest), '--output', str(report), '--yaml-output', str(winner),
+                 '--progress-style', 'off']) == 0
+    validation = json.loads(report.read_text())['holdout_validation']
+    baseline, finalist = (validation['metrics'][key]['physical'] for key in ('baseline/joint', 'winner/joint'))
+    assert (baseline['observations'], finalist['observations']) == (6, 6)
+    assert (baseline['false_merge_pairs'], finalist['false_merge_pairs']) == (0, 9)
+    assert finalist['slices']['back']['observations'] == 6
+    assert all(row['metrics']['physical']['observations'] == 6 for row in validation['incremental'].values())
+    assert all(row['scored'] == 5 for row in validation['omissions'])
+    assert validation['verdict']['status'] == 'regressed'
+    assert not winner.exists()
+
+
+@pytest.mark.parametrize('inactive', ['retired_contract', 'disabled_body_identities'])
+def test_holdout_refuses_explicit_body_outside_replay_contract(tmp_path, inactive):
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.solver_validation import resolve_holdout_labels
+    from tests.test_recognition_body_identity import configuration, scene
+
+    config = configuration(tmp_path)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        item, ids = scene(db, config)
+        if inactive == 'retired_contract':
+            db.execute("UPDATE body_observations SET contract='retired' WHERE id=?", (ids[0],))
+        else:
+            config.data['sapiensid']['identities']['enabled'] = False
+        with pytest.raises(ValueError, match='Every truth label must address an observation'):
+            resolve_holdout_labels(db, config, [dict(id=item['scan'], scene='1', total=3)],
+                                   {ids[0]: dict(truth='A', slices=[])}, {})
+
+
+def test_v5_holdout_with_only_visible_people_reports_missing_poses_without_migration(tmp_path):
+    from stash_ai.recognition.database import APPLICATION_ID, SCHEMA_V5
+    from stash_ai.recognition.models import namespace
+    from stash_ai.recognition.scanning import scan_identity
+    from tests.test_recognition_clustering import setup
+
+    config = setup(tmp_path)
+    ns = namespace(config)
+    with closing(sqlite3.connect(config.database)) as db, db:
+        db.executescript(SCHEMA_V5)
+        db.execute(f'PRAGMA application_id={APPLICATION_ID}')
+        db.execute('PRAGMA user_version=5')
+        db.execute('INSERT INTO scans VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                   ('scan', 'scope', '1', ns, 'input', scan_identity(config, ns), '{}', '{}', 1, 1, 'complete'))
+    before = config.database.read_bytes()
+    manifest = tmp_path / 'labels.json'
+    manifest.write_text(json.dumps(dict(scenes=['1'], observations={},
+                                        visible_people={'1': {'0': [dict(truth='A', point=[20, 30])]}})))
+    with closing(sqlite3.connect(':memory:')) as training:
+        training.execute('CREATE TABLE scans(scope,namespace,scene)')
+        result = validate_winner(config, training, dict(scope='scope', namespace=ns, best_result=dict(changes=[])),
+                                 manifest)
+    assert result['verdict']['status'] == 'insufficient_coverage'
+    assert result['metrics']['winner/joint']['physical']['observations'] == 1
+    assert result['detection']['expected_people'] == result['detection']['missing_poses'] == 1
+    assert config.database.read_bytes() == before

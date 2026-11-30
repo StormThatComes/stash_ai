@@ -10,10 +10,16 @@ from .person_anchor import pixel_gate
 from .face_landmark_fallback import body_face_sql
 
 
+def observation_contract(db, config):
+    """The body contract whose observations can participate in identity replay."""
+    return contract(config) if enabled(config) and available(db) else None
+
+
 def observations(db,config,scans):
-    if not enabled(config) or not available(db):return {}
+    active = observation_contract(db, config)
+    if active is None:return {}
     return dict(db.execute('SELECT b.id,s.scene FROM body_observations b JOIN scans s ON s.id=b.scan '
-        'WHERE b.scan IN (SELECT value FROM json_each(?)) AND b.contract=?',(encoded(list(scans)),contract(config))))
+        'WHERE b.scan IN (SELECT value FROM json_each(?)) AND b.contract=?',(encoded(list(scans)),active)))
 
 
 def members(db,config=None,*,ids=None):
