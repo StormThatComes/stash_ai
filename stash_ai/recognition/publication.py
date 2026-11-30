@@ -52,14 +52,8 @@ def operation_id(scope, scene, person, kind):
 
 def record_operation(db, *, scope, scene, person, kind, target, payload, precondition,
                      status='pending', error=None):
-    """Write inside the caller's transaction, including a new ADD's ownership evidence."""
+    """Write a publication record inside the caller's transaction."""
     identifier = operation_id(scope, scene, person, kind)
-    if kind == 'link' and status == 'pending' and 'add_attempt' in payload:
-        # The unlink row is replaced on every REMOVE. Observing an existing
-        # relationship can never mark a completed removal as followed by a new ADD.
-        db.execute("UPDATE publications SET payload=json_set(payload,'$.subsequent_add',?) "
-                   "WHERE id=? AND target=? AND status IN ('confirmed','observed')",
-                   (payload['add_attempt'], operation_id(scope, scene, person, 'unlink'), target))
     db.execute('INSERT OR REPLACE INTO publications VALUES (?,?,?,?,?,?,?,?,?,?)',
                (identifier, scope, scene, person, kind, target, encoded(payload), encoded(precondition), status, error))
     return identifier
@@ -147,7 +141,15 @@ def unverified_readd(payload, performer, removal):
     if removal is None or removal['target'] != performer or removal['status'] not in ('confirmed', 'observed'):
         return False
     attempt = payload.get('add_attempt')
-    return not attempt or json.loads(removal['payload']).get('subsequent_add') != attempt
+    return not attempt or json.loads(removal['payload']).get('confirmed_subsequent_add') != attempt
+
+
+def confirm_add(db, scope, scene, person, performer, attempt):
+    # Every REMOVE replaces its journal row. Only the acknowledged new ADD can
+    # countersign that removal; an intent or an observation cannot prove authorship.
+    db.execute("UPDATE publications SET payload=json_set(payload,'$.confirmed_subsequent_add',?) "
+               "WHERE id=? AND target=? AND status IN ('confirmed','observed')",
+               (attempt, operation_id(scope, scene, person, 'unlink'), performer))
 
 
 def prepare_link(db, client, scope, scene, person, performer, existing, *, previously_absent=False):
@@ -205,7 +207,8 @@ def publish_person(database, client, report, scope, scene, person, *, merge_coun
             if guard:guard()
         return client.add_scene_person(scene,performer)
     perform(database, client, report, scope=scope, scene=scene, person=person, kind='link', target=performer,
-            payload=payload, precondition=precondition, callback=link)
+            payload=payload, precondition=precondition, callback=link,
+            on_confirm=lambda: confirm_add(db, scope, scene, person, performer, payload['add_attempt']))
     # Refresh after acknowledgement; unrelated concurrently added performers
     # are preserved by ADD, not rewritten from a stale full list.
     confirmed = client.scene(scene)

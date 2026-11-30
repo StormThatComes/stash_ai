@@ -1,7 +1,7 @@
 """Batch network work while retaining one durable journal per relationship."""
 from .identity_merges import canonical
 from .publication import (ensure_person, publish_person, PendingRecognition,
-                          prepare_link, record_operation, before_dispatch)
+                          prepare_link, record_operation, confirm_add, before_dispatch)
 from .stash import checked_id,checked_token,owns
 
 
@@ -112,6 +112,9 @@ def publish_people(database,client,report,scope,scene,targets,*,guard=None):
                     [(status,message(error,getattr(client,'api_key',''))[:1000],i) for i in identifiers])
             cleanup([('record recognition batch outcome',record)])
             raise
-        with db:db.executemany("UPDATE publications SET status='confirmed',error=NULL WHERE id=?",[(i,) for i in identifiers])
+        with db:
+            db.executemany("UPDATE publications SET status='confirmed',error=NULL WHERE id=?",[(i,) for i in identifiers])
+            for entry in batch:
+                confirm_add(db, scope, scene, entry['person'], entry['target'], entry['payload']['add_attempt'])
         if not set(performers) <= linked():
             raise PendingRecognition('Scene links disappeared after acknowledgement; rerun to reconcile.')

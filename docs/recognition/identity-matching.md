@@ -235,7 +235,9 @@ application ownership when their history is unambiguous. A confirmed or observed
 REMOVE in an older database may still have an active ADD record. If that performer
 is present and the journal cannot establish a subsequent application ADD, recognition
 preserves the relationship and records `unverified_add_after_unlink`. A new ADD
-after observed absence establishes application ownership again.
+after observed absence establishes application ownership again when Stash
+acknowledges it. If the application stops before dispatch or loses that response,
+finding the performer present later preserves the relationship as externally owned.
 
 The journal commits REMOVE confirmation and retirement of its ADD together.
 If that transaction is interrupted, the ordinary pending-unlink check applies.

@@ -183,3 +183,72 @@ def test_legacy_removal_preserves_link_until_a_new_managed_add(tmp_path, adapter
             publish()  # Refreshing an observation preserves the actual ADD's receipt.
             assert recorded()['managed'] is True
             assert retire() == 1 and performer not in client.links['1']
+
+
+@pytest.mark.parametrize('adapter', ['scalar', 'batch'])
+@pytest.mark.parametrize('cut', ['before_dispatch', 'lost_ack', 'before_commit'])
+def test_unacknowledged_add_cannot_reclaim_removed_link(tmp_path, monkeypatch, adapter, cut):
+    from stash_ai.recognition import publication, publication_batch
+    from stash_ai.recognition.models import namespace
+    from stash_ai.recognition.publication_batch import ensure_people, publish_people
+    from stash_ai.runtime import mutations
+    from tests.test_recognition_merge_report import seeded
+    from tests.test_recognition_publication_batch import Batched, bind
+
+    config, people = seeded(tmp_path)
+    client = Batched()
+    if adapter == 'scalar':
+        client.add_scene_people = None
+    ns = namespace(config)
+    with FaceDatabase(config.database) as state:
+        bind(state, client, people)
+        person = people[0]
+        targets = ensure_people(state, client, None, 'scope', '1', [person])
+        performer = targets[person]
+        def publish():
+            publish_people(state, client, None, 'scope', '1', targets)
+        def retire():
+            return remove_stale_links(state, client, None, 'scope', '1', set(), ns)
+        publish()
+        assert retire() == 1
+        before = list(client.writes), list(client.batch_writes)
+        with monkeypatch.context() as patch:
+            if cut == 'before_commit':
+                module = publication if adapter == 'scalar' else publication_batch
+                confirm = module.confirm_add
+                def stop_confirm(*args):
+                    confirm(*args)
+                    raise KeyboardInterrupt
+                patch.setattr(module, 'confirm_add', stop_confirm)
+            elif cut == 'lost_ack':
+                method = 'add_scene_person' if adapter == 'scalar' else 'add_scene_people'
+                add = getattr(client, method)
+                def interrupt(*args):
+                    add(*args)
+                    raise TimeoutError('server applied ADD but acknowledgement was lost')
+                patch.setattr(client, method, interrupt)
+            elif adapter == 'scalar':
+                save = publication.save_operation
+                def stop_after_intent(*args, **kwargs):
+                    save(*args, **kwargs)
+                    raise KeyboardInterrupt
+                patch.setattr(publication, 'save_operation', stop_after_intent)
+            else:
+                def stop_before_dispatch(*args, **kwargs):
+                    raise KeyboardInterrupt
+                patch.setattr(mutations, 'write', stop_before_dispatch)
+            with pytest.raises(TimeoutError if cut == 'lost_ack' else KeyboardInterrupt):
+                publish()
+        if cut == 'before_dispatch':
+            assert (client.writes, client.batch_writes) == before
+            client.links['1'].append(performer)
+        elif cut == 'before_commit':
+            db = state.connection
+            assert db.execute("SELECT status FROM publications WHERE kind='link'").fetchone()[0] == 'pending'
+            assert db.execute("SELECT json_extract(payload,'$.confirmed_subsequent_add') FROM publications "
+                              "WHERE kind='unlink'").fetchone()[0] is None
+        if adapter == 'batch':
+            publish()  # A subsequent membership observation is insufficient, too.
+        assert retire() == 0 and performer in client.links['1']
+        record = state.connection.execute("SELECT payload FROM publications WHERE kind='link'").fetchone()
+        assert json.loads(record['payload'])['ownership_reason'] == 'unverified_add_after_unlink'
