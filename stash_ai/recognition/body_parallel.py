@@ -46,8 +46,8 @@ def comparisons(evidence, requests):
         def prepare():
             for position, (metadata, left, right, kind) in enumerate(batch):
                 cacheable = len(left)+len(right) <= 128
-                key = (kind, tuple(r['id'] for r in left), tuple(r['id'] for r in right)) if cacheable else None
-                if cacheable and key in evidence.scores:
+                key = evidence.score_key(left, right, kind)
+                if key is not None and key in evidence.scores:
                     evidence.stats['score_cache_hits'] += 1
                     evidence.scores.move_to_end(key)
                     resolved[position] = evidence.scores[key]

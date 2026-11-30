@@ -207,3 +207,21 @@ def test_compact_certificate_reports_adjusted_veto_from_copy(tmp_path):
         assert proof.compare(left,right) == (1.,-1.25)
         assert contradiction(proof,left,right,.5,'body') == -1.25
         assert proof.stats['rejection_certificates'] == 1
+
+
+def test_parallel_reuses_existing_scalar_proof_above_small_bank_cutoff(tmp_path, monkeypatch):
+    monkeypatch.setattr('stash_ai.recognition.compute.available_cpus', lambda: 8)
+    config = configured(tmp_path)
+    config.data['execution'].update(rebuild_workers=4, rebuild_queue_bytes=128 << 20)
+    config.data['sapiensid']['execution']['max_witness_comparisons'] = 65*65
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        _, a = scene(db, config, '1', vectors=[[1,0]]*65)
+        _, b = scene(db, config, '2', vectors=[[1,0]]*65)
+        left, right = addresses(a, a), addresses(b, b)
+        proof = evidence(db, config)
+        assert proof.compare(left,right) == (1.,1.)
+        with compute_scope(config) as pool:
+            assert list(comparisons(proof, [(None,left,right,'body')])) == [(None,(1.,1.))]
+            assert not pool.submitted
+        assert proof.stats['body_witness_comparisons'] == 65*65

@@ -92,14 +92,22 @@ class Evidence:
             if reservation is not None:
                 reservation.set(0)
 
-    def compare(self,left,right,kind='body'):
+    def in_memory(self, left, right, kind):
         feature_bytes = (len(left) + len(right)) * (4096*4 + 512)
-        in_memory = not (kind == 'body' and self.mask_penalty) and feature_bytes <= self.cache_bytes//2
-        key = None
-        if in_memory or len(left)+len(right)<=128:
-            key = (kind,tuple(r['id'] for r in left),tuple(r['id'] for r in right))
+        return not (kind == 'body' and self.mask_penalty) and feature_bytes <= self.cache_bytes//2
+
+    def score_key(self, left, right, kind):
+        # Scalar reductions that fit their vector budget can also be cached
+        # above the small-bank cutoff. Workers must be able to reuse that key.
+        if len(left)+len(right) > 128 and not self.in_memory(left, right, kind):
+            return None
+        return (kind, tuple(r['id'] for r in left), tuple(r['id'] for r in right))
+
+    def compare(self,left,right,kind='body'):
+        key = self.score_key(left, right, kind)
         if key is not None and key in self.scores:
             self.stats['score_cache_hits']+=1;self.scores.move_to_end(key);return self.scores[key]
+        in_memory = self.in_memory(left, right, kind)
         if not in_memory:
             self.charge(len(left)*len(right),kind)
         with self.votes(left, right, kind) as votes:
