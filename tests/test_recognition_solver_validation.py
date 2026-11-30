@@ -160,6 +160,28 @@ def test_holdout_blocks_promotion_but_preserves_report(tmp_path,verdict):
     assert json.loads(output.read_text())['yaml_withheld_reason']=='holdout_'+verdict
 
 
+def test_holdout_requires_an_accepted_address_unless_another_measure_regresses():
+    from stash_ai.recognition.solver_validation import HoldoutLabels, holdout_verdict
+
+    labels = {'face': 'A', 'body': 'A'}
+    samples = {oid: dict(truth='A', slices=[]) for oid in labels}
+    population = HoldoutLabels(samples, labels, dict.fromkeys(labels, ('11', 0)), {}, labels, {}, {}, {}, [])
+
+    def trial(face, body):
+        return population.metrics(dict(face=dict(accepted_identity=face), body=dict(accepted_identity=body)))
+
+    empty, one, split = trial(None, None), trial('x', None), trial('x', 'y')
+    def status(base, winner, **kwargs):
+        return holdout_verdict({'baseline/joint': base, 'winner/joint': winner}, **kwargs)['status']
+
+    assert status(empty, empty) == 'insufficient_coverage'
+    assert status(empty, one) == 'improved'
+    assert status(one, empty) == 'regressed'
+    assert split['physical']['assigned'] == 0 and status(split, split) == 'unchanged'
+    damage = dict(baseline=dict(later_cues=0, other_scenes=[]), winner=dict(later_cues=1, other_scenes=[]))
+    assert status(empty, empty, contamination=dict(episodes=[damage])) == 'regressed'
+
+
 def test_holdout_penalizes_more_split_pairs_with_the_same_fragment_count():
     from stash_ai.recognition.evaluation import evaluate_identities
     from stash_ai.recognition.solver_validation import holdout_verdict

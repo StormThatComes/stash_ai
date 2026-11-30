@@ -710,6 +710,18 @@ people under `measures.new_shared_owner_pairs.pairs`. Any new pair blocks YAML
 export, including when the finalist fixes a different pair. This check applies
 to all resolved observation labels and works without `partner_sets`.
 
+When either joint replay assigns conflicting owners to one person's face, body
+or other projections, the verdict also checks that appearance against different
+labelled people across all cues and scenes. If the finalist joins two appearances
+whose accepted owners were disjoint in the baseline, the verdict is `regressed`.
+The report gives one pair of scene, cue and truth addresses under
+`measures.new_conflicted_owner_join.witness`. Repeated projections count as one
+appearance. Renaming a replay's identities preserves its ownership relations.
+
+When neither joint replay assigns any labelled observation, the verdict is
+`insufficient_coverage` unless another measured regression takes precedence.
+Either status withholds YAML and records the reason in the JSON report.
+
 Sequence reports keep the continuity count and also report `own_id_turns` out of `anchored_turns`.
 The latter requires an independent accepted strict face reference and checks
 whether a partner shares that ID during the annotated turn.

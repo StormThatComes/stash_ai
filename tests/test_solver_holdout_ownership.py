@@ -8,6 +8,7 @@ import yaml
 from stash_ai.recognition.cli import main
 from stash_ai.recognition.config import plain
 from stash_ai.recognition.database import FaceDatabase, encoded
+from stash_ai.recognition.holdout_ownership import conflicted_join_witness
 from stash_ai.recognition.models import namespace
 from stash_ai.recognition.rebuild import rebuild_selected
 from stash_ai.recognition.scanning import scan_identity
@@ -75,6 +76,30 @@ def test_shared_owner_requires_two_bound_people_in_the_same_scene_and_cue():
     assert metrics['shared_owner_pairs'] == []
 
 
+def test_conflicted_join_follows_the_physical_pair_across_replays():
+    # A has two copies of the body projection. B is in another cue, C in another scene.
+    labels = dict(face='A', body='A', duplicate='A', b='B', c='C')
+    locations = dict(face=('11', 3), body=('11', 3), duplicate=('11', 3), b=('11', 4), c=('12', 3))
+
+    def replay(face, body, b, c):
+        return {oid: dict(accepted_identity=owner) for oid, owner in zip(labels, (face, body, body, b, c))}
+
+    old_ab = replay('x', 'y', 'y', 'z')
+    renamed_ab = replay('r', 's', 's', 't')
+    new_ac = replay('r', 's', 't', 's')
+    resolved = replay('r', 'r', 's', 't')
+    ac = [dict(scene='11', cue=3, truth='A'), dict(scene='12', cue=3, truth='C')]
+    def witness(before, after):
+        return conflicted_join_witness(labels, locations, before, after)
+
+    assert witness(old_ab, renamed_ab) is None
+    assert witness(old_ab, resolved) is None
+    assert witness(old_ab, new_ac) == ac
+    assert witness(resolved, new_ac) == ac  # Only the finalist is conflicted.
+    assert witness(old_ab, replay('r', 'r', 's', 'r')) == ac  # Only the baseline is conflicted.
+    assert witness(resolved, replay('r', 'r', 's', 'r')) is None
+
+
 def _holdout_inputs(tmp_path):
     config = configuration(tmp_path)
     config.data['sapiensid']['identities'].update(
@@ -121,17 +146,26 @@ def _holdout_inputs(tmp_path):
 
 def test_solver_withholds_same_finalist_for_shared_ownership_with_or_without_partner_labels(tmp_path):
     config, (face_a, body_a, face_b) = _holdout_inputs(tmp_path)
+    with FaceDatabase(config.database) as state:
+        scan = state.connection.execute('SELECT scan FROM observations WHERE id=?', (face_a,)).fetchone()[0]
+    next_face_b = str(uuid5(UUID(scan), 'B4'))
     selected = []
-    for case in ('ordinary', 'partners', 'faces-only'):
-        observations = {face_a: dict(truth='A', slices=[]), face_b: dict(truth='B', slices=[])}
-        if case != 'faces-only':
+    for case in ('ordinary', 'partners', 'different-cue', 'faces-only', 'rejected'):
+        peer = next_face_b if case == 'different-cue' else face_b
+        observations = {face_a: dict(truth='A', slices=[]), peer: dict(truth='B', slices=[])}
+        if case not in ('faces-only', 'rejected'):
             observations[body_a] = dict(truth='A', slices=[])
-        else:
+        elif case == 'faces-only':
             # The completed holdout cues have faces and no detected bodies.
             with FaceDatabase(config.database) as state:
                 db = state.connection
                 db.execute("DELETE FROM body_observations WHERE scan IN (SELECT id FROM scans WHERE scene='11')")
                 db.commit()
+        else:
+            with FaceDatabase(config.database) as state:
+                state.connection.execute("UPDATE observations SET rejected='invalid_alignment', embedding=NULL, dimensions=0 "
+                                         "WHERE scan=?", (scan,))
+                state.connection.commit()
         manifest = dict(scenes=['11'], observations=observations, series=[['11', 3, 3]])
         if case == 'partners':
             manifest['partner_sets'] = [[face_a, body_a, face_b]]
@@ -149,7 +183,11 @@ def test_solver_withholds_same_finalist_for_shared_ownership_with_or_without_par
         selected.append((result['selected_trial'], result['best_result']['changes']))
         baseline, finalist = (validation['metrics'][name + '/joint'] for name in ('baseline', 'winner'))
         measure = validation['verdict']['measures']['new_shared_owner_pairs']
-        if case == 'faces-only':
+        if case == 'rejected':
+            assert [m['all']['assigned'] for m in (baseline, finalist)] == [0, 0]
+            assert validation['verdict']['status'] == 'insufficient_coverage'
+            assert result['yaml_withheld_reason'] == 'holdout_insufficient_coverage'
+        elif case == 'faces-only':
             assert validation['verdict']['status'] == 'unchanged' and measure['pairs'] == []
             assert result['yaml_exported'] and winner.is_file()
         else:
@@ -161,13 +199,20 @@ def test_solver_withholds_same_finalist_for_shared_ownership_with_or_without_par
                 assert (physical['false_merge_pairs'], physical['false_split_pairs']) == (0, 0)
                 assert (physical['coverage'], physical['projection_conflicts']) == (.5, 1)
             assert validation['verdict']['status'] == 'regressed'
-            assert measure == dict(baseline=0, winner=1, status='regressed',
-                                   pairs=[dict(scene='11', cue=3, people=['A', 'B'])])
+            if case == 'different-cue':
+                assert measure['pairs'] == []
+            else:
+                assert measure == dict(baseline=0, winner=1, status='regressed',
+                                       pairs=[dict(scene='11', cue=3, people=['A', 'B'])])
+            assert validation['verdict']['measures']['new_conflicted_owner_join']['witness'] == [
+                dict(scene='11', cue=3, truth='A'), dict(scene='11', cue=4 if case == 'different-cue' else 3, truth='B')]
             assert result['yaml_withheld_reason'] == 'holdout_regressed'
-            assert not result['yaml_exported'] and not winner.exists()
+        if case != 'faces-only':
+            assert not result['yaml_exported'] and not winner.exists() and 'run_argv' not in result
+        if case in ('ordinary', 'partners'):
             winner.write_bytes(b'previous selection\n')
             args[args.index('--output') + 1] = str(tmp_path / f'{case}.retry.json')
             with pytest.raises(FileExistsError, match='distinct new files'):
                 main(args)
             assert winner.read_bytes() == b'previous selection\n'
-    assert selected[0] == selected[1] == selected[2]
+    assert all(choice == selected[0] for choice in selected)

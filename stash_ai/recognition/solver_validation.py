@@ -345,6 +345,10 @@ def validate_winner(config, training, result, manifest_path, *, manifest=None, p
         metrics = {name: population.metrics(trial['decisions'], partner_sets=triples,
                                             include_shared_ownership=name in ('baseline/joint', 'winner/joint'))
                    for name, trial in full['trials'].items()}
+        from .holdout_ownership import conflicted_join_witness
+        join = None
+        if any(metrics[name]['physical']['projection_conflicts'] for name in ('baseline/joint', 'winner/joint')):
+            join = conflicted_join_witness(labels, locations, full['trials']['baseline/joint']['decisions'], predicted)
         strategy_results = {name:strategy_summary(cfg,metrics.pop(name+'/joint'),labels,locations,
                             full['trials'][name+'/joint']['decisions']) for name,cfg in strategies.items()}
         contamination = dict(status='no_labelled_contact_pair')
@@ -451,13 +455,16 @@ def validate_winner(config, training, result, manifest_path, *, manifest=None, p
                 after = _metrics(labels,samples,locations,trial,excluded,triples,timing,remaining)
                 stress.append(dict(scene=scene, first_cue=first, last_cue=last, mode=mode,scored=len(group),
                                    excluded_labels=len(excluded), damage=damage, **delta, reference=before, omitted=after))
-    return dict(verdict=holdout_verdict(metrics, contamination, incremental, stress, require_slices=compare_strategies or any(
-                k.startswith('sapiensid.identities.scene_') or k.endswith(('tracklet_matching','endpoint_matching','body_first_matching')) for k in changes)),
+    require_slices = compare_strategies or any(
+        k.startswith('sapiensid.identities.scene_') or k.endswith(('tracklet_matching','endpoint_matching','body_first_matching'))
+        for k in changes)
+    verdict = holdout_verdict(metrics, contamination, incremental, stress, conflicted_join=join, require_slices=require_slices)
+    return dict(verdict=verdict,
                 input_calibration=calibration, scene_strategies=strategy_results, skipped_config_rules=skipped, stress_strategies=list(selected), selected_trial=result.get('selected_trial'), scenes=scenes, metrics=metrics, detection=detections, association_stress=contamination, omissions=stress, incremental=incremental,
                 omission_status='tested' if stress else 'no_series_identified', labelled=len(labels))
 
 
-def holdout_verdict(metrics, contamination=None, incremental=None, omissions=(), *, require_slices=False):
+def holdout_verdict(metrics, contamination=None, incremental=None, omissions=(), *, conflicted_join=None, require_slices=False):
     base, final = (metrics[name+'/joint'] for name in ('baseline','winner'))
     results = {}
     for label,category,field,total,higher in (
@@ -492,6 +499,9 @@ def holdout_verdict(metrics, contamination=None, incremental=None, omissions=(),
     risk('new_shared_owner_pairs', 0, len(introduced), all(trial.get('co_visible_pairs', 0) for trial in physical))
     results['new_shared_owner_pairs']['pairs'] = [
         dict(scene=scene, cue=cue, people=[left, right]) for scene, cue, left, right in introduced]
+    if conflicted_join:
+        risk('new_conflicted_owner_join', 0, 1, True)
+        results['new_conflicted_owner_join']['witness'] = conflicted_join
     sequences = [trial['sequences'] for trial in (base,final)]
     for key in ('scene_id_switches','unrecovered_at_end','wrong_reacquisitions','entrant_takeovers'):
         risk(key, sequences[0].get(key,0), sequences[1].get(key,0),
@@ -532,7 +542,9 @@ def holdout_verdict(metrics, contamination=None, incremental=None, omissions=(),
     status = next(s for s in ('regressed','improved','unchanged','no_coverage') if s in states)
     episodes = {key: min(row.get(key, 0) for row in sequences)
                 for key in ('turns', 'crossings', 'entrant_episodes')}
-    if require_slices and status!='regressed' and (not all(episodes.values()) or
-            any(not c['observations'] for c in coverage.values())):
+    no_assignments = all(trial.get('all', {}).get('assigned') == 0 for trial in (base, final))
+    missing_slices = require_slices and (not all(episodes.values()) or
+                                         any(not c['observations'] for c in coverage.values()))
+    if status != 'regressed' and (no_assignments or missing_slices):
         status = 'insufficient_coverage'
     return dict(status=status,measures=results,slice_coverage=coverage,episode_coverage=episodes)
