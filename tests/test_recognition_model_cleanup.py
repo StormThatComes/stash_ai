@@ -3,6 +3,7 @@ from dataclasses import replace
 import json
 import uuid
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -132,9 +133,37 @@ def test_cleanup_refuses_missing_database_even_with_apply(tmp_path, monkeypatch)
     assert not client.writes
 
 
-def test_unknown_deletion_not_blindly_retried(tmp_path, monkeypatch):
+@pytest.mark.parametrize(('lookup', 'first_status', 'recovered_status'), [
+    ('ownership', 'failed', 'confirmed'),
+    ('confirmation', 'unknown', 'observed'),
+])
+def test_cleanup_recovers_from_lookup_timeout(tmp_path, monkeypatch, lookup, first_status, recovered_status):
     config, client, services, _ = setup(tmp_path, monkeypatch)
-    assert run(config, services, '1') == 0
+    with FaceDatabase(config.database) as db:
+        token = f'stash-ai-recognition:{db.installation}:{uuid.uuid4()}'
+    profile = {'id': '888', 'details': token}
+    client.profiles['888'] = profile
+    inventory(client)
+
+    def deletion_status():
+        with FaceDatabase(config.database) as db:
+            return db.connection.execute("SELECT status FROM publications WHERE kind='delete'").fetchone()[0]
+
+    reads = [profile] if lookup == 'ownership' else [profile, profile]
+    with patch.object(client, 'lookup_performer', side_effect=[*reads, TimeoutError('lookup timed out')]):
+        assert cleanup(cleanup_args(apply=True), config, services=services) == 1
+    assert deletion_status() == first_status
+    assert client.writes == ([] if lookup == 'ownership' else [('delete', '888')])
+
+    assert cleanup(cleanup_args(apply=True), config, services=services) == 0
+    assert deletion_status() == recovered_status
+    assert client.writes == [('delete', '888')]
+    assert '888' not in client.profiles
+
+
+@pytest.mark.parametrize('saved_status', ['unknown', 'pending'])
+def test_unresolved_deletion_not_blindly_retried(tmp_path, monkeypatch, saved_status):
+    config, client, services, _ = setup(tmp_path, monkeypatch)
     with FaceDatabase(config.database) as db:
         orphan = f'stash-ai-recognition:{db.installation}:{uuid.uuid4()}'
     client.profiles['888'] = {'id': '888', 'name': 'Orphan', 'details': orphan, 'image_path': ''}
@@ -144,6 +173,13 @@ def test_unknown_deletion_not_blindly_retried(tmp_path, monkeypatch):
         raise TimeoutError('uncertain network acknowledgement')
     client.delete_person = ambiguous
     assert cleanup(cleanup_args(apply=True), config, services=services) == 1
+    assert client.writes == [('delete_attempt', '888')]
+    with FaceDatabase(config.database) as db:
+        assert db.connection.execute("SELECT status FROM publications WHERE kind='delete'").fetchone()[0] == 'unknown'
+        if saved_status == 'pending':
+            # A process killed after dispatch leaves only the original durable intent.
+            with db.connection:
+                db.connection.execute("UPDATE publications SET status='pending',error=NULL WHERE kind='delete'")
     assert cleanup(cleanup_args(apply=True), config, services=services) == 1
     assert client.writes.count(('delete_attempt', '888')) == 1
 

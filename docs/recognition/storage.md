@@ -238,8 +238,8 @@ To inventory Stash profiles carrying recognition ownership tokens that have
 python stash_ai.py recognition cleanup --faces-db faces_state.sqlite3
 ```
 
-The default is read-only; an explicit apply deletes the verified orphan
-**performer profiles** (which also removes their Stash associations):
+The default lists candidates. An explicit apply deletes the verified orphan
+**performer profiles** and their Stash associations.
 
 ```powershell
 python stash_ai.py recognition cleanup --faces-db faces_state.sqlite3 --apply
@@ -253,8 +253,12 @@ any installation represented by a valid recognition ownership token on this
 Stash instance. Use the complete database for that instance: another independent
 recognition installation will otherwise look orphaned. Profiles with manual or
 unrecognized details, or with *any* identity token / performer binding still in
-that database, are protected. Each deletion is checked against fresh Stash data
-and recorded as a durable operation; uncertain dispatch is never blindly retried.
+that database, are protected. Cleanup records the deletion intent, then checks
+the current Stash ownership tokens once more. If this check fails before the
+delete request, the journal records `failed`. A later explicit `--apply`
+inventories the profiles and local bindings again before attempting deletion.
+A `pending` or `unknown` deletion stays blocked while the performer exists.
+If a later cleanup observes that the performer is absent, it records `observed`.
 The dry run and apply record their counts in the face database's run history.
 
 Schema 14 separates retained image payloads from frequently read face/body rows.

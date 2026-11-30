@@ -11,7 +11,7 @@ from stash_ai.runtime.report import RunReport
 from .database import FaceDatabase
 from .diagnostics import message as safe_error
 from .progress import tracking
-from .publication import PendingRecognition, operation_id, perform
+from .publication import PendingRecognition, before_dispatch, operation_id, perform
 from .run import instance_scope
 from .stash import RecognitionStash, checked_id, owns
 
@@ -47,9 +47,10 @@ def _delete_orphan(database, client, report, scope, row, expected):
         raise PendingRecognition('Earlier orphan deletion outcome is unresolved; no blind retry.')
 
     def delete():
-        current = client.lookup_performer(performer)
-        if current is None or tokens(current) != expected:
-            raise PendingRecognition('Orphan ownership changed immediately before deletion.')
+        with before_dispatch():
+            current = client.lookup_performer(performer)
+            if current is None or tokens(current) != expected:
+                raise PendingRecognition('Orphan ownership changed immediately before deletion.')
         if client.delete_person(performer) is not True:
             raise PendingRecognition('Stash performer deletion was not acknowledged.')
         if client.lookup_performer(performer) is not None:
