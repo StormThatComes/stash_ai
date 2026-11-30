@@ -45,11 +45,20 @@ def available(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE name='body_members' AND type='table'").fetchone() is not None
 
 
-def policy(config):
+def local_policy(config):
     from .rooted_witnesses import VIEW_POLICY
     from .clustering import matching_policy
     return digest([LOCAL_POLICY_VERSION,contract(config),matching_policy(config),
                    config.data['sapiensid']['identities'],VIEW_POLICY,'anonymous-track-lineage-v2'])
+
+
+def policy(config):
+    """Final memberships also depend on the global decisions applied to them."""
+    local = local_policy(config)
+    if enabled(config) and config.data['sapiensid']['global_matching']['enabled']:
+        from .body_cache import GLOBAL_POLICY_VERSION
+        return digest([local, GLOBAL_POLICY_VERSION])
+    return local
 
 
 def vector(row):

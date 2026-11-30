@@ -465,6 +465,17 @@ All identities remain eligible competitors, including under-supported and reject
 merge candidates. Outsider maxima are found in tiled passes and near ties are
 checked exactly. Original-core, co-presence and face-contradiction vetoes remain.
 
+Face-owned body appearance caches include the effective mixed-mask score penalty.
+Changing the penalty recomputes those appearances from retained embeddings. The
+nomination catalogue compares the resulting per-owner appearances and centroids
+before reusing pairs. Repeating the same inputs can reuse both caches.
+
+For installations using global body matching, the first selected rebuild after
+this update refreshes derived memberships and their publication revisions. A
+previous global checkpoint or completed body result requires a new global pass.
+Compatible scene plans, raw scans and embeddings remain usable. Select every
+scene in a historical merged component together to reconsider its alias.
+
 Reference selection happens before embedding loading. The planner keeps bank
 metadata and a bounded vector cache in RAM; float64 means are stored as contiguous blocks in a disposable
 binary file in the system temporary directory. Allow roughly 33 KiB of temporary

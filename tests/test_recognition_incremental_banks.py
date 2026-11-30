@@ -1,4 +1,54 @@
 import numpy as np
+import pytest
+
+
+@pytest.mark.parametrize('other_domain', ['masked', 'full', None])
+def test_owner_appearance_cache_and_nominations_follow_the_domain_penalty(tmp_path, other_domain):
+    from stash_ai.recognition.body_global_search import Search
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.derived_cache import scope
+    from tests.test_recognition_body_global import configured
+    from tests.test_recognition_body_identity import scene
+
+    config = configured(tmp_path)
+    person = config.data['sapiensid']
+    person['global_matching'].update(cohesion_threshold=.08, match_threshold=.9)
+    # A single mode averages below the nomination floor. Splitting its two
+    # appearances exposes the first one as an exact competitor of both X and Y.
+    looks = [[1., 0.], [.09, np.sqrt(1 - .09**2)]] * 2
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        bank = {}
+        for scene_id, owner, vectors in [('1', 'A', looks), ('2', 'X', [[1., 0.]]), ('3', 'Y', [[1., 0.]])]:
+            item, ids = scene(db, config, scene_id, vectors=vectors)
+            rows = [dict(id=oid, scan=item['scan'], cue=i,
+                         embedding_foreground=other_domain if owner == 'A' and i % 2 else 'full')
+                    for i, oid in enumerate(ids)]
+            bank[owner] = dict(cores=[rows], refs=rows, witnesses=rows, faces=['face'] if owner == 'A' else [])
+        db.commit()
+
+        def measure():
+            with Search(db, config, bank) as search:
+                pairs = sorted(search.nominations({}))
+                return (search.owner_modes['A'], pairs), search.stats
+
+        for penalty in (0., .1, .1, 0.):
+            person['identities']['mixed_mask_score_penalty'] = penalty
+            cold, _ = measure()
+            with scope(state, config):
+                actual, _ = measure()
+            assert actual == cold
+            if penalty and other_domain == 'masked':
+                assert actual == (2, [('A', 'X'), ('A', 'Y'), ('X', 'Y')])
+            else:
+                assert actual == (1, [('X', 'Y')])
+            # A resource-only edit keeps the same means and certified pairs.
+            person['execution']['plan_bytes'] += 4096
+            with scope(state, config):
+                repeated, stats = measure()
+            assert repeated == cold
+            assert stats['centroid_owner_hits'] == stats['centroid_catalogue_hits'] == 3
+            assert stats['embedding_reads'] == stats['centroid_pairs'] == 0
 
 
 def test_body_global_append_reuses_means_and_old_negative_nominations(tmp_path):

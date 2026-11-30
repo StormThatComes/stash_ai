@@ -36,8 +36,9 @@ def test_stage_corruption_is_miss_and_foreign_file_is_preserved(tmp_path):
     assert path.read_bytes()==original
 
 
-def test_previous_body_policy_rebuilds_only_selected_decisions_from_retained_embeddings(tmp_path, monkeypatch):
-    from stash_ai.recognition import body_identity, stage_checkpoints
+@pytest.mark.parametrize('revision', ['local', 'global'])
+def test_previous_body_policy_rebuilds_only_selected_decisions_from_retained_embeddings(tmp_path, monkeypatch, revision):
+    from stash_ai.recognition import body_cache, body_identity, stage_checkpoints
     from stash_ai.recognition.publication import PendingRecognition
     from stash_ai.recognition.publication_queue import plan, validate
     from stash_ai.recognition.rebuild import rebuild_selected
@@ -46,6 +47,7 @@ def test_previous_body_policy_rebuilds_only_selected_decisions_from_retained_emb
 
     config = configuration(tmp_path)
     config.data['execution'].update(rebuild_checkpoint_scenes=1, derived_cache_bytes=0)
+    config.data['sapiensid']['global_matching']['enabled'] = revision == 'global'
 
     def queue(db):
         return {entry['scene']: entry for entry in plan(db, 'scope', 'ns', config)}
@@ -62,13 +64,17 @@ def test_previous_body_policy_rebuilds_only_selected_decisions_from_retained_emb
             return stage_checkpoints.current().get('body-scene', key)
 
     with monkeypatch.context() as previous:
-        # The original v55 checkout used a literal instead of a module constant.
-        previous.setattr(body_identity, 'LOCAL_POLICY_VERSION', 'body-local-v55-contact-mask-policy', raising=False)
+        if revision == 'local':
+            previous.setattr(body_identity, 'LOCAL_POLICY_VERSION', 'body-local-v55-contact-mask-policy')
+        else:
+            # The previous final membership policy was the scene policy alone.
+            previous.setattr(body_identity, 'policy', body_identity.local_policy)
+            previous.setattr(body_cache, 'GLOBAL_POLICY_VERSION', 'body-global-fragments-v3')
         old_policy = body_identity.policy(config)
         with FaceDatabase(config.database) as state:
             db = state.connection
             first, first_ids = scene(db, config, '1')
-            second, _ = scene(db, config, '2')
+            second, _ = scene(db, config, '2', vectors=[[0., 1.]] * 3)
             db.execute('UPDATE scans SET policy_sha=?', (scan_identity(config, 'ns'),))
             db.commit()
             original_evidence = evidence(db)
@@ -91,7 +97,10 @@ def test_previous_body_policy_rebuilds_only_selected_decisions_from_retained_emb
         assert {scene: entry['status'] for scene, entry in stale.items()} == {'1': 'blocked', '2': 'blocked'}
         with pytest.raises(PendingRecognition, match='policy changed'):
             validate(db, 'scope', 'ns', old_queue['1'], config)
-        assert checkpoint(state, first) is None
+        if revision == 'global':
+            assert set(checkpoint(state, first)) == set(first_ids)
+        else:
+            assert checkpoint(state, first) is None
 
         rebuild_selected(state, [first], config)
         assert state.body_rebuild_mode == 'cold'

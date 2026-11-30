@@ -159,7 +159,7 @@ class Search:
                     # temporary mode lists and their output before construction.
                     temporary=1024+512*len(self.bank[person]['cores'][0]) if self.bank[person]['faces'] else 1024
                     self.reservation.set(retained+temporary)
-                    signed=means_key(self.bank[person],self.config,versions)
+                    signed=means_key(self.bank[person],self.config,versions,self.evidence.mask_penalty)
                     found=store.get('body-owner-means',signed) if store and signed else None
                     if found is not None:
                         by_id={r['id']:r for core in self.bank[person]['cores'] for r in core}

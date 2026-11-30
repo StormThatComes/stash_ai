@@ -13,12 +13,16 @@ def source_versions(db):
     return dict(db.execute("SELECT key,version FROM evidence_versions WHERE kind='raw-body'"))
 
 
-def means_key(bank,config,versions):
+def means_key(bank,config,versions,mask_penalty):
     if versions is None:return None
     import hashlib
     from .rebuild_cache import _hash_row
-    h=hashlib.sha256(digest(['body-means-v3',bool(bank['faces']),
-                            config.data['sapiensid']['global_matching']]).encode())
+    inputs=['body-means-v3',bool(bank['faces']),config.data['sapiensid']['global_matching']]
+    # Only face-owned banks partition their cores into appearances. Their old
+    # keys cannot distinguish which domain penalty produced the stored modes.
+    if bank['faces']:
+        inputs.append(mask_penalty)
+    h=hashlib.sha256(digest(inputs).encode())
     for group in [bank['refs'],*bank['cores']]:
         h.update(b'group')
         for row in group:_hash_row(h,[row,versions.get(row['scan'],0)])
