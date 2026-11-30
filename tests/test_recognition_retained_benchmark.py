@@ -115,3 +115,34 @@ def test_labelled_replay_measures_physical_quality_and_sqlite_reads(tmp_path):
         assert trial['quality']['fragments_per_performer']=={'A':1}
         assert trial['quality']['physical_coverage']==1
         assert trial['sqlite_select_statements']>0 and trial['sqlite_rows_fetched']>0
+
+
+def test_mixed_labels_measure_visible_coverage_and_distinguish_joins_from_splits(tmp_path):
+    from tests.test_recognition_body_identity import configuration, scene
+
+    cfg = configuration(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        _, ids = scene(db, cfg)
+        scene(db, cfg, '2', vectors=[[0, 1]] * 3)
+        geometry = dict(bounds=[0, 0, 100, 100], keypoints=[[50, 50]] * 17)
+        db.execute('UPDATE body_observations SET geometry=?', (json.dumps(geometry),))
+        db.commit()
+
+    def point(truth):
+        return dict(truth=truth, point=[50, 50])
+
+    manifest = tmp_path / 'mixed.json'
+    manifest.write_text(json.dumps(dict(scenes=['1', '2'], observations={ids[0]: dict(truth='A', slices=[])},
+        visible_people={'1': {'0': [point('A')], '1': [point('B')]},
+                        '2': {'0': [point('A'), dict(truth='C', binding='unbound')]}})))
+    before = cfg.database.read_bytes()
+    result = benchmark.run(cfg, namespace='ns', workers=(1,), validation=manifest)
+    assert cfg.database.read_bytes() == before
+    assert [trial['mode'] for trial in result['trials']] == ['cold', 'cached']
+    for trial in result['trials']:
+        quality = trial['quality']
+        assert quality['physical_coverage'] == .75
+        assert quality['physical_false_joins'] == 1
+        assert quality['physical_false_splits'] == 1
+        assert quality['fragments_per_performer'] == {'A': 2, 'B': 1, 'C': 0}
