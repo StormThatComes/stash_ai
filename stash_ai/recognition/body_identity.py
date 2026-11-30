@@ -48,8 +48,13 @@ def available(db):
 def local_policy(config):
     from .rooted_witnesses import VIEW_POLICY
     from .clustering import matching_policy
-    return digest([LOCAL_POLICY_VERSION,contract(config),matching_policy(config),
-                   config.data['sapiensid']['identities'],VIEW_POLICY,'anonymous-track-lineage-v2'])
+    identities = config.data['sapiensid']['identities']
+    inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config),
+              identities, VIEW_POLICY, 'anonymous-track-lineage-v2']
+    if identities.get('correct_contact_face_links'):
+        # Old local decisions cannot identify the face pointer that was corrected.
+        inputs.append('contact-correction-original-face-v1')
+    return digest(inputs)
 
 
 def policy(config):

@@ -29,3 +29,16 @@ Approved against [main at 74f3b86](https://github.com/StormThatComes/stash_ai/co
 A versions derived body decisions and scene plans. The next selected rebuild uses retained embeddings and refreshes publication eligibility. Historical aliases may need all affected scenes selected. Solver journals include the code fingerprint and require a new run after these changes. The batch leaves the embedding format, input models, default thresholds and execution profiles intact.
 
 Review A first. After its merge, rebase B on main and verify the new head. Revert B before A if both have landed. Restoring previously computed decisions requires rebuilding the relevant scenes. Changes already published to Stash require separate handling.
+
+## 227eab5/B01 r1
+
+Approved against [main at 227eab5a](https://github.com/StormThatComes/stash_ai/commit/227eab5a069d97616ad98a34da5ad7f8289432c0). This batch uses finding IDs F33–F38. The Commits and Checks tabs on each pull request identify the current head and verification result.
+
+| Findings | Pull request | Base | Synthetic acceptance evidence |
+| --- | --- | --- | --- |
+| F33, F34 | [A · Preserve manual scene links](https://github.com/StormThatComes/stash_ai/pull/1442) | main | An interrupted REMOVE followed by a manual re-add issues one REMOVE in total. A manual 33rd performer stays unmanaged after one 32-ID batch. |
+| F36 | [B · Reject new shared ownership](https://github.com/StormThatComes/stash_ai/pull/1443) | main | Strict validation with ordinary or partner-annotated labels withholds the same finalist for a new pair in scene 11, cue 3. The clean control exports YAML. |
+| F38 | [C · Invalidate cached body appearances](https://github.com/StormThatComes/stash_ai/pull/1441) | main | After the mixed-mask penalty changes from 0 to 0.1, the worker, private replay and ordinary rebuild agree on all 14 assignments. |
+| F35, F37 | [D · Preserve independent witnesses and corrected face provenance](https://github.com/StormThatComes/stash_ai/pulls?q=is%3Apr+head%3Aaudit%2F227eab5-global-body-evidence) | C | Repeating a crop changes neither the intended merge nor the intended split. Correcting a contact pointer preserves the other person's face and restores the legitimate cross-scene alias. |
+
+Review and merge A, B, C, then D. Rebase D on main after C lands and verify its new head. C and D version derived recognition results. On an existing database, select all scenes of a historical merged component together to re-evaluate its alias. Rebuilds use retained embeddings; the test suite uses temporary SQLite databases and a simulated Stash. Revert D before C if both have landed. Restoring previously computed decisions requires a controlled rebuild, and previously published Stash mutations require separate handling.

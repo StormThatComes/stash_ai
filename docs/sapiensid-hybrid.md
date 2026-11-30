@@ -473,8 +473,11 @@ before reusing pairs. Repeating the same inputs can reuse both caches.
 For installations using global body matching, the first selected rebuild after
 this update refreshes derived memberships and their publication revisions. A
 previous global checkpoint or completed body result requires a new global pass.
-Compatible scene plans, raw scans and embeddings remain usable. Select every
-scene in a historical merged component together to reconsider its alias.
+When contact correction is enabled, the local scene plan is also recomputed so
+it can record which original face link was corrected. With correction disabled,
+compatible local scene plans remain usable. Both paths reuse raw scans and
+embeddings. Select every scene in a historical merged component together to
+reconsider its alias.
 
 Reference selection happens before embedding loading. The planner keeps bank
 metadata and a bounded vector cache in RAM; float64 means are stored as contiguous blocks in a disposable
