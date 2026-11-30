@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 
 from .body_identity import copresent, independent, quality
+from .body_numeric import body_similarity
 from .independent_evidence import body_vote, unit
 from .person_anchor import body_gate
 
@@ -49,7 +50,7 @@ def _check(row, owner, frozen, guard, occupied, proof):
     # Recheck the mean using only independent witnesses. Duplicate pixels and
     # near-identical appearances must not pull a borderline match over the gate.
     if len(witnesses) < len(bank):
-        values = (frozen.scores.face_similarity(row['_vector'], ref['_vector']) for ref in witnesses)
+        values = (body_similarity(frozen.scores, row, ref) for ref in witnesses)
         proof['score'] = min(mean, sum(values) / len(witnesses))
     if not admissible or proof['score'] < settings['match_threshold'] or minimum < settings['cohesion_threshold']:
         return 'body_match_or_cohesion'

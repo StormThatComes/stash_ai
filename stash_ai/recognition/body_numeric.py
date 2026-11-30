@@ -22,18 +22,25 @@ def vector_digest(value):
     return result[1]
 
 
-def domain(row):
+def domain(row, quality=None):
     from .run_cache import metadata
     if 'embedding_foreground' in row.keys():return row['embedding_foreground']
-    return metadata(row['quality']).get('quality',{}).get('embedding_foreground') if 'quality' in row.keys() else None
+    if quality is None:
+        quality = metadata(row['quality']).get('quality', {}) if 'quality' in row.keys() else {}
+    return quality.get('embedding_foreground')
+
+
+def domain_adjusted_score(value, left_domain, right_domain, penalty):
+    if left_domain is not None and right_domain is not None and left_domain != right_domain:
+        return value - penalty
+    return value
 
 
 def body_similarity(scores,left,right):
     value=scores.face_similarity(left['_vector'],right['_vector'])
     penalty=getattr(scores,'mask_penalty',0.)
     if penalty:
-        a,b=domain(left),domain(right)
-        if a is not None and b is not None and a!=b:value-=penalty
+        return domain_adjusted_score(value, domain(left), domain(right), penalty)
     return value
 
 
