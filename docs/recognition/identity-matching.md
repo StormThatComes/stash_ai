@@ -231,7 +231,22 @@ Only journaled application links to freshly verified owned profiles qualify for
 removal. Future observed links preserve whether the application added them; a
 pre-existing manual link is not adopted, and a manual re-addition after an
 acknowledged removal is preserved. Legacy journaled links retain their recorded
-application ownership. Names, notes, images, galleries and other manual metadata
+application ownership when their history is unambiguous. A confirmed or observed
+REMOVE in an older database may still have an active ADD record. If that performer
+is present and the journal cannot establish a subsequent application ADD, recognition
+preserves the relationship and records `unverified_add_after_unlink`. A new ADD
+after observed absence establishes application ownership again when Stash
+acknowledges it. If the application stops before dispatch or loses that response,
+finding the performer present later preserves the relationship as externally owned.
+
+The journal commits REMOVE confirmation and retirement of its ADD together.
+If that transaction is interrupted, the ordinary pending-unlink check applies.
+For scenes with more than 32 missing performers, each later ADD batch rechecks the
+scene and its target profiles. A performer who appeared since the first read is
+recorded as externally linked. A change made on the server between the final read
+and the ADD request can still race with the application.
+
+Names, notes, images, galleries and other manual metadata
 are not transferred or deleted by consolidation.
 
 Normal recognition no longer calls destructive `performerMerge`: inactive profiles

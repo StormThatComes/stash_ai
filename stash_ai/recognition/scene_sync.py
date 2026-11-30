@@ -1,7 +1,7 @@
 """Reversible selected-scene associations; profiles and manual metadata survive."""
 import json
 
-from .publication import PendingRecognition, operation_id, perform, before_dispatch
+from .publication import PendingRecognition, operation_id, perform, before_dispatch, unverified_readd, UNVERIFIED_READD
 from .stash import checked_id, checked_token, owns
 from .database import encoded
 from .progress import tracking
@@ -53,10 +53,10 @@ def remove_stale_links(database, client, report, scope, scene, wanted, namespace
             if row['target'] in wanted or not payload.get('managed', True):
                 continue
             checked_token(database, row['person'], row['token'])
+            previous = db.execute('SELECT target,status,payload FROM publications WHERE id=?',
+                                  (operation_id(scope, scene, row['person'], 'unlink'),)).fetchone()
             if not payload.get('active', True):
-                removal = db.execute('SELECT status FROM publications WHERE id=?',
-                    (operation_id(scope, scene, row['person'], 'unlink'),)).fetchone()
-                if row['status'] not in ('pending', 'unknown') or removal and removal['status'] in ('confirmed', 'observed'):
+                if row['status'] not in ('pending', 'unknown') or previous and previous['status'] in ('confirmed', 'observed'):
                     continue
                 # Older writers retired absent uncertain ADDs without an unlink.
                 # Recover that unresolved ownership, preserving acknowledged removals.
@@ -70,13 +70,17 @@ def remove_stale_links(database, client, report, scope, scene, wanted, namespace
                 with db:
                     _inactive(db, scope, scene, row['person'])
                 continue
+            if unverified_readd(payload, row['target'], previous):
+                payload.update(managed=False, ownership_reason=UNVERIFIED_READD)
+                with db:
+                    db.execute("UPDATE publications SET payload=?,status='observed',error=NULL WHERE id=?",
+                               (encoded(payload), row['id']))
+                continue
             if row['status'] in ('pending', 'unknown'):
                 with db:
                     db.execute("UPDATE publications SET status='observed',error=NULL WHERE id=?", (row['id'],))
             if not owns(client.performer(row['target']), row['token']):
                 raise PendingRecognition('Performer ownership changed before stale scene link removal.')
-            identifier = operation_id(scope, scene, row['person'], 'unlink')
-            previous = db.execute('SELECT status FROM publications WHERE id=?', (identifier,)).fetchone()
             if previous and previous['status'] in ('pending', 'unknown'):
                 raise PendingRecognition('Earlier scene unlink is unresolved; no blind retry.')
             def remove():
@@ -93,9 +97,8 @@ def remove_stale_links(database, client, report, scope, scene, wanted, namespace
                     raise PendingRecognition('Scene unlink was not confirmed by a fresh read.')
             perform(database, client, report, scope=scope, scene=scene, person=row['person'], kind='unlink', target=row['target'],
                     payload={'performer': row['target'], 'input_contract': 'bulk-scene-remove-ids-v1'},
-                    precondition={'token': row['token'], 'performers': sorted(live)}, callback=remove)
-            with db:
-                _inactive(db, scope, scene, row['person'])
+                    precondition={'token': row['token'], 'performers': sorted(live)}, callback=remove,
+                    on_confirm=lambda: _inactive(db, scope, scene, row['person']))
             removed += 1
     return removed
 
@@ -184,14 +187,15 @@ def remove_other_model_links(database, client, report, scope, scene, wanted, nam
                     raise PendingRecognition('Stash did not acknowledge other-model disassociation.')
                 if performer in {checked_id(p)['id'] for p in client.scene(scene)['performers']}:
                     raise PendingRecognition('Other-model disassociation was not confirmed by a fresh read.')
+            def retire_links():
+                for row in bindings:
+                    _inactive(db, scope, scene, row['id'])
             perform(database, client, report, scope=scope, scene=scene, person=first['id'],
                     kind='unlink', target=performer,
                     payload={'performer': performer, 'input_contract': 'bulk-scene-remove-ids-v1',
                              'reason': 'other_recognition_model'},
                     precondition={'tokens': [row['token'] for row in bindings],
-                                  'namespace': namespace, 'performers': sorted(live)}, callback=remove)
-            with db:
-                for row in bindings:
-                    _inactive(db, scope, scene, row['id'])
+                                  'namespace': namespace, 'performers': sorted(live)}, callback=remove,
+                    on_confirm=retire_links)
             removed += 1
     return removed

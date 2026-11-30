@@ -10,6 +10,7 @@ from .stash import owns, checked_id, checked_token, RecognitionStash
 
 
 LINK_INPUT_CONTRACT = 'bulk-scene-update-ids-v1'
+UNVERIFIED_READD = 'unverified_add_after_unlink'
 
 
 def legacy_rejected_link(row, client, performer):
@@ -49,17 +50,22 @@ def operation_id(scope, scene, person, kind):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, encoded([scope, scene, person, kind])))
 
 
-def save_operation(database, *, scope, scene, person, kind, target, payload, precondition,
-                   status='pending', error=None):
+def record_operation(db, *, scope, scene, person, kind, target, payload, precondition,
+                     status='pending', error=None):
+    """Write a publication record inside the caller's transaction."""
     identifier = operation_id(scope, scene, person, kind)
-    with database.connection:
-        database.connection.execute('INSERT OR REPLACE INTO publications VALUES (?,?,?,?,?,?,?,?,?,?)',
-                                    (identifier, scope, scene, person, kind, target,
-                                     encoded(payload), encoded(precondition), status, error))
+    db.execute('INSERT OR REPLACE INTO publications VALUES (?,?,?,?,?,?,?,?,?,?)',
+               (identifier, scope, scene, person, kind, target, encoded(payload), encoded(precondition), status, error))
     return identifier
 
 
-def perform(database, client, report, *, scope, scene, person, kind, target, payload, precondition, callback):
+def save_operation(database, **operation):
+    with database.connection:
+        return record_operation(database.connection, **operation)
+
+
+def perform(database, client, report, *, scope, scene, person, kind, target, payload, precondition,
+            callback, on_confirm=None):
     identifier = save_operation(database, scope=scope, scene=scene, person=person, kind=kind,
                                 target=target, payload=payload, precondition=precondition)
     try:
@@ -76,6 +82,8 @@ def perform(database, client, report, *, scope, scene, person, kind, target, pay
         raise
     with database.connection:
         database.connection.execute("UPDATE publications SET status='confirmed',error=NULL WHERE id=?", (identifier,))
+        if on_confirm is not None:
+            on_confirm()
     return result
 
 
@@ -128,37 +136,79 @@ def ensure_person(database, client, report, scope, scene, person,*,guard=None):
     return value['id']
 
 
-def publish_person(database, client, report, scope, scene, person, *, merge_counts=None, reconcile_merges=True,guard=None):
-    performer = ensure_person(database, client, report, scope, scene, person,guard=guard)
-    if reconcile_merges:
-        from .merge_publication import sync_merges
-        sync_merges(database, client, report, scope, person, performer, counts=merge_counts)
-    live = client.scene(scene)
-    existing = {checked_id(item)['id'] for item in live['performers']}
+def unverified_readd(payload, performer, removal):
+    """A completed REMOVE ends ownership until a later ADD joins both journal records."""
+    if removal is None or removal['target'] != performer or removal['status'] not in ('confirmed', 'observed'):
+        return False
+    attempt = payload.get('add_attempt')
+    return not attempt or json.loads(removal['payload']).get('confirmed_subsequent_add') != attempt
+
+
+def confirm_add(db, scope, scene, person, performer, attempt):
+    # Every REMOVE replaces its journal row. Only the acknowledged new ADD can
+    # countersign that removal; an intent or an observation cannot prove authorship.
+    db.execute("UPDATE publications SET payload=json_set(payload,'$.confirmed_subsequent_add',?) "
+               "WHERE id=? AND target=? AND status IN ('confirmed','observed')",
+               (attempt, operation_id(scope, scene, person, 'unlink'), performer))
+
+
+def prepare_link(db, client, scope, scene, person, performer, existing, *, previously_absent=False):
+    """Classify a fresh scene read and retire an absent old link in the caller's transaction."""
     identifier = operation_id(scope, scene, person, 'link')
-    pending = database.connection.execute('SELECT * FROM publications WHERE id=?', (identifier,)).fetchone()
+    pending = db.execute('SELECT * FROM publications WHERE id=?', (identifier,)).fetchone()
+    payload = dict(performer=performer, input_contract=LINK_INPUT_CONTRACT, active=True, managed=True)
     if performer in existing:
-        # A pre-existing manual link is not adopted. Legacy recorded links retain
-        # their historical managed status; future observed reruns keep provenance.
-        prior = json.loads(pending['payload']) if pending else {}
-        managed = bool(pending and pending['status'] in ('pending', 'unknown', 'confirmed', 'observed')
-                       and prior.get('managed', True) and prior.get('active', True))
-        save_operation(database, scope=scope, scene=scene, person=person, kind='link', target=performer,
-                       payload={'performer': performer, 'input_contract': LINK_INPUT_CONTRACT, 'managed': managed, 'active': True},
-                       precondition=json.loads(pending['precondition']) if pending else {}, status='observed')
-        return performer
+        prior = json.loads(pending['payload']) if pending and pending['target'] == performer else {}
+        managed = bool(pending and pending['target'] == performer and
+                       pending['status'] in ('pending', 'unknown', 'confirmed', 'observed') and
+                       prior.get('managed', True) and prior.get('active', True))
+        reason = prior.get('ownership_reason')
+        if previously_absent:
+            managed, reason = False, 'appeared_before_add'
+        elif managed:
+            removal = db.execute('SELECT target,status,payload FROM publications WHERE id=?',
+                                 (operation_id(scope, scene, person, 'unlink'),)).fetchone()
+            if unverified_readd(prior, performer, removal):
+                managed, reason = False, UNVERIFIED_READD
+        payload['managed'] = managed
+        if managed and prior.get('add_attempt'):
+            payload['add_attempt'] = prior['add_attempt']
+        if reason:
+            payload['ownership_reason'] = reason
+        return 'observed', payload, json.loads(pending['precondition']) if pending else {}
     precondition = {'performers': sorted(existing)}
     if pending and pending['status'] in ('pending', 'unknown'):
         if not legacy_rejected_link(pending, client, performer):
             raise PendingRecognition('Earlier additive scene link is unresolved; no blind retry.')
         precondition['legacy_validation_failure'] = 'BulkUpdateIds.values rejected with HTTP 400'
+    elif pending and pending['target'] == performer and pending['status'] in ('confirmed', 'observed'):
+        # A previous batch may fail before this missing performer gets an ADD.
+        # On retry, their old ownership must not apply to an external re-add.
+        db.execute("UPDATE publications SET payload=json_set(payload,'$.active',json('false')) "
+                   "WHERE id=? AND COALESCE(json_extract(payload,'$.active'),1)", (identifier,))
+    payload['add_attempt'] = uuid.uuid4().hex
+    return 'pending', payload, precondition
+
+
+def publish_person(database, client, report, scope, scene, person, *, merge_counts=None, reconcile_merges=True,guard=None):
+    performer = ensure_person(database, client, report, scope, scene, person,guard=guard)
+    if reconcile_merges:
+        from .merge_publication import sync_merges
+        sync_merges(database, client, report, scope, person, performer, counts=merge_counts)
+    existing = {checked_id(item)['id'] for item in client.scene(scene)['performers']}
+    with database.connection as db:
+        status, payload, precondition = prepare_link(db, client, scope, scene, person, performer, existing)
+    if status == 'observed':
+        save_operation(database, scope=scope, scene=scene, person=person, kind='link', target=performer,
+                       payload=payload, precondition=precondition, status=status)
+        return performer
     def link():
         with before_dispatch():
             if guard:guard()
         return client.add_scene_person(scene,performer)
     perform(database, client, report, scope=scope, scene=scene, person=person, kind='link', target=performer,
-            payload={'performer': performer, 'input_contract': LINK_INPUT_CONTRACT, 'managed': True, 'active': True}, precondition=precondition,
-            callback=link)
+            payload=payload, precondition=precondition, callback=link,
+            on_confirm=lambda: confirm_add(db, scope, scene, person, performer, payload['add_attempt']))
     # Refresh after acknowledgement; unrelated concurrently added performers
     # are preserved by ADD, not rewritten from a stale full list.
     confirmed = client.scene(scene)
