@@ -2,6 +2,7 @@
 import json
 import numpy as np
 from .body_identity import vector
+from .body_numeric import domain_adjusted_score
 from .body_observations import contract
 
 
@@ -87,17 +88,19 @@ def contact_interval(db,config,owners,oid,peer,*,measured=None):
         end += 1
     if end-start<2 or peer not in [layers[k][4][0] for k in range(start,end+1)]:
         return None
+    penalty = config.data['sapiensid']['identities'].get('mixed_mask_score_penalty', 0.)
     edges, physical = [],[]
     for cue in range(start,end):
         a,b = layers[cue][3],layers[cue+1][3]
         def score(i,j):
             left,right = layers[cue][5][i],layers[cue+1][5][j]
+            left_quality, right_quality = layers[cue][7][i], layers[cue+1][7][j]
             if not left.get('bounds') or not right.get('bounds') or rejection(
                     left['bounds'],right['bounds'],torso_points(left),torso_points(right),
-                    translation=translation(layers[cue][7][i],layers[cue+1][7][j],
-                    layers[cue][6],layers[cue+1][6])):
+                    translation=translation(left_quality,right_quality,layers[cue][6],layers[cue+1][6])):
                 return None
-            return float(np.dot(a[i],b[j]))
+            return domain_adjusted_score(float(np.dot(a[i], b[j])), left_quality.get('embedding_foreground'),
+                                         right_quality.get('embedding_foreground'), penalty)
         values = {(i,j):score(i,j) for i in (0,1) for j in (0,1)}
         physical.append(values)
         def bottleneck(values):

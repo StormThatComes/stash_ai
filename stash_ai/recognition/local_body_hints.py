@@ -103,10 +103,7 @@ def observe(rows, groups, seeds, scores, guard, config, *, frozen=None):
                 whole = seeds[person] if person is not None else group
                 if copresent([row], whole) or not guard.allows(row, whole, person):
                     continue
-                if len(group)>256:
-                    mean,minimum = paged_score(row,group,scores)
-                else:
-                    mean,minimum = scores.compare([row], group)
+                mean, minimum = scores.compare_query(row, group)
                 if id(group) not in support_counts:
                     support_counts[id(group)] = len(independent(group,settings))
                 support = support_counts[id(group)]
@@ -128,19 +125,3 @@ def observe(rows, groups, seeds, scores, guard, config, *, frozen=None):
                     allocation['hints'] += 1
     observer.local_budget.release(completed_keys)
     observer.local_body_comparisons += scores.count
-
-
-def paged_score(row,group,scores):
-    from .body_identity import quality
-    seen = set()
-    total = 0.
-    low = float('inf')
-    for start in range(0,len(group),256):
-        for witness in group[start:start+256]:
-            score = scores.face_similarity(row['_vector'],witness['_vector'])
-            low = min(low,score)
-            pixel = quality(witness).get('pixel_digest') or ('observation',witness['id'])
-            if pixel not in seen:
-                total += score
-                seen.add(pixel)
-    return total/len(seen),low
