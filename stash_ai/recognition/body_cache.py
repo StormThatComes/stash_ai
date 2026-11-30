@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v4-mask-domain-appearances'
+GLOBAL_POLICY_VERSION = 'body-global-v5-independent-crops-and-face-provenance'
 
 
 def key(selected,config):
