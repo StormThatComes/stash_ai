@@ -1,6 +1,6 @@
 """Explicit finite publication of queued current memberships; no inference."""
 from collections import Counter
-from contextlib import closing as close_database
+from contextlib import ExitStack, closing as close_database
 import json
 import os
 from pathlib import Path
@@ -36,28 +36,38 @@ def execute(args,config,*,services=None):
             {**config.snapshot(),'invocation':{'command':'sync-identities','apply':True}})
         outcome='success';failure=None
         try:
-            client=client_factory(url=url,api_key=api_key,timeout=config.data['execution']['timeout_seconds'])
-            with closing(client,report=report,name='close recognition synchronization HTTP'),present(report,args.progress_style):
-                client.report=report
+            client=None
+            with ExitStack() as resources,present(report,args.progress_style):
                 with WorkProgress(report,'Synchronize recognition links',len(entries)) as progress:
+                    def failed(scene,error):
+                        from .diagnostics import message
+                        counts['people_failed']+=1
+                        report.issue('recognition','synchronization',scene,error,message(error,api_key))
+                        progress.advance(failed=counts['people_failed'])
                     for entry in entries:
                         if entry['status']!='ready':
                             counts['scenes_blocked']+=1
                             report.issue('recognition','synchronization',entry['scene'],ValueError(entry['reason']),entry['reason'])
                             progress.advance(blocked=counts['scenes_blocked']);continue
                         try:
-                            from .scene_sync import reconcile_unlinks,reconcile_legacy_merges
                             with database.connection:adopt(database.connection,scope,model_namespace,config,entry)
                             from .publication_snapshot import Snapshot
                             snapshot_reader=Snapshot(database.connection,scope,model_namespace,entry['scene'],config)
                             validate(database.connection,scope,model_namespace,entry,config=config,snapshot_reader=snapshot_reader)
+                        except Exception as error:
+                            failed(entry['scene'],error)
+                            continue
+                        if client is None:
+                            client=client_factory(url=url,api_key=api_key,timeout=config.data['execution']['timeout_seconds'])
+                            resources.enter_context(closing(client,report=report,name='close recognition synchronization HTTP'))
+                            client.report=report
+                        try:
+                            from .scene_sync import reconcile_unlinks,reconcile_legacy_merges
                             reconcile_legacy_merges(database,client,scope,[entry['scene']])
                             reconcile_unlinks(database,client,scope,entry['scene'])
                         except Exception as error:
-                            from .diagnostics import message
-                            counts['people_failed']+=1
-                            report.issue('recognition','synchronization',entry['scene'],error,message(error,api_key))
-                            progress.advance(failed=counts['people_failed']);continue
+                            failed(entry['scene'],error)
+                            continue
                         item=dict(scene=entry['scene'],scan=entry['scan'])
                         groups={item['scan']:[dict(person=p,status='accepted',observations=0) for p in entry['people']]}
                         def guard(_item):validate(database.connection,scope,model_namespace,entry,config=config,snapshot_reader=snapshot_reader)

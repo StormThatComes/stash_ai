@@ -133,8 +133,13 @@ def test_new_queue_revision_during_add_blocks_stale_unlink_and_ack(tmp_path,monk
     assert client.links['2']==[original['1']]
 
 
-def pending_face_link(tmp_path,monkeypatch,operation):
+def refuse_before_dispatch(*args):
     from stash_ai.recognition.publication import before_dispatch
+    with before_dispatch():
+        raise RuntimeError('Synthetic pre-dispatch failure')
+
+
+def pending_face_link(tmp_path,monkeypatch,operation):
     permissive,client,services,models=setup(tmp_path,monkeypatch)
     strict=changed(permissive,detection={'score_threshold':.999})
     if operation=='link':
@@ -143,11 +148,8 @@ def pending_face_link(tmp_path,monkeypatch,operation):
         assert run(permissive,services,'1')==0
         active,other,method=strict,permissive,'remove_scene_person'
 
-    def refuse(*args):
-        with before_dispatch():
-            raise RuntimeError('Synthetic pre-dispatch failure')
     with monkeypatch.context() as patch:
-        patch.setattr(client,method,refuse)
+        patch.setattr(client,method,refuse_before_dispatch)
         assert run(active,services,'1')==1
     return active,other,client,services,models
 
@@ -168,7 +170,9 @@ def test_sync_waits_for_the_active_face_scan_policy(tmp_path,monkeypatch,capsys,
     assert execute(args(),other,services=services)==0
     entry,=json.loads(capsys.readouterr().out)['scenes']
     assert entry['status']=='blocked' and 'scan policy' in entry['reason']
-    assert execute(args(apply=True),other,services=services)==1
+    with monkeypatch.context() as patch:
+        patch.setattr(services,'client',lambda **kw:pytest.fail('Blocked scenes must not connect to Stash'))
+        assert execute(args(apply=True),other,services=services)==1
     assert client.writes==writes and client.links['1']==links
     with FaceDatabase(active.database) as state:
         assert queue(state,active,client)==[original]
@@ -180,6 +184,24 @@ def test_sync_waits_for_the_active_face_scan_policy(tmp_path,monkeypatch,capsys,
     assert len(models)==loaded
     with FaceDatabase(active.database) as state:
         assert queue(state,active,client)==[]
+
+
+def test_blocked_scene_does_not_prevent_publication_for_another_active_scan(tmp_path,monkeypatch):
+    _,config,client,services,_=pending_face_link(tmp_path,monkeypatch,'unlink')
+    with monkeypatch.context() as patch:
+        patch.setattr(client,'add_scene_person',refuse_before_dispatch)
+        assert run(config,services,'2')==1
+    writes=list(client.writes)
+    blocked_links=list(client.links['1'])
+    with FaceDatabase(config.database) as state:
+        blocked,ready=queue(state,config,client)
+        assert (blocked['scene'],blocked['status'])==('1','blocked')
+        assert (ready['scene'],ready['status'])==('2','ready')
+    assert execute(args(apply=True),config,services=services)==1
+    assert client.writes[len(writes):]==[('link','2',client.links['2'][0])]
+    assert client.links['1']==blocked_links
+    with FaceDatabase(config.database) as state:
+        assert queue(state,config,client)==[blocked]
 
 
 def test_scan_policy_changed_at_dispatch_blocks_a_previously_ready_add(tmp_path,monkeypatch):
