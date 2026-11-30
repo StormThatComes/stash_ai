@@ -25,8 +25,18 @@ def put(db, value, *, supported=None):
     return key
 
 
+def _address(value):
+    return isinstance(value, bytes) and len(value) == 69 and value.startswith(PREFIX)
+
+
+def digest(value):
+    if _address(value):
+        return value[len(PREFIX):].decode('ascii')
+    return hashlib.sha256(value).hexdigest()
+
+
 def get(db, value):
-    if isinstance(value,bytes) and len(value)==69 and value.startswith(PREFIX):
+    if _address(value):
         row=db.execute('SELECT data FROM crop_payloads WHERE id=?',(value,)).fetchone()
         if row is None:raise ValueError('Missing retained crop payload.')
         if PREFIX+hashlib.sha256(row[0]).hexdigest().encode('ascii')!=value:

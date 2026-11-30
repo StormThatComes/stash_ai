@@ -14,6 +14,7 @@ from .diagnostics import metadata as safe_metadata
 from .models import checked_detection
 from .portraits import policy_identity
 from .quality import PortraitFramingError, portrait_bytes
+from .retention_crops import StaleFaceCrop
 from .portrait_availability import measure_available, score_metadata, observation_identity, retained_image, retained_portrait, cached_thumbnail, fit_cached_bytes, measurement_basis
 from .visibility import cached as cached_visibility, required as visibility_required
 from .portrait_admission import reason as anchor_reason,pose_reason,extra_measurements,ranking_quality,measurement_quality
@@ -368,8 +369,9 @@ def choose_vtt(database, client, config, scope, target, source_factory, visibili
                             size=max(0,pixels[0])*max(0,pixels[1])*3+config.data['storage']['max_crop_bytes']
                             data,metadata=encodings.call(retained_portrait,crop_row(db,row),deepcopy(metadata),policy,
                                 config.data['storage']['max_crop_bytes'],size=size)
-                    except Exception:
-                        metadata['reason'] = 'portrait_source_unavailable'
+                    except Exception as error:
+                        metadata['reason'] = ('retained_crop_requires_verified_vtt' if isinstance(error, StaleFaceCrop)
+                                              else 'portrait_source_unavailable')
                         store(database, identifier, scope, target, existing['scene'], metadata)
                         continue
                     with db:

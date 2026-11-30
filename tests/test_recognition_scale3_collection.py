@@ -48,9 +48,30 @@ def test_selected_crops_preserve_pixel_evidence_and_reconstruct_only_requested_f
             with Image.open(BytesIO(crops.face(observation))) as image:assert image.width>0
             assert backend.calls==3
             assert not db.execute('SELECT 1 FROM observations WHERE crop IS NOT NULL').fetchone()
+            original=db.execute('SELECT quality FROM observations WHERE id=?',(observation,)).fetchone()[0]
             db.execute("UPDATE observations SET quality=json_set(quality,'$.evidence_pixel_sha256','changed') WHERE id=?",(observation,))
+            db.commit()
             with pytest.raises(ValueError,match='pixels differ'):crops.face(observation)
         finally:crops.close()
+        # Switching to all must verify the same raw proof before retaining a JPEG.
+        data['storage']['crop_policy']='all'
+        def reuse():
+            return scan_scene(state,instance_scope(client.url),client.scene,c,'ns',source,
+                              lambda: pytest.fail('A crop policy change must not load a model'))
+        with pytest.raises(ValueError,match='pixels differ'):reuse()
+        assert db.execute('SELECT crop FROM observations WHERE id=?',(observation,)).fetchone()[0] is None
+        db.execute('UPDATE observations SET quality=? WHERE id=?',(original,observation))
+        assert reuse()==(scan,True)
+        from stash_ai.recognition.portrait_availability import crop_row,retained_image
+        import hashlib
+        import json
+        for row in db.execute('SELECT * FROM observations'):
+            row=crop_row(db,row)
+            quality=json.loads(row['quality'])
+            assert quality['crop_status']=='retained'
+            assert quality['crop_encoding']['sha256']==hashlib.sha256(row['crop']).hexdigest()
+            with retained_image(row)[0] as image:
+                assert list(image.size)==quality['crop_encoding']['pixels']
 
 
 def test_selected_body_crop_is_recovered_without_another_pose_or_embedding(tmp_path):

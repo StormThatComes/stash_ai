@@ -185,9 +185,15 @@ def retained_image(row):
                        for value, maximum in zip(pixels, source_size))
                 or encoding.get('downscaled') is not (tuple(pixels) != source_size)):
             raise ValueError('Retained crop has invalid encoding dimensions.')
+    from .retention_crops import jpeg_digest, matches_legacy_encoding, StaleFaceCrop
+    expected = jpeg_digest(quality)
+    if expected and hashlib.sha256(row['crop']).hexdigest() != expected:
+        raise StaleFaceCrop('Retained crop checksum mismatch. Restore this scan from its verified VTT source.')
     with open_image(BytesIO(row['crop'])) as raw:
         if raw.size != tuple(pixels):
-            raise ValueError('Retained crop dimensions do not match recognition evidence.')
+            raise StaleFaceCrop('Retained crop dimensions do not match. Restore this scan from its verified VTT source.')
+        if not expected and encoding and not matches_legacy_encoding(raw, encoding):
+            raise StaleFaceCrop('Retained JPEG encoding mismatch. Restore this scan from its verified VTT source.')
         scale_x, scale_y = raw.width / source_size[0], raw.height / source_size[1]
         geometry = json.loads(row['geometry'])
         geometry[0], geometry[1] = (geometry[0] - bounds[0]) * scale_x, (geometry[1] - bounds[1]) * scale_y

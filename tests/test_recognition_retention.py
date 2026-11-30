@@ -299,24 +299,156 @@ def test_malformed_proof_refuses_pruning_without_changes(tmp_path):
     assert logical(c.database) == before
 
 
-def test_archived_face_crop_is_restored_on_reuse_without_models(tmp_path):
+@pytest.mark.parametrize('original_limit,restored_limit', [(1048576, 1048576), (1048576, 1024), (1024, 1048576)])
+def test_archived_face_crop_is_restored_on_reuse_without_models(tmp_path, original_limit, restored_limit):
+    import hashlib
+    from io import BytesIO
+    import numpy as np
+    from PIL import Image
     from tests.test_recognition_scanning import config
     from tests.helpers.recognition import MediaClient, Backend
     from stash_ai.recognition.media import SpriteInput
+    from stash_ai.recognition.portrait_availability import crop_row, retained_image
     from stash_ai.recognition.scanning import scan_scene
+
     c = config(tmp_path)
+    c = replace(c, data=plain(c.data))
+    c.data['storage']['max_crop_bytes'] = original_limit
+    client, ns = MediaClient(count=1), namespace(c)
+    with Image.fromarray(np.random.default_rng(7).integers(0, 256, (160, 160, 3), dtype='uint8')) as image, BytesIO() as output:
+        image.save(output, format='PNG')
+        client.data[client.url+'sprite/1.jpg'] = output.getvalue()
+
+    with FaceDatabase(c.database) as state, SpriteInput(client, client.scene, c) as source:
+        db = state.connection
+        for side in (8, 9, 10):
+            c.data['detection']['min_face_pixels'] = side
+            scan, _ = scan_scene(state, 'scope', client.scene, c, ns, source, Backend)
+            successful(state, c, scan)
+            observation = db.execute('SELECT * FROM observations WHERE scan=?', (scan,)).fetchone()
+            if side == 8:
+                archived, before = scan, crop_row(db, observation)
+        with db:
+            db.execute("INSERT INTO people VALUES ('person','scope',?,1,'77','token')", (ns,))
+            db.execute("INSERT INTO identity_origins VALUES ('origin','person',?)", (before['id'],))
+            db.execute("INSERT INTO members VALUES (?,'person')", (observation['id'],))
+
+    assert retention.prune_database(c, apply=True)['scans'] == {'archive': 1, 'keep': 2}
+    c.data['detection']['min_face_pixels'] = 8
+    c.data['storage']['max_crop_bytes'] = restored_limit
+    with FaceDatabase(c.database) as state, SpriteInput(client, client.scene, c) as source:
+        db = state.connection
+        def row():
+            return crop_row(db, db.execute('SELECT * FROM observations WHERE id=?', (before['id'],)).fetchone())
+        def marker():
+            return db.execute('SELECT 1 FROM metadata WHERE key=?', (retention.FACE_CROPS + archived,)).fetchone()
+        def reuse():
+            return scan_scene(state, 'scope', client.scene, c, ns, source,
+                              lambda: pytest.fail('Restoring pixels must not load models'))
+
+        assert marker() and row()['crop'] is None
+        if original_limit > restored_limit:
+            # Interrupt the observation write after staging the new cold JPEG.
+            old_payloads = set(db.execute('SELECT id FROM crop_payloads'))
+            def interrupt(operation, table, column, *_):
+                if (operation, table, column) == (sqlite3.SQLITE_UPDATE, 'observations', 'crop'):
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+            db.set_authorizer(interrupt)
+            try:
+                with pytest.raises(sqlite3.DatabaseError, match='not authorized'):
+                    reuse()
+            finally:
+                db.set_authorizer(None)
+            assert marker() and row() == dict(before, crop=None)
+            assert set(db.execute('SELECT id FROM crop_payloads')) == old_payloads
+
+        assert reuse() == (archived, True)
+        after = row()
+        old_quality, quality = json.loads(before['quality']), json.loads(after['quality'])
+        old_encoding, encoding = old_quality.pop('crop_encoding'), quality.pop('crop_encoding')
+        assert old_quality == quality
+        assert {k:v for k,v in before.items() if k not in ('crop','quality')} == {
+            k:v for k,v in after.items() if k not in ('crop','quality')}
+        assert hashlib.sha256(after['crop']).hexdigest() == encoding.get('sha256', quality['evidence_crop_sha256'])
+        assert len(after['crop']) <= restored_limit
+        with retained_image(after)[0] as decoded:
+            assert list(decoded.size) == encoding['pixels']
+        if original_limit == restored_limit:
+            assert before == after
+        else:
+            assert (encoding['pixels'][0] < old_encoding['pixels'][0]) == (restored_limit < original_limit)
+            assert encoding['jpeg_quality'] != old_encoding['jpeg_quality']
+        assert tuple(db.execute('SELECT * FROM identity_origins').fetchone()) == ('origin', 'person', before['id'])
+        assert tuple(db.execute('SELECT * FROM members').fetchone()) == (observation['id'], 'person')
+        assert not marker() and reuse() == (archived, True) and row() == after
+
+
+@pytest.mark.parametrize('history', ['jpeg_vote', 'materialized_on_demand'])
+def test_reuse_repairs_markerless_legacy_crop_and_preserves_its_pixel_vote(tmp_path, monkeypatch, history):
+    from io import BytesIO
+    from PIL import Image
+    from tests.test_recognition_scanning import config
+    from tests.helpers.recognition import MediaClient, Backend
+    from stash_ai.recognition.independent_evidence import unit
+    from stash_ai.recognition.media import SpriteInput
+    from stash_ai.recognition.portrait_availability import crop_row, retained_image
+    from stash_ai.recognition.scanning import scan_scene
+
+    c = config(tmp_path)
+    c = replace(c, data=plain(c.data))
     client = MediaClient()
     with FaceDatabase(c.database) as state, SpriteInput(client, client.scene, c) as source:
-        scan, _ = scan_scene(state, 'scope', client.scene, c, 'namespace', source, Backend)
-        before = [tuple(r) for r in state.connection.execute('SELECT * FROM observations ORDER BY id')]
-        with state.connection as db:
-            db.execute('UPDATE observations SET crop=NULL WHERE scan=?', (scan,))
-            db.execute('INSERT INTO metadata VALUES (?,?)', (retention.FACE_CROPS + scan, 'true'))
-        _, reused = scan_scene(state, 'scope', client.scene, c, 'namespace', source,
-                               lambda: pytest.fail('Restoring pixels must not load models'))
-        assert reused
-        assert [tuple(r) for r in state.connection.execute('SELECT * FROM observations ORDER BY id')] == before
-        assert not state.connection.execute('SELECT 1 FROM metadata WHERE key=?', (retention.FACE_CROPS + scan,)).fetchone()
+        db = state.connection
+        scan, _ = scan_scene(state, 'scope', client.scene, c, 'ns', source, Backend)
+        def row():
+            return crop_row(db, db.execute('SELECT * FROM observations WHERE scan=? AND cue=1', (scan,)).fetchone())
+        def reuse():
+            return scan_scene(state, 'scope', client.scene, c, 'ns', source,
+                              lambda: pytest.fail('Legacy repair must not load models'))
+        original = row()
+        legacy = json.loads(original['quality'])
+        if history == 'jpeg_vote':
+            # Before raw pixel signatures, independence used the original JPEG.
+            del legacy['evidence_pixel_sha256']
+        else:
+            # Early selected-to-all rows had encoder settings but no JPEG hash.
+            del legacy['evidence_crop_sha256']
+            legacy['crop_status'] = 'retained'
+        with Image.open(BytesIO(original['crop'])) as image, BytesIO() as output:
+            image.save(output, format='JPEG', quality=1)
+            with db:
+                db.execute('UPDATE observations SET quality=?,crop=? WHERE id=?',
+                           (encoded(legacy), output.getvalue(), original['id']))
+        stale = row()
+        with pytest.raises(ValueError, match='verified VTT'):
+            retained_image(stale)
+        # Retention left this JPEG present. Selected mode repairs it without
+        # materializing other observations, and a failed read must stay retryable.
+        c.data['storage']['crop_policy'] = 'selected'
+        c.data['storage']['max_crop_bytes'] = 1024
+        calls = []
+        read_frames = source.frames_indices
+        def selected_frames(cues):
+            calls.extend(cues)
+            return read_frames(cues)
+        with monkeypatch.context() as patch:
+            def offline(_):
+                raise OSError('VTT offline')
+            patch.setattr(source, 'frames_indices', offline)
+            with pytest.raises(OSError, match='VTT offline'):
+                reuse()
+        assert row() == stale
+        monkeypatch.setattr(source, 'frames_indices', selected_frames)
+        assert reuse() == (scan, True)
+        repaired = row()
+        assert unit(repaired) == unit(stale)
+        if history == 'jpeg_vote':
+            assert unit(repaired) == (scan, 'pixels', legacy['evidence_crop_sha256'])
+            assert 'evidence_pixel_sha256' not in json.loads(repaired['quality'])
+        with retained_image(repaired)[0] as image:
+            assert list(image.size) == json.loads(repaired['quality'])['crop_encoding']['pixels']
+        assert reuse() == (scan, True) and row() == repaired and calls == [1]
 
 
 @pytest.mark.parametrize('status', ['failed', 'partial', 'interrupted', 'running'])
