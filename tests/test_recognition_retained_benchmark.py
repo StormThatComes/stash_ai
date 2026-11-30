@@ -59,6 +59,36 @@ def test_latest_partial_scan_cannot_fall_back_to_older_complete_evidence(tmp_pat
     assert result['manifest']['skipped_latest_incomplete'] == 1
 
 
+def test_reactivated_head_is_replayed_and_fingerprinted(tmp_path):
+    from stash_ai.recognition.config import digest
+    from stash_ai.recognition.scan_heads import activate
+
+    cfg = setup(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        original = fixture(state, 1, 16, 1)
+        db = state.connection
+        db.execute("INSERT INTO scans SELECT 'newer',scope,scene,namespace,'new-input',policy_sha,"
+                   "manifest,coverage,total,total,'complete' FROM scans")
+        db.commit()
+    newest = benchmark.run(cfg, ['1'], namespace='ns', workers=(1,))['manifest']
+    assert newest['selected_observations'] == 0
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        activate(db, db.execute('SELECT * FROM scans WHERE id=?', (original[0]['scan'],)).fetchone())
+        db.commit()
+
+    before = cfg.database.read_bytes()
+    explicit = benchmark.run(cfg, ['1'], namespace='ns', workers=(1,))
+    full = benchmark.run(cfg, all_scenes=True, namespace='ns', workers=(1,))
+    assert explicit['manifest'] == full['manifest']
+    manifest = explicit['manifest']
+    assert manifest['selected_observations'] == 3
+    assert manifest['selection_sha256'] == digest(original)
+    assert manifest['retained_sha256'] != newest['retained_sha256']
+    assert explicit['identical_semantics'] and full['identical_semantics']
+    assert cfg.database.read_bytes() == before
+
+
 def test_foreign_or_executable_schema_is_refused_without_modification(tmp_path):
     config = setup(tmp_path)
     with FaceDatabase(config.database) as state:

@@ -21,6 +21,7 @@ from stash_ai.recognition.fragmentation_report import _open_readonly
 from stash_ai.recognition.models import namespace as model_namespace
 from stash_ai.recognition.rebuild import rebuild_selected
 from stash_ai.recognition.rebuild_cache import _hash_row
+from stash_ai.recognition.scan_heads import PREFIX as SCAN_HEAD_PREFIX, copy_heads, predicate as current_scan
 from stash_ai.runtime.memory import process_rss
 
 
@@ -96,8 +97,7 @@ def _selection(source, scenes, all_scenes, scope, namespace):
         scope = scopes[0]
     selected = []
     rows = source.execute('SELECT s.id,s.scene,s.status FROM scans s WHERE s.scope=? AND s.namespace=? '
-        'AND NOT EXISTS (SELECT 1 FROM scans n WHERE n.scope=s.scope AND n.namespace=s.namespace '
-        'AND n.scene=s.scene AND n.rowid>s.rowid) ORDER BY CAST(s.scene AS INTEGER),s.scene', (scope, namespace))
+        "AND " + current_scan() + " ORDER BY CAST(s.scene AS INTEGER),s.scene", (scope, namespace))
     wanted = set(scenes or ())
     skipped = 0
     for row in rows:
@@ -151,6 +151,7 @@ def _snapshot(source, seed, scope, namespace):
         rows = source.execute(sql, args)
         columns = len(rows.description)
         seed.executemany(f'INSERT INTO {table} VALUES ({",".join("?" for _ in range(columns))})', rows)
+    copy_heads(source, seed)
     seed.commit()
     return installation
 
@@ -191,6 +192,9 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
         for table in ('scans', 'observations', 'people', 'members', 'identity_merges', 'identity_origins', 'candidates', 'body_observations', 'body_cues', 'body_members', 'body_origins', 'person_evidence', 'evidence_thumbnails'):
             for row in seed.execute(f'SELECT * FROM {table} ORDER BY 1'):
                 _hash_row(input_hash, row)
+        for row in seed.execute('SELECT key,value FROM metadata WHERE key GLOB ? ORDER BY key',
+                                (SCAN_HEAD_PREFIX + '*',)):
+            _hash_row(input_hash, row)
         dimensions = [dict(dimensions=r[0], observations=r[1]) for r in seed.execute(
             'SELECT dimensions,COUNT(*) FROM observations WHERE rejected IS NULL GROUP BY dimensions ORDER BY dimensions')]
         selected_ids = encoded([item['scan'] for item in selected])
