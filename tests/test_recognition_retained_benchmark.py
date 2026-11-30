@@ -133,9 +133,10 @@ def test_mixed_labels_measure_visible_coverage_and_distinguish_joins_from_splits
         return dict(truth=truth, point=[50, 50])
 
     manifest = tmp_path / 'mixed.json'
-    manifest.write_text(json.dumps(dict(scenes=['1', '2'], observations={ids[0]: dict(truth='A', slices=[])},
-        visible_people={'1': {'0': [point('A')], '1': [point('B')]},
-                        '2': {'0': [point('A'), dict(truth='C', binding='unbound')]}})))
+    labels = dict(scenes=['1', '2'], observations={ids[0]: dict(truth='A', slices=[])},
+                  visible_people={'1': {'0': [point('A')], '1': [point('B')]},
+                                  '2': {'0': [point('A'), dict(truth='C', binding='unbound')]}})
+    manifest.write_text(json.dumps(labels))
     before = cfg.database.read_bytes()
     result = benchmark.run(cfg, namespace='ns', workers=(1,), validation=manifest)
     assert cfg.database.read_bytes() == before
@@ -146,3 +147,8 @@ def test_mixed_labels_measure_visible_coverage_and_distinguish_joins_from_splits
         assert quality['physical_false_joins'] == 1
         assert quality['physical_false_splits'] == 1
         assert quality['fragments_per_performer'] == {'A': 2, 'B': 1, 'C': 0}
+
+    labels['visible_people']['1']['3'] = [dict(truth='outside', binding='unbound')]
+    manifest.write_text(json.dumps(labels))
+    with pytest.raises(ValueError, match='Label outside VTT range'):
+        benchmark.run(cfg, namespace='ns', workers=(1,), validation=manifest)
