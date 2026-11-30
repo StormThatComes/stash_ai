@@ -13,6 +13,14 @@ from .scan_heads import predicate as current_scan
 ROUTES=('body_global','body_scene')
 
 
+def _body_address(row):
+    from .body_numeric import domain, pixel
+    from .run_cache import metadata
+    fields = metadata(row['quality']).get('quality', {})
+    return dict(id=row['id'], scan=row['scan'], cue=row['cue'],
+                pixel_digest=pixel(row, fields), embedding_foreground=domain(row, fields))
+
+
 def diverse_references(witnesses, maximum, reserve=lambda _: None):
     """Bounded scan/appearance coverage, then evenly spaced independent witnesses."""
     import hashlib
@@ -121,8 +129,7 @@ def _banks(db,config,scope,namespace):
         witnesses=independent(rows,settings,presorted=True,paged=True,reserve=reserve)
         selected=diverse_references(witnesses,config.data['sapiensid']['global_matching']['max_references'],reserve)
         if not selected and rows:selected=rows[:1]
-        from .body_numeric import domain
-        core=page_rows(dict(id=r['id'],scan=r['scan'],cue=r['cue'],embedding_foreground=domain(r)) for r in rows)
+        core=page_rows(_body_address(row) for row in rows)
         selected_ids={r['id'] for r in selected}
         references={r['id']:r for r in core if r['id'] in selected_ids}
         bank=dict(refs=[references[r['id']] for r in selected],cores=[core],missing_original=False,
@@ -161,7 +168,7 @@ def _banks(db,config,scope,namespace):
                 core=[]
                 for row in metadata_rows(db,ids,body=True,contracts=compatible,reserve=reserve):
                     if row is None:bank['missing_original']=True
-                    else:core.append(row)
+                    else:core.append(_body_address(row))
                 signatures[signature]=page_rows(core)
                 if core:bank['cores'].append(signatures[signature])
             for ids in proof.get('face_witnesses',{}).values():face_ids.update(ids)

@@ -26,9 +26,13 @@ collection thresholds or scan policy does not by itself create a new identity.
 Historical body banks with an older matching policy continue to compete as rivals;
 they must be rebuilt before participating in a new merge.
 
-Repeated retained pixels contribute one independent support vote and one body
-scoring witness. Equal embeddings from different pixels retain their original
-weight; computation can be shared without inventing support.
+Repeated retained pixels contribute one independent support vote. In a global
+body comparison, each ordered core contributes its first observation
+of a retained crop to the mean. A repeated crop with a different feature or
+foreground-mask domain can still lower the minimum and block a merge. Equal
+embeddings from different crops each contribute to the mean. Historical records
+without a pixel digest use their observation ID. These rules apply to original
+cores recorded by earlier merges as well as the current scene cores.
 
 When global body matching is enabled, provisional scene cores can be confirmed
 across scenes. Each side must have at least `identities.attach_min_support`

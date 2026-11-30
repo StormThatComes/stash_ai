@@ -7,21 +7,25 @@ from .parallel_numeric import map_bounded
 
 
 def _compare(payload):
-    left, right = payload
+    from .body_numeric import vote_count
+    left, right = payload[:2]
+    left_votes, right_votes = payload[2:] or (None, None)
     from stash_ai.runtime.cancellation import current as cancellation
     token = cancellation()
     total, minimum = 0., float('inf')
-    for first in left:
+    for i, first in enumerate(left):
         if token is not None:
             token.check()
-        for second in right:
+        vote = left_votes is None or left_votes[i]
+        for j, second in enumerate(right):
             if len(first) != len(second):
                 raise ValueError('Incompatible face namespaces in body consolidation.')
             # Preserve production float32 dot and Python accumulation order.
             score = float(np.dot(first, second))
-            total += score
+            if vote and (right_votes is None or right_votes[j]):
+                total += score
             minimum = min(minimum, score)
-    count = len(left)*len(right)
+    count = vote_count(left, left_votes) * vote_count(right, right_votes)
     return (total/count, minimum) if count else (-1., -1.)
 
 
@@ -41,9 +45,9 @@ def comparisons(evidence, requests):
         resolved, pending = {}, {}
         def prepare():
             for position, (metadata, left, right, kind) in enumerate(batch):
-                key = (kind, tuple(r['id'] for r in left), tuple(r['id'] for r in right))
                 cacheable = len(left)+len(right) <= 128
-                if key in evidence.scores:
+                key = (kind, tuple(r['id'] for r in left), tuple(r['id'] for r in right)) if cacheable else None
+                if cacheable and key in evidence.scores:
                     evidence.stats['score_cache_hits'] += 1
                     evidence.scores.move_to_end(key)
                     resolved[position] = evidence.scores[key]
@@ -61,7 +65,9 @@ def comparisons(evidence, requests):
                 a = evidence.features(left, kind)
                 b = evidence.features(right, kind)
                 from .body_numeric import lookup
-                identity, found = lookup(a, b, kind)
+                # The queue estimate includes these masks once the job is admitted.
+                with evidence.votes(left, right, kind) as votes:
+                    identity, found = lookup(a, b, kind, votes)
                 if found is not None:
                     evidence.stats['score_cache_hits'] += 1
                     resolved[position] = found
@@ -73,7 +79,7 @@ def comparisons(evidence, requests):
                 positions = [position]
                 if cacheable:
                     pending[key] = positions
-                yield key, positions, (a, b), estimate, cacheable, identity
+                yield key, positions, (a, b, *votes), estimate, cacheable, identity
         for item, value in map_bounded(_compare, prepare(), stream=True, cost=lambda item: item[3],
                                       payload=lambda item: item[2], kind='body_witness_proofs'):
             key, positions, _, _, cacheable, identity = item

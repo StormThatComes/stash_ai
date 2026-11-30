@@ -30,6 +30,56 @@ def domain(row, quality=None):
     return quality.get('embedding_foreground')
 
 
+def pixel(row, quality=None):
+    """Read the crop digest from a global address or a retained observation."""
+    if 'pixel_digest' in row.keys():
+        return row['pixel_digest']
+    if quality is None:
+        from .run_cache import metadata
+        quality = metadata(row['quality']).get('quality', {}) if 'quality' in row.keys() else {}
+    return quality.get('pixel_digest')
+
+
+def _duplicate_body_pixels(rows):
+    from .paged_references import Rows
+    if isinstance(rows, Rows):
+        yield from rows.duplicate_body_pixels()
+        return
+    from stash_ai.runtime.cancellation import current
+    token = current()
+    seen = set()
+    for index, row in enumerate(rows):
+        if token is not None and index % 256 == 0:
+            token.check()
+        crop = pixel(row) or ('observation', row['id'])
+        if crop in seen:
+            yield index
+        else:
+            seen.add(crop)
+
+
+def mean_votes(rows, reserve):
+    """First occurrence per physical crop in this ordered bank; None means all vote."""
+    if len(rows) < 2:
+        return None
+    from .paged_references import Rows
+    # RAM banks own their input strings. Allow for set slots and legacy ID
+    # tuples. Paged banks use SQLite's existing file-backed GROUP/sort space.
+    seen_bytes = 0 if isinstance(rows, Rows) else 256 * len(rows)
+    reserve(seen_bytes)
+    votes = None
+    for index in _duplicate_body_pixels(rows):
+        if votes is None:
+            reserve(seen_bytes + 2 * len(rows))
+            votes = bytearray([1]) * len(rows)
+        votes[index] = 0
+    return bytes(votes) if votes is not None else None
+
+
+def vote_count(rows, votes):
+    return len(rows) if votes is None else votes.count(1)
+
+
 def domain_adjusted_score(value, left_domain, right_domain, penalty):
     if left_domain is not None and right_domain is not None and left_domain != right_domain:
         return value - penalty
@@ -44,10 +94,15 @@ def body_similarity(scores,left,right):
     return value
 
 
-def lookup(left, right, kind):
+def lookup(left, right, kind, votes=(None, None)):
     cache, shared = current(), shared_current()
     arrays = tuple(left) + tuple(right)
     extra = (kind, len(left), len(right))
+    if any(mask is not None for mask in votes):
+        # The same ordered vectors can belong to different physical crops.
+        # Only the two vote patterns affect this unpenalized numerical result.
+        from hashlib import sha256
+        extra += ('pixel-votes-v1', *(sha256(mask).hexdigest() if mask is not None else None for mask in votes))
     signature = None
     key = ('body-exact', extra, tuple((v.dtype.str, v.shape, vector_digest(v)) for v in arrays)) if cache else None
     found = cache.get(key) if cache else MISSING
