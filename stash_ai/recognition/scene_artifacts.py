@@ -101,7 +101,7 @@ def match(database, scan, config, base, build, *, prepared=None):
 
 def body_key(db, scan, config):
     from .body_observations import contract
-    from .body_identity import policy
+    from .body_identity import local_policy
     from .identity_merges import canonical
     from .scan_heads import predicate
     from .reference_roles import same_scene_face_sql, strict_sql
@@ -145,5 +145,5 @@ def body_key(db, scan, config):
     local=signed('body-scene-input-v3-face-landmarks',digest([scan,expected]),queries,'scene',scene_key(db,scan))
     shot_map = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-view-shots:'+scan,)).fetchone()
     motion = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-continuity:'+scan,)).fetchone()
-    return digest(['contact-proof-graph-v2',motion[0] if motion else None,scan,policy(config),plain(config.data['sapiensid']['execution']),sorted(roots),local,banks,
+    return digest(['contact-proof-graph-v2',motion[0] if motion else None,scan,local_policy(config),plain(config.data['sapiensid']['execution']),sorted(roots),local,banks,
                    shot_map[0] if shot_map else None])

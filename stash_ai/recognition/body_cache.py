@@ -5,6 +5,9 @@ from .database import encoded
 from .dependencies import version, supported
 
 
+GLOBAL_POLICY_VERSION = 'body-global-v4-mask-domain-appearances'
+
+
 def key(selected,config):
     from .body_identity import policy
     return 'body-rebuild:'+digest([sorted((i['scan'],i['scene']) for i in selected),

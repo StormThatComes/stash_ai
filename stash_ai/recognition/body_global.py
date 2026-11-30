@@ -214,8 +214,10 @@ def reconcile(database,selected,config):
                 (encoded(dict(reason='body_alias_requires_complete_selection',source=row['source'])),row['source'],encoded([s['scan'] for s in selected])))
     from .solver_execution import current as solver
     from .stage_checkpoints import report as checkpoint_report
+    from .body_cache import GLOBAL_POLICY_VERSION
+    checkpoint_kind = GLOBAL_POLICY_VERSION if config.data['sapiensid']['global_matching']['enabled'] else 'body-global-fragments-v3'
     result=(_report(db,config,scope,namespace,compact=True,decisions_only=True) if solver() is not None else
-            checkpoint_report(db,selected,config,'body-global-fragments-v3',lambda:_report(db,config,scope,namespace,compact=True,decisions_only=True)))
+            checkpoint_report(db,selected,config,checkpoint_kind,lambda:_report(db,config,scope,namespace,compact=True,decisions_only=True)))
     from .publication_queue import enqueue
     from .alias_scene_index import remember, expire
     indexed = db.execute('PRAGMA user_version').fetchone()[0]>=17
