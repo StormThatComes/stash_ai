@@ -55,6 +55,35 @@ class LazyAssets(Mapping):
         return len(asset_selection(self.config)[0] if self.selective else self._load())
 
 
+def _target_rows(db, params, *, body=False):
+    members, observations = ('body_members', 'body_observations') if body else ('members', 'observations')
+    filters = " AND m.status='accepted' AND m.policy=:policy AND o.contract=:contract" if body else ''
+    # CROSS JOIN keeps SQLite on the selected IDs and their indexed memberships.
+    # An unfiltered refresh leaves the join order to the planner.
+    if params['scenes'] is not None:
+        source = f"""json_each(:scenes) chosen
+            CROSS JOIN scans s ON s.scene=chosen.value AND s.scope=:scope AND s.namespace=:namespace
+            CROSS JOIN {observations} o ON o.scan=s.id
+            CROSS JOIN {members} m ON m.observation=o.id
+            CROSS JOIN people p ON p.id=m.person"""
+        if params['performers'] is not None:
+            filters += ' AND p.performer IN (SELECT value FROM json_each(:performers))'
+    else:
+        source = 'people p'
+        join = 'JOIN'
+        if params['performers'] is not None:
+            source = 'json_each(:performers) chosen CROSS JOIN people p ON p.scope=:scope AND p.performer=chosen.value'
+            join = 'CROSS JOIN'
+        source += f""" {join} {members} m ON m.person=p.id
+            {join} {observations} o ON o.id=m.observation
+            {join} scans s ON s.id=o.scan"""
+    return db.execute(f"""SELECT DISTINCT p.id,p.performer,s.scene,s.id AS scan FROM {source}
+        WHERE p.scope=:scope AND p.namespace=:namespace AND p.performer IS NOT NULL
+        AND s.scope=p.scope AND s.namespace=p.namespace AND s.status='complete' AND o.rejected IS NULL
+        AND {current_scan()} AND NOT EXISTS (SELECT 1 FROM identity_merges a WHERE a.source=p.id)
+        {filters}""", params)
+
+
 def retained_targets(database, config, scope, scene_ids=None, *, performer_ids=None):
     """Current memberships only; never resurrect historical candidate decisions.
 
@@ -63,51 +92,37 @@ def retained_targets(database, config, scope, scene_ids=None, *, performer_ids=N
     Performer and scene filters intersect; performer selection alone retains all
     of each selected person's eligible evidence.
     """
-    performers = None if performer_ids is None else encoded(performer_ids)
-    ready = {}
-    if scene_ids is not None:
-        scene_ids=list(dict.fromkeys(scene_ids))
-    selections = [None] if scene_ids is None else [scene_ids[i:i+256] for i in range(0,len(scene_ids),256)]
-    for selection in selections:
-        source = ('people p JOIN members m ON m.person=p.id JOIN observations o ON o.id=m.observation '
-                  'JOIN scans s ON s.id=o.scan')
-        parameters=[scope,namespace(config)]
-        selected_filter=''
-        if selection is not None:
-            source = ('json_each(?) chosen CROSS JOIN scans s ON s.scene=chosen.value AND s.scope=? AND s.namespace=? '
-                      'JOIN observations o ON o.scan=s.id JOIN members m ON m.observation=o.id JOIN people p ON p.id=m.person')
-            parameters=[encoded(selection),scope,namespace(config),*parameters]
-        if performers is not None:
-            selected_filter=' AND p.performer IN (SELECT value FROM json_each(?))'
-            parameters.append(performers)
-        rows = database.connection.execute('SELECT DISTINCT p.id,p.performer,s.scene,s.id AS scan FROM '+source+
-            " WHERE p.scope=? AND p.namespace=? AND p.performer IS NOT NULL AND s.scope=p.scope "
-            "AND s.namespace=p.namespace AND s.status='complete' AND o.rejected IS NULL "
-            f"AND {current_scan()} "
-            'AND NOT EXISTS (SELECT 1 FROM identity_merges a WHERE a.source=p.id)'+selected_filter+
-            ' ORDER BY p.id,s.scene,s.id',parameters)
-        with tracking(rows,'Read retained portrait identities',unit='assignment',position=0) as assignments:
-            for row in assignments:
-                target=ready.setdefault(row['id'],dict(person=row['id'],performer=row['performer'],scans=[]))
-                item=dict(scene=row['scene'],scan=row['scan'])
-                target['scans'].append(item)
-    from .body_identity import enabled,available,policy
+    from .body_identity import available, enabled, policy
     from .body_observations import contract
-    if enabled(config) and available(database.connection):
-        rows=database.connection.execute("SELECT DISTINCT p.id,p.performer,s.scene,s.id AS scan FROM people p "
-            "JOIN body_members m ON m.person=p.id JOIN body_observations b ON b.id=m.observation "
-            "JOIN scans s ON s.id=b.scan WHERE p.scope=? AND p.namespace=? AND p.performer IS NOT NULL "
-            "AND s.scope=p.scope AND s.namespace=p.namespace AND s.status='complete' AND b.rejected IS NULL "
-            "AND m.status='accepted' AND m.policy=? AND b.contract=? "
-            "AND NOT EXISTS (SELECT 1 FROM identity_merges a WHERE a.source=p.id) AND "+current_scan(),
-            (scope,namespace(config),policy(config),contract(config)))
+
+    if scene_ids is not None:
+        scene_ids = list(dict.fromkeys(scene_ids))
+    if scene_ids == [] or performer_ids is not None and not performer_ids:
+        return {}
+
+    db = database.connection
+    params = dict(scope=scope, namespace=namespace(config),
+                  performers=None if performer_ids is None else encoded(list(dict.fromkeys(performer_ids))))
+    include_body = enabled(config) and available(db)
+    if include_body:
+        params.update(policy=policy(config), contract=contract(config))
+
+    scans = {}
+
+    def collect(rows):
         for row in rows:
-            if scene_ids is not None and row['scene'] not in scene_ids:continue
-            if performer_ids is not None and row['performer'] not in performer_ids:continue
-            target=ready.setdefault(row['id'],dict(person=row['id'],performer=row['performer'],scans=[]))
-            item=dict(scene=row['scene'],scan=row['scan'])
-            if item not in target['scans']:target['scans'].append(item)
-    for target in ready.values():
-        target['scans'].sort(key=lambda item:(item['scene'],item['scan']))
-    ready=dict(sorted(ready.items()))
-    return ready
+            scans.setdefault((row['id'], row['performer']), set()).add((row['scene'], row['scan']))
+
+    chunks = (None,) if scene_ids is None else (scene_ids[i:i+256] for i in range(0, len(scene_ids), 256))
+    for chunk in chunks:
+        params['scenes'] = None if chunk is None else encoded(chunk)
+        with tracking(_target_rows(db, params), 'Read retained portrait identities', unit='assignment',
+                      position=0) as assignments:
+            collect(assignments)
+        if include_body:
+            collect(_target_rows(db, params, body=True))
+    return {
+        person: dict(person=person, performer=performer,
+                     scans=[dict(scene=scene, scan=scan) for scene, scan in sorted(items)])
+        for (person, performer), items in sorted(scans.items())
+    }
