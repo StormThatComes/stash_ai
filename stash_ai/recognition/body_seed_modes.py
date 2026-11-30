@@ -62,7 +62,10 @@ class FrozenSeeds:
                     refs=independent(refs,settings)
                     if len(refs)>=settings['attach_min_support']:
                         low=min(body_similarity(self.scores,row,r) for r in refs)
-                        valid.append((low,low,person,refs,True))
+                        # All selected looks must pass, including a weaker one
+                        # that could otherwise be discarded to beat a rival.
+                        if low >= max(settings['match_threshold'], settings['cohesion_threshold']):
+                            valid.append((low,low,person,refs,True))
             chosen=max(valid or choices,key=lambda c:(c[0],c[1]))
             ranked.append((*chosen,max(c[0] for c in choices)))
         return sorted(ranked,key=lambda c:(-c[0],c[2]))

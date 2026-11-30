@@ -15,6 +15,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
+LOCAL_POLICY_VERSION = 'body-local-v56-witness-cohesion'
 
 
 def defaults():
@@ -47,7 +48,7 @@ def available(db):
 def policy(config):
     from .rooted_witnesses import VIEW_POLICY
     from .clustering import matching_policy
-    return digest(['body-local-v55-contact-mask-policy',contract(config),matching_policy(config),
+    return digest([LOCAL_POLICY_VERSION,contract(config),matching_policy(config),
                    config.data['sapiensid']['identities'],VIEW_POLICY,'anonymous-track-lineage-v2'])
 
 
@@ -137,13 +138,21 @@ def copresent(first,second):
     return any(a['scan']==b['scan'] and a['cue']==b['cue'] and a['id']!=b['id'] for a in first for b in second)
 
 
-def distinct_pixels(rows):
-    """Repeated physical pixels contribute one score, independently of support."""
-    seen=set();result=[]
+def _weighted_witnesses(rows):
+    """A crop votes once in the mean; every distinct feature and domain can veto."""
+    from stash_ai.runtime.cancellation import current
+    from .body_numeric import domain
+    from .run_cache import metadata
+    pixels = set()
+    token = current()
     for row in rows:
-        key=(quality(row).get('pixel_digest') if 'quality' in row else None) or ('observation',row['id'])
-        if key not in seen:result.append(row);seen.add(key)
-    return result
+        if token is not None:
+            token.check()
+        fields = metadata(row['quality']).get('quality', {}) if 'quality' in row.keys() else {}
+        pixel = fields.get('pixel_digest') or ('observation', row['id'])
+        fresh = pixel not in pixels
+        pixels.add(pixel)
+        yield row['_vector'], domain(row, fields), fresh
 
 
 class Scores:
@@ -219,8 +228,11 @@ class Scores:
         bound always falls back to every retained witness.
         """
         if not rows:return False
-        if self.mask_penalty and any(quality(r).get('embedding_foreground')!=quality(row).get('embedding_foreground') for r in rows):
-            return self.compare([row],rows)[1]>=threshold
+        if self.mask_penalty:
+            from .body_numeric import domain
+            query_domain = domain(row)
+            if any(domain(r) != query_domain for r in rows):
+                return self.compare([row],rows)[1]>=threshold
         bank=self.bank(rows);state=self.banks[id(rows)]
         # Preserve the exact score cache for repeated identical features.
         from .body_numeric import vector_digest
@@ -242,18 +254,56 @@ class Scores:
         lower=float(np.dot(value,pivot))-norm*state['radius']-gamma*norm*state['max_norm']-1e-10
         return lower>=threshold
 
+    def _compare_weighted(self, left, right):
+        from .body_numeric import domain_adjusted_score
+        total, count, minimum = 0., 0, float('inf')
+        for query, query_domain, query_fresh in left:
+            for witness, witness_domain, witness_fresh in right:
+                raw = self.face_similarity(query, witness)
+                score = domain_adjusted_score(raw, query_domain, witness_domain, self.mask_penalty)
+                minimum = min(minimum, score)
+                if query_fresh and witness_fresh:
+                    total += score
+                    count += 1
+        return (total / count, minimum) if count else (-1., -1.)
+
+    def _distinct_witnesses(self, rows):
+        # Redundant vetoes do not need to multiply the work between two banks.
+        features = set()
+        for vector, foreground, fresh in _weighted_witnesses(rows):
+            feature = self._digest(vector), foreground
+            if fresh or feature not in features:
+                yield vector, foreground, fresh
+                features.add(feature)
+
+    def compare_query(self, row, witnesses):
+        """Score one query in witness order, including paged banks, without retaining their vectors."""
+        from .body_numeric import domain
+        weighted = _weighted_witnesses(witnesses)
+        if self.mask_penalty:
+            return self._compare_weighted(((row['_vector'], domain(row), True),), weighted)
+
+        # The unpenalized in-memory bank accumulates by feature in insertion
+        # order. Preserve its rounding at thresholds, storing scores instead of vectors.
+        features = {}
+        for vector, _, fresh in weighted:
+            key = self._digest(vector)
+            if key not in features:
+                features[key] = [self.face_similarity(row['_vector'], vector), 0]
+            features[key][1] += fresh
+        total, count, minimum = 0., 0, float('inf')
+        for score, weight in features.values():
+            total += score * weight
+            count += weight
+            minimum = min(minimum, score)
+        return (total / count, minimum) if count else (-1., -1.)
+
     def compare(self,first,second):
         if self.mask_penalty:
-            from .body_numeric import domain
-            left=[(a,domain(a)) for a in distinct_pixels(first)]
-            right=[(b,domain(b)) for b in distinct_pixels(second)]
-            total=0.;minimum=float('inf');count=0
-            for a,da in left:
-                for b,db in right:
-                    score=self.face_similarity(a['_vector'],b['_vector'])
-                    if da is not None and db is not None and da!=db:score-=self.mask_penalty
-                    total+=score;minimum=min(minimum,score);count+=1
-            return (total/count,minimum) if count else (-1.,-1.)
+            if isinstance(first, list) and len(first) == 1:
+                return self.compare_query(first[0], second)
+            right = list(self._distinct_witnesses(second))
+            return self._compare_weighted(self._distinct_witnesses(first), right)
         bank=self.bank(second);total=0.;minimum=float('inf');count=0
         pixels=set()
         for row in first:

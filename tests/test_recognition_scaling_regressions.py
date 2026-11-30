@@ -17,7 +17,7 @@ def test_1415_compatible_body_observations_fit_default_comparison_budget(tmp_pat
 
 
 def test_local_score_weights_match_distinct_pixel_reference(tmp_path):
-    from stash_ai.recognition.body_identity import Scores,distinct_pixels
+    from stash_ai.recognition.body_identity import Scores
     rng=np.random.default_rng(12);rows=[]
     for i in range(30):
         vector=rng.normal(size=4096).astype('float32');vector/=np.linalg.norm(vector)
