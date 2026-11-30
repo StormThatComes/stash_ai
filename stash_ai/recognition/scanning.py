@@ -77,10 +77,12 @@ def scan_scene(database, scope, scene, config, namespace, source, backend_factor
             validate_triggers(db,required=True)
         address='verified-scan-geometry:'+identifier
         def certificate():
-            return encoded([3,source.fingerprint,policy,version(db,'raw-observations',identifier)])
+            return encoded([4,source.fingerprint,policy,version(db,'raw-observations',identifier)])
         previous=db.execute('SELECT value FROM metadata WHERE key=?',(address,)).fetchone() if audited else None
         if previous is None or previous[0]!=certificate():
-            for row in db.execute('SELECT id,cue,geometry,quality FROM observations WHERE scan=? AND rejected IS NULL', (identifier,)):
+            from .retention_crops import repair_existing
+            for row in db.execute('SELECT id,cue,seconds,source,rect,geometry,quality,crop,? AS input_sha '
+                                  'FROM observations WHERE scan=? AND rejected IS NULL', (record['input_sha'], identifier)):
                 quality = json.loads(row['quality'])
                 face = checked_detection(json.loads(row['geometry']))
                 if type(row['cue']) is not int or not 0 <= row['cue'] < len(source.cues):
@@ -102,6 +104,10 @@ def scan_scene(database, scope, scene, config, namespace, source, backend_factor
                     db.execute('UPDATE observations SET quality=?,rejected=?,embedding=CASE WHEN ? THEN embedding ELSE NULL END,'
                                'crop=CASE WHEN ? THEN crop ELSE NULL END WHERE id=?',
                                (encoded(quality), reason, reason is None, reason is None, row['id']))
+                    if reason:
+                        continue
+                if audited:
+                    repair_existing(db, row, quality, source, config.data['storage']['max_crop_bytes'])
             if audited:
                 try:
                     db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)',(address,certificate()))

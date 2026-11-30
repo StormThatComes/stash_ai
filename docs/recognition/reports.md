@@ -585,7 +585,9 @@ python stash_ai.py recognition inspect-scene --scene-id 123 --offline
 ```
 
 `inspect-identity` remains offline. `report-identity --restore-crops` continues
-to require retained pixel signatures for its exported identity evidence.
+to require retained pixel signatures for omitted face crops. For an inconsistent
+historical JPEG it reconstructs the report image from the verified VTT and
+checks the raw pixel signature when available. SQLite remains read-only.
 
 Inspector loading uses separate bounded metadata, observation-image and reference
 workers. Metadata appears before network previews. New selections cancel queued

@@ -7,9 +7,19 @@ from .cold_payloads import get
 from .media import SpriteInput,verify_portrait_cue
 
 
+def _observation(db, observation):
+    return db.execute('SELECT o.id,o.cue,o.seconds,o.source,o.rect,o.geometry,o.quality,o.crop,'
+        's.scene,s.scope,s.input_sha FROM observations o JOIN scans s ON s.id=o.scan WHERE o.id=?',
+        (observation,)).fetchone()
+
+
 class Crops:
-    def __init__(self,db,config,client=None,factory=SpriteInput):
+    def __init__(self,db,config,client=None,factory=SpriteInput, *, maintenance_writer=False):
         self.db,self.config,self.client,self.factory=db,config,client,factory
+        from .dependency_schema import AuditedConnection
+        # The application writer and explicit maintenance command own the DB
+        # writer lock. Other callers (including URI mode=ro) only reconstruct.
+        self.can_repair = maintenance_writer or isinstance(db, AuditedConnection)
         self.scene=self.source=None
 
     def close(self):
@@ -31,24 +41,37 @@ class Crops:
             raise ValueError('VTT source changed after body recognition.')
         return self.source.thumbnail(row['cue'])
 
-    def face(self,observation):
-        row=self.db.execute('SELECT o.*,s.scene,s.scope,s.input_sha FROM observations o '
-            'JOIN scans s ON s.id=o.scan WHERE o.id=?',(observation,)).fetchone()
-        if row is None:return None
-        blob=get(self.db,row['crop'])
-        if blob is not None:return blob
-        image=self._image(row,face=True)
-        if image is None:return None
-        from .quality import crop_bytes
-        from .models import checked_detection
-        quality=json.loads(row['quality']);details={}
+    def face(self, observation):
+        row = _observation(self.db, observation)
+        if row is None:
+            return None
+        return self.face_row(row, json.loads(row['quality']))[0]
+
+    def face_row(self, row, quality):
+        """Return JPEG and optional reconstructed metadata for this exact historical row."""
+        from .retention_crops import stale
+        value = row['crop']
+        if value is not None and not stale(self.db, value, quality):
+            return get(self.db, value), None
+        return self._from_source(row, quality)
+
+    def _from_source(self, row, quality):
+        from .retention_crops import StaleFaceCrop, reconstruct, store
+        value = row['crop']
+        image = self._image(row, face=True)
+        if image is None:
+            if value is not None:
+                raise StaleFaceCrop('Retained face crop requires its verified VTT source.')
+            return None, None
         with image:
-            blob,bounds=crop_bytes(image,checked_detection(json.loads(row['geometry'])),
-                limit=self.config.data['storage']['max_crop_bytes'],details=details)
-        if quality.get('evidence_pixel_sha256')!=details['evidence_pixel_sha256']:
-            raise ValueError('Reconstructed face pixels differ from retained evidence.')
-        if quality.get('crop_bounds',bounds)!=bounds:raise ValueError('Reconstructed face bounds changed.')
-        return blob
+            if value is None and not quality.get('evidence_pixel_sha256'):
+                raise ValueError('Omitted face crop has no recorded source pixel signature.')
+            crop, updated = reconstruct(row, image, quality, self.config.data['storage']['max_crop_bytes'])
+        if self.can_repair and value is not None and not self.db.execute('PRAGMA query_only').fetchone()[0]:
+            from .dependencies import snapshot
+            with snapshot(self.db):
+                store(self.db, row, crop, quality, updated)
+        return crop, updated
 
     def body(self,observation):
         row=self.db.execute('SELECT b.*,s.scene,s.scope,s.input_sha FROM body_observations b '
@@ -65,3 +88,41 @@ class Crops:
                 raise ValueError('Reconstructed person pixels differ from retained evidence.')
             output=BytesIO();rgb.save(output,format='PNG')
             return output.getvalue() if output.tell()<=self.config.data['storage']['max_crop_bytes'] else None
+
+
+def repair_observation(config, observation, services=None):
+    """Maintain one JPEG in an existing database; do not activate or migrate scans."""
+    from contextlib import closing
+    import os
+    import sqlite3
+    from stash_ai.storage.writer_lock import writer_lock
+    from .database import SCHEMA_VERSION, SCHEMA, TABLES, validate_tables
+    from .db_maintenance import _path, _connect, _header
+    from .dependency_schema import validate_triggers
+    from .run import Services
+    from .retention_crops import stale
+
+    path = _path(config.database)
+    services = services or Services()
+    with writer_lock(path), _connect(path, readonly=False) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA foreign_keys=ON')
+        db.execute('BEGIN IMMEDIATE')
+        if _header(db) != SCHEMA_VERSION:
+            raise ValueError('Upgrade the recognition database with the regular recognition command before repairing a crop.')
+        validate_tables(db, SCHEMA, TABLES, {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")})
+        validate_triggers(db, required=True)
+        # Only the application's verified JSON triggers/indexes may run on write.
+        db.execute('PRAGMA trusted_schema=ON')
+        row = _observation(db, observation)
+        if row is None or row['crop'] is None:
+            raise ValueError('No retained face JPEG for this observation ID.')
+        quality = json.loads(row['quality'])
+        needs_repair = stale(db, row['crop'], quality)
+        if needs_repair:
+            with closing(services.client(url=os.getenv('STASH_URL','http://localhost:9999'),
+                         api_key=os.getenv('STASH_API_KEY',''), timeout=config.data['execution']['timeout_seconds'])) as client:
+                with closing(Crops(db, config, client, services.source, maintenance_writer=True)) as crops:
+                    crops._from_source(row, quality)
+    print(('Repaired' if needs_repair else 'Kept existing') + f' retained JPEG for observation {observation}.')
+    return 0

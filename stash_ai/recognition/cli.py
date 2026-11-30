@@ -172,6 +172,11 @@ def parser():
             mode.add_argument('--dry-run', action='store_true', help='Explicit read-only preview (the default).')
             maintenance.add_argument('--scope', help='Limit to one Stash scope; default all scopes for the configured model.')
             maintenance.add_argument('--scene-id', action='append', type=stash_id, help='Limit to these scenes; repeatable.')
+    repair = commands.add_parser('repair-face-crop', allow_abbrev=False,
+        help='Repair one existing retained JPEG from its verified VTT, including historical scan revisions.')
+    repair.add_argument('--observation-id', required=True, help='Exact retained face observation ID.')
+    repair.add_argument('--face-config', type=Path, help='Recognition YAML for the source sampling and JPEG byte limit.')
+    repair.add_argument('--faces-db', type=Path, help='Existing recognition database; overrides storage.database.')
     run = commands.add_parser('run', allow_abbrev=False, help='Recognize selected scenes and publish eligible people.')
     _arguments(run)
     run.add_argument('--check-config', action='store_true',
@@ -286,7 +291,7 @@ def parser():
     selector = identity.add_mutually_exclusive_group(required=True)
     selector.add_argument('--identity-id', help='Internal face identity ID, as shown by recognition report.')
     selector.add_argument('--performer-id', type=stash_id, help='Stash performer ID linked to the identity.')
-    identity.add_argument('--restore-crops', action='store_true', help='Read verified VTT from Stash for omitted image crops; never rerun inference.')
+    identity.add_argument('--restore-crops', action='store_true', help='Read verified VTT for omitted or inconsistent face crops. The report keeps the database read-only.')
     identity.add_argument('--output-dir', type=Path, required=True,
         help='New local directory for all retained face PNGs and manifest.json.')
     identity.add_argument('--face-config', type=Path, help='Recognition YAML selecting the recognizer namespace.')
@@ -439,6 +444,9 @@ def _execute(args, config, services):
     if args.command == 'migrate-config':
         from .config_export import migrate
         return migrate(config, args.output)
+    if args.command == 'repair-face-crop':
+        from .demand_crops import repair_observation
+        return repair_observation(config, args.observation_id, services)
     if args.command == 'db-prune':
         from .db_retention import execute
         return execute(args, config)

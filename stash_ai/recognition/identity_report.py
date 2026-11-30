@@ -3,7 +3,6 @@
 Read one consistent SQLite snapshot. Never infer assignments from present-day
 similarities, fetch media, load models, or modify recognition/Stash state.
 """
-from .cold_payloads import get as cold_crop
 from collections import Counter, defaultdict
 from contextlib import closing
 from io import BytesIO
@@ -17,6 +16,7 @@ from .config import plain
 from .fragmentation_report import _open_readonly
 from .models import namespace
 from .pose_policy import is_anchor
+from .retention_crops import StaleFaceCrop
 from .scanning import scan_identity
 from . import admission_report, admission_panel, assignment_explanation
 
@@ -229,7 +229,7 @@ def _export(config, directory, identity_id, performer_id, scope, client, source_
             selected_ids = None
             report['current_reference_selection_error'] = str(error)
         rows = db.execute(
-            'SELECT o.id,o.cue,o.seconds,o.rect,o.geometry,o.quality,o.rejected,o.crop,'
+            'SELECT o.id,o.cue,o.seconds,o.source,o.rect,o.geometry,o.quality,o.rejected,o.crop,s.scope,s.input_sha,'
             f"({reference_filter} AND s.status='complete') AS reference_eligible, "
             's.id AS scan_id,s.scene,s.status AS scan_status,s.policy_sha AS detection_policy '
             'FROM observations o JOIN members m ON m.observation=o.id JOIN scans s ON s.id=o.scan '
@@ -266,8 +266,16 @@ def _export(config, directory, identity_id, performer_id, scope, client, source_
             name = f'scene-{int(scene)}_cue-{cue:06d}_{assignment["category"]}_face-{index:06d}.png'
             geometry = json.loads(row['geometry'])
             from .retained_annotations import export as annotate
-            image = _image(cold_crop(db,row['crop']) if row['crop'] is not None or client is None else crops.face(row['id']), directory / name,
-                           annotate=lambda rgb, path: annotate(rgb, path, geometry, quality.get('crop_bounds')))
+            try:
+                blob, reconstructed = crops.face_row(row, quality)
+            except StaleFaceCrop as error:
+                image = {'status': 'invalid_crop', 'file': None, 'reason': str(error)}
+            else:
+                quality = reconstructed or quality
+                image = _image(blob, directory / name,
+                               annotate=lambda rgb, path: annotate(rgb, path, geometry, quality.get('crop_bounds')))
+                if reconstructed and image['status'] == 'exported':
+                    image['source'] = 'verified_vtt_crop'
             eligible = assignment['category'] not in ('hybrid-attachment', 'body-merge-attachment') and row['rejected'] is None and row['scan_status'] == 'complete' and is_anchor(quality, config.data['clustering'])
             reference_eligible = bool(row['reference_eligible'])
             selected = row['id'] in selected_ids if selected_ids is not None else None

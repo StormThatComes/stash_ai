@@ -277,15 +277,29 @@ geometry, raw pixel signatures and duplicate-evidence thumbnails. The default
 an omitted body crop from the verified VTT source without loading a model.
 Switching back to `all` backfills missing crops when a scene is reused.
 
-To reconstruct omitted images only for one requested identity report:
+If a JPEG restored by an earlier release has stale encoding metadata, repair that
+one observation using the sampling settings for its original scan. This works
+across scan format versions and reads the verified VTT without running a model.
+
+```powershell
+python stash_ai.py recognition repair-face-crop --observation-id OBSERVATION_ID --face-config facial_recognition.yml
+```
+
+The command updates the existing retained JPEG and its encoding in the current
+database schema. It keeps the original evidence digest used by older votes.
+An omitted JPEG remains subject to the configured crop policy.
+
+To reconstruct omitted or inconsistent face images for one identity report:
 
 ```powershell
 python stash_ai.py recognition report-identity --performer-id 123 --output-dir report-123 --restore-crops
 ```
 
 This flag reads the configured Stash instance. The report still leaves SQLite
-unchanged; source scope, VTT fingerprint, cue and retained pixel signatures must
-match. Without the flag, reports remain offline and mark omitted crops missing.
+unchanged. Reconstruction verifies the source scope, VTT fingerprint, cue and
+any recorded raw pixel signature. Omitted face crops require a raw signature.
+Offline reports mark omitted crops missing and explain when a retained JPEG
+requires its verified VTT source.
 A changed or unavailable source cannot substitute new pixels for old evidence.
 
 Supplementary collection checkpoints completed cues together using
