@@ -218,6 +218,21 @@ def _reference_tables(schema, tables):
                      for table in tables)
 
 
+def validate_tables(db, schema, tables, actual_tables):
+    """Check schema shape without visiting unrelated evidence rows."""
+    if actual_tables != set(tables):
+        raise ValueError('Unsupported or incomplete facial recognition schema; restore a consistent backup.')
+    for table, columns, foreign_keys, unique_keys, checks in _reference_tables(schema, tuple(tables)):
+        if _columns(db, table) != columns:
+            raise ValueError(f'Invalid facial recognition schema shape: {table}.')
+        if _foreign_keys(db, table) != foreign_keys:
+            raise ValueError(f'Invalid facial recognition foreign-key constraints: {table}.')
+        if not unique_keys <= _unique_keys(db, table):
+            raise ValueError(f'Invalid facial recognition unique constraints: {table}.')
+        if _checks(db, table) != checks:
+            raise ValueError(f'Invalid facial recognition CHECK constraints: {table}.')
+
+
 class FaceDatabase(AbstractContextManager):
     def __init__(self, path):
         self.path = Path(path).expanduser().resolve()
@@ -353,17 +368,7 @@ class FaceDatabase(AbstractContextManager):
 
     def _validate(self, schema, tables, actual_tables):
         db = self.connection
-        if actual_tables != set(tables):
-            raise ValueError('Unsupported or incomplete facial recognition schema; restore a consistent backup.')
-        for table, columns, foreign_keys, unique_keys, checks in _reference_tables(schema, tuple(tables)):
-            if _columns(db, table) != columns:
-                raise ValueError(f'Invalid facial recognition schema shape: {table}.')
-            if _foreign_keys(db, table) != foreign_keys:
-                raise ValueError(f'Invalid facial recognition foreign-key constraints: {table}.')
-            if not unique_keys <= _unique_keys(db, table):
-                raise ValueError(f'Invalid facial recognition unique constraints: {table}.')
-            if _checks(db, table) != checks:
-                raise ValueError(f'Invalid facial recognition CHECK constraints: {table}.')
+        validate_tables(db, schema, tables, actual_tables)
         if db.execute('PRAGMA foreign_key_check').fetchone():
             raise ValueError('Facial recognition state has invalid foreign-key references.')
 

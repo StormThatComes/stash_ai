@@ -156,13 +156,17 @@ class RelatedMerges(dict):
 
 def _image(db, person, kind, address):
     table = TABLES[kind][0]
-    row = db.execute(f'SELECT o.crop,s.scene,o.cue FROM {table} o JOIN scans s ON s.id=o.scan '
+    row = db.execute(f'SELECT o.crop,o.quality,s.scene,o.cue FROM {table} o JOIN scans s ON s.id=o.scan '
                      'WHERE o.id=? AND s.scope=? AND s.namespace=?',
                      (address, person['scope'], person['namespace'])).fetchone()
     if row is None:
         return None, 'Observation unavailable in this scope and model.'
     caption = f"Scene {row['scene']} · cue {row['cue']} · {kind}"
     try:
+        if kind == 'face':
+            from .retention_crops import stale
+            if stale(db, row['crop'], json.loads(row['quality'])):
+                return None, caption + ' · Retained crop requires its verified VTT source'
         blob = cold_crop(db, row['crop'])
         if blob is None:
             return None, caption + ' · Crop not retained'

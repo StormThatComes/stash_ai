@@ -451,6 +451,63 @@ def test_reuse_repairs_markerless_legacy_crop_and_preserves_its_pixel_vote(tmp_p
         assert reuse() == (scan, True) and row() == repaired and calls == [1]
 
 
+def test_one_historical_face_repair_is_independent_of_active_scan_and_readonly_exports(tmp_path, monkeypatch):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from PIL import Image
+    from tests.test_recognition_scanning import config
+    from tests.helpers.recognition import MediaClient, Backend
+    from stash_ai.recognition import scanning
+    from stash_ai.recognition.cli import main
+    from stash_ai.recognition.identity_inspection import IdentityReader
+    from stash_ai.recognition.identity_report import export
+    from stash_ai.recognition.media import SpriteInput
+    from stash_ai.recognition.run import instance_scope
+
+    c, client = config(tmp_path), MediaClient(count=1)
+    ns, scope = namespace(c), instance_scope(client.url)
+    reader = SimpleNamespace(url=client.url, scene=lambda _:client.scene, media=client.media, close=lambda:None)
+    services = SimpleNamespace(client=lambda **_:reader, source=SpriteInput)
+    with FaceDatabase(c.database) as state, SpriteInput(client, client.scene, c) as source:
+        db = state.connection
+        with monkeypatch.context() as old:
+            old.setattr(scanning, 'scan_identity', lambda *_:'historical-policy')
+            scan, _ = scanning.scan_scene(state, scope, client.scene, c, ns, source, Backend)
+        oid, value = db.execute('SELECT id,crop FROM observations').fetchone()
+        with Image.new('RGB', (108,108)) as image, BytesIO() as data:
+            image.save(data, format='JPEG')
+            with db:
+                db.execute("INSERT INTO people VALUES ('person',?,?,1,'77','token')", (scope, ns))
+                db.execute("INSERT INTO members VALUES (?,'person')", (oid,))
+                db.execute('UPDATE observations SET crop=? WHERE id=?', (data.getvalue(), oid))
+    before = c.database.read_bytes()
+    inspect = IdentityReader(c, identity_id='person')
+    assert 'verified VTT' in inspect.reference('face', oid)[1]
+    offline = export(c, tmp_path/'offline', identity_id='person')
+    unavailable = offline['samples'][0]['image']
+    assert unavailable['status'] == 'invalid_crop' and 'verified VTT' in unavailable['reason']
+    online = export(c, tmp_path/'online', identity_id='person', client=reader)
+    sample = online['samples'][0]
+    assert sample['image']['source'] == 'verified_vtt_crop'
+    assert sample['image']['pixels'] == sample['quality']['crop_encoding']['pixels'] == [160,160]
+    assert c.database.read_bytes() == before
+
+    args = ['repair-face-crop', '--observation-id', oid, '--face-config', str(c.source_path)]
+    with monkeypatch.context() as different:
+        different.setitem(client.data, client.url+'vtt/1.vtt', client.data[client.url+'vtt/1.vtt'].replace(b'01.000', b'02.000'))
+        with pytest.raises(ValueError, match='VTT source changed'):
+            main(args, services=services)
+    assert c.database.read_bytes() == before
+    assert main(args, services=services) == 0
+    with inspect.reference('face', oid)[0] as image:
+        assert image.size == (160,160)
+    with FaceDatabase(c.database) as state:
+        db = state.connection
+        assert [r[0] for r in db.execute('SELECT id FROM scans')] == [scan]
+        assert db.execute('SELECT crop FROM observations WHERE id=?', (oid,)).fetchone()[0] == value
+        assert tuple(db.execute('SELECT * FROM members').fetchone()) == (oid, 'person')
+
+
 @pytest.mark.parametrize('status', ['failed', 'partial', 'interrupted', 'running'])
 def test_automatic_retention_requires_successful_finalized_history(tmp_path, status):
     c = settings(tmp_path)

@@ -1,4 +1,5 @@
 """Rehydrate archived face pixels from verified VTT input, without inference."""
+import hashlib
 from io import BytesIO
 import json
 
@@ -34,12 +35,12 @@ def _quantization(quality):
 
 def matches_legacy_encoding(image, encoding):
     quality = encoding.get('jpeg_quality')
-    return (list(image.size) == encoding['pixels'] and
+    return (list(image.size) == encoding.get('pixels') and
             (quality is None or type(quality) is int and 1 <= quality <= 100 and
              getattr(image, 'quantization', None) == _quantization(quality)))
 
 
-def _restore_face(db, row, image, quality, limit):
+def reconstruct(row, image, quality, limit):
     details = {}
     crop, bounds = crop_bytes(image, checked_detection(json.loads(row['geometry'])),
                               limit=limit, details=details)
@@ -50,19 +51,28 @@ def _restore_face(db, row, image, quality, limit):
     if raw_digest is not None and raw_digest != details['evidence_pixel_sha256']:
         raise ValueError('Reconstructed face pixels differ from retained evidence.')
     encoding = {k: v for k, v in details.items() if not k.startswith('evidence_')}
-    value = cold_payloads.put(db, crop)
-    current_sha = cold_payloads.digest(value)
+    current_sha = hashlib.sha256(crop).hexdigest()
     if current_sha != quality.get('evidence_crop_sha256'):
         encoding['sha256'] = current_sha
-    if previous_bounds == bounds and quality.get('crop_encoding') == encoding and quality.get('crop_status') != 'on_demand':
-        # The existing encoding still describes these bytes. A crop-only write
-        # leaves the raw-observation dependency clocks intact.
+    updated = dict(quality, crop_encoding=encoding, crop_bounds=bounds)
+    if quality.get('crop_status') == 'on_demand':
+        updated['crop_status'] = 'retained'
+    return crop, updated
+
+
+def store(db, row, crop, quality, updated):
+    """The caller owns the transaction covering the payload and observation."""
+    value = cold_payloads.put(db, crop)
+    if updated == quality:
+        # A crop-only write leaves the raw-observation dependency clocks intact.
         db.execute('UPDATE observations SET crop=? WHERE id=?', (value, row['id']))
     else:
-        quality.update(crop_encoding=encoding, crop_bounds=bounds)
-        if quality.get('crop_status') == 'on_demand':
-            quality['crop_status'] = 'retained'
-        db.execute('UPDATE observations SET crop=?,quality=? WHERE id=?', (value, encoded(quality), row['id']))
+        db.execute('UPDATE observations SET crop=?,quality=? WHERE id=?', (value, encoded(updated), row['id']))
+
+
+def _restore_face(db, row, image, quality, limit):
+    crop, updated = reconstruct(row, image, quality, limit)
+    store(db, row, crop, quality, updated)
 
 
 def _frames(source, cues):
@@ -79,25 +89,33 @@ def _frames(source, cues):
     raise ValueError('VTT input ended before archived face crops were restored.')
 
 
-def repair_existing(db, row, quality, source, limit):
-    """Check the selected scan while its geometry certificate is being renewed."""
-    value = row['crop']
+def stale(db, value, quality):
     if value is None:
-        return
+        return False
     expected = jpeg_digest(quality)
     if expected:
         # Current databases already address JPEGs by SHA. A healthy scan
         # does not need to fetch its payloads or decode its VTT thumbnails.
-        if cold_payloads.digest(value) == expected:
-            return
-    else:
-        # Older on-demand materializations can have dimensions but no JPEG hash.
-        encoding = quality.get('crop_encoding')
-        if not encoding or not encoding.get('pixels'):
-            return
-        with open_image(BytesIO(cold_payloads.get(db, value))) as image:
-            if matches_legacy_encoding(image, encoding):
-                return
+        return cold_payloads.digest(value) != expected
+    # Before encoding metadata, retained JPEGs used the source dimensions.
+    encoding = quality.get('crop_encoding')
+    if not encoding:
+        bounds = quality.get('crop_bounds')
+        if not isinstance(bounds, list) or len(bounds) != 4 or any(type(v) is not int for v in bounds):
+            return False
+        encoding = {'pixels': [bounds[2]-bounds[0], bounds[3]-bounds[1]]}
+    blob = cold_payloads.get(db, value)
+    try:
+        with open_image(BytesIO(blob)) as image:
+            return not matches_legacy_encoding(image, encoding)
+    except OSError:
+        return True
+
+
+def repair_existing(db, row, quality, source, limit):
+    """Check the selected scan while its geometry certificate is being renewed."""
+    if not stale(db, row['crop'], quality):
+        return
     verify_portrait_cue(source, row)
     with closing(_frames(source, [row['cue']])) as frames:
         for _, image in frames:
