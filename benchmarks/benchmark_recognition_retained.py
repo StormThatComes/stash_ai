@@ -21,6 +21,7 @@ from stash_ai.recognition.fragmentation_report import _open_readonly
 from stash_ai.recognition.models import namespace as model_namespace
 from stash_ai.recognition.rebuild import rebuild_selected
 from stash_ai.recognition.rebuild_cache import _hash_row
+from stash_ai.recognition.scan_heads import PREFIX as SCAN_HEAD_PREFIX, copy_heads, predicate as current_scan
 from stash_ai.runtime.memory import process_rss
 
 
@@ -96,8 +97,7 @@ def _selection(source, scenes, all_scenes, scope, namespace):
         scope = scopes[0]
     selected = []
     rows = source.execute('SELECT s.id,s.scene,s.status FROM scans s WHERE s.scope=? AND s.namespace=? '
-        'AND NOT EXISTS (SELECT 1 FROM scans n WHERE n.scope=s.scope AND n.namespace=s.namespace '
-        'AND n.scene=s.scene AND n.rowid>s.rowid) ORDER BY CAST(s.scene AS INTEGER),s.scene', (scope, namespace))
+        "AND " + current_scan() + " ORDER BY CAST(s.scene AS INTEGER),s.scene", (scope, namespace))
     wanted = set(scenes or ())
     skipped = 0
     for row in rows:
@@ -151,6 +151,7 @@ def _snapshot(source, seed, scope, namespace):
         rows = source.execute(sql, args)
         columns = len(rows.description)
         seed.executemany(f'INSERT INTO {table} VALUES ({",".join("?" for _ in range(columns))})', rows)
+    copy_heads(source, seed)
     seed.commit()
     return installation
 
@@ -169,14 +170,14 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
     annotations = None
     if validation is not None:
         from stash_ai.recognition.solver_validation import read_manifest
-        annotated_scenes,samples,labels,label_db,_,triples,_ = read_manifest(validation)
+        annotated_scenes, samples, _, label_db, _, triples, visible = read_manifest(validation)
         if scenes and set(scenes)!=set(annotated_scenes) or all_scenes:
             raise ValueError('Labelled benchmark selection must match its manifest.')
         if label_db and database and Path(database).resolve()!=label_db:
             raise ValueError('Benchmark database differs from the labelled manifest.')
         database = database or label_db
         scenes = annotated_scenes
-        annotations = samples,labels,triples
+        annotations = samples, visible, triples
     namespace = namespace or model_namespace(config)
     started = time.perf_counter()
     with _working(config) as seed:
@@ -191,6 +192,9 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
         for table in ('scans', 'observations', 'people', 'members', 'identity_merges', 'identity_origins', 'candidates', 'body_observations', 'body_cues', 'body_members', 'body_origins', 'person_evidence', 'evidence_thumbnails'):
             for row in seed.execute(f'SELECT * FROM {table} ORDER BY 1'):
                 _hash_row(input_hash, row)
+        for row in seed.execute('SELECT key,value FROM metadata WHERE key GLOB ? ORDER BY key',
+                                (SCAN_HEAD_PREFIX + '*',)):
+            _hash_row(input_hash, row)
         dimensions = [dict(dimensions=r[0], observations=r[1]) for r in seed.execute(
             'SELECT dimensions,COUNT(*) FROM observations WHERE rejected IS NULL GROUP BY dimensions ORDER BY dimensions')]
         selected_ids = encoded([item['scan'] for item in selected])
@@ -205,12 +209,13 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
                         retained_observations=seed.execute('SELECT COUNT(*) FROM observations').fetchone()[0],
                         historical_people=seed.execute('SELECT COUNT(*) FROM people').fetchone()[0], dimensions=dimensions,
                         config_sha256=digest(config.data))
+        population = None
         if annotations:
-            from stash_ai.recognition.solver_validation import _locations
-            timing = {}
-            locations = _locations(seed,[{'id':s['scan']} for s in selected],labels,timing=timing)
-            if labels.keys()!=locations.keys():
-                raise ValueError('Every benchmark label must identify a retained observation in the selected scenes.')
+            from stash_ai.recognition.solver_validation import resolve_holdout_labels
+            samples, visible, triples = annotations
+            scans = seed.execute('SELECT id,scene,total FROM scans WHERE id IN (SELECT value FROM json_each(?)) '
+                                 'ORDER BY CAST(scene AS INTEGER),scene', (selected_ids,)).fetchall()
+            population = resolve_holdout_labels(seed, config, scans, samples, visible)
         snapshot_seconds = time.perf_counter()-started
         trials = []
         for requested in workers:
@@ -219,7 +224,7 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
                 data['execution'].update(rebuild_workers=requested, profile_rebuild=True, rebuild_checkpoint_scenes=0)
                 validate(data)
                 trial_config = replace(config, data=data)
-                with _trial_state(trial_config,seed,installation,labelled=bool(annotations)) as state:
+                with _trial_state(trial_config,seed,installation,labelled=population is not None) as state:
                     target = state.connection
                     for mode in ('cold', 'cached'):
                         with sampled_rss() as memory:
@@ -227,13 +232,16 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
                             rebuild_selected(state, selected, trial_config)
                             wall, used = time.perf_counter()-start, time.process_time()-cpu
                         quality = {}
-                        if annotations:
+                        if population is not None:
                             from stash_ai.recognition.evaluation_scenarios import snapshot
-                            from stash_ai.recognition.solver_validation import _metrics
                             from stash_ai.recognition.scene_strategy_validation import strategy_summary
-                            _,decisions,_ = snapshot(target,trial_config,labels)
-                            metrics = _metrics(labels,samples,locations,decisions,partner_sets=triples,timing=timing)
-                            quality = strategy_summary(trial_config,metrics,labels,locations,decisions)
+                            _, decisions, _ = snapshot(target, trial_config, population.labels)
+                            metrics = population.metrics(decisions, partner_sets=triples)
+                            quality = strategy_summary(trial_config, metrics, population.labels,
+                                                       population.locations, decisions)
+                            quality['physical_false_splits'] = metrics['physical']['false_split_pairs']
+                            for _, _, truth in population.unbound:
+                                quality['fragments_per_performer'].setdefault(truth, 0)
                         sql = state.last_rebuild_profile['sql']
                         fetches = state.last_rebuild_profile['sql_fetch']
                         trials.append(dict(quality=quality,

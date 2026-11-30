@@ -22,9 +22,10 @@ Use `--all-scenes` instead of `--scene-id` for the full retained library. Choose
 `--database` to override the configured source, and `--scope` if the namespace is
 present in multiple Stash scopes. `--namespace` is an explicit override for older
 retained evidence; normally the recognizer namespace comes from the configuration.
-An explicitly selected scene needs its latest scan to be complete. All-scenes
-mode excludes latest incomplete scans and reports their count; it never silently
-substitutes an older complete scan.
+An explicitly selected scene needs a complete current scan. Reusing a verified
+older scan during recognition makes it current. All-scenes mode skips scenes
+whose current scan is incomplete and reports the count. The snapshot preserves
+these selections, and its input hash includes remembered scan heads.
 
 The snapshot retains historical references needed for stable identity binding,
 including observations outside the selected scenes. This preserves the real
