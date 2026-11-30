@@ -102,6 +102,39 @@ def test_body_portrait_modes_manual_guard_and_anchor_policy(tmp_path,monkeypatch
         assert choose_kind(state,client,c,'scope',target,{},forbidden,forbidden,None) is None
 
 
+def test_scoped_portrait_targets_fetch_only_selected_body_memberships(tmp_path):
+    import sqlite3
+    from stash_ai.recognition.portrait_refresh import retained_targets
+
+    config, scenes, observations, people = seeded(tmp_path, vectors=[[1, 0], [0, 1]])
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        # The first performer is an anchor in scene 1 and an auxiliary in scene 2.
+        db.execute("UPDATE body_members SET person=?,role='auxiliary' WHERE observation=?",
+                   (people[0], observations[1][0]))
+        fetched = []
+
+        def track_targets(cursor, values):
+            row = sqlite3.Row(cursor, values)
+            if 'performer' in row.keys():
+                fetched.append((row['id'], row['scene']))
+            return row
+
+        db.row_factory = track_targets
+        for scene_ids, performer_ids, pairs in [
+            (['1'], ['901'], []),
+            (['2'], ['900', '900'], [(0, 1)]),
+            (['2'], None, [(0, 1), (1, 1)]),
+            (None, ['900'], [(0, 0), (0, 1)]),
+        ]:
+            fetched.clear()
+            targets = retained_targets(state, config, 'scope', scene_ids, performer_ids=performer_ids)
+            expected = sorted((people[p], scenes[s]['scene']) for p, s in pairs)
+            assert sorted(fetched) == expected
+            assert [(person, item['scene']) for person, target in targets.items()
+                    for item in target['scans']] == expected
+
+
 def test_auto_upgrades_managed_body_portrait_to_good_face(tmp_path,monkeypatch):
     from stash_ai.recognition.portraits import fill_portrait,policy_identity
     from stash_ai.recognition.portrait_refresh import retained_targets
