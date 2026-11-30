@@ -42,6 +42,16 @@ cohesion, ambiguity, face contradiction and co-presence gates. The complete set 
 involved scenes must be selected. Original witnesses used to establish this first
 confirmation are retained explicitly; ordinary later attachments do not add votes.
 
+A contact correction keeps the original face observation on the body for inspection.
+The corrected pointer cannot supply a facial veto for that body owner. An independently
+qualified facial membership or another uncorrected body link can still supply the same
+face. Global body merges and scene promotions record the body observation IDs behind
+each link-only witness. Later merges check those specific links against retained
+corrections, even if a raw pointer has since changed. For older aliases with only
+body core addresses, the global and hybrid banks recover their original face links.
+Untyped witness lists and corrections lacking the original face ID keep their
+conservative veto until the affected component is rebuilt from retained data.
+
 Face landmark ordering is evaluated in the eye coordinate frame, including for
 upside-down faces. The scan quality format changes to invalidate old decisions;
 the next run recollects scans under the corrected quality contract. Physical

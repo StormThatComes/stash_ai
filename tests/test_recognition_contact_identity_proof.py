@@ -5,7 +5,7 @@ from stash_ai.recognition.contact_identity_proof import correct,birth_ready
 
 
 def row(i,owner,crowded):
-    return dict(id=str(i),cue=i,scan='s',seconds=float(i),face_person=owner,face_anchor=True,
+    return dict(id=str(i),face='face-'+str(i),cue=i,scan='s',seconds=float(i),face_person=owner,face_anchor=True,
                 _vector=np.array([1.,0.]),_face_vector=np.array([0.,1.]),
                 face_quality=json.dumps(dict(evidence_pixel_sha256=str(i))),
                 quality=json.dumps(dict(quality=dict(detected_people=2 if crowded else 1,box_overlap=.8 if crowded else 0))))
@@ -17,6 +17,7 @@ def test_two_clean_endpoints_correct_and_demote_contact_body_link_only():
     result=correct(rows,[(rows,[.99,.99])],settings,SimpleNamespace(face_similarity=lambda a,b:float(a@b)))
     assert result[1]['face_person']=='a' and not result[1]['face_anchor']
     assert result[1]['_contact_correction']['original_owner']=='b'
+    assert result[1]['_contact_correction']['original_face']=='face-1'
     assert rows[1]['face_person']=='b'  # raw evidence remains intact
     from stash_ai.recognition.contact_identity_proof import rebind
     graph=rebind([(rows,[.99,.99])],result)

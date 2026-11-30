@@ -24,7 +24,7 @@ def correct(rows,graph,settings,scores):
                 rival=max((body_similarity(scores,row,r) for r in clean if r['face_person']!=owner),default=-1.)
                 if support<max(settings['match_threshold'],settings['cohesion_threshold']) or support-rival<settings['ambiguity_margin']:continue
                 repairs[row['id']]=dict(row,face_person=owner,face_anchor=False,_face_vector=None,
-                    _contact_correction=dict(original_owner=row['face_person'],owner=owner,
+                    _contact_correction=dict(original_face=row.get('face'),original_owner=row['face_person'],owner=owner,
                         witness_ids=[left['id'],right['id']],score=support,rival=rival,
                         original_anchor=bool(row.get('face_anchor')),reference_scope='scene'))
     return [repairs.get(r['id'],r) for r in rows]

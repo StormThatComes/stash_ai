@@ -6,7 +6,9 @@ import json
 from itertools import combinations
 
 from .body_identity import policy
+from .body_face_witnesses import check_plan, proof_fields
 from .fragment_endpoints import enabled
+from .memory_size import size
 from .scan_heads import predicate
 
 
@@ -162,6 +164,8 @@ def verified(db, config, scope, namespace, bank, result):
     for (a,b),score in near.items():
         challengers.setdefault(a,[]).append((b,score))
         challengers.setdefault(b,[]).append((a,score))
+    plan_limit = budget['plan_bytes']
+    retained = size(result)
     for a in sorted(neighbours):
         group = sorted({a}|neighbours[a])
         if len(group)<2 or group[0]!=a:
@@ -175,7 +179,10 @@ def verified(db, config, scope, namespace, bank, result):
         # including candidates just below the positive match threshold.
         if any(minimum-score<margin for p in group for other,score in challengers.get(p,()) if other not in members):
             continue
-        result['decisions'].append(dict(people=group,outcome='merge',blockers=[],endpoint_pair=proofs[0],
+        decision = dict(people=group,outcome='merge',blockers=[],endpoint_pair=proofs[0],
             **({'endpoint_pairs':proofs} if len(proofs)>1 else {}),
             cores={p:list(dict.fromkeys(r['id'] for core in bank[p]['cores'] for r in core)) for p in group},
-            face_witnesses={p:list(bank[p]['face_ids']) for p in group}))
+            **proof_fields(bank, group, plan_limit, retained))
+        retained += size(decision)
+        check_plan(retained, plan_limit)
+        result['decisions'].append(decision)
