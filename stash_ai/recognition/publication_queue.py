@@ -79,6 +79,11 @@ def snapshot(db,scope,namespace,scene,config=None):
     scan=latest(db,scope,namespace,scene)
     if scan is None or scan['status']!='complete':
         raise ValueError('Latest scene scan is incomplete or missing; run recognition first.')
+    if config is not None:
+        from .scanning import scan_identity
+        if scan['policy_sha'] != scan_identity(config, namespace):
+            raise ValueError('Active face scan policy differs from the requested configuration. '
+                             'Run recognition for this scene first.')
     h=hashlib.sha256();_hash_row(h,scan);people=set()
     queued=current(db,scope,namespace,scene)
     expected=matching_policy(config) if config is not None else (queued or {}).get('policy')
@@ -204,13 +209,16 @@ def adopt(db,scope,namespace,config,entry):
     """Only --apply turns an inspected legacy journal mismatch into a request."""
     if entry['origin']!='journal_inventory':return
     from .publication import PendingRecognition
-    if current(db,scope,namespace,entry['scene']) is not None:
-        raise PendingRecognition('Recognition publication request changed; refresh synchronization plan.')
-    item,people,signature=snapshot(db,scope,namespace,entry['scene'],config)
-    if signature!=entry['signature'] or people!=entry['people'] or item['scan']!=entry['scan']:
-        raise PendingRecognition('Recognition scene assignments changed; refresh synchronization plan.')
-    enqueue(db,scope,namespace,entry['scene'],config,'retained_publication_inventory')
-    entry['revision']=current(db,scope,namespace,entry['scene'])['revision'];entry['origin']='queue'
+    from .dependencies import snapshot as read_snapshot
+    with read_snapshot(db):
+        if current(db,scope,namespace,entry['scene']) is not None:
+            raise PendingRecognition('Recognition publication request changed; refresh synchronization plan.')
+        item,people,signature=snapshot(db,scope,namespace,entry['scene'],config)
+        if signature!=entry['signature'] or people!=entry['people'] or item['scan']!=entry['scan']:
+            raise PendingRecognition('Recognition scene assignments changed; refresh synchronization plan.')
+        enqueue(db,scope,namespace,entry['scene'],config,'retained_publication_inventory')
+        revision=current(db,scope,namespace,entry['scene'])['revision']
+    entry.update(revision=revision,origin='queue')
 
 
 def validate(db,scope,namespace,entry,config=None,*,snapshot_reader=None):
@@ -228,8 +236,10 @@ def _validate(db,scope,namespace,entry,config=None,*,snapshot_reader=None,commit
     frozen=queued or entry
     if config is not None and (frozen.get('policy')!=matching_policy(config) or frozen.get('body')!=body_policy(config)):
         raise PendingRecognition('Recognition publication policy changed; rebuild this scene first.')
-    item,people,signature=(snapshot_reader.read(committed=committed,within_snapshot=True) if snapshot_reader is not None else
-                           snapshot(db,scope,namespace,entry['scene'],config))
+    if snapshot_reader is not None and snapshot_reader.config is config:
+        item,people,signature=snapshot_reader.read(committed=committed,within_snapshot=True)
+    else:
+        item,people,signature=snapshot(db,scope,namespace,entry['scene'],config)
     if signature!=entry['signature'] or people!=entry['people'] or item['scan']!=entry['scan']:
         raise PendingRecognition('Recognition scene assignments changed; refresh synchronization plan.')
 

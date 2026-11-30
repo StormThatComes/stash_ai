@@ -223,7 +223,8 @@ def parser():
         help='Inspect queued recognition scene-link repairs; --apply publishes current retained assignments without inference.')
     sync.add_argument('--apply',action='store_true',help='Publish queued current assignments and acknowledge successful scenes.')
     sync.add_argument('--scene-id',action='append',type=stash_id,help='Only these queued scene IDs; omitted selects the current model queue.')
-    sync.add_argument('--face-config',type=Path,help='Current recognition YAML; must match the queued matching policy.')
+    sync.add_argument('--face-config',type=Path,
+        help='Recognition YAML matching the active face scan policy and the retained identity decisions.')
     sync.add_argument('--faces-db',type=Path,help='Existing face SQLite database.')
     sync.add_argument('--progress-style',choices=('auto','compact','verbose','off'),default='auto')
     audit = commands.add_parser('audit-alignment', allow_abbrev=False,
