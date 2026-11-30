@@ -71,6 +71,9 @@ def test_windows_rebuild_and_checkpoint_suites_use_separate_runners():
     assert owners['tests/test_recognition_rebuild.py'] == 2
     assert owners['tests/test_recognition_replay_checkpoints.py'] == 3
     assert owners['tests/test_recognition_identity_inspector.py'] == 1
+    solver_progress = 'tests/test_recognition_solver_progress.py'
+    assert owners[solver_progress] == 3
+    assert solver_progress in selected('core', 1, profile='pr')
 
 
 @pytest.mark.parametrize('suite,shard,profile', [
