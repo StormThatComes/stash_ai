@@ -7,6 +7,7 @@ import json
 from .database import encoded
 from .stash import checked_id
 from .publication_batch import _rows,_read,_owned
+from .publication import unverified_readd
 
 
 class Probe:
@@ -43,12 +44,15 @@ class Probe:
             if not set(targets.values())<=linked:return None
             db=self.database.connection
             journals=list(db.execute('SELECT * FROM publications WHERE scope=? AND scene=?',(self.scope,scene)))
+            removals={r['person']:r for r in journals if r['kind']=='unlink'}
             seen=set()
             for row in journals:
                 if row['status'] in ('pending','unknown','failed'):return None
                 if row['kind']!='link':continue
                 payload=json.loads(row['payload'])
                 if row['person'] in targets and row['target']==targets[row['person']] and payload.get('active',True):
+                    if payload.get('managed',True) and unverified_readd(payload,row['target'],removals.get(row['person'])):
+                        return None
                     seen.add(row['person'])
                 elif payload.get('active',True) and payload.get('managed',True):return None
             if seen!=set(people):return None

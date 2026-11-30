@@ -1,9 +1,7 @@
 """Batch network work while retaining one durable journal per relationship."""
-import json
-from .database import encoded
 from .identity_merges import canonical
-from .publication import (ensure_person,publish_person,operation_id,PendingRecognition,
-                          LINK_INPUT_CONTRACT,legacy_rejected_link,before_dispatch)
+from .publication import (ensure_person, publish_person, PendingRecognition,
+                          prepare_link, record_operation, before_dispatch)
 from .stash import checked_id,checked_token,owns
 
 
@@ -41,11 +39,26 @@ def ensure_people(database,client,report,scope,scene,people,*,guard=None,progres
     return targets
 
 
-def _record(db,scope,scene,person,performer,payload,precondition,status):
-    identifier=operation_id(scope,scene,person,'link')
-    db.execute('INSERT OR REPLACE INTO publications VALUES (?,?,?,?,?,?,?,?,?,NULL)',
-        (identifier,scope,scene,person,'link',performer,encoded(payload),encoded(precondition),status))
-    return identifier
+def _missing(db, client, scope, scene, targets, existing, *, previously_absent=False):
+    missing = []
+    unresolved = None
+    with db:
+        for person, performer in targets:
+            try:
+                status, payload, precondition = prepare_link(db, client, scope, scene, person, performer,
+                                                            existing, previously_absent=previously_absent)
+            except PendingRecognition as error:
+                unresolved = error
+                continue
+            operation = dict(scope=scope, scene=scene, person=person, kind='link', target=performer,
+                             payload=payload, precondition=precondition)
+            if status == 'observed':
+                record_operation(db, **operation, status=status)
+            else:
+                missing.append(operation)
+    if unresolved is not None:
+        raise unresolved
+    return missing
 
 
 def publish_people(database,client,report,scope,scene,targets,*,guard=None):
@@ -63,47 +76,32 @@ def publish_people(database,client,report,scope,scene,targets,*,guard=None):
     for person,performer in targets.items():
         if rows[person]['performer']!=performer or _owned(rows[person],live.get(performer))!=performer:
             raise PendingRecognition('Recognition performer binding changed before publication.')
-    scene_row=client.scene(scene)
-    existing={checked_id(item)['id'] for item in scene_row['performers']}
-    missing=[];observed=[];unresolved=False
-    for person,performer in targets.items():
-        pending=db.execute('SELECT * FROM publications WHERE id=?',(operation_id(scope,scene,person,'link'),)).fetchone()
-        prior=json.loads(pending['payload']) if pending else {}
-        if performer in existing:
-            managed=bool(pending and pending['status'] in ('pending','unknown','confirmed','observed')
-                and prior.get('managed',True) and prior.get('active',True))
-            observed.append((person,performer,dict(performer=performer,input_contract=LINK_INPUT_CONTRACT,
-                managed=managed,active=True),json.loads(pending['precondition']) if pending else {}))
-        else:
-            precondition=dict(performers=sorted(existing))
-            if pending and pending['status'] in ('pending','unknown'):
-                if not legacy_rejected_link(pending,client,performer):
-                    unresolved=True;continue
-                precondition['legacy_validation_failure']='BulkUpdateIds.values rejected with HTTP 400'
-            missing.append((person,performer,dict(performer=performer,input_contract=LINK_INPUT_CONTRACT,
-                managed=True,active=True),precondition))
-    with db:
-        for person,performer,payload,precondition in observed:
-            _record(db,scope,scene,person,performer,payload,precondition,'observed')
-    if unresolved:raise PendingRecognition('Earlier additive scene link is unresolved; no blind retry.')
+    def linked():
+        return {checked_id(item)['id'] for item in client.scene(scene)['performers']}
+    missing = _missing(db, client, scope, scene, targets.items(), linked())
     # Bound each remote write and its recovery group independently.
     for start in range(0,len(missing),32):
         batch=missing[start:start+32]
         if guard:guard()
         if start:
-            current=_rows(database,scope,[entry[0] for entry in batch])
-            refreshed=_read(client,[entry[1] for entry in batch])
-            for person,performer,_,_ in batch:
+            pairs = [(entry['person'], entry['target']) for entry in batch]
+            current=_rows(database,scope,[person for person,_ in pairs])
+            refreshed=_read(client,[performer for _,performer in pairs])
+            for person,performer in pairs:
                 if current[person]['performer']!=performer or _owned(current[person],refreshed.get(performer))!=performer:
                     raise PendingRecognition('Recognition performer binding changed between publication batches.')
+            batch = _missing(db, client, scope, scene, pairs, linked(), previously_absent=True)
+            if not batch:
+                continue
         with db:
-            identifiers=[_record(db,scope,scene,*entry,'pending') for entry in batch]
+            identifiers = [record_operation(db, **entry) for entry in batch]
+        performers = [entry['target'] for entry in batch]
         from stash_ai.runtime.mutations import write
         try:
             def dispatch():
                 with before_dispatch():
                     if guard:guard()
-                return method(scene,[entry[1] for entry in batch])
+                return method(scene, performers)
             write(report,'recognition_link_batch',dispatch)
         except BaseException as error:
             from .diagnostics import message
@@ -115,6 +113,5 @@ def publish_people(database,client,report,scope,scene,targets,*,guard=None):
             cleanup([('record recognition batch outcome',record)])
             raise
         with db:db.executemany("UPDATE publications SET status='confirmed',error=NULL WHERE id=?",[(i,) for i in identifiers])
-        confirmed={checked_id(item)['id'] for item in client.scene(scene)['performers']}
-        if not {entry[1] for entry in batch}<=confirmed:
+        if not set(performers) <= linked():
             raise PendingRecognition('Scene links disappeared after acknowledgement; rerun to reconcile.')

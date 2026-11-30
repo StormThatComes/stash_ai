@@ -90,3 +90,93 @@ def test_batch_does_not_adopt_an_existing_manual_relationship(tmp_path):
         payload=state.connection.execute('SELECT payload FROM publications WHERE person=?',(first,)).fetchone()[0]
         assert json.loads(payload)['managed'] is False
         assert client.batch_writes==[[targets[p] for p in people if p!=first]]
+
+
+@pytest.mark.parametrize('size', [31, 32, 33])
+def test_managed_add_batches_use_the_current_scene_as_precondition(tmp_path, size):
+    config, people = seeded(tmp_path, vectors=[[1., 0, 0, 0]] * size, count=1)
+    client = Batched()
+    with FaceDatabase(config.database) as state:
+        bind(state, client, people)
+        targets = ensure_people(state, client, None, 'scope', '1', people)
+        ids = list(targets.values())
+        if size > 32:
+            add = client.add_scene_people
+            def lose_last_ack(scene, identifiers):
+                response = add(scene, identifiers)
+                if len(client.batch_writes) == 2:
+                    raise TimeoutError('lost last batch acknowledgement')
+                return response
+            client.add_scene_people = lose_last_ack
+            with pytest.raises(TimeoutError):
+                publish_people(state, client, None, 'scope', '1', targets)
+            assert dict(state.connection.execute("SELECT status,COUNT(*) FROM publications GROUP BY status")) == {
+                'confirmed': 32, 'unknown': 1}
+        publish_people(state, client, None, 'scope', '1', targets)
+        assert client.batch_writes == [ids[i:i+32] for i in range(0, size, 32)]
+        # Batched.add_scene_people also calls scene() to build its acknowledgement.
+        if size <= 32:
+            assert client.reads.count(('scene', '1')) == 3
+            assert len(client.batch_reads) == 2
+        row = state.connection.execute("SELECT status,payload,precondition FROM publications WHERE person=?",
+                                       (people[-1],)).fetchone()
+        assert row['status'] == ('observed' if size > 32 else 'confirmed')
+        assert json.loads(row['payload'])['managed'] is True
+        present = {'77'}
+        if size > 32:
+            present.update(ids[:32])
+        assert set(json.loads(row['precondition'])['performers']) == present
+
+
+@pytest.mark.parametrize('lose_first_ack', [False, True])
+def test_manual_readd_before_later_batch_survives_publication_and_sync(tmp_path, monkeypatch, lose_first_ack):
+    from types import SimpleNamespace
+    from stash_ai.recognition.models import namespace
+    from stash_ai.recognition.publication_queue import enqueue
+    from stash_ai.recognition.run import instance_scope
+    from stash_ai.recognition.sync_publications import execute as sync
+    from tests.test_recognition_publication_sync import args
+    config, people = seeded(tmp_path, vectors=[[1., 0, 0, 0]] * 33, count=1)
+    client = Batched()
+    monkeypatch.setenv('STASH_URL', client.url)
+    scope = instance_scope(client.url)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        with db:
+            db.execute('UPDATE people SET scope=?', (scope,))
+            db.execute('UPDATE scans SET scope=?', (scope,))
+            selected = db.execute("SELECT id FROM scans WHERE scene='1'").fetchone()[0]
+            db.execute('UPDATE observations SET scan=?', (selected,))
+            db.execute('UPDATE candidates SET scan=?', (selected,))
+        bind(state, client, people)
+        targets = ensure_people(state, client, None, scope, '1', people)
+        last = people[-1]
+        manual = targets[last]
+        # Earlier the application owned this link, but now the scene shows it absent.
+        publish_people(state, client, None, scope, '1', {last: manual})
+        client.links['1'].remove(manual)
+        client.batch_writes.clear()
+        add = client.add_scene_people
+
+        def add_and_edit(scene, identifiers):
+            result = add(scene, identifiers)
+            if len(client.batch_writes) == 1:
+                client.links[scene].append(manual)
+                if lose_first_ack:
+                    raise TimeoutError('lost first batch acknowledgement')
+            return result
+
+        client.add_scene_people = add_and_edit
+        if lose_first_ack:
+            with pytest.raises(TimeoutError):
+                publish_people(state, client, None, scope, '1', targets)
+        publish_people(state, client, None, scope, '1', targets)
+        assert client.batch_writes == [list(targets.values())[:32]]
+        row = state.connection.execute("SELECT status,payload FROM publications WHERE person=?", (last,)).fetchone()
+        assert row['status'] == 'observed' and json.loads(row['payload'])['managed'] is False
+        with db:
+            db.execute('DELETE FROM members WHERE person=?', (last,))
+            db.execute("UPDATE candidates SET person=NULL,status='withheld' WHERE person=?", (last,))
+            enqueue(db, scope, namespace(config), '1', config, 'assignment_changed')
+    assert sync(args(apply=True, scenes=['1']), config, services=SimpleNamespace(client=lambda **kwargs: client)) == 0
+    assert manual in client.links['1'] and ('unlink', '1', manual) not in client.writes
