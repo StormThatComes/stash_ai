@@ -322,6 +322,7 @@ def test_persisted_contact_correction_blocks_old_face_in_inspection(tmp_path):
 ])
 def test_offline_replay_uses_identical_fallback_and_profile_guards(tmp_path, missing, profile, accepted, rejected):
     import struct
+    import uuid
     from tests.test_recognition_body_integration import seeded
     from stash_ai.recognition.database import FaceDatabase, encoded
     from stash_ai.recognition.fragmentation_report import _open_readonly
@@ -339,7 +340,7 @@ def test_offline_replay_uses_identical_fallback_and_profile_guards(tmp_path, mis
             face['quality']['face_profile'] = profile
             face['quality']['query_only'] = True  # Face detections must not independently seed an identity.
             assert json.loads(compact_quality(encoded(face['quality'])))['face_profile'] is profile
-            fid = 'face-'+oid
+            fid = str(uuid.uuid5(uuid.UUID(selected[0]['scan']), encoded([cue, 0, face['geometry']])))
             db.execute('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                 (fid, selected[0]['scan'], cue, float(cue), '', '[]', encoded(face['geometry']),
                  encoded(face['quality']), rejected, 3, struct.pack('<3f', 1, 0, 0), None))

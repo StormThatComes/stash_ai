@@ -130,9 +130,21 @@ def test_trickling_body_is_bounded_by_wall_clock_not_socket_inactivity():
 
 
 @pytest.mark.parametrize('graphql', [False, True])
-def test_repeated_header_timeouts_disconnect_and_do_not_accumulate_read_threads(graphql):
+def test_repeated_header_timeouts_disconnect_and_do_not_accumulate_read_threads(graphql, monkeypatch):
     from threading import enumerate as threads
+    from stash_ai.runtime.cancellation import Cancellation, use
+    from stash_ai.stash_api import deadlines
+
+    setup_timeout = 5.0
+    header_started = Event()
     disconnected = []
+
+    def read_clock():
+        # Expire the read only after this handler has flushed its unfinished header.
+        return time.monotonic() + (setup_timeout if header_started.is_set() else 0)
+
+    monkeypatch.setattr(deadlines, 'monotonic', read_clock)
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             event = Event()
@@ -140,6 +152,7 @@ def test_repeated_header_timeouts_disconnect_and_do_not_accumulate_read_threads(
             try:
                 self.wfile.write(b'HTTP/1.1 200 OK\r\nX-Slow: ')
                 self.wfile.flush()
+                header_started.set()
                 for _ in range(1000):
                     self.wfile.write(b'x')
                     self.wfile.flush()
@@ -152,14 +165,18 @@ def test_repeated_header_timeouts_disconnect_and_do_not_accumulate_read_threads(
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    client = transport((.1, .06), retries=0)
+    client = transport((setup_timeout, setup_timeout), retries=0)
     client.url = f'http://127.0.0.1:{server.server_port}'
     before = sum(t.name == 'stash-deadline-read' for t in threads())
     try:
-        for _ in range(8):
-            with pytest.raises(ReadDeadlineExceeded):
+        for attempt in range(8):
+            header_started.clear()
+            # A cancellable read rechecks the clock while the socket is blocked.
+            with use(Cancellation()), pytest.raises(ReadDeadlineExceeded):
                 client.gql('query StashAISlow { ping }') if graphql else client.get_media(client.url + '/sprite')
-            assert disconnected[-1].wait(1)
+            assert header_started.is_set()
+            assert len(disconnected) == attempt + 1
+            assert disconnected[attempt].wait(1)
         end = time.monotonic() + 1
         while time.monotonic() < end and sum(t.name == 'stash-deadline-read' for t in threads()) > before:
             time.sleep(.01)

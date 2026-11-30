@@ -86,10 +86,16 @@ def store(db, kind, key, policy, generation, value):
         if 'readonly' not in str(error).lower():raise
 
 
+def _completed_digest(state):
+    from .config import digest
+    # Earlier certificates also accepted superseded decisions for a policy.
+    return digest(['current-face-decisions-v1', state])
+
+
 def certify(db, scope, namespace, state):
     from .config import digest
     if supported(db):
-        store(db,'completed',digest([scope,namespace]),state['fingerprint'],version(db),digest(state))
+        store(db,'completed',digest([scope,namespace]),state['fingerprint'],version(db),_completed_digest(state))
 
 
 def certified(db, scope, namespace, state):
@@ -99,7 +105,7 @@ def certified(db, scope, namespace, state):
     validate_triggers(db,required=True)
     row=db.execute('SELECT version,digest FROM evidence_fingerprints WHERE kind=? AND key=? AND policy=?',
                    ('completed',digest([scope,namespace]),state['fingerprint'])).fetchone()
-    return bool(row and tuple(row)==(version(db),digest(state)))
+    return bool(row and tuple(row)==(version(db),_completed_digest(state)))
 
 
 def cached_many(db,kind,keys,policy,compute,*,dependency,dependency_keys=None):

@@ -515,6 +515,12 @@ class Checkpoints:
                           'WHERE o.id IS NULL OR o.rejected IS NOT NULL LIMIT 1').fetchone():
             raise ValueError('Invalid late checkpoint membership.')
         if self.phase == 'ready':
+            # Selected-phase images can still have queries awaiting recovery;
+            # a ready image skips that stage and must cover every admitted face.
+            from .reference_roles import observation_sql
+            if replay.execute('SELECT 1 FROM observations o WHERE o.rejected IS NULL AND NOT EXISTS '
+                              '(SELECT 1 FROM candidates c WHERE '+observation_sql('c')+'=o.id) LIMIT 1').fetchone():
+                raise ValueError('Incomplete final checkpoint face decisions.')
             from .ready_checkpoint import validate
             validate(replay, header['phase_payload'])
         else:
