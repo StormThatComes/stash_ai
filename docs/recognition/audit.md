@@ -42,3 +42,16 @@ Approved against [main at 227eab5a](https://github.com/StormThatComes/stash_ai/c
 | F35, F37 | [D · Preserve independent witnesses and corrected face provenance](https://github.com/StormThatComes/stash_ai/pulls?q=is%3Apr+head%3Aaudit%2F227eab5-global-body-evidence) | C | Repeating a crop changes neither the intended merge nor the intended split. Correcting a contact pointer preserves the other person's face and restores the legitimate cross-scene alias. |
 
 Review and merge A, B, C, then D. Rebase D on main after C lands and verify its new head. C and D version derived recognition results. On an existing database, select all scenes of a historical merged component together to re-evaluate its alias. Rebuilds use retained embeddings; the test suite uses temporary SQLite databases and a simulated Stash. Revert D before C if both have landed. Restoring previously computed decisions requires a controlled rebuild, and previously published Stash mutations require separate handling.
+
+## 350c476/B01 r1
+
+Approved against [main at 350c476](https://github.com/StormThatComes/stash_ai/commit/350c476b8e0f22f820f2154b27bb1d93c912b6af). Each branch targets that base independently. The linked pull requests track the implementation and checks.
+
+| Findings | Pull request or branch search | Approved scope |
+| --- | --- | --- |
+| F70, F71 | [A · Holdout coverage and ownership](https://github.com/StormThatComes/stash_ai/pulls?q=is%3Apr+head%3Aaudit%2F350c476-holdout-coverage) | Withhold solver YAML for zero accepted labelled observations or a new false join involving a conflicted appearance. |
+| F60 | [B · Scan policy for publication](https://github.com/StormThatComes/stash_ai/pull/1446) | Check the collection policy of the current scan when planning and applying a scene link. |
+| F80 | [C · Retained crop representations](https://github.com/StormThatComes/stash_ai/pulls?q=is%3Apr+head%3Aaudit%2F350c476-retained-crops) | Restore a verified JPEG and its matching metadata together, including affected historical crops. |
+| F90 | [D · Windows lifecycle shards](https://github.com/StormThatComes/stash_ai/pull/1445) | Move the solver progress module from full Windows core shard 1 to shard 3 with identical collected tests. |
+
+Solver journals include the recognition code fingerprint. Start a new solver session after updating that code. Earlier YAML files can be validated against retained observations before using them for a new decision.
