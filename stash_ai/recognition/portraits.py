@@ -21,6 +21,7 @@ from .visibility import LazyVisibility, CONTRACT_ID
 from .expression import LazyExpression, CONTRACT_ID as EXPRESSION_CONTRACT_ID
 from .diagnostics import metadata as safe_metadata
 from .progress import tracking
+from .scan_heads import predicate as current_scan
 from .encoder_resize import face_filter
 from .backend import prepared_frame
 
@@ -492,12 +493,16 @@ def fill_portrait(database, client, report, config, scope, target, paths, backen
         if portrait:
             metadata = json.loads(portrait['metadata'])
             observation = metadata.get('observation')
-            still_member = database.connection.execute('SELECT 1 FROM members m JOIN observations o '
-                'ON o.id=m.observation WHERE m.person=? AND m.observation=? AND o.rejected IS NULL',
-                (target['person'], observation)).fetchone()
             if metadata.get('portrait_kind') == 'person':
                 from .body_portraits import eligible
                 still_member = eligible(database.connection,config,target['person'],observation)
+            else:
+                still_member = database.connection.execute(
+                    'SELECT 1 FROM members m JOIN observations o ON o.id=m.observation '
+                    'JOIN scans s ON s.id=o.scan JOIN people p ON p.id=m.person '
+                    'WHERE m.person=? AND m.observation=? AND o.rejected IS NULL '
+                    "AND s.scope=p.scope AND s.namespace=p.namespace AND s.status='complete' "
+                    f'AND {current_scan()}', (person, observation)).fetchone()
             if metadata['policy_sha'] == policy_sha and still_member:
                 prior = portrait
     from .body_portraits import choose_kind
