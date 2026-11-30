@@ -1,4 +1,5 @@
 """Identity exports preserve all memberships, recorded evidence and decoded pixels."""
+from contextlib import closing, contextmanager
 from io import BytesIO
 import json
 import os
@@ -18,7 +19,24 @@ from stash_ai.recognition.scanning import scan_identity
 from tests.helpers.recognition import FACE
 
 
-def seed(tmp_path, count=5):
+@contextmanager
+def seed_connection(path, version):
+    if version is None:
+        with FaceDatabase(path) as state:
+            yield state.connection
+        return
+    from stash_ai.recognition import database
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('PRAGMA foreign_keys=ON')
+        db.executescript(getattr(database, f'SCHEMA_V{version}'))
+        db.execute(f'PRAGMA application_id={database.APPLICATION_ID}')
+        db.execute(f'PRAGMA user_version={version}')
+        db.execute("INSERT INTO metadata VALUES ('installation', ?)", (str(uuid.uuid4()),))
+        db.execute("INSERT INTO runs (id,scope,selection,config,started,status) VALUES ('old','scope','[]','{}',1,'success')")
+        yield db
+
+
+def seed(tmp_path, count=5, *, version=None, scope='scope'):
     path = tmp_path / 'faces.yml'
     path.write_text('version: 1\nclustering: {max_samples_per_person: 2, max_anchor_pose_deviation: 0.2}\n')
     config = load(path, database=tmp_path / 'faces.sqlite3')
@@ -28,14 +46,15 @@ def seed(tmp_path, count=5):
         image.save(output, 'JPEG')
     blob = output.getvalue()
     policy = matching_policy(config)
-    with FaceDatabase(config.database) as state:
-        db = state.connection
-        db.execute('INSERT INTO people VALUES (?,?,?,?,?,?)', (person, 'scope', namespace(config), 1., '900', 'private-token'))
+    with seed_connection(config.database, version) as db:
+        from stash_ai.recognition.cold_payloads import put
+        stored_crop = put(db, blob) if version is not None else blob
+        db.execute('INSERT INTO people VALUES (?,?,?,?,?,?)', (person, scope, namespace(config), 1., '900', 'private-token'))
         scans = {}
         for scene in ('2', '10'):
             scan = scans[scene] = str(uuid.uuid4())
             db.execute('INSERT INTO scans VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                       (scan, 'scope', scene, namespace(config), 'input', scan_identity(config, namespace(config)), '{}', '{}', count, count, 'complete'))
+                       (scan, scope, scene, namespace(config), 'input', scan_identity(config, namespace(config)), '{}', '{}', count, count, 'complete'))
         for index in range(count):
             scene, cue = ('2' if index < (count + 1) // 2 else '10'), index // 2
             observation = str(uuid.uuid4())
@@ -44,7 +63,7 @@ def seed(tmp_path, count=5):
                        'crop_bounds': [0, 0, 37, 43]}
             db.execute('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                        (observation, scans[scene], cue, float(cue) * 10, 'http://user:secret@stash/sprite?token=private',
-                        '[0,0,160,160]', json.dumps(FACE.row), json.dumps(quality), None, 4, b'\x00\x00\x80\x3f' + bytes(12), blob))
+                        '[0,0,160,160]', json.dumps(FACE.row), json.dumps(quality), None, 4, b'\x00\x00\x80\x3f' + bytes(12), stored_crop))
             db.execute('INSERT INTO members VALUES (?,?)', (observation, person))
             reason = 'known_identity' if index % 2 == 0 else 'auxiliary_identity'
             payload = {'observation': observation, 'reason': reason, 'scores': [.87, .61],
@@ -356,3 +375,46 @@ def test_incompatible_merge_history_and_members_fail_before_writing(tmp_path, ch
     with pytest.raises(ValueError, match='cycle|scope|incompatible'):
         export(config, tmp_path / 'invalid', identity_id=person)
     assert not (tmp_path / 'invalid').exists()
+
+
+@pytest.mark.parametrize('version', [13, 14])
+def test_historical_export_preserves_face_and_body_members_and_pixels(tmp_path, version):
+    config, person, jpeg = seed(tmp_path, count=3, version=version)
+    from stash_ai.recognition.cold_payloads import put
+    expected_body_pixels = {}
+    with closing(sqlite3.connect(config.database)) as db:
+        faces = dict(db.execute('SELECT id,crop FROM observations ORDER BY rowid'))
+        assert all(crop.startswith(b'crop:') == (version == 14) for crop in faces.values())
+        for cue, face in enumerate(faces):
+            body_id = 'body-' + face
+            with Image.new('RGB', (40, 60), (20, 40, cue)) as body:
+                expected_body_pixels[body_id] = body.tobytes()
+                buffer = BytesIO()
+                body.save(buffer, 'BMP')
+            crop = put(db, buffer.getvalue())
+            scan, = db.execute('SELECT scan FROM observations WHERE id=?', (face,)).fetchone()
+            db.execute("INSERT INTO body_observations VALUES (?,?,?,?,?,NULL,'{}','{}',NULL,?,?)",
+                       (body_id, scan, cue, float(cue), 'old-contract', bytes(16384), crop))
+            db.execute("INSERT INTO body_members VALUES (?,?,'anchor','accepted','old-policy','{}')",
+                       (body_id, person))
+        db.commit()
+    before = config.database.read_bytes()
+    target = tmp_path / 'identity'
+    assert main(['report-identity', '--identity-id', person, '--face-config', str(tmp_path / 'faces.yml'),
+                 '--faces-db', str(config.database), '--output-dir', str(target)]) == 0
+    report = json.loads((target / 'manifest.json').read_text())
+    samples = {row['observation_id']: row for row in report['samples']}
+    assert samples.keys() == faces.keys() | expected_body_pixels.keys()
+    assert [samples[face]['assignment']['role'] for face in faces] == ['anchor', 'auxiliary', 'anchor']
+    with Image.open(BytesIO(jpeg)) as original:
+        for face in faces:
+            with Image.open(target / samples[face]['image']['file']) as image:
+                assert image.mode == 'RGB' and image.size == original.size and image.tobytes() == original.tobytes()
+    for body_id, pixels in expected_body_pixels.items():
+        row = samples[body_id]
+        assert row['evidence_kind'] == 'person' and row['linked_face'] is None
+        assert row['assignment'] == {'role': 'anchor', 'status': 'accepted'}
+        assert not row['contract_matches_current'] and not row['policy_matches_current'] and not row['current_anchor_eligible']
+        with Image.open(target / row['image']['file']) as image:
+            assert image.mode == 'RGB' and image.size == (40, 60) and image.tobytes() == pixels
+    assert config.database.read_bytes() == before

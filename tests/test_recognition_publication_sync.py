@@ -294,3 +294,26 @@ def test_sync_requires_an_existing_database(tmp_path):
     from stash_ai.recognition.config import load
     config=load(root=tmp_path)
     with pytest.raises(FileNotFoundError,match='existing face database'):execute(args(),config)
+
+
+@pytest.mark.parametrize('version', [13, 14])
+def test_historical_plan_is_read_only_even_with_explicit_apply(tmp_path, monkeypatch, capsys, version):
+    from tests.test_recognition_identity_report import seed
+    url = 'http://stash.test'
+    monkeypatch.setenv('STASH_URL', url)
+    config, person, _ = seed(tmp_path, count=3, version=version, scope=instance_scope(url))
+    before = config.database.read_bytes()
+    services = SimpleNamespace(client=lambda **kwargs: pytest.fail('Historical sync opened a Stash client'))
+    monkeypatch.setattr(FaceDatabase, '__init__', lambda *args: pytest.fail('Historical sync opened a writer'))
+    assert execute(args(), config, services=services) == 0
+    ready = json.loads(capsys.readouterr().out)['scenes']
+    assert [(e['scene'], e['status'], e['people']) for e in ready] == [('2', 'ready', [person]), ('10', 'ready', [person])]
+
+    other = changed(config, detection={'score_threshold': .999})
+    assert execute(args(), other, services=services) == 0
+    blocked = json.loads(capsys.readouterr().out)['scenes']
+    assert len(blocked) == 2 and all(e['status'] == 'blocked' and 'scan policy' in e['reason'] for e in blocked)
+    for settings, scenes in [(config, None), (other, None), (config, ['999'])]:
+        with pytest.raises(ValueError, match=rf'sync-identities --apply.*v{version}'):
+            execute(args(apply=True, scenes=scenes), settings, services=services)
+    assert config.database.read_bytes() == before

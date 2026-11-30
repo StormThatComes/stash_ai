@@ -1,5 +1,7 @@
 """Offline metrics use the production replay and never change the source."""
+from contextlib import closing
 import json
+import sqlite3
 
 import pytest
 
@@ -158,3 +160,30 @@ def test_invalid_scenarios_fail_before_opening_database(tmp_path, options):
     config, labels = fixture(tmp_path)
     with pytest.raises(ValueError):
         evaluate(config, labels, **options)
+
+
+@pytest.mark.parametrize('version', [10, 13, 14])
+def test_evaluate_three_labels_against_the_stored_schema(tmp_path, version):
+    from tests.test_recognition_identity_report import seed
+    config, _, _ = seed(tmp_path, count=3, version=version)
+    with closing(sqlite3.connect(config.database)) as db:
+        labels = {row[0]: 'one' for row in db.execute('SELECT id FROM observations')}
+    before = config.database.read_bytes()
+    result = evaluate(config, labels, batch_sizes=(0,))
+    assert result['source_read_only'] and set(result['trials']['baseline/joint']['decisions']) == set(labels)
+    assert config.database.read_bytes() == before
+
+
+@pytest.mark.parametrize(('alter', 'diagnosis'), [
+    ("INSERT INTO progress VALUES ('missing-run','scan','{}')", 'foreign-key references'),
+    ('PRAGMA user_version=13', 'incomplete facial recognition schema'),
+])
+def test_evaluate_rejects_damaged_history_before_replay(tmp_path, alter, diagnosis):
+    from tests.test_recognition_identity_report import seed
+    config, _, _ = seed(tmp_path, count=1, version=14)
+    with closing(sqlite3.connect(config.database)) as db:
+        observation, = db.execute('SELECT id FROM observations').fetchone()
+        db.execute(alter)
+        db.commit()
+    with pytest.raises(ValueError, match=diagnosis):
+        evaluate(config, {observation: 'one'}, batch_sizes=(0,))

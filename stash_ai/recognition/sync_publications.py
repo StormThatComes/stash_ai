@@ -23,6 +23,11 @@ def execute(args,config,*,services=None):
     url=os.getenv('STASH_URL','http://localhost:9999');api_key=os.getenv('STASH_API_KEY','')
     scope=instance_scope(url);model_namespace=namespace(config)
     with close_database(_open_readonly(path)) as db:
+        if args.apply:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version in (13, 14):
+                raise ValueError(f'sync-identities --apply cannot publish from read-only schema v{version}. '
+                                 'Upgrade the database through a normal recognition run before publishing.')
         entries=plan(db,scope,model_namespace,config,getattr(args,'scene_id',()) or ())
         document=dict(format=1,kind='recognition_publication_sync',scope=scope,namespace=model_namespace,
                       counts=inventory(db,scope,model_namespace,config),scenes=entries)
