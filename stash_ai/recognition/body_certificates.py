@@ -9,9 +9,11 @@ def contradiction(evidence,left,right,threshold,kind):
     cancellation=current()
     for i in range(0,len(left),8):
         if cancellation is not None:cancellation.check()
-        a=np.stack([evidence.feature(r,kind) for r in left[i:i+8]])
+        left_rows=left[i:i+8]
+        a=np.stack([evidence.feature(r,kind) for r in left_rows])
         for j in range(0,len(right),64):
-            b=np.stack([evidence.feature(r,kind) for r in right[j:j+64]])
+            right_rows=right[j:j+64]
+            b=np.stack([evidence.feature(r,kind) for r in right_rows])
             if a.shape[1]!=b.shape[1]:raise ValueError('Incompatible face namespaces in body consolidation.')
             scores=a@b.T
             evidence.stats['certificate_products']=evidence.stats.get('certificate_products',0)+scores.size
@@ -21,6 +23,10 @@ def contradiction(evidence,left,right,threshold,kind):
             if float(scores[index])+slack<threshold:
                 evidence.charge(1,kind)
                 score=float(np.dot(a[index[0]],b[index[1]]))
+                if kind == 'body' and getattr(evidence, 'mask_penalty', 0.):
+                    from .body_numeric import domain, domain_adjusted_score
+                    score = domain_adjusted_score(score, domain(left_rows[index[0]]),
+                                                  domain(right_rows[index[1]]), evidence.mask_penalty)
                 if score<threshold:
                     evidence.stats['rejection_certificates']=evidence.stats.get('rejection_certificates',0)+1
                     return score

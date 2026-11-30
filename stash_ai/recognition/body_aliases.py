@@ -7,7 +7,8 @@ def _restore_faces(db,alias,proof,root):
     """Only undo an explicit downgrade; unrelated later decisions stay intact."""
     from .reference_roles import observation_sql,STRICT_REASONS
     source=alias['source']
-    ids=proof.get('face_witnesses',{}).get(source,[])
+    linked = proof.get('face_witness_body_links', {}).get(source, {})
+    ids = [face for face in proof.get('face_witnesses', {}).get(source, ()) if face not in linked]
     for row in db.execute('SELECT c.* FROM candidates c WHERE c.person=? AND '
             "json_extract(c.payload,'$.reason')='body_global_identity' AND ("
             "json_extract(c.payload,'$.body_merge_origin.person')=? OR "+observation_sql('c')+

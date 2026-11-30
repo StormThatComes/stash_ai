@@ -22,21 +22,31 @@ def retain(db,config,scope,namespace,identities):
     core_ids=defaultdict(set)
     owned={i.person:i for i in identities};guards=defaultdict(set);body_guards=defaultdict(set);proof_bytes=0
     body_route_faces=defaultdict(set)
+    body_route_bytes = 0
+    plan_limit = config.data['sapiensid']['execution']['plan_bytes']
     for row in db.execute('SELECT a.target,a.evidence FROM identity_merges a JOIN people p ON p.id=a.target '
                           'WHERE p.scope=? AND p.namespace=?',(scope,namespace)):
         root=canonical(db,row['target'])
         if root not in owned:continue
         proof_bytes+=len(row['evidence'].encode())
-        if proof_bytes>config.data['sapiensid']['execution']['plan_bytes']:
+        if proof_bytes + body_route_bytes > plan_limit:
             raise ResourceLimit('SapiensID plan_bytes budget exceeded by original core history.')
         proof=json.loads(row['evidence'])
         if proof.get('route') in ('body_global','body_scene'):
-            ids={i for values in proof.get('face_witnesses',{}).values() for i in values}
-            # Older promotions did not persist an explicit face witness list.
-            body_ids=list({i for values in proof.get('cores',{}).values() for i in values})
-            ids.update(r[0] for r in db.execute('SELECT face FROM body_observations WHERE face IS NOT NULL '
-                'AND id IN (SELECT value FROM json_each(?))',(encoded(body_ids),)))
-            guards[root].update(ids);body_route_faces[root].update(ids)
+            from .body_face_witnesses import check_plan, inherited
+            from .memory_size import size
+            # The current expanded source map is live alongside accumulated guard identifiers.
+            fields = (proof.get('face_witnesses'), proof.get('face_witness_body_links'))
+            used = proof_bytes + size(fields)
+            check_plan(used + body_route_bytes, plan_limit)
+            # Only older proofs may need to recover omitted witnesses from core pointers.
+            legacy = 'face_witness_body_links' not in proof
+            for face in inherited(db, row['evidence'], include_cores=legacy):
+                if face not in body_route_faces[root]:
+                    body_route_bytes += size(face) + 192  # Both retained sets.
+                    check_plan(used + body_route_bytes, plan_limit)
+                    guards[root].add(face)
+                    body_route_faces[root].add(face)
             continue
         if proof.get('route')!='sapiensid_hybrid':continue
         for pair in proof['proofs']:

@@ -11,6 +11,7 @@ from .scan_heads import predicate as current_scan
 from .progress import tracking
 from .profiling import measured
 from .body_global_banks import banks
+from .body_face_witnesses import check_plan, proof_fields, scene_fields
 
 ROUTES=('body_global','body_scene')
 
@@ -166,7 +167,7 @@ def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False):
                         blockers.append('body_ambiguity')
                 decision=dict(people=people,outcome='blocked' if blockers else 'merge',blockers=blockers,
                     nearest_rival=nearest,cores={p:[r['id'] for core in bank[p]['cores'] for r in core] for p in people},
-                    face_witnesses={p:list(bank[p]['face_ids']) for p in people})
+                    **proof_fields(bank, people, limit, plan_bytes))
                 if any(bank[p].get('provisional') for p in people):
                     decision['confirmation_witnesses']={p:[r['id'] for r in bank[p]['witnesses']] for p in people}
                 reserve(size(decision));result['decisions'].append(decision)
@@ -226,6 +227,7 @@ def reconcile(database,selected,config):
     if indexed:
         expire(db,scope,namespace,current_policy,selection)
     proof_bytes=0
+    plan_limit = config.data['sapiensid']['execution']['plan_bytes']
     fresh = None
     from .replay_intervention import allow
     decisions = result['decisions'] if config.data['sapiensid']['global_matching']['enabled'] and allow('global_body_merge') else ()
@@ -253,11 +255,14 @@ def reconcile(database,selected,config):
         target=rows[0]['id']
         provisional=bool(db.execute("SELECT 1 FROM body_members WHERE status='provisional' AND person IN (SELECT value FROM json_each(?)) LIMIT 1",(encoded(people),)).fetchone())
         proof=dict(decision,complete_body_witnesses=True,body_witness_format=2,provisional_confirmation=provisional,route='body_global',scenes=sorted(scenes,key=int),contract=contract(config),policy=policy(config))
-        proof_bytes+=len(encoded(proof))*(len(rows)-1)
-        if proof_bytes>config.data['sapiensid']['execution']['plan_bytes']:
+        # Even an empty mapping marks a complete account of detector-link-only face witnesses.
+        proof.setdefault('face_witness_body_links', {})
+        saved_proof = encoded(proof)
+        proof_bytes+=len(saved_proof)*(len(rows)-1)
+        if proof_bytes>plan_limit:
             raise ResourceLimit('Body alias proofs exceed sapiensid.execution.plan_bytes.')
         for source in (r['id'] for r in rows[1:]):
-            db.execute('INSERT INTO identity_merges VALUES (?,?,?,?,?)',(source,target,time.time(),encoded(proof),'local'))
+            db.execute('INSERT INTO identity_merges VALUES (?,?,?,?,?)',(source,target,time.time(),saved_proof,'local'))
             db.execute("UPDATE body_members SET person=?,role='auxiliary',proof=json_set(proof,'$.global_merge',json(?)) WHERE person=?",
                        (target,encoded(dict(source=source,target=target,route='body_global')),source))
             # Original face anchors retain vetoes in the ordinary hybrid system;
@@ -279,7 +284,8 @@ def reconcile(database,selected,config):
         (scope,namespace,encoded([item['scan'] for item in selected])))}
     for source in sorted(origins):
         if canonical(db,source)!=source or db.execute('SELECT 1 FROM members WHERE person=? LIMIT 1',(source,)).fetchone():continue
-        rows=list(db.execute("SELECT b.id,b.scan,b.cue,b.seconds,b.quality,m.person,m.status,s.scene,"
+        rows=list(db.execute("SELECT b.id,b.scan,b.cue,b.seconds,b.quality,b.face,m.person,m.status,s.scene,"
+            "json_extract(m.proof,'$.contact_correction.original_face') AS corrected_face,"
             "json_extract(m.proof,'$.reason') AS reason FROM body_origins i "
             'JOIN body_observations b ON b.id=i.observation JOIN scans s ON s.id=b.scan LEFT JOIN body_members m ON m.observation=b.id '
             'WHERE i.person=? AND b.contract=? AND '+current_scan(),(source,contract(config))))
@@ -292,5 +298,9 @@ def reconcile(database,selected,config):
         if len(independent(rows,config.data['sapiensid']['identities']))<config.data['sapiensid']['identities']['min_support']:continue
         proof=dict(route='body_scene',scenes=sorted(scenes,key=int),cores={source:[r['id'] for r in rows]},
                    contract=contract(config),reason='body_core_confirmed_by_face_bank')
-        db.execute('INSERT INTO identity_merges VALUES (?,?,?,?,?)',(source,target,time.time(),encoded(proof),'local'))
+        proof.update(scene_fields(source, rows, plan_limit, proof_bytes))
+        saved_proof = encoded(proof)
+        proof_bytes += len(saved_proof)
+        check_plan(proof_bytes, plan_limit)
+        db.execute('INSERT INTO identity_merges VALUES (?,?,?,?,?)',(source,target,time.time(),saved_proof,'local'))
     return result

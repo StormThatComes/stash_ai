@@ -26,9 +26,13 @@ collection thresholds or scan policy does not by itself create a new identity.
 Historical body banks with an older matching policy continue to compete as rivals;
 they must be rebuilt before participating in a new merge.
 
-Repeated retained pixels contribute one independent support vote and one body
-scoring witness. Equal embeddings from different pixels retain their original
-weight; computation can be shared without inventing support.
+Repeated retained pixels contribute one independent support vote. In a global
+body comparison, each ordered core contributes its first observation
+of a retained crop to the mean. A repeated crop with a different feature or
+foreground-mask domain can still lower the minimum and block a merge. Equal
+embeddings from different crops each contribute to the mean. Historical records
+without a pixel digest use their observation ID. These rules apply to original
+cores recorded by earlier merges as well as the current scene cores.
 
 When global body matching is enabled, provisional scene cores can be confirmed
 across scenes. Each side must have at least `identities.attach_min_support`
@@ -37,6 +41,16 @@ and global minimums, span at least two scans, and pass the ordinary similarity,
 cohesion, ambiguity, face contradiction and co-presence gates. The complete set of
 involved scenes must be selected. Original witnesses used to establish this first
 confirmation are retained explicitly; ordinary later attachments do not add votes.
+
+A contact correction keeps the original face observation on the body for inspection.
+The corrected pointer cannot supply a facial veto for that body owner. An independently
+qualified facial membership or another uncorrected body link can still supply the same
+face. Global body merges and scene promotions record the body observation IDs behind
+each link-only witness. Later merges check those specific links against retained
+corrections, even if a raw pointer has since changed. For older aliases with only
+body core addresses, the global and hybrid banks recover their original face links.
+Untyped witness lists and corrections lacking the original face ID keep their
+conservative veto until the affected component is rebuilt from retained data.
 
 Face landmark ordering is evaluated in the eye coordinate frame, including for
 upside-down faces. The scan quality format changes to invalidate old decisions;

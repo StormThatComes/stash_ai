@@ -1,7 +1,7 @@
 """Bounded centroid nomination with exact retained-witness acceptance and rivals."""
 from .resource_errors import ResourceLimit
 from collections import OrderedDict
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import os
 import tempfile
 
@@ -24,6 +24,7 @@ class Evidence:
         self.scores=OrderedDict()
         self.prefetched = {}
         self.mask_penalty=config.data['sapiensid']['identities'].get('mixed_mask_score_penalty',0.)
+        self.reference_limit = config.data['sapiensid']['execution']['reference_bytes']
 
     def feature(self,row,kind='body'):
         key=(kind,row['id'])
@@ -64,41 +65,102 @@ class Evidence:
                 self.prefetched.clear()
         return tuple(result)
 
+    @contextmanager
+    def votes(self, left, right, kind):
+        from .body_numeric import mean_votes
+        if kind != 'body' or len(left) <= 1 and len(right) <= 1:
+            yield None, None
+            return
+        # The other half of Search's reserved MiB covers domains and ID keys.
+        included = 512*1024 if 'reference_working_bytes' in self.stats else 0
+        spare = self.reference_limit - self.stats.get('reference_working_bytes', 0)
+        reservation = None
+        def reserve(amount):
+            nonlocal reservation
+            excess = max(0, amount - included)
+            if excess and reservation is None:
+                reservation = Reservation(max(0, spare), label='global-body-pixel-votes')
+            if reservation is not None:
+                reservation.set(excess)
+        try:
+            a = mean_votes(left, reserve)
+            retained = len(a) if a is not None else 0
+            b = mean_votes(right, lambda amount: reserve(retained + amount))
+            reserve(retained + (len(b) if b is not None else 0))
+            yield a, b
+        finally:
+            if reservation is not None:
+                reservation.set(0)
+
+    def in_memory(self, left, right, kind):
+        feature_bytes = (len(left) + len(right)) * (4096*4 + 512)
+        return not (kind == 'body' and self.mask_penalty) and feature_bytes <= self.cache_bytes//2
+
+    def score_key(self, left, right, kind):
+        # Scalar reductions that fit their vector budget can also be cached
+        # above the small-bank cutoff. Workers must be able to reuse that key.
+        if len(left)+len(right) > 128 and not self.in_memory(left, right, kind):
+            return None
+        return (kind, tuple(r['id'] for r in left), tuple(r['id'] for r in right))
+
     def compare(self,left,right,kind='body'):
-        key=(kind,tuple(r['id'] for r in left),tuple(r['id'] for r in right))
-        if key in self.scores:
+        key = self.score_key(left, right, kind)
+        if key is not None and key in self.scores:
             self.stats['score_cache_hits']+=1;self.scores.move_to_end(key);return self.scores[key]
+        in_memory = self.in_memory(left, right, kind)
+        if not in_memory:
+            self.charge(len(left)*len(right),kind)
+        with self.votes(left, right, kind) as votes:
+            return self._reduce(left, right, kind, key, in_memory, votes)
+
+    def _reduce(self, left, right, kind, key, in_memory, votes):
+        from .body_numeric import vote_count
         count=len(left)*len(right)
-        if not (kind=='body' and self.mask_penalty) and (len(left)+len(right))*(4096*4+512)<=self.cache_bytes//2:
+        left_votes, right_votes = votes
+        if in_memory:
             from .body_numeric import lookup, publish
             from .body_parallel import _compare
             first = self.features(left, kind)
             second = self.features(right, kind)
-            identity,found=lookup(first,second,kind)
+            identity,found=lookup(first,second,kind,(left_votes,right_votes))
             if found is None:
                 self.charge(count,kind)
-                found=publish(identity,_compare((first,second)))
+                found=publish(identity,_compare((first,second,left_votes,right_votes)))
             else:self.stats['score_cache_hits']+=1
             self.remember(key,found)
             return found
-        self.charge(count,kind)
         total=0.;minimum=float('inf')
         from .body_numeric import domain
-        domains=[domain(row) for row in right] if kind=='body' and self.mask_penalty else None
+        penalized = kind=='body' and self.mask_penalty
+        small_domains = None
+        if penalized and len(right)*128 <= min(256*1024, self.reference_limit//16):
+            small_domains = [domain(row) for row in right]
+        from stash_ai.runtime.cancellation import current as cancellation
+        token = cancellation()
         block=max(1,min(64,self.cache_bytes//(4*(4096*4+512))))
-        for a in left:
+        for i, a in enumerate(left):
             first=self.feature(a,kind)
-            own=domain(a) if domains is not None else None
+            own=domain(a) if penalized else None
+            vote = left_votes is None or left_votes[i]
             for offset in range(0,len(right),block):
-                for index,second in enumerate(self.features(right[offset:offset+block],kind),offset):
+                if token is not None:
+                    token.check()
+                chunk = right[offset:offset+block]
+                domains = small_domains[offset:offset+block] if small_domains is not None else None
+                if penalized and domains is None:
+                    domains = [domain(row) for row in chunk]
+                for j,second in enumerate(self.features(chunk,kind)):
                     if len(first)!=len(second):raise ValueError('Incompatible face namespaces in body consolidation.')
                     score=float(np.dot(first,second))
-                    if domains is not None and own is not None and domains[index] is not None and own!=domains[index]:
+                    if domains is not None and own is not None and domains[j] is not None and own!=domains[j]:
                         score-=self.mask_penalty
-                    total+=score;minimum=min(minimum,score)
-        result=(total/count,minimum) if count else (-1.,-1.)
+                    if vote and (right_votes is None or right_votes[offset+j]):
+                        total += score
+                    minimum=min(minimum,score)
+        voters = vote_count(left, left_votes) * vote_count(right, right_votes)
+        result=(total/voters,minimum) if voters else (-1.,-1.)
         # Keep the cache small even for large inherited veto banks.
-        if len(left)+len(right)<=128:
+        if key is not None:
             self.remember(key,result)
         return result
 

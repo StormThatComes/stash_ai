@@ -88,6 +88,39 @@ class Rows(Sequence):
     """Stable ordered metadata pages, including every original veto witness."""
     def __init__(self,pool,group,count):self.pool,self.group,self.count=pool,group,count
     def __len__(self):return self.count
+    def duplicate_body_pixels(self):
+        """Let the page store group crops without loading their digests into RAM."""
+        query = """
+            WITH crops AS (
+                SELECT ordinal, json_extract(payload, '$.id') AS observation,
+                       nullif(coalesce(json_extract(payload, '$.pixel_digest'),
+                           json_extract(json_extract(payload, '$.quality'), '$.quality.pixel_digest')), '') AS pixel
+                  FROM records WHERE group_id=?
+            ), ranked AS (
+                SELECT ordinal, row_number() OVER
+                    (PARTITION BY pixel IS NULL, coalesce(pixel, observation) ORDER BY ordinal) AS occurrence
+                  FROM crops
+            )
+            SELECT ordinal FROM ranked WHERE occurrence>1
+        """
+        from stash_ai.runtime.cancellation import current
+        token = current()
+        if token is not None:
+            token.check()
+            token.subscribe(self.pool.db.interrupt)
+        try:
+            for (ordinal,) in self.pool.db.execute(query, (self.group,)):
+                if token is not None:
+                    token.check()
+                yield ordinal
+        except sqlite3.OperationalError:
+            if token is not None:
+                token.check()
+            raise
+        finally:
+            if token is not None:
+                token.unsubscribe(self.pool.db.interrupt)
+
     def __iter__(self):
         import json
         for (value,) in self.pool.db.execute('SELECT payload FROM records WHERE group_id=? ORDER BY ordinal',(self.group,)):

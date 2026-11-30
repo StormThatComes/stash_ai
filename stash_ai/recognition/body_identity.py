@@ -48,8 +48,13 @@ def available(db):
 def local_policy(config):
     from .rooted_witnesses import VIEW_POLICY
     from .clustering import matching_policy
-    return digest([LOCAL_POLICY_VERSION,contract(config),matching_policy(config),
-                   config.data['sapiensid']['identities'],VIEW_POLICY,'anonymous-track-lineage-v2'])
+    identities = config.data['sapiensid']['identities']
+    inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config),
+              identities, VIEW_POLICY, 'anonymous-track-lineage-v2']
+    if identities.get('correct_contact_face_links'):
+        # Old local decisions cannot identify the face pointer that was corrected.
+        inputs.append('contact-correction-original-face-v1')
+    return digest(inputs)
 
 
 def policy(config):
@@ -150,7 +155,7 @@ def copresent(first,second):
 def _weighted_witnesses(rows):
     """A crop votes once in the mean; every distinct feature and domain can veto."""
     from stash_ai.runtime.cancellation import current
-    from .body_numeric import domain
+    from .body_numeric import domain, pixel
     from .run_cache import metadata
     pixels = set()
     token = current()
@@ -158,9 +163,9 @@ def _weighted_witnesses(rows):
         if token is not None:
             token.check()
         fields = metadata(row['quality']).get('quality', {}) if 'quality' in row.keys() else {}
-        pixel = fields.get('pixel_digest') or ('observation', row['id'])
-        fresh = pixel not in pixels
-        pixels.add(pixel)
+        crop = pixel(row, fields) or ('observation', row['id'])
+        fresh = crop not in pixels
+        pixels.add(crop)
         yield row['_vector'], domain(row, fields), fresh
 
 
@@ -175,14 +180,15 @@ class Scores:
         self.cache_limit=max(1,min(4096,config.data['sapiensid']['execution']['reference_bytes']//65536))
 
     def bank(self,rows):
+        from .body_numeric import pixel
         key=id(rows);state=self.banks.get(key)
         if state is None:
             state=dict(rows=rows,length=0,pixels=set(),vectors={});self.banks[key]=state
         # Scene banks grow append-only and remain frozen for attachments.
         for row in rows[state['length']:]:
-            pixel=(quality(row).get('pixel_digest') if 'quality' in row else None) or ('observation',row['id'])
-            weight=int(pixel not in state['pixels'])
-            state['pixels'].add(pixel)
+            crop=pixel(row) or ('observation',row['id'])
+            weight=int(crop not in state['pixels'])
+            state['pixels'].add(crop)
             value=row['_vector']
             feature=row.get('_score_key')
             if feature is None:
@@ -308,6 +314,7 @@ class Scores:
         return (total / count, minimum) if count else (-1., -1.)
 
     def compare(self,first,second):
+        from .body_numeric import pixel
         if self.mask_penalty:
             if isinstance(first, list) and len(first) == 1:
                 return self.compare_query(first[0], second)
@@ -316,8 +323,8 @@ class Scores:
         bank=self.bank(second);total=0.;minimum=float('inf');count=0
         pixels=set()
         for row in first:
-            pixel=(quality(row).get('pixel_digest') if 'quality' in row else None) or ('observation',row['id'])
-            fresh=pixel not in pixels;pixels.add(pixel)
+            crop=pixel(row) or ('observation',row['id'])
+            fresh=crop not in pixels;pixels.add(crop)
             value=row['_vector']
             feature=row.get('_score_key')
             if feature is None:

@@ -10,7 +10,13 @@ from .memory_size import size
 from .reference_roles import global_body_anchor_sql
 from .scan_heads import predicate as current_scan
 
-ROUTES=('body_global','body_scene')
+
+def _body_address(row):
+    from .body_numeric import domain, pixel
+    from .run_cache import metadata
+    fields = metadata(row['quality']).get('quality', {})
+    return dict(id=row['id'], scan=row['scan'], cue=row['cue'],
+                pixel_digest=pixel(row, fields), embedding_foreground=domain(row, fields))
 
 
 def diverse_references(witnesses, maximum, reserve=lambda _: None):
@@ -89,8 +95,8 @@ def banks(db,config,scope,namespace):
 def _banks(db,config,scope,namespace):
     from .paged_references import rows as page_rows,cues as page_cues
     from .config import digest
-    from .reference_roles import strict_sql
-    from .pose_policy import anchor_sql
+    from . import body_face_witnesses
+    plan_limit = config.data['sapiensid']['execution']['plan_bytes']
     expected=contract(config);settings=config.data['sapiensid']['identities']
     limit=config.data['sapiensid']['execution']['reference_bytes']
     where=("s.scope=? AND s.namespace=? AND s.status='complete' AND b.contract IN (SELECT value FROM json_each(?)) AND b.rejected IS NULL "
@@ -121,8 +127,7 @@ def _banks(db,config,scope,namespace):
         witnesses=independent(rows,settings,presorted=True,paged=True,reserve=reserve)
         selected=diverse_references(witnesses,config.data['sapiensid']['global_matching']['max_references'],reserve)
         if not selected and rows:selected=rows[:1]
-        from .body_numeric import domain
-        core=page_rows(dict(id=r['id'],scan=r['scan'],cue=r['cue'],embedding_foreground=domain(r)) for r in rows)
+        core=page_rows(_body_address(row) for row in rows)
         selected_ids={r['id'] for r in selected}
         references={r['id']:r for r in core if r['id'] in selected_ids}
         bank=dict(refs=[references[r['id']] for r in selected],cores=[core],missing_original=False,
@@ -137,11 +142,17 @@ def _banks(db,config,scope,namespace):
         signature.update(b']')
         signatures={signature.hexdigest():core}
         reserve(size(bank));rows=core=witnesses=None
-        face_ids=set();confirmation=set()
-        for merge in db.execute('SELECT evidence FROM identity_merges WHERE source IN (SELECT value FROM json_each(?))',
-                                (encoded(proofs.get(person,[])),)):
+        alias_sources = encoded(proofs.get(person, []))
+        history_bytes = 0
+        confirmation=set()
+        for merge in db.execute('SELECT evidence FROM identity_merges WHERE source IN (SELECT value FROM json_each(?)) '
+                                "AND json_extract(evidence,'$.route') IN ('body_global','body_scene')", (alias_sources,)):
+            body_face_witnesses.check_plan(len(merge[0]), plan_limit)
             proof=json.loads(merge[0])
-            if proof.get('route') not in ROUTES:continue
+            fields = (proof.get('face_witnesses'), proof.get('face_witness_body_links'))
+            if any(fields):
+                history_bytes += size(fields)
+                body_face_witnesses.check_plan(history_bytes + len(merge[0]), plan_limit)
             # Early endpoint merges persisted lists of cores rather than flat addresses.
             cores = {owner:list(dict.fromkeys(oid for value in ids
                      for oid in (value if isinstance(value,list) else [value])))
@@ -161,22 +172,15 @@ def _banks(db,config,scope,namespace):
                 core=[]
                 for row in metadata_rows(db,ids,body=True,contracts=compatible,reserve=reserve):
                     if row is None:bank['missing_original']=True
-                    else:core.append(row)
+                    else:core.append(_body_address(row))
                 signatures[signature]=page_rows(core)
                 if core:bank['cores'].append(signatures[signature])
-            for ids in proof.get('face_witnesses',{}).values():face_ids.update(ids)
-        query = ('SELECT value FROM json_each(?) UNION SELECT o.id FROM observations o JOIN members m ON m.observation=o.id '
-            'JOIN scans s ON s.id=o.scan WHERE m.person=? AND o.rejected IS NULL AND '+strict_sql()+' AND '+
-            anchor_sql('o',config.data['clustering'])+' AND '+current_scan()+
-            ' UNION SELECT b.face FROM body_observations b JOIN body_members m ON m.observation=b.id '
-            'JOIN scans s ON s.id=b.scan JOIN observations o ON o.id=b.face WHERE m.person=? '
-            'AND b.rejected IS NULL AND o.rejected IS NULL AND '+current_scan()+' ORDER BY 1')
-        ids = (r[0] for r in db.execute(query,(encoded(sorted(face_ids)),person,person)))
         def face_rows():
-            for raw in metadata_rows(db,ids,body=False,reserve=reserve):
+            for raw in body_face_witnesses.current(db, person, config.data['clustering'], alias_sources, plan_limit, history_bytes):
                 if raw is None:
                     bank['missing_original'] = True
                 else:
+                    reserve(size(raw))
                     yield raw
         bank['faces'] = page_rows(face_rows())
         bank['face_ids'] = page_rows(row['id'] for row in bank['faces'])
