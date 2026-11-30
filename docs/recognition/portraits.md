@@ -289,12 +289,17 @@ and Stash scope. It separates identities with current memberships, retained
 profiles without latest memberships, and queued scene-link repairs. The ordinary
 fragmentation report exposes the same publication state. Missing publication
 journals and mismatched managed links also reveal debt from before this queue
-existed; only `--apply` adopts those inspected repairs into durable requests.
-`--apply` reuses the
-existing ownership checks and journaled ADD/REMOVE recovery. It requires the
-queued policy, latest complete scan, queue revision and current assignments to
-remain valid before writes. Successful scenes are acknowledged; blocked or
-uncertain scenes remain queued. New queue revisions cannot be erased by an older
+existed. Both sources require `--face-config` to match the detection settings
+and cue limit of the active, complete face scan. A mismatch blocks the scene in
+the plan and preserves its debt on apply. Use the YAML matching the active scan
+or run recognition for that scene with the desired settings. Changing the YAML
+alone does not select an older scan.
+
+`--apply` adopts eligible journal repairs into the queue and reuses the existing
+ownership checks and journaled ADD/REMOVE recovery. The scan policy, identity
+decision policies, queue revision and current assignments are checked again
+before writes. Successful scenes are acknowledged. Blocked or uncertain scenes
+retain their publication debt. New queue revisions cannot be erased by an older
 publication. App-managed stale links can be replaced, manual same-model links
 and profile metadata survive, and profiles are never merged or deleted by this
 action. Retained empty profiles remain available for reversible identity splits.

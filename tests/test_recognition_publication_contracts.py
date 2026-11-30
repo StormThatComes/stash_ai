@@ -8,20 +8,40 @@ from stash_ai.recognition.publication_queue import plan,snapshot,adopt,current
 from stash_ai.recognition.body_identity import rebuild
 from tests.test_recognition_body_identity import configuration,scene
 from tests.test_recognition_merge_report import seeded
+from tests.test_recognition_scoped_certificates import capture
 
 
-def test_journal_inventory_cannot_relabel_old_face_decisions_as_current(tmp_path):
+@pytest.mark.parametrize(('section','field','value','reason'), [
+    ('recognition','min_identity_support',100,'Face decision policy'),
+    ('detection','score_threshold',.999,'scan policy'),
+])
+def test_journal_inventory_cannot_relabel_old_face_decisions_as_current(tmp_path,section,field,value,reason):
     config,_=seeded(tmp_path)
     with FaceDatabase(config.database) as state:
         db=state.connection;namespace=db.execute('SELECT namespace FROM people LIMIT 1').fetchone()[0]
         prior=plan(db,'scope',namespace,config)
         assert all(r['status']=='ready' for r in prior)
         changed=replace(config,data=plain(config.data))
-        changed.data['recognition']['min_identity_support']=100
+        changed.data[section][field]=value
         assert all(r['status']=='blocked' for r in plan(db,'scope',namespace,changed))
-        with pytest.raises(ValueError,match='Face decision policy'):
+        with pytest.raises(ValueError,match=reason):
             adopt(db,'scope',namespace,changed,prior[0])
         assert current(db,'scope',namespace,prior[0]['scene']) is None
+
+
+def test_revalidation_of_a_cached_plan_uses_the_requested_face_config(tmp_path):
+    from stash_ai.recognition.publication_queue import validate
+    config,_=seeded(tmp_path)
+    mutable=replace(config,data=plain(config.data))
+    with FaceDatabase(config.database) as state:
+        db=state.connection
+        namespace=db.execute('SELECT namespace FROM people LIMIT 1').fetchone()[0]
+        reader,entry=capture(db,mutable,namespace)
+        another=replace(config,data=plain(config.data))
+        for requested in (another,mutable):
+            requested.data['detection']['score_threshold']=.999
+            with pytest.raises(ValueError,match='scan policy'):
+                validate(db,'scope',namespace,entry,requested,snapshot_reader=reader)
 
 
 @pytest.mark.parametrize('queue',[True,False])

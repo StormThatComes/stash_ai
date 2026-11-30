@@ -6,6 +6,7 @@ import pytest
 from stash_ai.recognition.database import FaceDatabase,encoded
 from stash_ai.recognition.body_observations import contract
 from stash_ai.recognition.body_identity import rebuild,scene_plan,independent
+from stash_ai.recognition.scanning import scan_identity
 from tests.test_recognition_body_collection import settings
 
 
@@ -19,7 +20,7 @@ def scene(db,c,scene='1',vectors=None,times=None,faces=None):
     vectors=vectors or [[1,0]]*3;times=times or list(range(len(vectors)));faces=faces or [None]*len(vectors)
     scan=str(uuid.uuid5(uuid.NAMESPACE_URL,'scene-'+scene))
     db.execute('INSERT INTO scans VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        (scan,'scope',scene,'ns','input','policy','{}','{}',len(set(times)),len(set(times)),'complete'))
+        (scan,'scope',scene,'ns','input',scan_identity(c,'ns'),'{}','{}',len(set(times)),len(set(times)),'complete'))
     ids=[]
     for i,(v,t,face) in enumerate(zip(vectors,times,faces)):
         identity=str(uuid.uuid5(uuid.UUID(scan),str(i)));ids.append(identity)
@@ -119,9 +120,8 @@ def test_reference_budget_fails_before_assignment(tmp_path):
 def test_actual_rebuild_includes_body_results(tmp_path):
     c=configuration(tmp_path)
     from stash_ai.recognition.rebuild import rebuild_selected
-    from stash_ai.recognition.scanning import scan_identity
     with FaceDatabase(c.database) as state:
         item,ids=scene(state.connection,c)
-        state.connection.execute('UPDATE scans SET policy_sha=?',(scan_identity(c,'ns'),));state.connection.commit()
+        state.connection.commit()
         result=rebuild_selected(state,[item],c)
         assert any(r['status']=='accepted' and r.get('evidence')=='person' for r in result[item['scan']])
