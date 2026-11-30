@@ -153,6 +153,36 @@ SCHEMA += BODY_MASK_SCHEMA
 TABLES += ('body_quality_masks',)
 
 
+_HISTORICAL_SCHEMAS = {
+    1: (SCHEMA_V1, TABLES_V1),
+    2: (SCHEMA_V2, TABLES_V2),
+    3: (SCHEMA_V3, TABLES_V3),
+    4: (SCHEMA_V4, TABLES_V4),
+    5: (SCHEMA_V5, TABLES_V5),
+    6: (SCHEMA_V6, TABLES_V6),
+    7: (SCHEMA_V7, TABLES_V7),
+    8: (SCHEMA_V8, TABLES_V8),
+    9: (SCHEMA_V9, TABLES_V9),
+    10: (SCHEMA_V10, TABLES_V10),
+    11: (SCHEMA_V11, TABLES_V11),
+    12: (SCHEMA_V12, TABLES_V12),
+    13: (SCHEMA_V13, TABLES_V13),
+    14: (SCHEMA_V14, TABLES_V14),
+    15: (SCHEMA_V15, TABLES_V15),
+    16: (SCHEMA_V16, TABLES_V16),
+    17: (SCHEMA_V17, TABLES_V17),
+}
+
+
+def schema_for_version(version):
+    if version == SCHEMA_VERSION:
+        return SCHEMA, TABLES
+    try:
+        return _HISTORICAL_SCHEMAS[version]
+    except KeyError:
+        raise ValueError(f'Unsupported facial recognition schema version {version}.') from None
+
+
 def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
@@ -292,11 +322,8 @@ class FaceDatabase(AbstractContextManager):
             except BaseException:
                 cleanup([('roll back recognition schema', db.rollback)])
                 raise
-        elif version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17) and db.execute('PRAGMA application_id').fetchone()[0] == APPLICATION_ID:
-            previous_schema = {1: (SCHEMA_V1, TABLES_V1), 2: (SCHEMA_V2, TABLES_V2),
-                               3: (SCHEMA_V3, TABLES_V3),4: (SCHEMA_V4,TABLES_V4),5: (SCHEMA_V5,TABLES_V5),6: (SCHEMA_V6,TABLES_V6),7: (SCHEMA_V7,TABLES_V7),8: (SCHEMA_V8,TABLES_V8),9: (SCHEMA_V9,TABLES_V9),10: (SCHEMA_V10,TABLES_V10),11: (SCHEMA_V11,TABLES_V11),12: (SCHEMA_V12,TABLES_V12),13: (SCHEMA_V13,TABLES_V13),14: (SCHEMA_V14,TABLES_V14),15: (SCHEMA_V15,TABLES_V15),16: (SCHEMA_V16,TABLES_V16),
-                               17: (SCHEMA_V17,TABLES_V17)}[version]
-            self._validate(*previous_schema, tables)
+        elif version in _HISTORICAL_SCHEMAS and db.execute('PRAGMA application_id').fetchone()[0] == APPLICATION_ID:
+            self._validate(*schema_for_version(version), tables)
             self.installation
             try:
                 db.executescript('BEGIN IMMEDIATE;\n' + (MERGE_SCHEMA if version == 1 else '')

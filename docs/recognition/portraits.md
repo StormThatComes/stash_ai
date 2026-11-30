@@ -295,6 +295,11 @@ the plan and preserves its debt on apply. Use the YAML matching the active scan
 or run recognition for that scene with the desired settings. Changing the YAML
 alone does not select an older scan.
 
+Recognition database schemas v13 and v14 support the offline plan. To publish
+from either version, first upgrade the database with a normal recognition run.
+Even an empty or fully blocked plan on these versions refuses `--apply` before
+opening a writer or contacting Stash.
+
 `--apply` adopts eligible journal repairs into the queue and reuses the existing
 ownership checks and journaled ADD/REMOVE recovery. The scan policy, identity
 decision policies, queue revision and current assignments are checked again

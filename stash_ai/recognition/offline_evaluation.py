@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from .clustering import matching_policy
 from .config import digest, load, plain
-from .database import SCHEMA, TABLES, FaceDatabase, encoded
+from .database import SCHEMA, FaceDatabase, encoded, schema_for_version
 from .evaluation_scenarios import ordered, copy_history, snapshot
 from .person_signal import coverage, same_contract
 from .evaluation import compare_identity_runs
@@ -132,25 +132,8 @@ def evaluate(config, labels, *, scenes=None, scope=None, variants=None, batch_si
     predictions, trials = {}, {}
     with (nullcontext(source_snapshot) if source_snapshot is not None else closing(_open_readonly(config.database))) as source:
         tables = {r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        from .database import SCHEMA_V5, TABLES_V5, SCHEMA_V6, TABLES_V6, SCHEMA_V8, TABLES_V8, SCHEMA_V9, TABLES_V9, SCHEMA_V11, TABLES_V11, SCHEMA_V12,TABLES_V12, SCHEMA_V15,TABLES_V15
-        from .database import SCHEMA_V16, TABLES_V16, SCHEMA_V17, TABLES_V17
         version = source.execute('PRAGMA user_version').fetchone()[0]
-        versions = {17: (SCHEMA_V17, TABLES_V17), 16: (SCHEMA_V16, TABLES_V16),
-                    15: (SCHEMA_V15, TABLES_V15), 12: (SCHEMA_V12, TABLES_V12),
-                    11: (SCHEMA_V11, TABLES_V11)}
-        if version in versions:
-            schema, expected = versions[version]
-        elif 'body_members' in tables:
-            schema, expected = SCHEMA, TABLES
-        elif 'body_observations' in tables:
-            schema, expected = SCHEMA_V9, TABLES_V9
-        elif 'evidence_thumbnails' in tables:
-            schema, expected = SCHEMA_V8, TABLES_V8
-        elif 'person_evidence' in tables:
-            schema, expected = SCHEMA_V6, TABLES_V6
-        else:
-            schema, expected = SCHEMA_V5, TABLES_V5
-        FaceDatabase._validate(SimpleNamespace(connection=source), schema, expected, tables)
+        FaceDatabase._validate(SimpleNamespace(connection=source), *schema_for_version(version), tables)
         scope, scans = _selection(source, config, scenes, scope)
         if ordered_scenes is not None:
             by_scene = {item['scene']:item for item in scans}

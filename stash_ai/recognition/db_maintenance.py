@@ -76,8 +76,7 @@ def _inspect(db, path, notify):
     """Caller owns a read transaction: all SQL numbers share one snapshot."""
     notify('Validate recognition schema', 0, 1)
     version = _header(db)
-    expected, tables = ((schema.SCHEMA, schema.TABLES) if version == schema.SCHEMA_VERSION else
-                        (getattr(schema, f'SCHEMA_V{version}'), getattr(schema, f'TABLES_V{version}')))
+    expected, tables = schema.schema_for_version(version)
     actual = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     # Reuse the read-only validator, never the constructor that migrates and
     # changes running history entries to interrupted.

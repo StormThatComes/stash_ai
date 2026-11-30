@@ -55,3 +55,14 @@ Approved against [main at 350c476](https://github.com/StormThatComes/stash_ai/co
 | F90 | [D · Windows lifecycle shards](https://github.com/StormThatComes/stash_ai/pull/1445) | Move the solver progress module from full Windows core shard 1 to shard 3 with identical collected tests. |
 
 Solver journals include the recognition code fingerprint. Start a new solver session after updating that code. Earlier YAML files can be validated against retained observations before using them for a new decision.
+
+## 350c476/B02 r1
+
+Both branches target [main at bd937815](https://github.com/StormThatComes/stash_ai/commit/bd937815c2acc2ddcc81f2248fead1f864bc318d), which includes all four preceding B01 changes. Review E, then F. Each pull request records checks for its own head.
+
+| Finding | Pull request | Acceptance evidence |
+| --- | --- | --- |
+| F61 | [E · Retry orphan cleanup after a failed ownership check](https://github.com/StormThatComes/stash_ai/pull/1449) | A known failure before sending the delete can be retried after fresh ownership checks. An uncertain delete still requires observation. |
+| F62 | [F · Read historical recognition schemas](https://github.com/StormThatComes/stash_ai/pulls?q=is%3Apr+head%3Aaudit%2Fbd937815-historical-reads) | Read-only reports and plans accept v13/v14. Evaluation validates the declared schema, including v10. Publication from v13/v14 requires a separate database upgrade. |
+
+Updating the recognition code changes the solver checkpoint fingerprint. Start a new solver session when continuing from an earlier code version. The checks use synthetic evidence and temporary databases.
