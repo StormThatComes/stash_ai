@@ -239,3 +239,31 @@ def test_holdout_refuses_explicit_body_outside_replay_contract(tmp_path, inactiv
         with pytest.raises(ValueError, match='Every truth label must address an observation'):
             resolve_holdout_labels(db, config, [dict(id=item['scan'], scene='1', total=3)],
                                    {ids[0]: dict(truth='A', slices=[])}, {})
+
+
+def test_v5_holdout_with_only_visible_people_reports_missing_poses_without_migration(tmp_path):
+    from stash_ai.recognition.database import APPLICATION_ID, SCHEMA_V5
+    from stash_ai.recognition.models import namespace
+    from stash_ai.recognition.scanning import scan_identity
+    from tests.test_recognition_clustering import setup
+
+    config = setup(tmp_path)
+    ns = namespace(config)
+    with closing(sqlite3.connect(config.database)) as db, db:
+        db.executescript(SCHEMA_V5)
+        db.execute(f'PRAGMA application_id={APPLICATION_ID}')
+        db.execute('PRAGMA user_version=5')
+        db.execute('INSERT INTO scans VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                   ('scan', 'scope', '1', ns, 'input', scan_identity(config, ns), '{}', '{}', 1, 1, 'complete'))
+    before = config.database.read_bytes()
+    manifest = tmp_path / 'labels.json'
+    manifest.write_text(json.dumps(dict(scenes=['1'], observations={},
+                                        visible_people={'1': {'0': [dict(truth='A', point=[20, 30])]}})))
+    with closing(sqlite3.connect(':memory:')) as training:
+        training.execute('CREATE TABLE scans(scope,namespace,scene)')
+        result = validate_winner(config, training, dict(scope='scope', namespace=ns, best_result=dict(changes=[])),
+                                 manifest)
+    assert result['verdict']['status'] == 'insufficient_coverage'
+    assert result['metrics']['winner/joint']['physical']['observations'] == 1
+    assert result['detection']['expected_people'] == result['detection']['missing_poses'] == 1
+    assert config.database.read_bytes() == before
