@@ -9,6 +9,12 @@ PROMPT_PATHS = frozenset('pose.mask.' + key for key in (
     'min_recovery_mask_score', 'adaptive_decoder_retries', 'recover_prompt_points',
     'negative_limb_prompts', 'min_prompt_points', 'max_prompt_points',
     'max_negative_prompt_points_per_neighbor', 'max_decoder_attempts', 'max_mask_combinations'))
+LIVE_PATHS = LOCAL_PATHS | PROMPT_PATHS
+
+
+def requires_mask_generation(path, settings):
+    return (path in PROMPT_PATHS or
+            path == 'pose.mask.min_mask_score' and settings.value('pose.mask.backend') == 'rfdetr_seg_large')
 
 
 def generate_edited(detector, frame, token, base, edits):
@@ -52,7 +58,7 @@ class MaskReplay:
             return False
         settings = config.data['sapiensid']['pose']['refinement']
         old = self.owner.settings
-        allowed = {path.rpartition('.')[2] for path in PROMPT_PATHS | LOCAL_PATHS}
+        allowed = {path.rpartition('.')[2] for path in LIVE_PATHS}
         if any(old.get(key) != settings.get(key) for key in old.keys() | settings.keys() if key not in allowed):
             return False
         # RF-DETR removes proposals below its confidence floor during encoding.

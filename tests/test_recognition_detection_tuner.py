@@ -394,13 +394,19 @@ def test_parameter_sidebar_auto_reset_and_diff(root):
     changes = []
     editor = ParameterEditor(root, settings, changes.append, pytest.fail)
     editor.pack()
+    assert editor.tree.item('pose.mask.min_island_pixels', 'text') == '★ min_island_pixels'
+    assert editor.tree.item('pose.mask.backend', 'text') == 'backend'
     editor.query.set('min_recovery_mask_score')
     root.update()
     path = 'pose.mask.min_recovery_mask_score'
     assert editor.path == path
+    assert editor.tree.item(path, 'text') == '★ min_recovery_mask_score'
+    assert 'regenerates candidates' in editor.help.get()
     editor.commit('0.71')
     editor.commit('0.71')
     assert changes == [path]
+    assert editor.tree.item(path, 'text') == '★ min_recovery_mask_score'
+    assert 'changed' in editor.tree.item(path, 'tags')
     editor.copy_diff()
     assert yaml.safe_load(root.clipboard_get()) == {'pose': {'mask': {'min_recovery_mask_score': .71}}}
     editor.auto.invoke()
@@ -409,6 +415,21 @@ def test_parameter_sidebar_auto_reset_and_diff(root):
     assert settings.value(path) == .71
     editor.reset()
     assert settings.value(path) is None
+
+
+def test_mask_parameter_help_tracks_backend_and_preserves_yaml_description():
+    from stash_ai.recognition.config import load
+    from stash_ai.recognition.config_help import HELP
+    from stash_ai.recognition.tune_editor import Settings, parameter_help
+
+    settings = Settings(load(Path(__file__).resolve().parents[1] / 'facial_recognition.yml'))
+    path = 'pose.mask.min_mask_score'
+    settings.edit('pose.mask.backend', 'sam3')
+    assert 'recorded candidate' in parameter_help(path, settings)
+    settings.edit('pose.mask.backend', 'rfdetr_seg_large')
+    assert 'full detection' in parameter_help(path, settings)
+    assert parameter_help(path, settings).endswith(HELP[path])
+    assert 'Run detection' in parameter_help('pose.mask.apply_to.box_expansion', settings)
 
 
 def test_live_masks_edit_only_b_and_discard_late_preview(root):

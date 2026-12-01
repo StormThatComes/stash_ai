@@ -20,6 +20,9 @@ zero-based indices. Find a setting by its YAML path or expand a group in the par
 Drag the slider, toggle the checkbox, select an option or enter an exact value and press Enter.
 **Auto** restores a nullable threshold, **Reset** restores the loaded value and **Undo** reverses the last edit in that panel.
 Use **Changed only** and **Copy YAML diff** to transfer the edited settings back to your configuration.
+Parameters marked **★** in the editor support **Live mask** after detection has
+captured mask data for the current cue. Select one to see how its preview updates.
+Edited values also keep their blue highlight.
 Choose **Run detection** for the first annotated result. Each detection
 starts from fresh cue context, independently of navigation history. Edits are local to the
 window. The recognition database and Stash identities are never modified.

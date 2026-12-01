@@ -16,7 +16,7 @@ from .tune_compare import detect_variants
 from .tune_images import ImagePair
 from .tune_mask_view import LiveMasks
 from .tune_mask_candidate import LOCAL_PATHS
-from .tune_mask_generation import PROMPT_PATHS, generate_edited
+from .tune_mask_generation import LIVE_PATHS, generate_edited, requires_mask_generation
 from .tune_phases import PhaseNavigation
 from .tune_editor import ParameterEditor, Settings, display_value
 from .tune_worker import SceneBrowser, Worker
@@ -257,9 +257,8 @@ class Tuner:
         if self.frame is not None:
             self.run_button.state(['!disabled'])
         settings = self.settings[name]
-        regenerate = (path in PROMPT_PATHS or name in self.generation_due or
-                      path == 'pose.mask.min_mask_score' and settings.value('pose.mask.backend') == 'rfdetr_seg_large')
-        if regenerate and path in (LOCAL_PATHS | PROMPT_PATHS) and self.live.tokens.get(name):
+        regenerate = name in self.generation_due or requires_mask_generation(path, settings)
+        if regenerate and path in LIVE_PATHS and self.live.tokens.get(name):
             self.live.clear(name, keep_token=True)
             self.tabs.select(self.live)
             self.generation_due[name] = monotonic() + .16
