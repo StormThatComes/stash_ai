@@ -832,3 +832,16 @@ without usable embeddings. All three count towards physical coverage. A scene wi
 no bound addresses has insufficient identity evidence for a holdout verdict.
 Positive track goals use owner switches and longest unmatched runs to break ties
 after evaluating existing goal and safety criteria.
+
+### Sharpness during merge search
+
+The solver keeps each numeric face query, face anchor and body anchor sharpness
+floor positive, including the fallback and both components in split mode.
+Broad relaxation probes use positive measurements from compatible goal
+observations, preserving an already lower input threshold. Measured or
+exploratory positive intermediate values remain searchable. Without a positive
+measurement it uses the positive input value or the smallest positive
+six-decimal search value. An active zero in the input is repaired before the
+first eligible replay and is included in the exported patch. This applies in
+both strict and non-strict search. Optional null gates, dormant split components
+and scan collection settings retain their input semantics.

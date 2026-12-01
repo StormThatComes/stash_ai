@@ -401,6 +401,7 @@ class FaceConfig:
     names_path: Path | None
     document_version: int = 1
     overrides: tuple = ()
+    solver_sharpness_floors: tuple = ()
 
     def reload(self):
         """Reload the selected YAML while preserving explicit CLI overrides."""

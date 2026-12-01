@@ -32,7 +32,7 @@ def relaxed_seeds(config, feedback):
             current = parameter(config.data, key)
             values = sorted({domains[key].project(v) for v in options.get(key, ())
                              if type(v) in (int, float) and domains[key].low <= v <= current})
-            selected[key] = values[int(fraction*(len(values)-1))] if values and fraction is not None else domains[key].low
+            selected[key] = values[int(fraction*(len(values)-1))] if values and fraction is not None else domains[key].project(0)
             if domains[key].kind is int:
                 selected[key] = int(selected[key])
         face = {k: v for k, v in selected.items() if not k.startswith(PERSON_PREFIX)}

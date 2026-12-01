@@ -1,8 +1,9 @@
 """Retained-evidence parameter domains shared by all proposal lanes."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from .merge_report_policy import parameter
+from .solver_sharpness import MINIMUM
 
 
 @dataclass(frozen=True)
@@ -11,6 +12,7 @@ class Domain:
     low: float = 0.
     high: float = 1.
     relax: int = -1
+    zero_replacement: float | None = None
 
     def project(self, value):
         if self.kind is bool:
@@ -19,6 +21,8 @@ class Domain:
             return value
         if type(value) not in (int, float) or not math.isfinite(value):
             raise ValueError('Solver parameters must be finite numbers.')
+        if self.zero_replacement is not None and value < MINIMUM:
+            value = self.zero_replacement
         value = min(self.high, max(self.low, value))
         from .threshold_boundaries import at_or_below, at_or_above
         rounded = at_or_below(value) if self.relax < 0 else at_or_above(value)
@@ -82,6 +86,11 @@ def registry(config, changes=None):
     if key in result and result[key].high < MIN_SUPPORT:
         raise ValueError('Solver requires matching.body.global.max_references >= 2 '
                          'when global body matching is enabled (minimum support is 2).')
+    floors = dict(getattr(config, 'solver_sharpness_floors', ()))
+    for key, domain in result.items():
+        if key.endswith('sharpness'):
+            low = max(domain.low, MINIMUM)
+            result[key] = replace(domain, low=low, zero_replacement=max(low, floors.get(key, low)))
     return result
 
 
@@ -115,7 +124,7 @@ def normalize(config, changes):
         raise ValueError('Invalid scene strategy.')
     if set(changes)-domains.keys()-categories.keys():
         raise ValueError('Solver proposals may only change registered retained-evidence parameters.')
-    patch = {k: (domains[k].project(v) if k.endswith('_support') or v != parameter(config.data, k) else v)
+    patch = {k: (domains[k].project(v) if k.endswith('_support') or (k.endswith('sharpness') and v is not None) or v != parameter(config.data, k) else v)
              for k, v in changes.items() if k not in categories}
     patch.update(categories)
     def value(key):
