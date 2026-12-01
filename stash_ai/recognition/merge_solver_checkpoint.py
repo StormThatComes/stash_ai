@@ -62,6 +62,7 @@ def fingerprint(config,goals,db,settings):
     return dict(format=2,source=source,code=code.hexdigest(),
                 configuration=digest(plain(config.data)),document_version=config.document_version,
                 goals=digest(goals),settings=settings,
+                **({'complete_cast_scenes': goals['complete_cast_scenes']} if goals.get('complete_cast_scenes') else {}),
                 database=str(config.database.resolve()),config_path=str(config.source_path))
 
 

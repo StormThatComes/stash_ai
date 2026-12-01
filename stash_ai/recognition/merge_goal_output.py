@@ -16,8 +16,10 @@ def explain(result):
         conflicting_trials=[dict(trial=name, conflicts=item['goal_result']['conflicts'])
             for name, item in simulation.get('trials', {}).items() if not item['goal_result']['disjoint']],
         conclusion='Best among completed trials, including baseline; neither global optimality nor impossibility is proved.')
-    if result.get('status') in ('strict_config_blocked', 'strict_config_budget'):
+    if result.get('status') in ('strict_config_blocked', 'strict_config_budget', 'complete_cast_blocked'):
         result['explanation']['conclusion'] = summary(result)
+    if result.get('complete_cast_violations'):
+        result['explanation']['unresolved'] = result['complete_cast_violations']
     feedback = trial.get('solver_feedback', {})
     if feedback:
         result['explanation']['solver_feedback'] = feedback
@@ -155,6 +157,7 @@ def export(config, result, output, yaml_output, *, yaml_owner=None, yaml_mode='f
     result['provenance'] = dict(code_sha256=code_hash.hexdigest(), snapshot_sha256=result.get('snapshot_sha256'), configuration_sha256=digest(plain(config.data)),
         source_sha256=hashlib.sha256(config.source).hexdigest(), namespace=result['namespace'],
         goals_sha256=digest(dict(groups=result['groups'], goal_policy=result.get('goal_policy'),
+            **({'complete_cast_scenes': result['complete_cast_scenes']} if result.get('complete_cast_scenes') else {}),
             **{kind + '_exclusions': result[kind + '_exclusions'] for kind in KINDS if result.get(kind + '_exclusions')})),
         validity='Same retained evidence, scope, model, code and joint scene selection; changed media requires revalidation.')
     explain(result)
@@ -216,6 +219,10 @@ def summary(result):
             scope_hint = 'simulation.selection' if result.get('yaml_export_mode') == 'diff' else 'run_argv'
             input_lines.append(f'Recommendations apply only to replayed scenes; use {scope_hint} from the JSON report.')
     if selected is None:
+        if result.get('status') == 'complete_cast_blocked':
+            return 'No completed configuration preserves the declared cast. ' + ' · '.join(
+                f"Scene {r['scene']}: limit {r['maximum']}, actual {r['actual']}, unrepresented {r['unrepresented']}"
+                for r in result['complete_cast_violations'])
         if result.get('status') == 'strict_config_budget':
             return 'Strict solver requires --max-trials of at least 2 to compare the input and a compliant repair.'
         if result.get('status') == 'strict_config_blocked':

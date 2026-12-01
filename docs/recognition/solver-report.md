@@ -258,3 +258,18 @@ changes are not accuracy estimates; labels of other people are unknown.
 Compact console output identifies the search phase, the first changed parameter against the previous winner, and the most frequent sampled blocker per unresolved set (up to three sets). Where retained evidence supplies an address, the message includes its scene and cue. A partial diagnostic budget is reported once per affected signal.
 
 Held-out evaluation reports baseline and winner replays separately, followed by each omitted cue window. Its summary compares fragments and false joins for all labels and for back/entangled slices, then lists lost and joined pairs for the windows.
+
+Use `--complete-cast-scenes 32,51-55,65` to declare scenes whose current
+accepted cast is complete. Inclusive ranges, single IDs and repeated flags are
+combined. Each named scene needs a complete compatible current scan. A complete
+empty scan has a ceiling of zero. The solver freezes each ceiling from the
+retained snapshot before replay, counting each local identity once across face
+and accepted body memberships, including unpublished identities.
+
+After each rebuild, a marked scene may keep its cast size or shrink through
+consolidation. When it shrinks, every original identity must still have assigned
+evidence in that scene. A trial violating any scene can guide subsequent search,
+but cannot supply the live winner, full configuration or YAML diff. If every
+trial violates the declaration, the report returns `complete_cast_blocked` and
+the command exits with code 2. Scene checks and frozen ceilings appear in the
+JSON report. Changing the declaration requires a fresh checkpoint.

@@ -4,7 +4,7 @@ from .models import namespace
 from .merge_goal_index import evaluation_scope
 
 
-def resolve(db, config, sets, *, scope=None, by_performer=True, policy='identity', scene_exclusions=(),
+def resolve(db, config, sets, *, scope=None, by_performer=True, policy='identity', scene_exclusions=(), complete_cast_scenes=(),
             observation_exclusions=(), physical_pairs=(), observation_inclusions=(), track_inclusions=()):
     from .merge_goal_identity import POLICY, freeze
     from .merge_goal_sets import freeze_set
@@ -96,6 +96,9 @@ def resolve(db, config, sets, *, scope=None, by_performer=True, policy='identity
         result['goal_policy']['continuity'] = 'face_or_body'
         from .physical_goal import freeze as freeze_physical
         freeze_physical(db, config, result, pairs)
+    if complete_cast_scenes:
+        from .complete_cast import freeze as freeze_cast
+        result['complete_cast_scenes'] = freeze_cast(db, config, scope, complete_cast_scenes)
     if exclusions:
         result['scene_exclusions'] = exclusions
     if samples:
@@ -157,6 +160,7 @@ def execute(args, config):
             with report_phase('Resolve goals'):
                 result = resolve(db, config, sets, scope=args.scope, by_performer=args.identity_id is None,
                                  policy=getattr(args, 'goal_policy', 'identity'),
+                                 complete_cast_scenes=getattr(args, 'complete_cast_scenes', ()),
                                  scene_exclusions=getattr(args, 'exclude_performer_scene', None) or (),
                                  observation_exclusions=getattr(args, 'exclude_performer_observation', None) or (),
                                  physical_pairs=getattr(args,'physical_pair',()),
@@ -231,7 +235,7 @@ def execute(args, config):
             if paths:
                 text += '\n  ' + ' · '.join(paths)
         print(text, file=sys.stderr, flush=True)
-    return 130 if result.get('interrupted') else 2 if result.get('status') in ('no_compatible_scans', 'strict_config_blocked', 'strict_config_budget') else 0
+    return 130 if result.get('interrupted') else 2 if result.get('status') in ('no_compatible_scans', 'strict_config_blocked', 'strict_config_budget', 'complete_cast_blocked') else 0
 
 
 @evaluation_scope
@@ -317,7 +321,11 @@ def assess(goals, observations, retained, predicted):
     from .merge_scene_exclusions import apply as apply_exclusions
     from .positive_observations import assess as assess_positive
     assess_positive(goals, result, observations, predicted)
-    return apply_exclusions(goals, attach(goals, result, observations, predicted), observations, predicted)
+    apply_exclusions(goals, attach(goals, result, observations, predicted), observations, predicted)
+    if limits := goals.get('complete_cast_scenes'):
+        from .complete_cast import assess as assess_cast
+        assess_cast(limits, result, observations, retained, predicted)
+    return result
 
 
 def evaluate(config, goals, db, variants=None):
@@ -329,6 +337,13 @@ def evaluate(config, goals, db, variants=None):
 
 def objective(status):
     """Fair lexicographic objective; larger sets cannot hide an untouched smaller set."""
+    if 'cast_satisfied' in status:
+        from .complete_cast import violations
+        failed = violations(status)
+        excess = sum(max(0, row['actual'] - row['maximum']) for row in failed)
+        lost = sum(row['unrepresented'] for row in failed)
+        rest = {k: v for k, v in status.items() if k != 'cast_satisfied'}
+        return (status['cast_satisfied'], -len(failed), -excess, -lost) + objective(rest)
     if 'outside_preserved' in status:
         unguarded = {k: v for k, v in status.items() if k != 'outside_preserved'}
         return (status['outside_preserved'],) + objective(unguarded)
@@ -373,7 +388,8 @@ def objective(status):
 def unmet_conditions(status):
     """Every unsatisfied goal, including empty members and cross-set merges."""
     from .merge_scene_exclusions import KINDS
-    violations = list(status.get('outside_violations', []))
+    from .complete_cast import violations as cast_violations
+    violations = cast_violations(status) + list(status.get('outside_violations', []))
     violations.extend(dict(r, reason='positive_observation_unmatched') for r in status.get('positive_observations', ()) if not r['satisfied'])
     violations.extend(r for kind in KINDS for r in status.get(kind + '_exclusion_violations', ()))
     if status.get('goal_policy', {}).get('name') == 'identity':

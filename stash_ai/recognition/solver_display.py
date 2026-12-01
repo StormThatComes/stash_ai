@@ -197,7 +197,7 @@ class SolverDisplay:
         return None
 
     def finish(self, result):
-        if result.get('status') in ('strict_config_blocked', 'strict_config_budget'):
+        if result.get('status') in ('strict_config_blocked', 'strict_config_budget', 'complete_cast_blocked'):
             from .merge_goal_output import summary
             return summary(result)
         search = result.get('search', {})
