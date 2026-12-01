@@ -10,7 +10,7 @@ def compact(config, previous, fresh, *, parents=(), limit=128):
     for key in sorted(previous.keys() | fresh.keys()):
         current = parameter(config.data, key)
         old, new = set(previous.get(key, ())), set(fresh.get(key, ()))
-        if key.endswith('_support') and key in domains:
+        if key.endswith(('_support', 'sharpness')) and key in domains:
             # Many distinct evidence counts can yield the same legal threshold.
             old = {domains[key].project(value) for value in old}
             new = {domains[key].project(value) for value in new}

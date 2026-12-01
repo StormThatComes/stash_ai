@@ -145,8 +145,15 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     from .merge_solver_polish import Polisher, allowance
     from .merge_solver_tighten import Tightener
     from .merge_solver_domains import support_baseline_changes
+    from .offline_evaluation import _selection
+    from .solver_sharpness import MINIMUM, with_measured_floors
+    inputs = {}
+    replay_scope, scans = _selection(db, config, None, goals['scope'], allow_partial=True, diagnostics=inputs)
+    config = with_measured_floors(config, db, goals, scans)
     input_config = config
     baseline_changes = support_baseline_changes(config)
+    baseline_changes.update({key: floor for key, floor in config.solver_sharpness_floors
+                             if parameter(config.data, key) < MINIMUM})
     if strict is None:
         strict = input_config.data['execution']['solver_strict']
     strict_policy = None
@@ -181,11 +188,8 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     from .merge_solver_bidirectional import BidirectionalSearch
     from .merge_solver_milestones import measurements as milestones
     from .hybrid_query_observer import observe_queries
-    from .offline_evaluation import _selection
     from .merge_solver_options import compact
     from .merge_goal_index import current as goal_index
-    inputs = {}
-    replay_scope, scans = _selection(db, config, None, goals['scope'], allow_partial=True, diagnostics=inputs)
     if scans and compare_input and maximum == 1:
         return dict(status='strict_config_budget', selected_trial=None, best_result=None, recommendation=None,
                     config_policy=dict(mode='strict', input_issues=strict_policy.input_issues,
@@ -254,6 +258,9 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     robustness = {}
     written_winner = None
     def check_proposal(changes):
+        for key, _ in config.solver_sharpness_floors:
+            if changes.get(key, parameter(input_config.data, key)) < MINIMUM:
+                raise ValueError(f'Solver winner requires a positive sharpness floor for {key}.')
         if strict_policy:
             strict_policy.verify(patched(input_config, changes))
     def score_trial(name, status, outside):

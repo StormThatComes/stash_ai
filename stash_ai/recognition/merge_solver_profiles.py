@@ -24,7 +24,7 @@ def admission(config):
     keys = [k for k in domains if k.startswith('clustering.min_') or k == 'clustering.max_anchor_pose_deviation'
             or k.startswith('sapiensid.identities.anchor_min_')]
     values = {k: (max(parameter(config.data, k), domains[k].high) if domains[k].relax > 0
-                  else min(parameter(config.data, k), domains[k].low))
+                  else min(parameter(config.data, k), domains[k].project(0)))
               for k in keys if parameter(config.data, k) is not None}
     return normalize(config, values)
 

@@ -72,7 +72,7 @@ def gate_values(key, current, measured, *, domain=None):
         low=0 if key.endswith('min_appearance_distance') else 1
         local = (max(low, current-1), max(low, current//2), low, current+1)
     elif key.endswith('sharpness'):
-        local = (current*.8,current*.5,0.,current+max(1.,current*.2),current*2)
+        local = (current*.8,current*.5,current+max(1.,current*.2),current*2)
     elif key.endswith('ambiguity_margin'):
         local = (current/2, 0., current/4, min(1., current+.02), min(1., current*2))
     else:
