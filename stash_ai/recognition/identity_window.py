@@ -7,6 +7,7 @@ from functools import partial
 
 from .identity_inspection import IdentityReader, PAGE_SIZE
 from .inspection_advice import describe as describe_advice
+from .inspection_clipboard import CopyObservationIDs
 from .inspection_images import InspectorImages as ImagePair
 from .inspection_runtime import Worker, Cache, stamp, local, check_cancelled
 from .inspection_visual import Visual
@@ -145,6 +146,10 @@ class Inspector(Visual, Diagnostics):
         self.build_visual(right)
         self.build_diagnostics(right)
         self.rows = {}
+        self.copy_ids_button = CopyObservationIDs(self.listing.master, self.listing, self.selected_observation_ids,
+                                                  self.status.set)
+        self.copy_ids_button.grid(row=3, column=0, columnspan=2, sticky='w', pady=(3, 0))
+        self.listing.bind('<<TreeviewSelect>>', self.copy_ids_button.sync_selection, add='+')
         self.poll_id = root.after(30, self.poll)
         self.search()
 
@@ -178,6 +183,9 @@ class Inspector(Visual, Diagnostics):
         self.next = ttk.Button(buttons, text='Next', command=lambda: self.page(1))
         self.prev.pack(side='left')
         self.next.pack(side='left')
+
+    def selected_observation_ids(self):
+        return list(dict.fromkeys(self.rows[item]['id'] for item in self.listing.selection() if item in self.rows))
 
     def text(self, value):
         self.notes.configure(state='normal')

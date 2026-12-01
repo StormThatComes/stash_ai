@@ -54,6 +54,17 @@ def test_desktop_performer_graph_navigation_and_shutdown(tmp_path):
     try:
         wait(lambda:bool(ui.rows) and ui.summary_data is not None)
         assert ui.summary_data['observations']==7
+        item = next(iter(ui.rows))
+        ui.listing.selection_set(item)
+        root.update()
+        ui.copy_ids_button.invoke()
+        address = ui.rows[item]['id']
+        assert root.clipboard_get() == address
+        ui.listing.selection_set(ui.listing.parent(item))
+        root.update()
+        assert ui.copy_ids_button.instate(['disabled'])
+        ui.listing.event_generate('<<Copy>>')
+        assert root.clipboard_get() == address
         graph=GraphWindow(ui);ui.visual_windows.append(graph)
         wait(lambda:graph.graph is not None)
         assert graph.graph['total']==7
@@ -86,9 +97,17 @@ def test_desktop_performer_graph_navigation_and_shutdown(tmp_path):
                      if label == 'Anchor' and graph.item_nodes[item] == target['id'])
         graph.canvas.tag_raise(badge)  # Exercise double-clicking the label even if two nodes overlap.
         x, y = graph.canvas.coords(badge)
-        graph.activate(SimpleNamespace(x=round(x), y=round(y)))
+        click = SimpleNamespace(x=round(x), y=round(y))
+        graph.press(click)
+        graph.release(click)
+        assert graph.copy_ids_button.instate(['!disabled'])
+        graph.canvas.event_generate('<<Copy>>')
+        assert root.clipboard_get() == target['observation']
+        graph.activate(click)
         wait(lambda:ui.current_row is not None and ui.current_row['id']==target['observation'] and ui.detail_data is not None)
-        graph.collapse_all();graph.refresh()
+        graph.collapse_all()
+        assert graph.copy_ids_button.instate(['disabled'])
+        graph.refresh()
         wait(lambda:not graph.loading and graph.worker.future is None)
         assert graph.thumbnail_items
         graph.refresh()  # Closing also cancels a load before any completion arrives.

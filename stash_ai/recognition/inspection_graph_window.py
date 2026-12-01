@@ -5,6 +5,7 @@ from queue import Queue, Empty, Full
 from PIL import ImageTk
 import tkinter as tk
 from tkinter import font as tkfont, ttk, simpledialog
+from .inspection_clipboard import CopyObservationIDs
 from .inspection_runtime import Worker, stamp
 from .inspection_graph import build, PAGE_SIZE
 from .inspection_graph_layout import initial, step, project, node_role
@@ -68,6 +69,9 @@ class GraphWindow:
         self.canvas.pack(fill='both',expand=True)
         self.info=tk.Text(self.window,height=6,wrap='word',state='disabled');self.info.pack(fill='x')
         self.status=ttk.Label(self.window,wraplength=1100);self.status.pack(fill='x')
+        self.copy_ids_button = CopyObservationIDs(bar, self.canvas, self.selected_observation_ids,
+                                                 lambda message: self.status.configure(text=message))
+        self.copy_ids_button.pack(side='left')
         self.canvas.bind('<ButtonPress-1>',self.press);self.canvas.bind('<B1-Motion>',self.drag)
         self.canvas.bind('<ButtonRelease-1>',self.release);self.canvas.bind('<Button-3>',self.unpin)
         self.canvas.bind('<Double-Button-1>',self.activate);self.canvas.bind('<Motion>',self.hover)
@@ -90,10 +94,15 @@ class GraphWindow:
         self.status.configure(text='Preparing graph and retained observation thumbnails…')
         self.worker.request(partial(build,self.reader,offset=self.offset,**self.filters),self.loaded,self.load_error)
 
+    def selected_observation_ids(self):
+        node = self.nodes.get(self.selected)
+        return [node['observation']] if not self.loading and node and node['type'] == 'observation' else []
+
     def set_controls(self, enabled):
         for bar in self.action_bars:
             for widget in bar.winfo_children():
                 widget.state(['!disabled'] if enabled else ['disabled'])
+        self.copy_ids_button.sync_selection()
 
     def page(self, direction):
         if self.loading:return
@@ -185,6 +194,7 @@ class GraphWindow:
         projected=dict(self.graph,edges=self.graph['edges']+self.similarity_edges)
         self.display,self.groups=project(projected,self.expanded)
         self.nodes={n['id']:n for n in self.display['nodes']}
+        self.copy_ids_button.sync_selection()
         self.positions=initial(self.nodes,self.positions)
         self.pinned.intersection_update(self.positions)
         self.iterations=0
@@ -261,12 +271,17 @@ class GraphWindow:
 
     def press(self,event):
         self.physics.invalidate();self.dragging=self.at(event);self.drag_start=(event.x,event.y)
+        self.canvas.focus_set()
         if self.dragging:
             self.selected=self.dragging;self.describe(self.nodes[self.selected]);self.draw()
         else:
             items=self.canvas.find_overlapping(event.x-3,event.y-3,event.x+3,event.y+3)
             edge=next((self.item_edges[i] for i in items if i in self.item_edges),None)
-            if edge:self.describe(edge)
+            if edge:
+                self.selected = None
+                self.describe(edge)
+                self.draw()
+        self.copy_ids_button.sync_selection()
 
     def drag(self,event):
         if self.drag_start is None:return

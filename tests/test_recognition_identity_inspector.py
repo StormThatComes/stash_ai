@@ -457,6 +457,15 @@ def test_native_scene_tree_expands_all_scenes_and_unassigned_rejections(tmp_path
         assert 'Suggested next steps' in ui.notes.get('1.0','end')
         assert 'YAML patch to test:' in ui.notes.get('1.0','end')
         assert ui.images.panels['A'].image.size==(37,43)
+        ui.copy_ids_button.invoke()
+        assert root.clipboard_get() == 'rejected-face'
+        body_leaf = next(k for k, row in ui.rows.items() if row['id'] == 'withheld-body')
+        ui.listing.selection_set(leaf, body_leaf)
+        root.update()
+        ui.listing.focus_force()
+        shortcut = '<Command-c>' if root.tk.call('tk', 'windowingsystem') == 'aqua' else '<Control-c>'
+        ui.listing.event_generate(shortcut)
+        assert set(root.clipboard_get().split(',')) == {'rejected-face', 'withheld-body'}
         from stash_ai.recognition.identity_window import describe
         attempt = ui.branches[unknown]['reader'].detail('face','unmatched-face')['trace']
         assert 'No competitor result retained' not in describe(attempt)
