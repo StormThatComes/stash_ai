@@ -25,7 +25,7 @@ def strict_sql(observation='o', member='m'):
     return (f"COALESCE((SELECT CASE WHEN c.status='accepted' AND c.person={member}.person "
             f"AND json_extract(c.payload,'$.reason') IN ({reasons}) THEN 1 ELSE 0 END "
             f"FROM candidates c WHERE {observation_sql('c')}={observation}.id "
-            "ORDER BY c.rowid DESC LIMIT 1),1)")
+            f"ORDER BY c.rowid DESC LIMIT 1),{member}.person IS NOT NULL)")
 
 
 def index(db):

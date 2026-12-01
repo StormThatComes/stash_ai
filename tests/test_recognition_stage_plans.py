@@ -91,7 +91,7 @@ def test_previous_body_policy_rebuilds_only_selected_decisions_from_retained_emb
 
     with monkeypatch.context() as previous:
         if revision == 'local':
-            previous.setattr(body_identity, 'LOCAL_POLICY_VERSION', 'body-local-v55-contact-mask-policy')
+            previous.setattr(body_identity, 'LOCAL_POLICY_VERSION', 'body-local-v56-witness-cohesion')
         else:
             # The previous final membership policy was the scene policy alone.
             previous.setattr(body_identity, 'policy', body_identity.local_policy)
