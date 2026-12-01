@@ -12,6 +12,12 @@ from .threshold_boundaries import strictly_above
 
 
 def analyse(db, config, goals):
+    from .merge_scene_exclusions import constraints
+    return boundaries(db, config, list(constraints(goals)))
+
+
+def boundaries(db, config, exclusions):
+    """Measure candidate rejection thresholds between pairs of frozen sample banks."""
     from .body_identity import available, enabled, vector as body_vector
     from .body_observations import contract as body_contract
     from .clustering import vector as face_vector
@@ -52,8 +58,6 @@ def analyse(db, config, goals):
             f'(SELECT value FROM json_each(?)) AND o.embedding IS NOT NULL{guard}{where} '
             f'ORDER BY o.{column} LIMIT ?', (encoded(ids), *params, limit+1)).fetchall()
         return [vector(r) for r in rows[:limit]], len(rows) > limit
-    from .merge_scene_exclusions import constraints
-    exclusions = list(constraints(goals))
     coverage = defaultdict(int)
     for index, item in enumerate(exclusions):
         # Reserve capacity for later exclusions before distributing this share across modes.
@@ -77,7 +81,8 @@ def analyse(db, config, goals):
             low, mean, high, _ = reference_stats(left, right, max_bytes=working)
             comparisons += len(left)*len(right)
             coverage[kind] += len(left)*len(right)
-            evidence.append(dict(set=item['set'], scene=item['scene'], evidence_kind=kind,
+            evidence.append(dict(evidence_kind=kind,
+                **{k: item[k] for k in ('set', 'scene', 'performer_id') if k in item},
                 **({'requested_observation_ids': item['requested_observation_ids']}
                    if 'requested_observation_ids' in item else {}),
                 minimum=low, mean=mean, maximum=high, positive_samples=len(left), negative_samples=len(right),

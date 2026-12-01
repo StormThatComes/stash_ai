@@ -79,6 +79,9 @@ def configuration_document(config, recommendation, inputs, *, mode='full'):
                            f"soft units lost/reassigned: {diagnostics['soft_lost_units']}. See JSON evidence details.\n")
                 header += ('# Preservation uses set scene coverage; member representation and soft budgets are diagnostics.\n')
                 header += '# Full consolidation also requires the frozen core quorum in each protected scene.\n'
+            if diagnostics.get('performer_splits'):
+                from .performer_splits import summary_lines
+                header += ''.join(f'# {line.strip()}\n' for line in summary_lines(diagnostics))
             if diagnostics.get('scene_exclusions'):
                 header += '# Explicit performer/scene exclusions were evaluated; see JSON. These are not runtime overrides.\n'
             if diagnostics.get('observation_exclusions'):
@@ -157,6 +160,7 @@ def export(config, result, output, yaml_output, *, yaml_owner=None, yaml_mode='f
     result['provenance'] = dict(code_sha256=code_hash.hexdigest(), snapshot_sha256=result.get('snapshot_sha256'), configuration_sha256=digest(plain(config.data)),
         source_sha256=hashlib.sha256(config.source).hexdigest(), namespace=result['namespace'],
         goals_sha256=digest(dict(groups=result['groups'], goal_policy=result.get('goal_policy'),
+            **({'performer_splits': result['performer_splits']} if result.get('performer_splits') else {}),
             **({'complete_cast_scenes': result['complete_cast_scenes']} if result.get('complete_cast_scenes') else {}),
             **{kind + '_exclusions': result[kind + '_exclusions'] for kind in KINDS if result.get(kind + '_exclusions')})),
         validity='Same retained evidence, scope, model, code and joint scene selection; changed media requires revalidation.')
@@ -245,6 +249,8 @@ def summary(result):
     lines.extend(line for group in goal['groups'] for line in group_summary_lines(group))
     from .merge_scene_exclusions import summary_lines
     lines.extend(summary_lines(goal))
+    from .performer_splits import summary_lines as split_lines
+    lines.extend(split_lines(goal))
     if 'feasibility' in result:
         from .merge_solver_feasibility import lines as feasibility_lines
         lines.extend(feasibility_lines(result['feasibility']))

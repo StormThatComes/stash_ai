@@ -239,6 +239,14 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     if excluded:
         for key, values in excluded['options'].items():
             options.setdefault(key, []).extend(values)
+    split_probes = deque()
+    if goals.get('performer_splits') and scans:
+        from .merge_exclusion_feedback import boundaries
+        from .performer_splits import proposal_pairs
+        split_bounds = boundaries(db, config, list(proposal_pairs(goals)))
+        split_probes.extend(split_bounds['proposals'])
+        for key, values in split_bounds['options'].items():
+            options.setdefault(key, []).extend(values)
     options = compact(config, {}, options)
     initial_hybrid = public(hybrid)
     hybrid_changes = list(hybrid['proposals'])
@@ -451,10 +459,6 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             trials += 1
         while pending_search:
             yield None
-        if compare_scene_strategies:
-            from .solver_trial_schedule import schedule_scene_trials
-            trials = yield from schedule_scene_trials(config, plans, strict_policy, request, trials,
-                search_limit, scene_trials, summaries, session.failures, scores, ranking, finalists, feedback)
         for epoch, total_budget in enumerate(budget_history):
             if epoch:
                 previous_limit = search_limit
@@ -469,6 +473,26 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                 normal_exhausted = False
                 polishing = tightening_reserve = stop_reason = None
                 request.independent = False
+            # Try measured separation gates before scene profiles consume a small budget.
+            while split_probes and trials < search_limit and any(
+                    not row['satisfied'] for row in summaries[best]['performer_splits']):
+                admitted = admit_trial(config, goals['namespace'], split_probes.popleft(), strict_policy, plans)
+                if admitted is None:
+                    continue
+                patch, variant = admitted
+                name = f'trial-{trials}'
+                family = 'hybrid' if any(r['parameter'].startswith(PERSON_PREFIX) for r in patch['changes']) else 'face'
+                strategy = 'split_performer_boundary'
+                plan = plans.register(name, patch, family=family, phase='separation', parent='baseline', strategy=strategy)
+                pending_search[name] = plan.changes, family, 'separation', 'baseline', strategy
+                yield name, variant
+                trials += 1
+            while pending_search:
+                yield None
+            if compare_scene_strategies and not epoch:
+                from .solver_trial_schedule import schedule_scene_trials
+                trials = yield from schedule_scene_trials(config, plans, strict_policy, request, trials,
+                    search_limit, scene_trials, summaries, session.failures, scores, ranking, finalists, feedback)
             while trials < search_limit and attempts < search_limit * 100:
                 reserve = allowance(search_limit, plans.changes_for(best),
                     feedback[best]['provenance']['active_parameters'])

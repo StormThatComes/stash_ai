@@ -58,6 +58,9 @@ def verbose_progress(maximum):
             from .merge_scene_exclusions import summary_lines
             for line in summary_lines(item['goal_result']):
                 print(line, file=sys.stderr, flush=True)
+            from .performer_splits import summary_lines as split_lines
+            for line in split_lines(item['goal_result']):
+                print(line, file=sys.stderr, flush=True)
             construction = item['goal_result'].get('construction')
             if construction:
                 merged = [g['index']+1 for g in construction['groups'] if g['merged']]

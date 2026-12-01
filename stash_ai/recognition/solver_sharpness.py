@@ -24,6 +24,10 @@ def with_measured_floors(config, db, goals, scans):
     selected = {row['id'] for row in scans}
     ids = (row['id'] for group in goals['groups'] for member in group['members']
            for row in member['observations'] if row['scan'] in selected)
+    if goals.get('performer_splits'):
+        from itertools import chain
+        from .performer_splits import addresses
+        ids = chain(ids, addresses(goals))
     measurements = {}
 
     def record(kind, rows):

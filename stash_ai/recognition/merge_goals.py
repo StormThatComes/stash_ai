@@ -5,7 +5,7 @@ from .merge_goal_index import evaluation_scope
 
 
 def resolve(db, config, sets, *, scope=None, by_performer=True, policy='identity', scene_exclusions=(), complete_cast_scenes=(),
-            observation_exclusions=(), physical_pairs=(), observation_inclusions=(), track_inclusions=()):
+            observation_exclusions=(), physical_pairs=(), observation_inclusions=(), track_inclusions=(), split_performers=()):
     from .merge_goal_identity import POLICY, freeze
     from .merge_goal_sets import freeze_set
     from .reference_roles import strict_sql
@@ -17,7 +17,7 @@ def resolve(db, config, sets, *, scope=None, by_performer=True, policy='identity
         policy = 'identity'
     if policy not in ('identity', 'strict'):
         raise ValueError('Goal policy must be identity, identity-physical or strict.')
-    if not sets or any(not group for group in sets):
+    if (not sets and not split_performers) or any(not group for group in sets):
         raise ValueError('Merge goals require nonempty sets.')
     groups, owners = [], {}
     diagnostics = dict(format=1, roles='input_reference_eligibility',
@@ -39,6 +39,10 @@ def resolve(db, config, sets, *, scope=None, by_performer=True, policy='identity
                 requested_ids=[], observations=[]))
             item['requested_ids'].append(identifier)
         groups.append(dict(index=index, members=list(members.values())))
+    splits = []
+    if split_performers:
+        from .performer_splits import freeze as freeze_splits
+        scope, splits = freeze_splits(db, config, scope, split_performers, owners)
     from .merge_scene_exclusions import resolve as resolve_exclusions, freeze_targets
     exclusions = resolve_exclusions(db, config, scene_exclusions, scope, owners)
     from .merge_observation_exclusions import resolve as resolve_observations
@@ -96,6 +100,8 @@ def resolve(db, config, sets, *, scope=None, by_performer=True, policy='identity
         result['goal_policy']['continuity'] = 'face_or_body'
         from .physical_goal import freeze as freeze_physical
         freeze_physical(db, config, result, pairs)
+    if splits:
+        result['performer_splits'] = splits
     if complete_cast_scenes:
         from .complete_cast import freeze as freeze_cast
         result['complete_cast_scenes'] = freeze_cast(db, config, scope, complete_cast_scenes)
@@ -150,16 +156,19 @@ def execute(args, config):
         from .solver_validation import read_manifest
         validation_manifest = read_manifest(validation_path)
         excluded_scenes = validation_manifest[0]
-    sets = args.performer_set or [args.performer_id or args.identity_id]
+    ids = args.performer_id or args.identity_id
+    sets = args.performer_set or ([ids] if ids else [])
+    split_performers = getattr(args, 'split_performer', ())
+    first_id = sets[0][0] if sets else split_performers[0][0]
     from .report_snapshot import snapshot
     from contextlib import ExitStack
     with ExitStack() as snapshots:
         with report_phase('Prepare report inputs'):
-            db = snapshots.enter_context(snapshot(config, sets[0][0], scope=args.scope, by_performer=args.identity_id is None,
+            db = snapshots.enter_context(snapshot(config, first_id, scope=args.scope, by_performer=args.identity_id is None,
                                                   excluded_scenes=excluded_scenes))
             with report_phase('Resolve goals'):
                 result = resolve(db, config, sets, scope=args.scope, by_performer=args.identity_id is None,
-                                 policy=getattr(args, 'goal_policy', 'identity'),
+                                 policy=getattr(args, 'goal_policy', 'identity'), split_performers=split_performers,
                                  complete_cast_scenes=getattr(args, 'complete_cast_scenes', ()),
                                  scene_exclusions=getattr(args, 'exclude_performer_scene', None) or (),
                                  observation_exclusions=getattr(args, 'exclude_performer_observation', None) or (),
@@ -238,6 +247,22 @@ def execute(args, config):
     return 130 if result.get('interrupted') else 2 if result.get('status') in ('no_compatible_scans', 'strict_config_blocked', 'strict_config_budget', 'complete_cast_blocked') else 0
 
 
+def _outsider_counts(goals, retained, predicted, counts, goal_ids):
+    from .solver_slot_index import Slots
+    from .merge_goal_index import current as current_goals
+    index = current_goals()
+    if isinstance(retained, Slots) and index is not None and index.goals is goals:
+        outsider_counts = predicted.outsider_counts(counts)
+        outsider_total = sum(outsider_counts.values())
+        additional = sorted(owner for owner, n in outsider_counts.items() if owner is not None and n)
+    else:
+        owner_rows = predicted.for_owners(counts) if hasattr(predicted, 'for_owners') else predicted.items()
+        outsiders = {k for k,v in owner_rows if v is not None and v in counts and k not in goal_ids}
+        outsider_total = len(outsiders)
+        additional = sorted({retained[k] for k in outsiders if retained.get(k) is not None})
+    return outsider_total, additional
+
+
 @evaluation_scope
 def assess(goals, observations, retained, predicted):
     """Evaluate final memberships, including partial losses and outsider bridges."""
@@ -245,6 +270,8 @@ def assess(goals, observations, retained, predicted):
     groups, owners = [], {}
     goal_ids = {r['id'] for g in goals['groups'] for m in g['members'] for r in m['observations']}
     goal_ids.update(oid for values in goals.get('physical_alternatives', {}).values() for oid in values)
+    from .performer_splits import addresses as split_addresses
+    goal_ids.update(split_addresses(goals))
     for group in goals['groups']:
         members, counts, complete_owners = [], Counter(), Counter()
         destination_fractions = Counter()
@@ -274,18 +301,7 @@ def assess(goals, observations, retained, predicted):
                 resulting_identities=dict(destinations), fully_assigned_to_one=complete))
         for destination in counts:
             owners.setdefault(destination, []).append(group['index'])
-        from .solver_slot_index import Slots
-        from .merge_goal_index import current as current_goals
-        index = current_goals()
-        if isinstance(retained, Slots) and index is not None and index.goals is goals:
-            outsider_counts = predicted.outsider_counts(counts)
-            outsider_total = sum(outsider_counts.values())
-            additional = sorted(owner for owner, n in outsider_counts.items() if owner is not None and n)
-        else:
-            owner_rows = predicted.for_owners(counts) if hasattr(predicted, 'for_owners') else predicted.items()
-            outsiders = {k for k,v in owner_rows if v is not None and v in counts and k not in goal_ids}
-            outsider_total = len(outsiders)
-            additional = sorted({retained[k] for k in outsiders if retained.get(k) is not None})
+        outsider_total, additional = _outsider_counts(goals, retained, predicted, counts, goal_ids)
         largest = max(complete_owners.values(), default=0)
         groups.append(dict(index=group['index'], members=members, missing=missing, withheld=lost,
             outsider_observations=outsider_total, additional_retained_identities=additional,
@@ -322,6 +338,11 @@ def assess(goals, observations, retained, predicted):
     from .positive_observations import assess as assess_positive
     assess_positive(goals, result, observations, predicted)
     apply_exclusions(goals, attach(goals, result, observations, predicted), observations, predicted)
+    from .performer_splits import assess as assess_splits
+    assess_splits(goals, result, observations, predicted)
+    for split in result.get('performer_splits', ()):
+        split['outsider_observations'], _ = _outsider_counts(goals, retained, predicted,
+                                                            split['resulting_identities'], goal_ids)
     if limits := goals.get('complete_cast_scenes'):
         from .complete_cast import assess as assess_cast
         assess_cast(limits, result, observations, retained, predicted)
@@ -357,6 +378,13 @@ def objective(status):
         return (status['admissible'], satisfied(status),
                 -sum(not r['satisfied'] for r in results),
                 -sum(r['matching_count'] for r in results)) + objective(unguarded)
+    if 'performer_splits' in status:
+        splits = status['performer_splits']
+        rest = {k: v for k, v in status.items() if k != 'performer_splits'}
+        return (status['admissible'], status['disjoint'], sum(r['satisfied'] for r in splits),
+                -sum(r['unresolved_samples'] for r in splits),
+                -sum(len(r['example_owners']) - r['distinct_examples'] for r in splits),
+                -sum(max(0, r['required_owners'] - r['owners']) for r in splits)) + objective(rest)
     if 'positive_observations' in status:
         rest = {k:v for k,v in status.items() if k != 'positive_observations'}
         goals = status['positive_observations']
@@ -367,6 +395,8 @@ def objective(status):
                 -sum(r.get('owner_switches',0) for r in goals),
                 -max((r.get('longest_unmatched_run',0) for r in goals),default=0),
                 -max((r.get('longest_unmatched_cue_span',0) for r in goals),default=0))
+    if not status['groups']:
+        return (status['admissible'], status['fully_solved'])
     if status.get('goal_policy', {}).get('name') == 'identity':
         from .merge_goal_identity import objective as identity_objective
         return identity_objective(status)
@@ -390,6 +420,8 @@ def unmet_conditions(status):
     from .merge_scene_exclusions import KINDS
     from .complete_cast import violations as cast_violations
     violations = cast_violations(status) + list(status.get('outside_violations', []))
+    violations.extend(dict(r, reason='performer_split_unmet') for r in status.get('performer_splits', ())
+                      if not r['satisfied'])
     violations.extend(dict(r, reason='positive_observation_unmatched') for r in status.get('positive_observations', ()) if not r['satisfied'])
     violations.extend(r for kind in KINDS for r in status.get(kind + '_exclusion_violations', ()))
     if status.get('goal_policy', {}).get('name') == 'identity':
@@ -425,6 +457,7 @@ def goal_diagnostics(status):
     return dict(policy=status.get('goal_policy', dict(name='strict', version=1)),
                 strict_fully_solved=status.get('strict_fully_solved', status['fully_solved']),
                 strict_disjoint=status.get('strict_disjoint', status['disjoint']),
+                **({'performer_splits': status['performer_splits']} if 'performer_splits' in status else {}),
                 soft_lost_units=sum(g.get('soft_lost_units', 0) for g in status['groups']),
                 soft_budget_excess=sum(g.get('soft_budget_excess', 0) for g in status['groups']),
                 **{kind + '_exclusions': status[kind + '_exclusions'] for kind in KINDS

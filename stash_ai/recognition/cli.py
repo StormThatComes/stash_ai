@@ -100,6 +100,8 @@ class RecognitionParser(argparse.ArgumentParser):
                 self.error('--checkpoint/--resume require --solve')
             if result.resume and not result.checkpoint:
                 self.error('--resume requires --checkpoint')
+            if not (result.performer_set or result.performer_id or result.identity_id or result.split_performer):
+                self.error('report-merge requires --performer-set, --performer-id, --identity-id or --split-performer')
             for selector in ('performer_id', 'identity_id'):
                 values = getattr(result, selector)
                 if values is not None and len(values) < 2:
@@ -127,6 +129,15 @@ def _arguments(command, *, retained=False):
 
 def performer_set(value):
     return [stash_id(part.strip()) for part in value.split(',')]
+
+
+def split_performer(value):
+    performer, separator, values = value.partition(':')
+    examples = tuple(values.split(',')) if separator else ()
+    if separator and (len(set(examples)) < 2 or len(set(examples)) != len(examples) or
+                      any(not oid or ':' in oid or any(c.isspace() for c in oid) for oid in examples)):
+        raise argparse.ArgumentTypeError('Expected ID or ID:OBS_A,OBS_B[,OBS_C...] for distinct people.')
+    return stash_id(performer), examples
 
 
 def performer_scene(value):
@@ -338,7 +349,10 @@ def parser():
     scene_inspect.add_argument('--faces-db', type=Path, help='Existing recognition SQLite database.')
     merge_report = commands.add_parser('report-merge', allow_abbrev=False,
         help='Compare two Stash performers or internal identities and propose verified YAML changes for frozen-catalogue consolidation (offline, read-only).')
-    selector = merge_report.add_mutually_exclusive_group(required=True)
+    merge_report.add_argument('--split-performer', action='append', type=split_performer, default=[],
+        metavar='ID[:OBS_A,OBS_B,...]', help='Split a mixed Stash performer. Optional observations must '
+        'end up with different owners. Repeatable, alone or with merge sets.')
+    selector = merge_report.add_mutually_exclusive_group()
     selector.add_argument('--performer-id', action='append', type=stash_id,
         help='Stash performer ID linked to an identity; provide at least twice. Merged predecessor IDs are resolved automatically.')
     selector.add_argument('--performer-set', action='append', type=performer_set,
@@ -504,7 +518,7 @@ def _execute(args, config, services):
         from .identity_report import execute
         return execute(args, config)
     if args.command == 'report-merge':
-        if (args.solve or args.performer_set or args.complete_cast_scenes or args.exclude_performer_scene or args.exclude_performer_observation
+        if (args.solve or args.performer_set or args.split_performer or args.complete_cast_scenes or args.exclude_performer_scene or args.exclude_performer_observation
                 or args.include_performer_observation or args.include_performer_track
                 or len(args.performer_id or args.identity_id) > 2):
             from .merge_goals import execute
