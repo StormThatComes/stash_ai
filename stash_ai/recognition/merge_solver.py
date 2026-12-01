@@ -283,6 +283,9 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             parent = source['search_parent']
             robustness.setdefault(parent, []).append(scores[name].evidence >= scores[parent].evidence)
 
+    def cast_winner(name):
+        return name if name is not None and summaries[name].get('cast_satisfied', True) else None
+
     def selected(name):
         status=summaries[name]
         patch = plans.input_patch(name)
@@ -321,13 +324,16 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         best = max(scores, key=ranking)
         # Canonicalize destination UUIDs so identical partitions share a beam slot.
         labels = {}
-        outcomes[name] = digest([(oid, None if predicted.get(oid) is None else
-            labels.setdefault(predicted[oid], len(labels))) for oid in sorted(outcome_ids)])
+        partition = [(oid, None if predicted.get(oid) is None else
+            labels.setdefault(predicted[oid], len(labels))) for oid in sorted(outcome_ids)]
+        outcomes[name] = digest([partition, status['complete_cast']] if 'complete_cast' in status else partition)
         feedback[name] = latest_feedback.copy()
         latest_feedback['provenance']['trial'] = name
+        winner = cast_winner(best)
+        winner_number = int(winner.split('-')[1]) if winner and winner != 'baseline' else 0
         return dict(goal_result=status, outside_impact=outside, hybrid_solver_evidence=public(hybrid),
             solver_feedback={k:v for k,v in latest_feedback.items() if k not in ('proposals','options','hybrid_proposals')},
-            best_trial=best, best_trial_number=0 if best == 'baseline' else int(best.split('-')[1]),
+            best_trial=winner, best_trial_number=winner_number if winner is not None else None,
             **plans.trials[name].transition)
     def adopt(settings, collected):
         result, fresh, measured, changes, updated = collected
@@ -610,7 +616,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                 journal.record(name, settings, item, dict(failed=True, visits=dict(query_feedback.visits), priorities=dict(query_feedback.priorities)), None)
             return
         winner_text=(configuration_document(input_config,selected(best),inputs,mode=yaml_mode)
-                     if winner_writer and written_winner!=best else None)
+                     if winner_writer and written_winner!=best and cast_winner(best) is not None else None)
         if journal is not None:
             baseline_fields = journal.baseline_state(baseline.predictions) if name == 'baseline' else {}
             state = session.snapshot()
@@ -640,7 +646,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                     report_coverage(hybrid)
                 if getattr(progress, 'show_winner', False) and stage in ('complete', 'failed'):
                     event = dict(item, restored_result=name in session.restored or item.get('recovered_evaluation', False))
-                    if stage == 'complete' and best != reported_best:
+                    if stage == 'complete' and item['best_trial'] is not None and best != reported_best:
                         previous = reported_best
                         reported_best = best
                         from .solver_explanation import blockers
@@ -659,7 +665,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                             replay_unassigned=winner['assignment_coverage']['unassigned'],
                             strength=tuple(round(x, 4) for x in tightening.score(plans.changes_for(best))))
                     if stage == 'complete':
-                        event.update(best_trial=best, winner_state=winner_state)
+                        event.update(winner_state=winner_state)
                 progress(name, stage, event)
         finally:
             if compact_report and stage == 'complete':
@@ -688,6 +694,11 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         for name in result['trials']:
             record_probe(name)
         best = max(result['trials'], key=ranking, default=None)
+        cast_blockers = []
+        if best is not None and cast_winner(best) is None:
+            from .complete_cast import violations
+            cast_blockers = violations(summaries[best])
+            best = None
         if best is not None and not compact_report:
             from .trial_report_compaction import expand
             trial = result['trials'][best]
@@ -724,6 +735,12 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             policy_report.update(input_issues=strict_policy.input_issues, baseline_repair=proposal(input_config, baseline_changes),
                                  rejected_by_rule=dict(strict_policy.rejected), rejection_examples=strict_policy.examples, input_control_replays=int('input_control' in result and not control_restored),
                                  input_control_restored=control_restored)
+        scene_finalists = {}
+        for label in finalists:
+            candidates = (n for n in scene_trials[label] if n in scores and cast_winner(n) is not None)
+            leader = max(candidates, key=ranking, default=None)
+            if leader is not None:
+                scene_finalists[label] = {c['parameter']: c['proposed'] for c in plans.input_patch(leader)['changes']}
         return dict(config_policy=policy_report, measured_reference_pairs=proofs, measured_hybrid_evidence=initial_hybrid,
             feasibility=(dict(format=1, status='interrupted', groups=[], probe_budget=probe_budget,
                 joint_witness_trial=None,
@@ -732,7 +749,8 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                 failed_probes={n:t for n,t in result.get('failed_trials',{}).items() if t.get('search_phase')=='feasibility'},
                 interpretation='Final feasibility aggregation interrupted; completed trial evidence remains available.')
                 if interrupted else feasibility.report(result['trials'], result.get('failed_trials', {}), probe_budget)),
-            simulation=result, status=(result.get('stop_reason', 'no_completed_trials') if selection is None else
+            simulation=result, **({'complete_cast_violations': cast_blockers} if cast_blockers else {}),
+            status=('complete_cast_blocked' if cast_blockers else result.get('stop_reason', 'no_completed_trials') if selection is None else
                 'baseline_retained' if not selection['changed'] and selection['quality'] == 'partial_solution' else selection['quality']),
             selected_trial=best, best_result=selection,
             recommendation=selection if selection is not None and selection['changed'] else None,
@@ -740,9 +758,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             robustness=dict(selected=best,checks=robustness.get(best,[]),
                 validated=bool(confidence(robustness.get(best,[]))),
                 candidates=robustness,interpretation='Local completed replays only; no global stability guarantee.'),
-            search=dict(local_screen=local_screen.info,scene_finalists={k:{c['parameter']:c['proposed'] for c in plans.input_patch(
-                            max((n for n in scene_trials[k] if n in scores),key=ranking))['changes']}
-                                         for k in finalists},scene_families_tested=len(scene_trials),
+            search=dict(local_screen=local_screen.info,scene_finalists=scene_finalists,scene_families_tested=len(scene_trials),
                         max_trials=maximum,budget_history=list(budget_history),sampler=sampler_metadata, executed=len(result['trials']) + int('input_control' in result),restored_trials=len(session.restored) + int(control_restored),
                         recovered_evaluations=sum(bool(t.get('recovered_evaluation')) for items in
                             (result['trials'], session.failures) for n,t in items.items() if n not in session.restored),

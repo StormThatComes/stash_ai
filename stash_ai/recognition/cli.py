@@ -22,6 +22,18 @@ def scene_range(value):
     return start, end
 
 
+def scene_intervals(value):
+    intervals = []
+    for token in value.split(','):
+        token = token.strip()
+        if '-' in token:
+            intervals.append(scene_range(token))
+        else:
+            scene = int(stash_id(token))
+            intervals.append((scene, scene))
+    return intervals
+
+
 class RecognitionParser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
         result = super().parse_args(args, namespace)
@@ -354,6 +366,8 @@ def parser():
         help='Label two retained observations of one physical person in one cue for identity-physical training goals. Repeatable.')
     merge_report.add_argument('--goal-policy', choices=('identity','identity-physical','strict'), default='identity',
         help='Goal evaluation: identity (default) tolerates bounded noisy membership losses; identity-physical also accepts a frozen linked body as the same physical vote; strict requires every original observation. Applies to solver and set evaluation.')
+    merge_report.add_argument('--complete-cast-scenes', action='extend', type=scene_intervals, default=[],
+        metavar='ID[,ID|START-END...]', help='Freeze the current cast size for each named scene. Repeatable.')
     merge_report.add_argument('--exclude-performer-scene', action='append', type=performer_scene,
         metavar='PERFORMER_ID:SCENE_ID',
         help='Declare that a performer from a goal set must not appear in this scene; repeatable. '
@@ -490,7 +504,7 @@ def _execute(args, config, services):
         from .identity_report import execute
         return execute(args, config)
     if args.command == 'report-merge':
-        if (args.solve or args.performer_set or args.exclude_performer_scene or args.exclude_performer_observation
+        if (args.solve or args.performer_set or args.complete_cast_scenes or args.exclude_performer_scene or args.exclude_performer_observation
                 or args.include_performer_observation or args.include_performer_track
                 or len(args.performer_id or args.identity_id) > 2):
             from .merge_goals import execute
