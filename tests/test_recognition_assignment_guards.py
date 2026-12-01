@@ -2,6 +2,7 @@ import uuid, math
 from pathlib import Path
 
 import numpy as np
+import pytest
 from stash_ai.recognition.database import FaceDatabase, encoded
 from tests.test_recognition_body_identity import configuration, scene
 from stash_ai.recognition.body_identity import scene_plan, rebuild
@@ -41,6 +42,40 @@ def test_face_veto(tmp_path):
         _,_,d=scene_plan(db,item['scan'],c)
         assert d[ids[-1]]['status']=='provisional'
         assert d[ids[-1]]['person']!=who
+
+
+@pytest.mark.parametrize('assigned_cues', [(0,), (2,), (0, 4)])
+def test_contact_bridge_requires_two_assigned_faces(tmp_path, monkeypatch, assigned_cues):
+    from stash_ai.recognition.body_scene_jobs import planned
+    from stash_ai.recognition.compute import compute_scope
+
+    config = configuration(tmp_path)
+    config.data['sapiensid']['identities'].update(tracklet_matching=True, body_first_matching=True)
+    config.data['execution']['rebuild_workers'] = 2
+    monkeypatch.setattr('stash_ai.recognition.compute.available_cpus', lambda: 4)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        item, ids = scene(db, config, vectors=[[1, 0]] * 5)
+        db.execute("INSERT INTO people VALUES ('A','scope','ns',0,NULL,'face-A')")
+        db.execute("UPDATE body_observations SET geometry=?, quality=json_set(quality,"
+                   "'$.quality.frame_signature',?,'$.quality.view_shot',0) WHERE scan=?",
+                   (encoded(dict(bounds=[0, 0, 50, 100])), '11' * 48, item['scan']))
+        for cue in (0, 2, 4):
+            fid = face(db, item['scan'], cue, 'A' if cue in assigned_cues else None)
+            db.execute('UPDATE body_observations SET face=? WHERE id=?', (fid, ids[cue]))
+
+        with compute_scope(config) as pool:
+            (_, rows, decisions), = planned(db, [item], config)
+            assert pool.submitted == 1
+        assert [r['cue'] for r in rows if r['face_anchor']] == list(assigned_cues)
+        bridges = {oid: d for oid, d in decisions.items() if d['reason'] == 'adjacent_face_body_bridge'}
+        if len(assigned_cues) == 2:
+            assert set(bridges) == set(ids[1:4])
+            for decision in bridges.values():
+                assert (decision['person'], decision['role']) == ('A', 'auxiliary')
+                assert decision['witness_ids'] == [ids[0], ids[4]]
+        else:
+            assert not bridges
 
 
 def test_global_face_presence(tmp_path):
