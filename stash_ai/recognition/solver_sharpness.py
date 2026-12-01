@@ -28,9 +28,15 @@ def with_measured_floors(config, db, goals, scans):
 
     def record(kind, rows):
         for raw, in rows:
-            quality = json.loads(raw) if raw else {}
-            if kind == 'body':
-                quality = quality.get('quality') or {}
+            try:
+                payload = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            quality = payload.get('quality') if kind == 'body' else payload
+            if not isinstance(quality, dict):
+                continue
             metrics = ['sharpness']
             if estimated(quality):
                 metrics.extend(('focus_sharpness', 'motion_sharpness'))
