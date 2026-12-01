@@ -116,11 +116,11 @@ class Feasibility:
                 observed_blockers=[dict(stage=stage, reason=reason, count=count)
                                    for (stage, reason), count in blockers.most_common(16)]))
         merged = all(g['merged'] for g in groups)
-        splits_satisfied = all(r['satisfied'] for r in status.get('performer_splits', ()))
+        splits = status.get('performer_splits', ())
         if not groups:
-            merged = splits_satisfied
+            merged = all(r['satisfied'] for r in splits)
         from .merge_scene_exclusions import satisfied
-        conflicts = (not status['disjoint'] or not satisfied(status) or not splits_satisfied
+        conflicts = (not status['disjoint'] or not satisfied(status) or any(r['outcome'] == 'unmet' for r in splits)
                      or not status.get('outside_preserved', True) or not status.get('cast_satisfied', True))
         outcome = ('possible' if merged and status['fully_solved'] else
                    'possible_with_conflicts' if merged and conflicts else

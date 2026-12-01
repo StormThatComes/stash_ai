@@ -23,7 +23,9 @@ class TrialScore:
         established_outsiders = outsiders - coverage['recovered_target_attachments']
         collateral = (-established_outsiders, -outside['coverage_lost'],
                       -outside['split_pairs'], -outside['newly_joined_pairs'])
-        assignments = (-coverage['goal_fragments'], -coverage['unassigned'])
+        split_coverage = ((-sum(r['unresolved_samples'] for r in status['performer_splits']),)
+                         if status.get('performer_splits') else ())
+        assignments = (-coverage['goal_fragments'], *split_coverage, -coverage['unassigned'])
         goal_quality = objective(status)
         evidence = goal_quality + collateral + assignments
         solved = status['fully_solved']
