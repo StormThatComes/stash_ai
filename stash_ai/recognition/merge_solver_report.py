@@ -202,7 +202,7 @@ def compact_document(result, config):
     from .merge_goals import unmet_conditions
     simulation = result['simulation']
     output = {k:v for k,v in result.items() if k not in (
-        'simulation', 'explanation', 'measured_hybrid_evidence', 'measured_reference_pairs', 'physical_alternatives', 'positive_reference_ids', 'positive_reference_units')}
+        'simulation', 'explanation', 'split_existing_performers', 'measured_hybrid_evidence', 'measured_reference_pairs', 'physical_alternatives', 'positive_reference_ids', 'positive_reference_units')}
     output['solver_report_format'] = 'compact-v1'
     output['groups'] = [goal_input(group) for group in result['groups']]
     if 'performer_splits' in output:

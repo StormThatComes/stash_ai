@@ -324,7 +324,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
         nonlocal best
         status = assess(goals, observations, retained, predicted)
         summaries[name] = status
-        outside = baseline.evaluate(status, predicted, summaries['baseline'])
+        outside = baseline.evaluate(status, predicted, summaries['baseline'], retained=retained)
         status['construction'] = feasibility.assess(status, observations, predicted,
                                                     latest_feedback['provenance']['blocker_trace'])
         score_trial(name, status, outside)

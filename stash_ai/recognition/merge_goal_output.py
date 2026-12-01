@@ -74,7 +74,8 @@ def configuration_document(config, recommendation, inputs, *, mode='full'):
         if diagnostics:
             header += f"# Goal policy: {diagnostics['policy']['name']} v{diagnostics['policy']['version']}.\n"
             if diagnostics['policy']['name'] == 'identity':
-                header += (f"# Strict all-sample success: {diagnostics['strict_fully_solved']}; "
+                strict_label = 'Strict goal policy success' if diagnostics.get('performer_splits') else 'Strict all-sample success'
+                header += (f"# {strict_label}: {diagnostics['strict_fully_solved']}; "
                            f"strict disjoint: {diagnostics['strict_disjoint']}; "
                            f"soft units lost/reassigned: {diagnostics['soft_lost_units']}. See JSON evidence details.\n")
                 header += ('# Preservation uses set scene coverage; member representation and soft budgets are diagnostics.\n')
@@ -160,7 +161,7 @@ def export(config, result, output, yaml_output, *, yaml_owner=None, yaml_mode='f
     result['provenance'] = dict(code_sha256=code_hash.hexdigest(), snapshot_sha256=result.get('snapshot_sha256'), configuration_sha256=digest(plain(config.data)),
         source_sha256=hashlib.sha256(config.source).hexdigest(), namespace=result['namespace'],
         goals_sha256=digest(dict(groups=result['groups'], goal_policy=result.get('goal_policy'),
-            **({'performer_splits': result['performer_splits']} if result.get('performer_splits') else {}),
+            **{k: result[k] for k in ('performer_splits', 'split_existing_performers') if k in result},
             **({'complete_cast_scenes': result['complete_cast_scenes']} if result.get('complete_cast_scenes') else {}),
             **{kind + '_exclusions': result[kind + '_exclusions'] for kind in KINDS if result.get(kind + '_exclusions')})),
         validity='Same retained evidence, scope, model, code and joint scene selection; changed media requires revalidation.')

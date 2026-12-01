@@ -29,12 +29,22 @@ def outsiders(status, predicted, goal_ids):
     for group in status['groups']:
         for person in group['resulting_identities']:
             destinations.setdefault(person,[]).append(group['index'])
-    for split in status.get('performer_splits', ()):
-        for person in split['resulting_identities']:
-            destinations.setdefault(person, []).append(('split', split['performer_id']))
+    if not destinations:
+        return set()
     rows = predicted.for_owners(destinations) if hasattr(predicted, 'for_owners') else predicted.items()
     return {(index,oid) for oid,person in rows if oid not in goal_ids and person is not None
             for index in destinations.get(person,())}
+
+
+def _new_recipient_attachments(splits, predicted, baseline, retained, goal_ids):
+    """Count outside observations moved to recipients, excluding restorations."""
+    from .partition_delta import Predictions
+    recipients = {owner for split in splits for owner in split['destination_performers']}
+    if not recipients or predicted is baseline:
+        return 0
+    rows = predicted.changes.items() if isinstance(predicted, Predictions) else predicted.items()
+    return sum(1 for oid, owner in rows if owner in recipients and oid not in goal_ids
+               and owner != baseline.get(oid) and owner != retained.get(oid))
 
 
 class ReplayBaseline:
@@ -53,7 +63,7 @@ class ReplayBaseline:
         if 'new_outsider_observations' in self.limits:
             self._outsiders = outsiders(status, predicted, self.goal_ids)
 
-    def evaluate(self, status, predicted, baseline_status):
+    def evaluate(self, status, predicted, baseline_status, *, retained=None):
         from .merge_solver_coverage import measure
         from .partition_delta import PartitionImpact, Predictions
         from .replay_simulation import impact
@@ -73,8 +83,12 @@ class ReplayBaseline:
             outside = impact(before, after)
         if self._outsiders is not None:
             added = 0 if first else len(outsiders(status, predicted, self.goal_ids) - self._outsiders)
+            if not first and status.get('performer_splits'):
+                added += _new_recipient_attachments(status['performer_splits'], predicted, self.predictions,
+                    self.predictions if retained is None else retained, self.goal_ids)
             outside['new_outsider_observations'] = added
         apply(status, outside, baseline_status, self.limits)
-        targets = [*status['groups'], *status.get('performer_splits', ())]
-        status['assignment_coverage'] = measure(self.predictions, predicted, self.goal_ids, outside, targets)
+        # Existing recipients of dissolved samples are expected destinations. Their
+        # own observations and the number of such recipients are not merge collateral.
+        status['assignment_coverage'] = measure(self.predictions, predicted, self.goal_ids, outside, status['groups'])
         return outside

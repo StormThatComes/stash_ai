@@ -22,6 +22,10 @@ def test_frozen_face_body_samples_and_aliases(tmp_path):
     with FaceDatabase(cfg.database) as state:
         db = state.connection
         db.execute('INSERT INTO identity_merges VALUES (?,?,?,?,?)', (people[1], people[0], 123., '{}', 'confirmed'))
+        namespace, = db.execute('SELECT namespace FROM people LIMIT 1').fetchone()
+        db.executemany('INSERT INTO people VALUES (?,?,?,?,?,?)', [
+            (key, 'scope', namespace, 10, performer, key)
+            for key, performer in [('left', '1000'), ('right', '1001'), ('unpublished', None)]])
         goals = resolve(db, cfg, [], split_performers=[('901', [faces[0], bodies[0][1]]), ('900', [])])
         goal, = goals['performer_splits']
         assert sorted(map(sorted,goal['samples'])) == sorted(sorted(pair) for pair in zip(faces, bodies[0]))
@@ -33,108 +37,87 @@ def test_frozen_face_body_samples_and_aliases(tmp_path):
         with pytest.raises(ValueError, match='not a current member'):
             resolve(db, cfg, [], split_performers=[('900', [faces[0], bodies[1][0]])])
 
+    assert goals['split_existing_performers'].get('left') == '1000'
+    assert not {people[0], people[1], 'unpublished'}.intersection(goals['split_existing_performers'])
     observations = dict.fromkeys(faces + bodies[0], 'scene')
-    joined = dict.fromkeys(observations, 'owner')
-    split = joined | {faces[0]: 'other', bodies[0][0]: 'other'}
-    winner = assess(goals, observations, joined, split)
+    retained = dict.fromkeys(observations, people[0])
+    joined = dict.fromkeys(observations, 'left')
+    split = joined | {faces[0]: 'right', bodies[0][0]: 'right'}
+    winner = assess(goals, observations, retained, split)
     assert winner['fully_solved'] and not unmet_conditions(winner)
-    assert assess(goals, observations, joined, split | {bodies[0][0]: None})['fully_solved']
-    hidden_collision = joined | {faces[0]: None, faces[2]: 'other', bodies[0][2]: 'other'}
-    for wrong in (joined, hidden_collision, split | {bodies[0][0]: 'owner'},
-                  joined | {faces[2]: 'other', bodies[0][2]: 'other'}):
-        result = assess(goals, observations, joined, wrong)
+    assert assess(goals, observations, retained, split | {bodies[0][0]: None})['fully_solved']
+    for wrong in (joined, joined | {faces[0]: None}, split | {bodies[0][0]: 'left'},
+                  split | {faces[2]: 'unpublished', bodies[0][2]: 'unpublished'}):
+        result = assess(goals, observations, retained, wrong)
         assert not result['fully_solved'] and not result['admissible']
         assert objective(winner) > objective(result)
         assert unmet_conditions(result)[0]['reason'] == 'performer_split_unmet'
 
 
-def test_withheld_split_examples_and_winner_ranking():
+@pytest.mark.parametrize('policy', ['identity', 'strict'])
+def test_withheld_examples_have_the_same_weight_as_other_samples(policy):
     from stash_ai.recognition.merge_solver_outside import ReplayBaseline
     from stash_ai.recognition.merge_solver_ranking import TrialScore
-    from stash_ai.recognition.performer_splits import summary_lines
 
     ids = [f'obs-{i}' for i in range(59)]
     a, b, other = ids[:3]
-    goal = dict(performer_id='47983', samples=[[oid] for oid in ids], examples=[a, b])
-    goals = dict(groups=[], goal_policy=dict(name='identity'), performer_splits=[goal])
-    source = dict.fromkeys(ids, 'A') | {'outsider': None}
-    replay = ReplayBaseline(set(ids), {})
-    baseline = assess(goals, source, source, source)
-    replay.evaluate(baseline, source, baseline)
+    goal = dict(performer_id='47983', identity_id='old', samples=[[oid] for oid in ids], examples=[a, b])
+    existing = {'A': '100', 'B': '101', 'B2': '101', 'C': '102'}
+    goals = dict(groups=[], goal_policy=dict(name=policy), performer_splits=[goal], split_existing_performers=existing)
+    retained = dict.fromkeys(ids, 'old') | {'outside': 'A'}
+    replay = ReplayBaseline(set(ids), {'new_outsider_observations': 0})
+    baseline = assess(goals, retained, retained, retained)
+    replay.evaluate(baseline, retained, baseline)
+    assert baseline['performer_splits'][0]['remaining_source_observations'] == 59
 
-    def evaluate(changes, preference=0):
-        predicted = source | changes
-        result = assess(goals, source, source, predicted)
+    def evaluate(predicted):
+        result = assess(goals, retained, retained, predicted)
         outside = replay.evaluate(result, predicted, baseline)
-        score = TrialScore.measure(result, outside, {}, (preference,))
+        score = TrialScore.measure(result, outside, {}, ())
         return result, score.winner_key(0)
 
-    joined, joined_key = evaluate({other: 'B'})
-    assert not joined['admissible']
-    assert 'shared example owners=1' in next(summary_lines(joined))
-    partial, partial_key = evaluate({b: None, other: 'B'})
-    row, = partial['performer_splits']
-    assert (row['outcome'], row['owners'], row['withheld_samples']) == ('partial', 2, 1)
-    assert row['example_owners'] == {a: 'A', b: None}
-    assert partial['admissible'] and not partial['fully_solved']
-    assert unmet_conditions(partial)[0]['reason'] == 'performer_split_partial'
-    summary, = summary_lines(partial)
-    assert '58/59 samples fully assigned' in summary and 'withheld examples=1' in summary
-
-    confirmed, confirmed_key = evaluate({b: 'B', other: None}, preference=1)
-    assert confirmed['fully_solved'] and not confirmed['strict_fully_solved']
-    assert not unmet_conditions(confirmed)
-    complete, complete_key = evaluate({b: 'B'})
-    assert complete['strict_fully_solved']
-    assert complete_key > confirmed_key > partial_key > joined_key
-    # Prefer retaining a split sample even if an unrelated recovery equalizes total coverage.
-    recovered, recovered_key = evaluate({b: 'B', other: None, 'outsider': 'C'}, preference=1)
-    assert recovered['assignment_coverage']['unassigned'] == complete['assignment_coverage']['unassigned']
-    assert complete_key > recovered_key
+    assigned = dict.fromkeys(ids, 'A') | {b: 'B', 'outside': 'A', other: 'C'}
+    complete, best = evaluate(assigned)
+    assert complete['fully_solved'] and complete['assignment_coverage']['goal_fragments'] == 0
+    named, named_key = evaluate(assigned | {b: None})
+    unnamed, unnamed_key = evaluate(assigned | {other: None})
+    all_held, all_held_key = evaluate(dict.fromkeys(ids) | {'outside': 'A'})
+    assert named['fully_solved'] and unnamed['fully_solved'] and all_held['fully_solved']
+    assert best > named_key == unnamed_key > all_held_key
+    for changes in ({a: 'B2'}, {other: 'new'}, {other: 'old'}, {'outside': 'old'}):
+        invalid, _ = evaluate(assigned | changes)
+        assert not invalid['fully_solved'] and not invalid['admissible']
+    missing = assess(goals, {oid: 'scene' for oid in ids if oid != other}, retained, assigned)
+    assert not missing['fully_solved'] and missing['performer_splits'][0]['missing_samples'] == 1
 
 
-@pytest.mark.parametrize(('policy', 'examples', 'predictions', 'outcome'), [
-    ('identity', ['a', 'b'], {'a': 'A'}, 'partial'),
-    ('identity', ['a', 'b'], {'c': 'B'}, 'unmet'),
-    ('identity', ['a', 'b', 'c'], {'a': 'A', 'b': 'A'}, 'unmet'),
-    ('identity', [], {'a': 'A', 'b': 'B'}, 'satisfied'),
-    ('identity', [], {'a': 'A'}, 'unmet'),
-    ('strict', [], {'a': 'A', 'b': 'B'}, 'unmet'),
-])
-def test_split_requires_distinct_evidence(policy, examples, predictions, outcome):
-    source = dict.fromkeys('abc', 'A')
-    goal = dict(performer_id='900', samples=[[oid] for oid in source], examples=examples)
-    goals = dict(groups=[], goal_policy=dict(name=policy), performer_splits=[goal])
-    status = assess(goals, source, source, predictions)
-    assert status['performer_splits'][0]['outcome'] == outcome
-    assert status['admissible'] == (outcome != 'unmet')
-    assert status['fully_solved'] == (outcome == 'satisfied')
+def test_single_remaining_sample_can_be_withheld(tmp_path):
+    from stash_ai.recognition.performer_splits import proposal_pairs
 
-
-def test_missing_replay_sample_is_distinct_from_withheld():
-    source = dict.fromkeys('abc', 'A')
-    goal = dict(performer_id='900', samples=[['a'], ['b'], ['c']], examples=['a', 'b'])
-    goals = dict(groups=[], goal_policy=dict(name='identity'), performer_splits=[goal])
-    status = assess(goals, {'a': 'scene', 'b': 'scene'}, source, {'a': 'A', 'b': 'B'})
-    row, = status['performer_splits']
-    assert (row['outcome'], row['missing_samples'], row['withheld_samples']) == ('unmet', 1, 0)
-    assert not status['admissible']
+    cfg, people = seeded(tmp_path, count=1)
+    with FaceDatabase(cfg.database) as state:
+        goals = resolve(state.connection, cfg, [], split_performers=[('900', [])])
+    sample, = goals['performer_splits'][0]['samples']
+    assert not list(proposal_pairs(goals))
+    assert assess(goals, {sample[0]: 'scene'}, {sample[0]: people[0]}, {sample[0]: None})['fully_solved']
 
 
 @pytest.mark.parametrize('labelled', [False, True])
-def test_cli_search_repairs_mixed_performer_and_exports_evidence(tmp_path, labelled):
-    # Both appearances have three identical views. Baseline joins the two
-    # appearances at .9; the measured separation boundary lies above .95.
-    cfg, people = seeded(tmp_path, vectors=[[1.,0,0,0],[.95,math.sqrt(1-.95**2),0,0]])
+def test_cli_search_dissolves_mixed_performer_into_existing_owners(tmp_path, labelled):
+    # The mixed performer owns one sample from each of two established people.
+    # A loose baseline joins both appearances. A measured tighter gate separates them.
+    vectors = [[1., 0, 0, 0], [.95, math.sqrt(1-.95**2), 0, 0]]
+    cfg, people = seeded(tmp_path, vectors=vectors)
     with FaceDatabase(cfg.database) as state:
         db = state.connection
+        db.execute("INSERT INTO people SELECT 'mixed',scope,namespace,10,'902','mixed' FROM people LIMIT 1")
         examples = [db.execute('SELECT observation FROM members WHERE person=? LIMIT 1', (p,)).fetchone()[0]
                     for p in people]
-        db.execute('UPDATE members SET person=? WHERE person=?', (people[0],people[1]))
+        db.executemany("UPDATE members SET person='mixed' WHERE observation=?", [(oid,) for oid in examples])
         db.commit()
     source = cfg.database.read_bytes()
     output = tmp_path / 'result.json'
-    target = '900:' + ','.join(examples) if labelled else '900'
+    target = '902:' + ','.join(examples) if labelled else '902'
     yaml_output = tmp_path / 'winner.yml'
     execution = ['--solver-cpus', '4', '--solver-trials', '2'] if labelled else []
     assert main(['report-merge','--split-performer',target,'--solve','--max-trials','8', *execution,
@@ -143,49 +126,53 @@ def test_cli_search_repairs_mixed_performer_and_exports_evidence(tmp_path, label
                  '--progress-style','off','--output',str(output)]) == 0
     report = json.loads(output.read_text())
     assert cfg.database.read_bytes() == source
-    assert 'Split performer 900: satisfied, 2 owners' in yaml_output.read_text()
-    assert report['performer_splits'][0]['sample_count'] == 6
+    assert 'Split performer 902: satisfied' in yaml_output.read_text()
+    assert report['performer_splits'][0]['sample_count'] == 2
+    assert 'split_existing_performers' not in report
     trials = report['simulation']['trials']
-    assert not trials['baseline']['goal_result']['fully_solved']
-    best = trials[report['selected_trial']]
-    assert best['goal_result']['fully_solved']
-    split, = best['goal_result']['performer_splits']
-    assert (split['outcome'], split['owners'], split['unresolved_samples']) == ('satisfied', 2, 0)
-    assert any(trial.get('search_strategy') == 'split_performer_boundary' for trial in trials.values())
+    split, = trials[report['selected_trial']]['goal_result']['performer_splits']
+    assert split['satisfied'] and split['remaining_source_observations'] == split['unresolved_samples'] == 0
+    assert set(split['resulting_identities']) <= set(people)
+    if labelled:
+        assert not trials['baseline']['goal_result']['fully_solved']
+        assert set(split['destination_performers'].values()) == {'900', '901'}
+        assert any(trial.get('search_strategy') == 'split_performer_boundary' for trial in trials.values())
 
 
 def test_split_goals_coexist_with_merges_and_count_collateral(tmp_path):
     from stash_ai.recognition.merge_solver_outside import ReplayBaseline
 
-    cfg, people = seeded(tmp_path, vectors=[[1.,0,0,0]] * 5)
+    cfg, people = seeded(tmp_path, vectors=[[1.,0,0,0]] * 6)
     with FaceDatabase(cfg.database) as state:
         db = state.connection
         ids = [[r[0] for r in db.execute('SELECT observation FROM members WHERE person=?', (p,))]
                for p in people]
         goals = resolve(db, cfg, [['900','901']], split_performers=[('902', []), ('903', [])])
-    baseline = {oid: owner for group, owner in zip(ids, ['A','A','B','C','D']) for oid in group}
+    baseline = {oid: owner for group, owner in zip(ids, people) for oid in group}
     initial = assess(goals, baseline, baseline, baseline)
-    assert len(unmet_conditions(initial)) == 2
     limits = ReplayBaseline(GoalIndex(goals).observation_ids, {'new_outsider_observations': 0})
     limits.evaluate(initial, baseline, initial)
-    good = baseline | {ids[2][0]: 'B2', ids[3][0]: 'C2'}
+    good = baseline | dict.fromkeys(ids[1], people[0]) | dict.fromkeys(ids[2] + ids[3], people[4])
     status = assess(goals, baseline, baseline, good)
-    limits.evaluate(status, good, initial)
-    assert status['fully_solved'] and status['assignment_coverage']['goal_fragments'] == 0
-    extra = good | {ids[3][1]: 'C3'}
-    status = assess(goals, baseline, baseline, extra)
-    limits.evaluate(status, extra, initial)
-    assert status['assignment_coverage']['goal_fragments'] == 1
-    contaminated = good | {ids[2][0]: 'D'}
+    impact = limits.evaluate(status, good, initial)
+    assert status['fully_solved'] and impact['new_outsider_observations'] == 0
+    # New attachments from an unrelated performer still count against the outside limit.
+    moved = good | {ids[5][0]: people[4]}
+    status = assess(goals, baseline, baseline, moved)
+    assert limits.evaluate(status, moved, initial)['new_outsider_observations'] == 1
+    assert not status['admissible']
+    # Restoring a recipient's original observation after a bad baseline is allowed.
+    original = baseline | {ids[5][0]: people[4]}
+    status = assess(goals, original, original, moved)
+    assert limits.evaluate(status, moved, initial, retained=original)['new_outsider_observations'] == 0
+    assert status['fully_solved']
+    # A different dissolution target is ineligible as a recipient even if it originally existed.
+    swapped = assess(goals, baseline, baseline, good | {ids[2][0]: people[3]})
+    assert all(not row['satisfied'] for row in swapped['performer_splits'])
+    contaminated = good | {ids[4][0]: people[0]}
     status = assess(goals, baseline, baseline, contaminated)
     impact = limits.evaluate(status, contaminated, initial)
-    assert not status['fully_solved'] and impact['new_outsider_observations'] == len(ids[4])
-    assert status['performer_splits'][0]['outsider_observations'] == len(ids[4])
-    failed_merge = good | dict.fromkeys(ids[1], 'A2')
-    assert not assess(goals, baseline, baseline, failed_merge)['fully_solved']
-
-    goals['performer_splits'][0]['examples'] = ids[2][:2]
-    partial = assess(goals, baseline, baseline, failed_merge | {ids[2][1]: None})
-    assert {r['reason'] for r in unmet_conditions(partial)} == {'incomplete_identity_set', 'performer_split_partial'}
-    joined = assess(goals, baseline, baseline, failed_merge | {ids[2][0]: 'B', ids[2][2]: 'B2'})
-    assert objective(partial) > objective(joined)
+    assert not status['admissible'] and impact['new_outsider_observations'] == 1
+    failed_merge = good | dict.fromkeys(ids[1], people[1])
+    status = assess(goals, baseline, baseline, failed_merge)
+    assert {r['reason'] for r in unmet_conditions(status)} == {'incomplete_identity_set'}

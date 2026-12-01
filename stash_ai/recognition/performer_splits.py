@@ -36,8 +36,8 @@ def freeze(db, config, scope, requests, merge_owners):
             for body, linked in rows:
                 sample = linked if linked in faces else body
                 samples.setdefault(sample, []).append(body)
-        if len(samples) < 2:
-            raise ValueError(f'Split performer {performer} needs at least two current retained samples.')
+        if not samples:
+            raise ValueError(f'Split performer {performer} has no current retained samples.')
         examples = sorted(request['examples'])
         if examples:
             by_id = {oid: sample for sample, ids in samples.items() for oid in ids}
@@ -48,76 +48,79 @@ def freeze(db, config, scope, requests, merge_owners):
                 raise ValueError(f'Split examples for performer {performer} must identify different physical samples.')
         goals.append(dict(performer_id=performer, identity_id=identity, examples=examples,
                           samples=[samples[k] for k in sorted(samples)]))
-    return scope, goals
+    # Rebuild binds the final membership IDs to historical identities. Only a
+    # binding already associated with a Stash performer can receive a sample.
+    existing = {identity: performer for identity, performer in db.execute(
+        "SELECT p.id,p.performer FROM people p WHERE p.scope=? AND p.namespace=? AND p.performer<>'' "
+        'AND NOT EXISTS (SELECT 1 FROM identity_merges WHERE source=p.id)', (scope, namespace(config)))
+        if identity not in requested}
+    return scope, goals, existing
 
 
 def addresses(goals):
     return (oid for goal in goals.get('performer_splits', ()) for sample in goal['samples'] for oid in sample)
 
 
-def _assess_split(goal, observations, predicted, strict):
+def _assess_split(goal, observations, predicted, existing, remaining):
     counts = Counter()
     examples = dict.fromkeys(goal['examples'])
-    example_sample_owners = Counter()
-    missing = conflicting = withheld = withheld_examples = 0
+    example_performers = Counter()
+    missing = conflicting = withheld = ineligible = withheld_examples = 0
     for sample in goal['samples']:
         assignments = {oid: predicted.get(oid) for oid in sample if oid in observations}
         owners = set(assignments.values()) - {None}
-        for oid, owner in assignments.items():
-            if oid in examples:
-                examples[oid] = owner
-                withheld_examples += owner is None
-                # Withholding a label cannot hide a shared owner on its linked face or body.
-                example_sample_owners.update(owners)
+        for oid in assignments.keys() & examples.keys():
+            examples[oid] = assignments[oid]
+            withheld_examples += assignments[oid] is None
+            # Each labelled physical sample gets one vote per destination performer.
+            example_performers.update({existing[owner] for owner in owners if owner in existing})
         if len(assignments) < len(sample):
             missing += 1
         elif len(owners) > 1:
             conflicting += 1
         else:
+            counts.update(owners)
             if None in assignments.values():
                 withheld += 1
-            counts.update(owners)
+            if any(owner not in existing for owner in owners):
+                ineligible += 1
 
-    unresolved = missing + conflicting + withheld
-    shared = sum(n > 1 for n in example_sample_owners.values())
-    distinct = len(set(examples.values()) - {None})
-    required = max(2, len(examples))
-    outcome = 'unmet'
-    if not (missing or conflicting or shared or (strict and withheld)):
-        if len(counts) >= required and distinct == len(examples):
-            outcome = 'satisfied'
-        elif distinct and withheld_examples:
-            outcome = 'partial'
+    shared = sum(n * (n - 1) // 2 for n in example_performers.values())
+    satisfied = not (remaining or missing or conflicting or ineligible or shared)
     return dict(performer_id=goal['performer_id'], sample_count=len(goal['samples']),
-                unresolved_samples=unresolved, missing_samples=missing, conflicting_samples=conflicting,
-                withheld_samples=withheld, owners=len(counts), required_owners=required,
-                resulting_identities=dict(counts), example_owners=examples, distinct_examples=distinct,
-                withheld_examples=withheld_examples, shared_example_owners=shared,
-                outcome=outcome, satisfied=outcome == 'satisfied')
+                unresolved_samples=missing + conflicting + withheld, missing_samples=missing,
+                conflicting_samples=conflicting, withheld_samples=withheld, ineligible_samples=ineligible,
+                remaining_source_observations=remaining, owners=len(counts), resulting_identities=dict(counts),
+                destination_performers={owner: existing[owner] for owner in counts if owner in existing},
+                example_owners=examples, withheld_examples=withheld_examples, shared_example_pairs=shared,
+                outcome='satisfied' if satisfied else 'unmet', satisfied=satisfied)
 
 
 def assess(goals, status, observations, predicted):
-    if not goals.get('performer_splits'):
+    splits = goals.get('performer_splits')
+    if not splits:
         return
-    strict = goals.get('goal_policy', {}).get('name', 'strict') == 'strict'
-    results = [_assess_split(goal, observations, predicted, strict) for goal in goals['performer_splits']]
+    sources = {goal['identity_id'] for goal in splits}
+    rows = predicted.for_owners(sources) if hasattr(predicted, 'for_owners') else predicted.items()
+    remaining = Counter(owner for _, owner in rows if owner in sources)
+    results = [_assess_split(goal, observations, predicted, goals['split_existing_performers'],
+                             remaining[goal['identity_id']]) for goal in splits]
     status['performer_splits'] = results
-    status['admissible'] &= all(row['outcome'] != 'unmet' for row in results)
-    status['fully_solved'] &= all(row['satisfied'] for row in results)
-    if 'strict_fully_solved' in status:
-        complete = all(row['satisfied'] and not row['unresolved_samples'] for row in results)
-        status['strict_fully_solved'] &= complete
-        status['strict_admissible'] &= complete
+    passed = all(row['satisfied'] for row in results)
+    for key in ('admissible', 'fully_solved', 'strict_admissible', 'strict_fully_solved'):
+        if key in status:
+            status[key] &= passed
 
 
 def summary_lines(status):
     for row in status.get('performer_splits', ()):
         state = row.get('outcome', 'satisfied' if row['satisfied'] else 'unmet')
-        details = [f"{row['owners']} owners",
-                   f"{row['sample_count'] - row['unresolved_samples']}/{row['sample_count']} samples fully assigned"]
-        if row['example_owners']:
-            details.append(f"{row['distinct_examples']}/{len(row['example_owners'])} distinct example owners")
-        for key, label in (('withheld_examples', 'withheld examples'), ('shared_example_owners', 'shared example owners'),
+        details = [f"{row['sample_count'] - row['unresolved_samples']}/{row['sample_count']} samples fully assigned"]
+        if 'remaining_source_observations' in row:
+            details += [f"source observations={row['remaining_source_observations']}",
+                        f"existing destination performers={len(set(row['destination_performers'].values()))}"]
+        for key, label in (('ineligible_samples', 'samples with ineligible owners'),
+                           ('shared_example_pairs', 'example pairs sharing a performer'), ('withheld_examples', 'withheld examples'),
                            ('withheld_samples', 'samples with withheld observations'), ('missing_samples', 'missing samples'),
                            ('conflicting_samples', 'conflicting samples')):
             if row.get(key):
@@ -129,6 +132,8 @@ def proposal_pairs(goals):
     """Sample disjoint banks for tighter threshold probes; replay scores all samples."""
     for goal in goals.get('performer_splits', ()):
         samples = goal['samples']
+        if len(samples) < 2:
+            continue
         if goal['examples']:
             labels = set(goal['examples'])
             samples = [sample for sample in samples if any(oid in labels for oid in sample)]
