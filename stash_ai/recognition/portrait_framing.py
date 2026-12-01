@@ -19,6 +19,32 @@ def aspect_size(width, height, ratio):
     return width, height
 
 
+def face_bounds(size, box, policy):
+    from .quality import PortraitFramingError
+    x, y, width, height = box
+    source_width, source_height = size
+    if min(source_width, x + width) <= max(0., x) or min(source_height, y + height) <= max(0., y):
+        raise PortraitFramingError('Portrait has no real face pixels.')
+    wanted_width, wanted_height = width * (1 + 2 * policy['margin']), height * (1 + 2 * policy['margin'])
+    ratio = policy['aspect_ratio']
+    if ratio is not None:
+        wanted_width, wanted_height = max(wanted_width, wanted_height * ratio), max(wanted_height, wanted_width / ratio)
+        scale = min(1., source_width / wanted_width, source_height / wanted_height)
+        wanted_width, wanted_height = wanted_width * scale, wanted_height * scale
+        wanted_width, wanted_height = aspect_size(wanted_width, wanted_height, ratio)
+    wanted_width, wanted_height = min(source_width, wanted_width), min(source_height, wanted_height)
+    left = max(0., min(x + width / 2 - wanted_width / 2, source_width - wanted_width))
+    top = max(0., min(y + height / 2 - wanted_height / 2, source_height - wanted_height))
+    bounds = (int(left), int(top), min(source_width, math.ceil(left + wanted_width)),
+              min(source_height, math.ceil(top + wanted_height)))
+    if ratio is not None:
+        # Round the origin, not both edges independently: dimensions stay fixed.
+        bounds = (round(left), round(top), round(left)+wanted_width, round(top)+wanted_height)
+    if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
+        raise PortraitFramingError('Portrait has no real source pixels.')
+    return bounds
+
+
 def matches_aspect(size, ratio):
     width, height = size
     fraction = Fraction(str(ratio)).limit_denominator(10000)

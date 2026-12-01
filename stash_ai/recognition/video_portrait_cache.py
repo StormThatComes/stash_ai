@@ -27,6 +27,12 @@ def reuse(database, config, scope, target, observation, scene, seconds, namespac
         return None
     previous_policy = dict(metadata.get('policy', {}))
     current_policy = plain(policy)
+    weight = policy['weights'].get('face_isolation', 0)
+    if weight and 'face_isolation' not in metadata.get('quality', {}):
+        return None  # The old JPEG has no record of the other detections in its frame.
+    if (previous_policy.get('weights', {}).get('face_isolation', 0) != weight
+            and metadata.get('eligible_frame_faces', 1) > 1):
+        return None  # Changing this weight can select a different face in the same frame.
     for field in ('weights', 'min_face_pixels', 'min_sharpness', 'max_pose_deviation',
                   'min_exposure', 'max_exposure', 'max_clipped_fraction', 'min_visible_face_fraction','anchor_only',
                   'auto_precedence'):

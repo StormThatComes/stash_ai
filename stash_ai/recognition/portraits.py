@@ -15,6 +15,8 @@ from .media import bounded_media, safe_url, SpriteInput
 from .models import normalized_embedding
 from .publication import operation_id, perform, PendingRecognition, save_operation
 from .quality import PortraitFramingError, assess, portrait_bytes, portrait_score, portrait_tiebreak, portrait_shortfalls
+from .portrait_framing import face_bounds
+from .portrait_isolation import cue_measure, measure as measure_isolation
 from .portrait_availability import measure_available, score_metadata, refresh_cached_quality
 from .stash import checked_id, checked_token, owns
 from .visibility import LazyVisibility, CONTRACT_ID
@@ -47,7 +49,7 @@ def _policy_value(config):
     from .pose_policy import measurement_required
     uses_mask = uses_visibility or measurement_required(config)
     tuning = {'faceocc_logit_threshold': cutoff} if uses_mask and cutoff != DEFAULT_FACEOCC_LOGIT_THRESHOLD else {}
-    return {'version': 14, 'portraits': policy, **tuning,
+    return {'version': 15, 'portraits': policy, **tuning,
                    'pose_contract': pose_contract(config) if policy['kind'] == 'auto' else None,
                    'body_policy': body_policy(config) if bodies_enabled(config) else None,
                    'max_crop_bytes': config.data['storage']['max_crop_bytes'],
@@ -77,9 +79,20 @@ def hints(database, target, config):
     from .portrait_admission import measurement_quality
     policy = config.data['portraits']
     maximum = policy['max_candidates']
+    def scored_rows(rows):
+        for row in rows:
+            quality = measurement_quality(json.loads(row['quality']), config)
+            if policy['weights'].get('face_isolation'):
+                try:
+                    crop = face_bounds(json.loads(row['rect'])[2:], json.loads(row['geometry'])[:4], policy)
+                except PortraitFramingError:
+                    pass  # A VTT hint can still lead to a usable decoded frame.
+                else:
+                    quality.update(cue_measure(database.connection, row['scan'], row['cue'], row['id'], crop))
+            yield dict(row, hint_score=portrait_score(quality, policy, expression=False))
+
     def rank(row):
-        return (-portrait_score(measurement_quality(json.loads(row['quality']), config), policy, expression=False),
-                row['seconds'], row['id'])
+        return -row['hint_score'], row['seconds'], row['id']
 
     def scene_queues():
         for item in target['scans']:
@@ -87,22 +100,22 @@ def hints(database, target, config):
               FROM observations o JOIN members m ON m.observation=o.id
               WHERE m.person=? AND o.scan=? AND o.rejected IS NULL''', (target['person'], item['scan']))
             # No sharpness prefix may hide the configured weighted winner.
-            scored = heapq.nsmallest(maximum * 8, rows, key=rank)
+            scored = heapq.nsmallest(maximum * 8, scored_rows(rows), key=rank)
             selected = []
             while scored and len(selected) < maximum:
                 if selected:
                     scored.sort(key=lambda row: (-min(abs(row['seconds'] - other['seconds'])
-                        for other in selected), *rank(row)))
+                        for other in selected), rank(row)))
                 selected.append(scored.pop(0))
             if selected:
-                yield item['scene'], selected
+                best = selected[0]
+                yield (-best['hint_score'], item['scene'], best['seconds'], best['id']), selected
 
     # At most maximum scene queues survive, regardless of library size.
-    queues = heapq.nsmallest(maximum, scene_queues(),
-        key=lambda item: (rank(item[1][0])[0], item[0], *rank(item[1][0])[1:]))
+    queues = heapq.nsmallest(maximum, scene_queues(), key=lambda item: item[0])
     result = []
     while any(rows for _, rows in queues) and len(result) < maximum:
-        for scene, rows in queues:
+        for (_, scene, _, _), rows in queues:
             if rows and len(result) < maximum:
                 result.append((scene, rows.pop(0)))
     return result
@@ -283,7 +296,8 @@ def choose(database, client, config, scope, target, paths, backend_factory, deco
                         metadata.update(timing)
                         candidates = []
                         exclusions = []
-                        for face in identity_backend().detect(image):
+                        faces = list(identity_backend().detect(image))
+                        for index, face in enumerate(faces):
                             quality = assess(image, face, face_filter(config.data))
                             similarity, runner = None, None
                             try:
@@ -308,8 +322,17 @@ def choose(database, client, config, scope, target, paths, backend_factory, deco
                                     record['reason']=rejected;exclusions.append(record);continue
                                 record['identity_embedding'] = {'dimensions': backend.dimensions, 'values': vector.tolist()}
                                 record['reference_context'] = context
+                                if policy['weights'].get('face_isolation'):
+                                    try:
+                                        crop = face_bounds(image.size, face.box, policy)
+                                    except PortraitFramingError:
+                                        exclusions.append({**record, 'reason': 'portrait_encoding_unavailable'})
+                                        continue
+                                    quality = dict(quality, **measure_isolation(crop, (
+                                        other.box for i, other in enumerate(faces) if i != index)))
                                 score_metadata(record, quality, policy)
                                 candidates.append((record, face))
+                        metadata['eligible_frame_faces'] = len(candidates)
                         metadata['exclusions'] = exclusions
                         for record, face in sorted(candidates, key=lambda pair: (-pair[0]['score'], -pair[0]['quality_tiebreak'], pair[0]['geometry'])):
                             encoding = {}
@@ -440,7 +463,7 @@ def _current_prior(database, prior, client, config, scope, target, visibility, e
     from .portrait_availability import observation_identity, fit_cached_bytes
     row = database.connection.execute('SELECT * FROM observations WHERE id=?',
                                      (metadata.get('observation'),)).fetchone()
-    if row is None or row['rejected'] is not None or metadata.get('reason'):
+    if row is None or row['rejected'] is not None or metadata.get('reason') or metadata.get('source_type') == 'unverified_cache':
         return None
     try:
         reason, *_ = observation_identity(database, row, groups, target, config, context)
@@ -450,7 +473,26 @@ def _current_prior(database, prior, client, config, scope, target, visibility, e
     except (KeyError, TypeError, OSError, ValueError):
         return None
     from .portrait_precedence import refresh_category
-    return None if reason else refresh_category(database, prior, config)
+    prior = None if reason else refresh_category(database, prior, config)
+    policy = config.data['portraits']
+    if prior is None or not policy['weights'].get('face_isolation'):
+        return prior
+    metadata = json.loads(prior['metadata'])
+    crop = metadata['crop']
+    if metadata['source_type'] == 'recognition_crop':
+        from .portrait_availability import retained_face_geometry
+        from .portrait_isolation import source_bounds
+        try:
+            source, size, _ = retained_face_geometry(row)
+        except (TypeError, ValueError):
+            return None
+        crop = source_bounds(crop, size, source)
+    elif metadata['source_type'] == 'person_crop':
+        left, top, *_ = metadata['person_crop_bounds']
+        crop = (left + crop[0], top + crop[1], left + crop[2], top + crop[3])
+    quality = dict(metadata['quality'], **cue_measure(database.connection, row['scan'], row['cue'], row['id'], crop))
+    score_metadata(metadata, quality, policy)
+    return dict(prior, metadata=encoded(metadata))
 
 
 @pipeline_stage('portrait')

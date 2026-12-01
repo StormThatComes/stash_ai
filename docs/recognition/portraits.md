@@ -99,6 +99,19 @@ entire measured person crop. A fixed ratio can trim other parts of the body.
 and face quality ranking still choose the `face+pose` observation; framing does
 not change its membership or require body-only identity collection.
 
+Set `portraits.weights.face_isolation` (default `5.0`, range `0..100`) to prefer
+portraits with fewer other faces visible in the final crop. A weight of `0`
+disables the preference. It applies within each existing framing and selection
+tier. A crowded crop can still win on quality or supply the only usable portrait.
+
+The isolation score is `1 / (1 + sum of visible fractions of other face boxes)`
+with the sum taken over detections in that cue or decoded video frame. A clean
+crop scores `1`, one fully included extra face scores `0.5`, and half of one
+extra face scores about `0.67`. Faces outside the crop contribute zero. For
+poses, the linked face or the single face assigned to this performer in the cue
+identifies the subject. Unassigned and quality-rejected bystanders still count.
+Portrait metadata records `quality.other_faces_in_crop` and `quality.face_isolation`.
+
 Changing the order invalidates portrait caches only. Apply it to existing images
 with `python stash_ai.py recognition portraits`; no identity rebuild is needed.
 Portrait metadata records the winning `selection_category`.

@@ -69,7 +69,16 @@ class Ranking:
                           dependency='scan',dependency_key=scan)
         owner=cached(self.db,'vtt-owner-inputs',digest([self.scope,self.namespace,self.target['person'],scan]),
                      digest([policy,self.pose_contract]),compute,dependency='scan',dependency_key=scan)
-        return digest([candidates,owner])
+        inputs = [candidates, owner]
+        if self.config.data['portraits']['weights'].get('face_isolation'):
+            def cue_faces():
+                h = hashlib.sha256()
+                for row in self.db.execute('SELECT cue,id,geometry FROM observations WHERE scan=? ORDER BY cue,id', (scan,)):
+                    _hash_row(h, row)
+                return h.hexdigest()
+            inputs.append(cached(self.db, 'portrait-cue-faces', scan, 'v1', cue_faces,
+                                 dependency='scan', dependency_key=scan))
+        return digest(inputs)
 
 
     def inputs(self,*,check_retry=False):

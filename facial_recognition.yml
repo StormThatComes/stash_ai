@@ -698,6 +698,8 @@ portraits:
     # Relative ranking weights. Zero disables the corresponding contribution.
     visibility: 5.0
     # Prefer unobscured faces; 0 skips portrait-only visibility inference, not scan checks. Range: 0..100.
+    face_isolation: 5.0
+    # Prefer crops with fewer visible parts of other detected faces. Zero disables this preference. Range: 0..100.
     frontal: 5.0
     # Prefer a frontal, complete face with valid landmarks. Range: 0..100.
     resolution: 2.0

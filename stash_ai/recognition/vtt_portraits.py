@@ -27,7 +27,8 @@ from .vtt_ranking_cache import Ranking
 from .portrait_pipeline import current as portrait_pipeline, Capacity
 from .portrait_encoding import Encoder
 from . import paired_portraits
-from .portrait_framing import fallback as framing_fallback
+from .portrait_framing import fallback as framing_fallback, face_bounds
+from .portrait_isolation import cue_measure
 
 
 class Sources:
@@ -84,10 +85,14 @@ def store(database, identifier, scope, target, scene, metadata):
         if existing['has_image']:
             # Re-ranking cannot relabel a cached recognition crop as a live
             # thumbnail, or change the coordinates of already encoded bytes.
+            geometry_changed = (retained.get('geometry') != metadata.get('geometry')
+                                or retained.get('rect') != metadata.get('rect'))
             for name in ('source_type', 'crop', 'crop_coordinate_system', 'encoding', 'pixels',
                          'recognition_crop_bounds', 'fallback', 'framing', 'person_crop_bounds'):
                 if name in retained:
                     metadata[name] = retained[name]
+            if geometry_changed:
+                metadata['source_type'] = 'unverified_cache'
         retained.update(metadata)
         if not metadata.get('reason'):
             retained.pop('reason', None)
@@ -98,6 +103,20 @@ def store(database, identifier, scope, target, scene, metadata):
         cache_write(database.connection,'INSERT INTO portraits VALUES (?,?,?,?,?,?,?,?)',
             (identifier, scope, target['person'], scene, encoded(metadata), None, None,
              'skipped' if metadata.get('reason') else 'eligible'))
+
+
+def framed_quality(db, config, metadata):
+    policy = config.data['portraits']
+    weight = policy['weights'].get('face_isolation', 0)
+    if metadata['selection_category'] == 'face+pose':
+        framing = paired_portraits.framing(db, config, metadata['observation'])
+        metadata['head_framing'], crop = paired_portraits.composition(framing, policy)
+    elif weight:
+        crop = face_bounds(metadata['rect'][2:], metadata['geometry'][:4], policy)
+    if not weight:
+        return metadata['quality']
+    isolation = cue_measure(db, metadata['scan'], metadata['cue'], metadata['observation'], crop)
+    return dict(metadata['quality'], **isolation)
 
 
 @batched
@@ -242,12 +261,12 @@ def choose_vtt(database, client, config, scope, target, source_factory, visibili
                         quality = ranking_quality(quality, config)
                         metadata['quality'] = quality
                         reason=reason or anchor_reason(quality,config)
-                        if not reason and category == 'face+pose':
+                        if not reason:
                             try:
-                                framing = paired_portraits.framing(db, config, row['id'])
-                                metadata['head_framing'] = paired_portraits.composition(framing, policy)
+                                quality = framed_quality(db, config, metadata)
                             except (ValueError, TypeError):
-                                reason = 'portrait_pose_unavailable'
+                                reason = ('portrait_pose_unavailable' if category == 'face+pose'
+                                          else 'portrait_encoding_unavailable')
                         if reason:
                             metadata['reason'] = reason
                         else:
@@ -329,26 +348,35 @@ def choose_vtt(database, client, config, scope, target, source_factory, visibili
                             metadata['fallback'] = {'from': policy['source'], 'reason': fallback_reason}
                     except PortraitFramingError:
                         metadata['source_warning'] = 'portrait_encoding_unavailable'
-                        store(database, identifier, scope, target, scene, metadata)
-                        fallbacks.append(identifier)
-                        continue
                     except Exception:
                         metadata['source_warning'] = 'vtt_source_unavailable_or_changed'
-                        store(database, identifier, scope, target, scene, metadata)
-                        fallbacks.append(identifier)
-                        continue
-                    with db:
-                        db.execute("UPDATE portraits SET metadata=?,image=?,digest=?,status='selected' WHERE id=?",
-                                   (encoded(metadata), data, hashlib.sha256(data).hexdigest(), identifier))
-                    return finish(db.execute('SELECT * FROM portraits WHERE id=?', (identifier,)).fetchone())
+                    else:
+                        with db:
+                            db.execute("UPDATE portraits SET metadata=?,image=?,digest=?,status='selected' WHERE id=?",
+                                       (encoded(metadata), data, hashlib.sha256(data).hexdigest(), identifier))
+                        return finish(db.execute('SELECT * FROM portraits WHERE id=?', (identifier,)).fetchone())
+                    if category != 'face+pose' and policy['weights'].get('face_isolation'):
+                        from .portrait_availability import retained_face_geometry
+                        from .portrait_isolation import source_bounds
+                        try:
+                            source, size, retained_face = retained_face_geometry(row)
+                            crop = source_bounds(face_bounds(size, retained_face.box, policy), size, source)
+                        except (TypeError, ValueError):
+                            pass  # The retained decoder records unusable crops below.
+                        else:
+                            quality = dict(metadata['quality'], **cue_measure(db, row['scan'], row['cue'], row['id'], crop))
+                            score_metadata(metadata, quality, policy)
+                    store(database, identifier, scope, target, scene, metadata)
+                    fallbacks.append((-metadata['score'], -metadata['quality_tiebreak'], scene,
+                                      row['seconds'], identifier))
             # Prefer a real thumbnail whenever one is usable; retained recognition
             # pixels still illustrate the accepted identity if every source fails.
             with Encoder(config,portrait_bytes,small=len(fallbacks)<2) as encodings, tracking(
-                fallbacks,
+                sorted(fallbacks),
                 'Check retained portrait fallbacks',
                 unit='candidate',
             ) as tracked:
-                for identifier in tracked:
+                for _, _, _, _, identifier in tracked:
                     existing = db.execute('SELECT * FROM portraits WHERE id=?', (identifier,)).fetchone()
                     metadata = json.loads(existing['metadata'])
                     row = db.execute('SELECT * FROM observations WHERE id=?', (metadata['observation'],)).fetchone()

@@ -95,7 +95,7 @@ _GROUPS = (
      'max_exposure max_clipped_fraction'),
     ('portraits.crop', 'portraits', 'aspect_ratio margin'),
     ('portraits.weights', 'portraits.weights',
-     'visibility frontal resolution sharpness exposure neutral_expression open_eyes closed_mouth '
+     'visibility face_isolation frontal resolution sharpness exposure neutral_expression open_eyes closed_mouth '
      'open_mouth'),
     ('portraits.source', 'portraits', 'kind=source ffmpeg time_offsets timeout_seconds max_video_mb=max_video_bytes'),
     ('portraits.output', 'portraits', 'jpeg_quality'),
