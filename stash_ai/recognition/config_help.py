@@ -263,6 +263,7 @@ HELP = {
     'portraits.crop.margin': 'Face-only padding per side as a fraction of face width/height; face+pose uses the person bounds. Range: 0..1.',
     'portraits.weights': 'Relative ranking weights. Zero disables the corresponding contribution.',
     'portraits.weights.visibility': 'Prefer unobscured faces; 0 skips portrait-only visibility inference, not scan checks. Range: 0..100.',
+    'portraits.weights.face_isolation': 'Prefer crops with fewer visible parts of other detected faces. Zero disables this preference. Range: 0..100.',
     'portraits.weights.frontal': 'Prefer a frontal, complete face with valid landmarks. Range: 0..100.',
     'portraits.weights.resolution': 'Prefer larger faces in source pixels. Range: 0..100.',
     'portraits.weights.sharpness': 'Prefer sharper faces. Range: 0..100.',

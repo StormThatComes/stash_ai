@@ -167,9 +167,8 @@ def observation_identity(database, row, groups, target, config, context, *, cand
     return reason, similarity, runner, basis
 
 
-def retained_image(row):
-    if not isinstance(row['crop'], bytes) or not row['crop']:
-        raise ValueError('Recognition observation has no retained crop.')
+def retained_face_geometry(row):
+    """Read the retained pixel size and map the face into those pixels before decoding."""
     quality = json.loads(row['quality'])
     bounds = quality.get('crop_bounds')
     if (not isinstance(bounds, list) or len(bounds) != 4 or any(type(v) is not int for v in bounds)
@@ -185,6 +184,23 @@ def retained_image(row):
                        for value, maximum in zip(pixels, source_size))
                 or encoding.get('downscaled') is not (tuple(pixels) != source_size)):
             raise ValueError('Retained crop has invalid encoding dimensions.')
+    scale_x, scale_y = pixels[0] / source_size[0], pixels[1] / source_size[1]
+    geometry = json.loads(row['geometry'])
+    geometry[0], geometry[1] = (geometry[0] - bounds[0]) * scale_x, (geometry[1] - bounds[1]) * scale_y
+    geometry[2], geometry[3] = geometry[2] * scale_x, geometry[3] * scale_y
+    for index in range(4, 14, 2):
+        geometry[index] = (geometry[index] - bounds[0]) * scale_x
+        geometry[index + 1] = (geometry[index + 1] - bounds[1]) * scale_y
+    face = checked_detection(geometry)
+    return bounds, pixels, face
+
+
+def retained_image(row):
+    if not isinstance(row['crop'], bytes) or not row['crop']:
+        raise ValueError('Recognition observation has no retained crop.')
+    _, pixels, face = retained_face_geometry(row)
+    quality = json.loads(row['quality'])
+    encoding = quality.get('crop_encoding')
     from .retention_crops import jpeg_digest, matches_legacy_encoding, StaleFaceCrop
     expected = jpeg_digest(quality)
     if expected and hashlib.sha256(row['crop']).hexdigest() != expected:
@@ -194,14 +210,6 @@ def retained_image(row):
             raise StaleFaceCrop('Retained crop dimensions do not match. Restore this scan from its verified VTT source.')
         if not expected and encoding and not matches_legacy_encoding(raw, encoding):
             raise StaleFaceCrop('Retained JPEG encoding mismatch. Restore this scan from its verified VTT source.')
-        scale_x, scale_y = raw.width / source_size[0], raw.height / source_size[1]
-        geometry = json.loads(row['geometry'])
-        geometry[0], geometry[1] = (geometry[0] - bounds[0]) * scale_x, (geometry[1] - bounds[1]) * scale_y
-        geometry[2], geometry[3] = geometry[2] * scale_x, geometry[3] * scale_y
-        for index in range(4, 14, 2):
-            geometry[index] = (geometry[index] - bounds[0]) * scale_x
-            geometry[index + 1] = (geometry[index + 1] - bounds[1]) * scale_y
-        face = checked_detection(geometry)
         image = raw.convert('RGB')
     return image, face
 

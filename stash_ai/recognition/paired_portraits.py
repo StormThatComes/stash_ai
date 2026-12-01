@@ -42,7 +42,9 @@ def composition(framing, policy):
     left, top, right, bottom = geometry['bounds']
     size = (right-left, bottom-top)
     bounds = person_bounds(size, geometry, policy['aspect_ratio'], face_box=framing['face_box'])
-    return head_framing(size, geometry, bounds, face_box=framing['face_box'])
+    from .portrait_isolation import source_bounds
+    return (head_framing(size, geometry, bounds, face_box=framing['face_box']),
+            source_bounds(bounds, size, geometry['bounds']))
 
 
 def matches(metadata, expected):
