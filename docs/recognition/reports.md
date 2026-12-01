@@ -710,6 +710,10 @@ shared observation inspector with performer-wide counts, scene/role grouping,
 face/body and role filters, and paged current memberships. Internal identity IDs
 and `--scope` are also supported. Groups cover the displayed page; counts cover
 all current accepted observations. `--offline` disables VTT preview reconstruction.
+In both the scene and performer lists, select an observation and click **Copy
+observation ID** or press **Ctrl+C** (**Cmd+C** on macOS). Select several face
+or body rows to copy their IDs as a comma-separated list. In the performer graph,
+select an observation node to copy its ID with the same button or shortcut.
 Right-click an identity in the scene inspector and choose **Inspect performer**.
 **Inspect scene** opens the selected observation's scene. Crops, geometry, masks,
 galleries, reference comparisons and decision details reuse the existing viewer.
