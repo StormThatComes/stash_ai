@@ -41,3 +41,4 @@ tests/test_recognition_state_safety.py
 tests/test_verified_model_inputs.py
 tests/test_stash_startup_and_prune_safety.py
 tests/test_recognition_identity_inspector.py
+tests/test_recognition_solver_shutdown.py

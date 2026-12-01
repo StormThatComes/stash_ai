@@ -99,5 +99,5 @@ def test_solver_stops_uncooperative_worker(monkeypatch):
     pool=ProcessPoolExecutor(max_workers=1,mp_context=multiprocessing.get_context('spawn'))
     future=pool.submit(_uncooperative_worker)
     started=time.monotonic()
-    solver_shutdown.shutdown(pool,[future])
+    solver_shutdown.shutdown(pool, stopping=True)
     assert future.done() and time.monotonic()-started < 5

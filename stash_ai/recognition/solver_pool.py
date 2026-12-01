@@ -165,7 +165,8 @@ class Trials(AbstractContextManager):
             self.event_record('dispatch', name)
 
     def harvest(self, *, stopping=False):
-        self.drain_updates()
+        if not stopping:
+            self.drain_updates()
         for name, (settings, future) in self.pending.items():
             if future is not None and future.done() and name not in self.ready:
                 try:
@@ -332,23 +333,23 @@ class Trials(AbstractContextManager):
 
     def __exit__(self, *error):
         try:
-            # Persist completed-but-not-yet-applied results before cancelling.
-            self.harvest(stopping=bool(error[0]))
+            try:
+                # Persist completed-but-not-yet-applied results before cancelling.
+                self.harvest(stopping=bool(error[0]))
+            finally:
+                self.event.set()
+                for name, (settings, future) in self.pending.items():
+                    if future:
+                        future.cancel()
+                    if self.journal:
+                        self.journal.task(name, settings, 'interrupted')
+                if self.executor and self.telemetry and self.pending:
+                    self.progress('workers', 'pool', dict(text='cancelling pending trials; waiting for worker shutdown'))
         finally:
-            self.event.set()
-            for name, (settings, future) in self.pending.items():
-                if future:
-                    future.cancel()
-                if self.journal:
-                    self.journal.task(name, settings, 'interrupted')
             try:
                 if self.executor:
-                    try:
-                        if self.telemetry and self.pending:
-                            self.progress('workers', 'pool', dict(text='cancelling pending trials; waiting for worker shutdown'))
-                    finally:
-                        from .solver_shutdown import shutdown
-                        shutdown(self.executor, (f for _,f in self.pending.values()))
+                    from .solver_shutdown import shutdown
+                    shutdown(self.executor, stopping=bool(error[0] or self.pending))
             finally:
                 if self.updates is not None:
                     self.updates.close()
