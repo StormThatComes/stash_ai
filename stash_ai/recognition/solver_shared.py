@@ -3,8 +3,7 @@
 Only numeric evidence is cached. No membership, thresholds or mutable decisions.
 Atomic publication and a SQLite reservation ledger bound total published bytes.
 """
-from contextlib import contextmanager
-from contextlib import suppress
+from contextlib import closing, contextmanager, suppress
 from contextvars import ContextVar
 import hashlib
 import json
@@ -57,7 +56,7 @@ class Arrays:
         directory = Path(directory)
         try:
             directory.mkdir(exist_ok=True)
-            with sqlite3.connect(directory/'ledger.sqlite') as db:
+            with closing(sqlite3.connect(directory/'ledger.sqlite')) as db, db:
                 db.execute('CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, bytes INTEGER NOT NULL, checksum TEXT, shape TEXT, dtype TEXT)')
                 columns = {r[1] for r in db.execute('PRAGMA table_info(entries)')}
                 for column in ('checksum','shape','dtype'):

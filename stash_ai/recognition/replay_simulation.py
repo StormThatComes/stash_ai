@@ -196,10 +196,10 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
             context = dict(seed_path=seed.execute('PRAGMA database_list').fetchone()[2],
                 installation=installation, scans=scans, observations=observations) if parallel_request else None
             manager = Trials(runtime, parallel_request, context, journal, progress) if parallel_request else nullcontext(None)
-            with manager as pool:
-                yield_entries = pool.entries(stream) if pool else stream
-                result['execution'] = runtime.document() if runtime else None
-                try:
+            try:
+                with manager as pool:
+                    yield_entries = pool.entries(stream) if pool else stream
+                    result['execution'] = runtime.document() if runtime else None
                     if progress and not inputs['complete_scope']:
                         progress('inputs', f"partial scope: {inputs['selected_scene_count']}/{inputs['latest_scene_count']} "
                                  'compatible complete scenes; excluded scenes will be listed in the report', None)
@@ -355,10 +355,10 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                             if runtime and runtime.profile:
                                 result['performance']['journal_seconds'] += time.perf_counter()-journal_started
                         finish_trial(name, item)
-                except KeyboardInterrupt:
-                    if variant_stream is None:
-                        raise
-                    result['interrupted'] = True
+            except KeyboardInterrupt:
+                if variant_stream is None:
+                    raise
+                result['interrupted'] = True
         result['history_preparations'] = 1 if reuse_history else len(result['trials'])
         return result
 
