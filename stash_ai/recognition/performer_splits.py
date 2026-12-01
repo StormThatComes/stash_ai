@@ -55,47 +55,74 @@ def addresses(goals):
     return (oid for goal in goals.get('performer_splits', ()) for sample in goal['samples'] for oid in sample)
 
 
+def _assess_split(goal, observations, predicted, strict):
+    counts = Counter()
+    examples = dict.fromkeys(goal['examples'])
+    example_sample_owners = Counter()
+    missing = conflicting = withheld = withheld_examples = 0
+    for sample in goal['samples']:
+        assignments = {oid: predicted.get(oid) for oid in sample if oid in observations}
+        owners = set(assignments.values()) - {None}
+        for oid, owner in assignments.items():
+            if oid in examples:
+                examples[oid] = owner
+                withheld_examples += owner is None
+                # Withholding a label cannot hide a shared owner on its linked face or body.
+                example_sample_owners.update(owners)
+        if len(assignments) < len(sample):
+            missing += 1
+        elif len(owners) > 1:
+            conflicting += 1
+        else:
+            if None in assignments.values():
+                withheld += 1
+            counts.update(owners)
+
+    unresolved = missing + conflicting + withheld
+    shared = sum(n > 1 for n in example_sample_owners.values())
+    distinct = len(set(examples.values()) - {None})
+    required = max(2, len(examples))
+    outcome = 'unmet'
+    if not (missing or conflicting or shared or (strict and withheld)):
+        if len(counts) >= required and distinct == len(examples):
+            outcome = 'satisfied'
+        elif distinct and withheld_examples:
+            outcome = 'partial'
+    return dict(performer_id=goal['performer_id'], sample_count=len(goal['samples']),
+                unresolved_samples=unresolved, missing_samples=missing, conflicting_samples=conflicting,
+                withheld_samples=withheld, owners=len(counts), required_owners=required,
+                resulting_identities=dict(counts), example_owners=examples, distinct_examples=distinct,
+                withheld_examples=withheld_examples, shared_example_owners=shared,
+                outcome=outcome, satisfied=outcome == 'satisfied')
+
+
 def assess(goals, status, observations, predicted):
-    results = []
-    for goal in goals.get('performer_splits', ()):
-        counts = Counter()
-        examples = dict.fromkeys(goal['examples'])
-        unresolved = conflicting = 0
-        for sample in goal['samples']:
-            owners = {predicted.get(oid) if oid in observations else None for oid in sample}
-            if len(owners - {None}) > 1:
-                conflicting += 1
-            if len(owners) != 1 or None in owners:
-                unresolved += 1
-                continue
-            owner, = owners
-            counts[owner] += 1
-            for oid in sample:
-                if oid in examples:
-                    examples[oid] = owner
-        required = max(2, len(examples))
-        distinct_examples = len(set(examples.values()) - {None})
-        satisfied = not unresolved and len(counts) >= required and distinct_examples == len(examples)
-        results.append(dict(performer_id=goal['performer_id'], sample_count=len(goal['samples']),
-            unresolved_samples=unresolved, conflicting_samples=conflicting, owners=len(counts),
-            required_owners=required, resulting_identities=dict(counts),
-            example_owners=examples, distinct_examples=distinct_examples,
-            satisfied=satisfied))
-    if results:
-        status['performer_splits'] = results
-        passed = all(row['satisfied'] for row in results)
-        for key in ('fully_solved', 'admissible', 'strict_fully_solved', 'strict_admissible'):
-            if key in status:
-                status[key] &= passed
+    if not goals.get('performer_splits'):
+        return
+    strict = goals.get('goal_policy', {}).get('name', 'strict') == 'strict'
+    results = [_assess_split(goal, observations, predicted, strict) for goal in goals['performer_splits']]
+    status['performer_splits'] = results
+    status['admissible'] &= all(row['outcome'] != 'unmet' for row in results)
+    status['fully_solved'] &= all(row['satisfied'] for row in results)
+    if 'strict_fully_solved' in status:
+        complete = all(row['satisfied'] and not row['unresolved_samples'] for row in results)
+        status['strict_fully_solved'] &= complete
+        status['strict_admissible'] &= complete
 
 
 def summary_lines(status):
     for row in status.get('performer_splits', ()):
-        state = 'satisfied' if row['satisfied'] else 'unmet'
-        yield (f"  Split performer {row['performer_id']}: {state}, {row['owners']} owners, "
-               f"{row['sample_count'] - row['unresolved_samples']}/{row['sample_count']} samples assigned"
-               + (f", {row['distinct_examples']}/{len(row['example_owners'])} distinct example owners"
-                  if row['example_owners'] else ''))
+        state = row.get('outcome', 'satisfied' if row['satisfied'] else 'unmet')
+        details = [f"{row['owners']} owners",
+                   f"{row['sample_count'] - row['unresolved_samples']}/{row['sample_count']} samples fully assigned"]
+        if row['example_owners']:
+            details.append(f"{row['distinct_examples']}/{len(row['example_owners'])} distinct example owners")
+        for key, label in (('withheld_examples', 'withheld examples'), ('shared_example_owners', 'shared example owners'),
+                           ('withheld_samples', 'samples with withheld observations'), ('missing_samples', 'missing samples'),
+                           ('conflicting_samples', 'conflicting samples')):
+            if row.get(key):
+                details.append(f"{label}={row[key]}")
+        yield f"  Split performer {row['performer_id']}: {state}, " + ', '.join(details)
 
 
 def proposal_pairs(goals):

@@ -382,6 +382,7 @@ def objective(status):
         splits = status['performer_splits']
         rest = {k: v for k, v in status.items() if k != 'performer_splits'}
         return (status['admissible'], status['disjoint'], sum(r['satisfied'] for r in splits),
+                sum(r['outcome'] == 'partial' for r in splits),
                 -sum(r['unresolved_samples'] for r in splits),
                 -sum(len(r['example_owners']) - r['distinct_examples'] for r in splits),
                 -sum(max(0, r['required_owners'] - r['owners']) for r in splits)) + objective(rest)
@@ -420,7 +421,7 @@ def unmet_conditions(status):
     from .merge_scene_exclusions import KINDS
     from .complete_cast import violations as cast_violations
     violations = cast_violations(status) + list(status.get('outside_violations', []))
-    violations.extend(dict(r, reason='performer_split_unmet') for r in status.get('performer_splits', ())
+    violations.extend(dict(r, reason='performer_split_' + r['outcome']) for r in status.get('performer_splits', ())
                       if not r['satisfied'])
     violations.extend(dict(r, reason='positive_observation_unmatched') for r in status.get('positive_observations', ()) if not r['satisfied'])
     violations.extend(r for kind in KINDS for r in status.get(kind + '_exclusion_violations', ()))

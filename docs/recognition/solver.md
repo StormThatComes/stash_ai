@@ -56,19 +56,32 @@ python stash_ai.py recognition report-merge --split-performer 900 --solve --outp
 ```
 
 If you know which observations show different people, append their observation
-IDs from the `report-identity` manifest. For example, replace `obs-a` and
-`obs-b` in `--split-performer 900:obs-a,obs-b` with one ID per person. All
-examples supplied for the same performer must end up with distinct owners.
+IDs from Inspect Scene, Inspect Performer or the `report-identity` manifest.
+For example, replace `obs-a` and `obs-b` in `--split-performer 900:obs-a,obs-b`
+with one observation ID per person. The table shows how the default identity
+policy evaluates the examples.
 
-With only the performer ID, success means at least two owners and every frozen
-sample still assigned. This establishes that a split occurred. Confirming *which*
-people separated requires examples. The solver freezes memberships from the
-current compatible training scans. A linked face and body originally assigned
-to the performer form one sample, and both must keep the same owner. Replays
-that lose a sample or disagree on its ownership leave the split goal unmet.
-Among solved trials with equal collateral impact, the solver prefers fewer
-extra fragments. The JSON `performer_splits` results give sample counts,
-resulting identities and the replay owner of each example.
+| Example assignments | Split outcome |
+| --- | --- |
+| Each example has a distinct owner | `satisfied`, even if other samples are withheld |
+| At least one example is assigned and the rest are withheld, with no shared owner | `partial`, admissible while the solver searches for a confirmed split |
+| Any examples share an owner, or all examples are withheld | `unmet` |
+
+With only a performer ID, a split requires at least two actual owners among
+the frozen samples. A withheld observation contributes no owner. The solver
+prefers more fully assigned samples among otherwise equally good splits.
+
+The solver freezes memberships from the current compatible training scans.
+A linked face and body form one physical sample. If only one is assigned, it
+still gives the sample an owner, but a withheld example ID stays withheld.
+Sharing an owner through the linked observation counts as a shared owner.
+Conflicting owners within a sample or an observation missing from the replay
+leave the split unmet. Explicit `--goal-policy strict` also requires every
+frozen observation to be assigned.
+
+The summary shows how many samples are fully assigned, how many examples are
+withheld and whether any share an owner. The JSON `performer_splits` rows
+include the split outcome and the owner of each named example.
 
 ## Find a feasible merge, then tighten it
 
@@ -349,7 +362,7 @@ witnesses, not standalone proofs that a whole replay must merge.
 
 `best_result` contains the selected trial, its YAML patch, `changed`, `admissible`,
 `fully_solved`, and `unmet_conditions`. Its `quality` is `fully_solved`,
-`partial_solution` (policy requirements preserved, incomplete internal merges),
+`partial_solution` (admissible, with an incomplete merge or a partial split),
 or `best_effort` (preservation or separation also fails). Identity-mode unmet
 conditions identify `empty_identity_set`, `set_scene_not_preserved`,
 `incomplete_identity_set` and `cross_set_merge`, with pooled core support and
