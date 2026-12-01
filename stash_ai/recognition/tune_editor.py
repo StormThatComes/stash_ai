@@ -9,6 +9,7 @@ from .config_help import HELP
 from .parameter_domains import DETECTION_FIELDS
 from .config_layout import POINT_FIELDS, canonical_path, get, put, leaf_items, v2_document
 from .detection_parameters import apply_edits
+from .tune_mask_generation import LIVE_PATHS, requires_mask_generation
 from .tune_sharpness import EDITABLE
 
 
@@ -113,6 +114,21 @@ def bounds(path):
     return domain.slider if domain else None
 
 
+def parameter_help(path, settings):
+    description = HELP.get(path, '')
+    if path in LIVE_PATHS:
+        if not requires_mask_generation(path, settings):
+            hint = 'Live mask rechecks the selected recorded candidate.'
+        elif path == 'pose.mask.min_mask_score':
+            hint = 'Live mask may rerun full detection for this RF-DETR score.'
+        else:
+            hint = 'Live mask regenerates candidates from the recorded pose.'
+    elif path and path.startswith('pose.mask.'):
+        hint = 'Use Run detection to apply this setting.'
+    else:
+        return description
+    return f'{hint}\n{description}'.rstrip()
+
 
 class ParameterEditor(ttk.Frame):
     def __init__(self, parent, settings, changed, failed):
@@ -138,8 +154,11 @@ class ParameterEditor(ttk.Frame):
         self.tree.pack(fill='both', expand=True)
         self.tree.tag_configure('changed', foreground='#235fa3')
         self.tree.bind('<<TreeviewSelect>>', lambda _: self.show_value())
-        ttk.Checkbutton(self, text='Changed only', variable=self.only_changed, command=self.refresh).grid(
-            row=3, column=0, sticky='w')
+        filters = ttk.Frame(self)
+        filters.grid(row=3, column=0, sticky='ew')
+        ttk.Label(filters, text='★ Live mask after detection').pack(side='left')
+        ttk.Checkbutton(filters, text='Changed only', variable=self.only_changed,
+                        command=self.refresh).pack(side='right')
         self.manual = tk.StringVar()
         self.value_input = ttk.Combobox(self, textvariable=self.manual)
         self.value_input.grid(row=4, column=0, sticky='ew')
@@ -164,7 +183,8 @@ class ParameterEditor(ttk.Frame):
         ttk.Button(actions, text='Undo', width=6, command=self.undo).pack(side='left')
         ttk.Button(actions, text='Copy YAML diff', command=self.copy_diff).pack(side='left')
         self.help = tk.StringVar()
-        ttk.Label(self, textvariable=self.help, wraplength=255).grid(row=7, column=0, sticky='ew', pady=4)
+        ttk.Label(self, textvariable=self.help, wraplength=255, justify='left').grid(
+            row=7, column=0, sticky='ew', pady=4)
         self.path = None
         self.query.trace_add('write', lambda *_: self.refresh())
         self.bind_settings(settings)
@@ -188,7 +208,8 @@ class ParameterEditor(ttk.Frame):
                 continue
             if not self.tree.exists(group):
                 self.tree.insert('', 'end', iid=group, text=group, open=bool(query or group in opened))
-            self.tree.insert(group, 'end', iid=path, text=name, values=(display_value(value),),
+            label = f'★ {name}' if path in LIVE_PATHS else name
+            self.tree.insert(group, 'end', iid=path, text=label, values=(display_value(value),),
                              tags=('changed',) if value != base else ())
             first = first or path
         choice = selected if selected and self.tree.exists(selected) else first
@@ -207,7 +228,7 @@ class ParameterEditor(ttk.Frame):
         self.scale.grid_remove()
         self.value_input.grid_remove()
         self.auto.state(['!disabled' if path and nullable(path) else 'disabled'])
-        self.help.set(HELP.get(path, ''))
+        self.help.set(parameter_help(path, self.settings))
         if not path:
             return
         value = self.settings.value(path)
