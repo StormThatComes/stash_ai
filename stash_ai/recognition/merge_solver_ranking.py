@@ -19,6 +19,7 @@ class TrialScore:
     def measure(cls, status, outside, changes, threshold_preference):
         coverage = status['assignment_coverage']
         outsiders = sum(group['outsider_observations'] for group in status['groups'])
+        outsiders += sum(row['outsider_observations'] for row in status.get('performer_splits', ()))
         established_outsiders = outsiders - coverage['recovered_target_attachments']
         collateral = (-established_outsiders, -outside['coverage_lost'],
                       -outside['split_pairs'], -outside['newly_joined_pairs'])

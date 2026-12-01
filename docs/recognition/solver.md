@@ -2,6 +2,7 @@
 
 [Documentation index](../README.md) · [Recognition workflow](../facial-recognition.md)
 
+- [Split a performer containing different people](#split-a-performer-containing-different-people)
 - [Find a feasible merge, then tighten it](#find-a-feasible-merge-then-tighten-it)
 - [Targeted merge trials](#targeted-merge-trials)
 
@@ -42,6 +43,32 @@ winner YAML and diffs follow the input file's layout.
 See [solver report interpretation](solver-report.md) for JSON fields and blockers,
 [parallel execution](solver-parallel.md) for CPU/RAM controls and
 [feasibility and checkpoints](solver-feasibility.md) for recovery.
+
+## Split a performer containing different people
+
+Pass a Stash performer ID to `--split-performer` to search for a configuration
+that separates their retained samples. Repeat the flag for additional mixed
+performers. To also consolidate known fragments in the same search, add
+`--performer-set` for those fragments.
+
+```powershell
+python stash_ai.py recognition report-merge --split-performer 900 --solve --output split.json --yaml-output split.yml
+```
+
+If you know which observations show different people, append their observation
+IDs from the `report-identity` manifest. For example, replace `obs-a` and
+`obs-b` in `--split-performer 900:obs-a,obs-b` with one ID per person. All
+examples supplied for the same performer must end up with distinct owners.
+
+With only the performer ID, success means at least two owners and every frozen
+sample still assigned. This establishes that a split occurred. Confirming *which*
+people separated requires examples. The solver freezes memberships from the
+current compatible training scans. A linked face and body originally assigned
+to the performer form one sample, and both must keep the same owner. Replays
+that lose a sample or disagree on its ownership leave the split goal unmet.
+Among solved trials with equal collateral impact, the solver prefers fewer
+extra fragments. The JSON `performer_splits` results give sample counts,
+resulting identities and the replay owner of each example.
 
 ## Find a feasible merge, then tighten it
 

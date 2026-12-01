@@ -222,6 +222,9 @@ class SolverDisplay:
         if best and (coverage := best.get('assignment_coverage')):
             from .merge_solver_coverage import summary
             line += '\n  ' + summary(coverage)
+        from .performer_splits import summary_lines as split_lines
+        for split in split_lines(trials.get(selected, {}).get('goal_result', {})):
+            line += '\n' + split
         if best and best['unmet_conditions']:
             from collections import Counter
             reasons = Counter()

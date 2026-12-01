@@ -205,6 +205,9 @@ def compact_document(result, config):
         'simulation', 'explanation', 'measured_hybrid_evidence', 'measured_reference_pairs', 'physical_alternatives', 'positive_reference_ids', 'positive_reference_units')}
     output['solver_report_format'] = 'compact-v1'
     output['groups'] = [goal_input(group) for group in result['groups']]
+    if 'performer_splits' in output:
+        output['performer_splits'] = [dict(fields(goal, 'performer_id identity_id examples'),
+                                           sample_count=len(goal['samples'])) for goal in result['performer_splits']]
     for kind in ('scene_exclusions', 'observation_exclusions'):
         if kind in output:
             output[kind] = [dict(fields(row, 'set scene performer_ids resolved_identity_ids requested_observation_ids'),
@@ -222,7 +225,7 @@ def compact_document(result, config):
         refs = [states.add(name, group, evidence.get(group['index'], {})) for group in status['groups']]
         item = fields(trial, 'previous_trial changes_from_previous search_family search_phase search_parent search_strategy '
                       'best_trial best_trial_number elapsed_seconds yaml_patch outside_impact search_mechanism')
-        item['goal_result'] = dict(fields(status, 'fully_solved admissible disjoint strict_disjoint strict_fully_solved assignment_coverage complete_cast cast_satisfied'),
+        item['goal_result'] = dict(fields(status, 'fully_solved admissible disjoint strict_disjoint strict_fully_solved assignment_coverage complete_cast cast_satisfied performer_splits'),
                                    set_states=refs, unmet=unmet_summary(status), construction_status=construction.get('status'))
         if status.get('positive_observations'):
             goals = status['positive_observations']

@@ -29,6 +29,9 @@ def outsiders(status, predicted, goal_ids):
     for group in status['groups']:
         for person in group['resulting_identities']:
             destinations.setdefault(person,[]).append(group['index'])
+    for split in status.get('performer_splits', ()):
+        for person in split['resulting_identities']:
+            destinations.setdefault(person, []).append(('split', split['performer_id']))
     rows = predicted.for_owners(destinations) if hasattr(predicted, 'for_owners') else predicted.items()
     return {(index,oid) for oid,person in rows if oid not in goal_ids and person is not None
             for index in destinations.get(person,())}
@@ -72,5 +75,6 @@ class ReplayBaseline:
             added = 0 if first else len(outsiders(status, predicted, self.goal_ids) - self._outsiders)
             outside['new_outsider_observations'] = added
         apply(status, outside, baseline_status, self.limits)
-        status['assignment_coverage'] = measure(self.predictions, predicted, self.goal_ids, outside, status['groups'])
+        targets = [*status['groups'], *status.get('performer_splits', ())]
+        status['assignment_coverage'] = measure(self.predictions, predicted, self.goal_ids, outside, targets)
         return outside
