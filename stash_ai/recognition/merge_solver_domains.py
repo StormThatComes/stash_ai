@@ -124,8 +124,15 @@ def normalize(config, changes):
         raise ValueError('Invalid scene strategy.')
     if set(changes)-domains.keys()-categories.keys():
         raise ValueError('Solver proposals may only change registered retained-evidence parameters.')
-    patch = {k: (domains[k].project(v) if k.endswith('_support') or (k.endswith('sharpness') and v is not None) or v != parameter(config.data, k) else v)
-             for k, v in changes.items() if k not in categories}
+    patch = {}
+    for key, value in changes.items():
+        if key in categories:
+            continue
+        current = parameter(config.data, key)
+        repair_zero = key.endswith('sharpness') and type(value) in (float, int) and value < MINIMUM
+        if key.endswith('_support') or value != current or repair_zero:
+            value = domains[key].project(value)
+        patch[key] = value
     patch.update(categories)
     def value(key):
         return patch.get(key, parameter(config.data, key))
