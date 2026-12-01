@@ -46,42 +46,50 @@ See [solver report interpretation](solver-report.md) for JSON fields and blocker
 
 ## Split a performer containing different people
 
-Pass a Stash performer ID to `--split-performer` to search for a configuration
-that separates their retained samples. Repeat the flag for additional mixed
-performers. To also consolidate known fragments in the same search, add
-`--performer-set` for those fragments.
+Use `--split-performer` when an existing Stash performer groups observations
+of different people. The goal succeeds when the performer has **zero accepted
+observations anywhere in the replay**, and each of their original observations
+is withheld or assigned to another existing Stash performer. One recipient is
+enough. Withholding every observation also satisfies the goal. The solver
+prefers fewer unassigned observations across the replay when other goals and
+collateral impact are equal. The report evaluates a read-only replay of the
+selected training scans.
 
 ```powershell
 python stash_ai.py recognition report-merge --split-performer 900 --solve --output split.json --yaml-output split.yml
 ```
 
-If you know which observations show different people, append their observation
-IDs from Inspect Scene, Inspect Performer or the `report-identity` manifest.
-For example, replace `obs-a` and `obs-b` in `--split-performer 900:obs-a,obs-b`
-with one observation ID per person. The table shows how the default identity
-policy evaluates the examples.
+If you know two samples show different people, copy their observation IDs from
+Inspect Scene or Inspect Performer and pass `--split-performer 900:obs-a,obs-b`.
+Each ID represents a different person. Examples have the same assignment weight
+as every other observation. Once the source performer is gone, these outcomes
+are possible for the two examples.
 
-| Example assignments | Split outcome |
-| --- | --- |
-| Each example has a distinct owner | `satisfied`, even if other samples are withheld |
-| At least one example is assigned and the rest are withheld, with no shared owner | `partial`, admissible while the solver searches for a confirmed split |
-| Any examples share an owner, or all examples are withheld | `unmet` |
+| First example | Second example | Result if the other samples meet the goal |
+| --- | --- | --- |
+| Existing performer A | Existing performer B | Satisfied |
+| Existing performer A | Withheld | Satisfied |
+| Withheld | Withheld | Satisfied |
+| Existing performer A | Existing performer A | Unmet |
 
-With only a performer ID, a split requires at least two actual owners among
-the frozen samples. A withheld observation contributes no owner. The solver
-prefers more fully assigned samples among otherwise equally good splits.
+A linked face and body form one physical sample. Either assigned observation
+identifies its owner for the example comparison. Conflicting assignments within
+a sample and observations missing from the replay leave the goal unmet.
 
-The solver freezes memberships from the current compatible training scans.
-A linked face and body form one physical sample. If only one is assigned, it
-still gives the sample an owner, but a withheld example ID stays withheld.
-Sharing an owner through the linked observation counts as a shared owner.
-Conflicting owners within a sample or an observation missing from the replay
-leave the split unmet. Explicit `--goal-policy strict` also requires every
-frozen observation to be assigned.
+The solver freezes eligible recipient identities from the snapshot's active
+Stash performer bindings in the same scope and model namespace. A newly
+created identity, an unpublished identity, a retired alias, or another
+performer marked for dissolution is ineligible. Repeat `--split-performer`
+to dissolve several performers in the same replay. Add `--performer-set` to
+also consolidate fragments. Existing members of a recipient and observations
+restored to their original performer are exempt from the split's new-outsider
+count. Other outside observations newly attached to a recipient count toward
+the configured limit. Strict merge goals retain their own coverage
+requirements. Split goals allow withheld observations under every goal policy.
 
-The summary shows how many samples are fully assigned, how many examples are
-withheld and whether any share an owner. The JSON `performer_splits` rows
-include the split outcome and the owner of each named example.
+The summary reports the source's remaining observations, fully assigned samples
+and existing recipient count. The JSON `performer_splits` rows map recipient
+identity IDs to Stash performer IDs and show each named observation's owner.
 
 ## Find a feasible merge, then tighten it
 
@@ -362,7 +370,7 @@ witnesses, not standalone proofs that a whole replay must merge.
 
 `best_result` contains the selected trial, its YAML patch, `changed`, `admissible`,
 `fully_solved`, and `unmet_conditions`. Its `quality` is `fully_solved`,
-`partial_solution` (admissible, with an incomplete merge or a partial split),
+`partial_solution` (admissible, with an incomplete merge),
 or `best_effort` (preservation or separation also fails). Identity-mode unmet
 conditions identify `empty_identity_set`, `set_scene_not_preserved`,
 `incomplete_identity_set` and `cross_set_merge`, with pooled core support and

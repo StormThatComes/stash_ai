@@ -42,7 +42,7 @@ def resolve(db, config, sets, *, scope=None, by_performer=True, policy='identity
     splits = []
     if split_performers:
         from .performer_splits import freeze as freeze_splits
-        scope, splits = freeze_splits(db, config, scope, split_performers, owners)
+        scope, splits, split_destinations = freeze_splits(db, config, scope, split_performers, owners)
     from .merge_scene_exclusions import resolve as resolve_exclusions, freeze_targets
     exclusions = resolve_exclusions(db, config, scene_exclusions, scope, owners)
     from .merge_observation_exclusions import resolve as resolve_observations
@@ -102,6 +102,7 @@ def resolve(db, config, sets, *, scope=None, by_performer=True, policy='identity
         freeze_physical(db, config, result, pairs)
     if splits:
         result['performer_splits'] = splits
+        result['split_existing_performers'] = split_destinations
     if complete_cast_scenes:
         from .complete_cast import freeze as freeze_cast
         result['complete_cast_scenes'] = freeze_cast(db, config, scope, complete_cast_scenes)
@@ -340,9 +341,6 @@ def assess(goals, observations, retained, predicted):
     apply_exclusions(goals, attach(goals, result, observations, predicted), observations, predicted)
     from .performer_splits import assess as assess_splits
     assess_splits(goals, result, observations, predicted)
-    for split in result.get('performer_splits', ()):
-        split['outsider_observations'], _ = _outsider_counts(goals, retained, predicted,
-                                                            split['resulting_identities'], goal_ids)
     if limits := goals.get('complete_cast_scenes'):
         from .complete_cast import assess as assess_cast
         assess_cast(limits, result, observations, retained, predicted)
@@ -382,10 +380,9 @@ def objective(status):
         splits = status['performer_splits']
         rest = {k: v for k, v in status.items() if k != 'performer_splits'}
         return (status['admissible'], status['disjoint'], sum(r['satisfied'] for r in splits),
-                sum(r['outcome'] == 'partial' for r in splits),
-                -sum(r['unresolved_samples'] for r in splits),
-                -sum(len(r['example_owners']) - r['distinct_examples'] for r in splits),
-                -sum(max(0, r['required_owners'] - r['owners']) for r in splits)) + objective(rest)
+                -sum(r['missing_samples'] + r['conflicting_samples'] + r['ineligible_samples'] for r in splits),
+                -sum(r['shared_example_pairs'] for r in splits),
+                -sum(r['remaining_source_observations'] for r in splits)) + objective(rest)
     if 'positive_observations' in status:
         rest = {k:v for k,v in status.items() if k != 'positive_observations'}
         goals = status['positive_observations']

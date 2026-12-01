@@ -350,8 +350,8 @@ def parser():
     merge_report = commands.add_parser('report-merge', allow_abbrev=False,
         help='Compare two Stash performers or internal identities and propose verified YAML changes for frozen-catalogue consolidation (offline, read-only).')
     merge_report.add_argument('--split-performer', action='append', type=split_performer, default=[],
-        metavar='ID[:OBS_A,OBS_B,...]', help='Split a mixed Stash performer. Optional example observations must '
-        'have distinct owners for full success. A withheld example can leave a partial split. Repeatable, alone or with merge sets.')
+        metavar='ID[:OBS_A,OBS_B,...]', help='Dissolve a mixed performer into existing Stash performers. Any sample '
+        'may be withheld. Assigned examples must belong to different performers. Repeatable, alone or with merge sets.')
     selector = merge_report.add_mutually_exclusive_group()
     selector.add_argument('--performer-id', action='append', type=stash_id,
         help='Stash performer ID linked to an identity; provide at least twice. Merged predecessor IDs are resolved automatically.')
