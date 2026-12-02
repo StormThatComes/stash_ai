@@ -168,8 +168,14 @@ def _samples(points, head_points, anatomy):
     if len(shoulders) == 2:
         links.extend((point, shoulder) for point in shoulders)
     links.extend((points[i], head) for i in head_points)
+    segments = (['head to mouth', 'mouth to neck', 'neck to shoulder']
+                if anatomy.get('shoulder_mode') == 'single' else ['head to shoulder midpoint'])
+    if len(shoulders) == 2:
+        segments.extend(('left shoulder to midpoint', 'right shoulder to midpoint'))
+    names = ('nose', 'left eye', 'right eye', 'left ear', 'right ear')
+    segments.extend(names[i]+' to head' for i in head_points)
     corridors = [line for a, b in links for line in _corridor(a, b, scale)]
-    return core, corridors
+    return core, corridors, segments
 
 
 def _membership(person, mask, points):
@@ -178,16 +184,18 @@ def _membership(person, mask, points):
             for x, y in points]
 
 
-def _support(person, mask, core, corridors, scale, *, probes=None):
+def _support(person, mask, core, corridors, scale, *, probes=None, segments=()):
     support = _coverage(person, mask, core)
     coverage = 1.
     gap = 0.
     worst_line = longest_gap = None
-    for line in corridors:
+    for index_line, line in enumerate(corridors):
         membership = _membership(person, mask, line)
         fraction = sum(membership)/len(membership)
         if worst_line is None or fraction < coverage:
             worst_line = line
+            if probes is not None:
+                probes.update(worst_segment=segments[index_line//3], hits=sum(membership), samples=len(membership))
             coverage = fraction
         step = float(np.linalg.norm(line[1]-line[0]))
         run = 0
@@ -197,6 +205,7 @@ def _support(person, mask, core, corridors, scale, *, probes=None):
             if length > gap:
                 gap = length
                 if probes is not None:
+                    probes['gap_segment'] = segments[index_line//3]
                     longest_gap = (line[index-run+1], line[index])
     if probes is not None:
         probes['worst_line'] = worst_line[[0, -1]].tolist()
@@ -204,6 +213,59 @@ def _support(person, mask, core, corridors, scale, *, probes=None):
     return dict(anatomy_support=support, corridor_support=coverage, max_gap=gap,
                 confirmed=support >= LIMITS['mask_support'] and coverage >= LIMITS['mask_support']
                 and gap <= LIMITS['mask_gap'])
+
+
+def _paired_exclusions(face, person, people, measured_peers, mask, points, landmarks, corridors,
+                       head_error, mask_cache):
+    """Exclude every peer from the search. A nearby box needs independent mask evidence."""
+    scale = min(face.box[2:])
+    head = [points[i] for i in range(3)]
+    endpoints = [*head, points[5], points[6], *landmarks]
+    probes = np.concatenate([np.asarray(endpoints), *corridors])
+    exclusions = []
+    for evidence in measured_peers:
+        peer = people[evidence['person_index']]
+        if evidence.get('local_box_separated'):
+            exclusions.append((peer['bounds'], None))
+            continue
+        other = _original_points(peer)
+        peer_mask = _mask(peer, mask_cache)
+        evidence['mask_available'] = peer_mask is not None
+        detail = evidence['local_exclusion'] = {}
+        if peer_mask is None:
+            detail['reason'] = 'peer_mask_unavailable'
+            return None
+        rival, _, _ = _head(face, other, head_error)
+        if rival:
+            detail['reason'] = 'competing_head_point'
+            return None
+        if evidence.get('anatomy') not in ('confirmed', 'insufficient_shoulder_points'):
+            detail['reason'] = 'peer_anatomy_unavailable_or_contradictory'
+            return None
+        foreign_mask = peer_mask[0]
+        foreign = _coverage(peer, foreign_mask, probes)
+        detail.update(foreign_endpoint_support=_coverage(peer, foreign_mask, endpoints),
+                      foreign_probe_support=foreign)
+        if (detail['foreign_endpoint_support'] or foreign > LIMITS['foreign_mask_support']
+                or evidence.get('foreign_mask_support', 0.) > LIMITS['foreign_mask_support']):
+            detail['reason'] = 'foreign_upper_body_support'
+            return None
+        # A partial peer lacks the usual bilateral anatomical proof. Require its
+        # actual foreground to clear the entire detected face as well.
+        if evidence['anatomy'] == 'insufficient_shoulder_points':
+            x, y, w, h = face.box
+            l, t, r, b = peer['bounds']
+            x0, y0 = max(l, math.floor(x)), max(t, math.floor(y))
+            x1, y1 = min(r, math.ceil(x+w)), min(b, math.ceil(y+h))
+            if x0 < x1 and y0 < y1 and foreign_mask[y0-t:y1-t, x0-l:x1-l].any():
+                detail['reason'] = 'foreign_face_foreground'
+                return None
+        if not contact_mask_path.supported_peer(peer, foreign_mask, other, scale, (person['bounds'], mask)):
+            detail['reason'] = 'peer_mask_lacks_connected_anatomy'
+            return None
+        detail['reason'] = 'separated_local_foreground'
+        exclusions.append((peer['bounds'], foreign_mask))
+    return exclusions
 
 
 def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMITS['head_error']):
@@ -239,7 +301,7 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
     available = head_indices or [i for i in range(5) if i in points]
     head = np.mean([points[i] for i in available], axis=0) if available else None
     single = len(result['shoulder_points']) == 1
-    landmarks = _face_landmarks(face) if single else None
+    landmarks = _face_landmarks(face)
     result['shoulder_mode'] = 'single' if single else 'paired'
     anatomy, checks['shoulders'] = _anatomy(points, head, scale, allow_single=single, single_landmarks=landmarks)
     if anatomy is not None:
@@ -252,17 +314,18 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
                       'masks_unavailable_or_invalid' if own_mask is None else 'geometry_unavailable')
     core = corridors = None
     if anatomy is not None and available:
-        core, corridors = _samples(points, available, anatomy)
+        core, corridors, segments = _samples(points, available, anatomy)
         # Landmark coordinates test the mask but add no independent pose vote.
         core.extend(target for _, _, target in aligned)
         if own_mask is not None:
-            probes = {} if single else None
-            result['mask'] = _support(person, own_mask[0], core, corridors, scale, probes=probes)
+            probes = {}
+            result['mask'] = _support(person, own_mask[0], core, corridors, scale, probes=probes, segments=segments)
             checks['mask'] = 'confirmed' if result['mask']['confirmed'] else 'mask_upper_body_gap'
+            displayed = landmarks if landmarks is not None else []
+            inside = _membership(person, own_mask[0], displayed)
+            probes.update(landmarks=[list(p) for p in displayed], inside=inside)
+            result['mask_probes'] = probes
             if single:
-                inside = _membership(person, own_mask[0], landmarks)
-                probes.update(landmarks=landmarks.tolist(), inside=inside)
-                result['mask_probes'] = probes
                 support = sum(inside)/len(inside)
                 result['face_landmark_mask_support'] = support
                 checks['face_landmark_mask'] = 'confirmed' if support == 1. else 'face_landmarks_outside_mask'
@@ -312,7 +375,7 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
         if other_anatomy is None or other_reason != 'confirmed':
             measured['reason'] = 'insufficient_peer_upper_body'
             continue
-        other_core, other_corridors = _samples(other, other_head_indices, other_anatomy)
+        other_core, other_corridors, _ = _samples(other, other_head_indices, other_anatomy)
         peer_mask = _mask(peer, mask_cache)
         measured['mask_available'] = peer_mask is not None
         if own_mask is None or peer_mask is None:
@@ -333,22 +396,29 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
     failures.extend(p['reason'] for p in result['peers'] if not p['reason'].startswith('separated_'))
     result.update(confirmed=not failures, reason=failures[0] if failures else
                   'same_frame_single_shoulder' if single else 'same_frame_upper_body')
-    # Keep both the strict measurements and the specific reason for recovery.
-    # The extra path is available only for three distinct measured nose/eyes.
-    if (single and failures and set(failures) <= {'mask_upper_body_gap', 'face_landmarks_outside_mask'}
-            and own_mask is not None and indices == [0, 1, 2] and result['peers']
-            and error <= min(head_error, contact_mask_path.HEAD_ERROR)
-            and checks['head'] == checks['shoulders'] == checks['faces'] == 'confirmed'
-            and all(p['reason'] == 'separated_upper_body_box' for p in result['peers'])
-            and not person.get('pose_refinement', {}).get('mask_conflict')
-            and all(math.dist(a[1], b[1]) >= 1 and math.dist(a[2], b[2]) >= 1
-                    for i, a in enumerate(aligned) for b in aligned[i+1:])):
-        reason = contact_mask_path.connected_path(
-            person, own_mask[0], anatomy, [points[i] for i in indices], landmarks,
-            [peer for peer in people if peer is not person])
-        result['connected_path'] = dict(reason=reason, head_error_limit=min(head_error, contact_mask_path.HEAD_ERROR),
-                                        radius_fraction=contact_mask_path.PATH_RADIUS,
-                                        landmark_edge_pixels=contact_mask_path.landmark_edge_pixels(scale))
-        if reason == 'confirmed':
-            result.update(confirmed=True, reason='same_frame_single_shoulder_connected_mask')
+    if not failures or own_mask is None or indices != [0, 1, 2] or not result['peers']:
+        return result
+    limit = min(head_error, contact_mask_path.HEAD_ERROR if single else contact_mask_path.PAIRED_HEAD_ERROR)
+    if (error > limit or checks['head'] != 'confirmed' or checks['shoulders'] != 'confirmed'
+            or checks['faces'] != 'confirmed' or landmarks is None
+            or not all(math.dist(a[1], b[1]) >= 1 and math.dist(a[2], b[2]) >= 1
+                       for i, a in enumerate(aligned) for b in aligned[i+1:])):
+        return result
+    if single:
+        if not all(p['reason'] == 'separated_upper_body_box' for p in result['peers']):
+            return result
+        exclusions = [(people[p['person_index']]['bounds'], None) for p in result['peers']]
+    else:
+        exclusions = _paired_exclusions(face, person, people, result['peers'], own_mask[0],
+                                        points, landmarks, corridors, head_error, mask_cache)
+    shoulders = [points[i] for i in result['shoulder_points']]
+    path = contact_mask_path.connected_path(person, own_mask[0], anatomy, [points[i] for i in indices],
+                                            shoulders, landmarks, exclusions or ())
+    result['connected_path'] = dict(path, head_error_limit=limit, scope=(
+        'own_mask_only' if exclusions is None else 'peer_excluded'))
+    if exclusions is None:
+        return result
+    if path['reason'] == 'confirmed':
+        reason = 'same_frame_single_shoulder_connected_mask' if single else 'same_frame_paired_shoulders_connected_mask'
+        result.update(confirmed=True, reason=reason)
     return result

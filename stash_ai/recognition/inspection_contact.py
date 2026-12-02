@@ -27,10 +27,10 @@ def contact_geometry(proof, face_id, face_row, person, *, body_id=None):
         return None
     result = dict(pairs=pairs, limit=limit, side=min(face.box[2:]))
     upper = proof.get('upper_body', {})
-    if upper.get('shoulder_mode') == 'single' and upper.get('mask'):
+    if upper.get('mask'):
         result['mask_body'] = body_id
         probes = upper.get('mask_probes')
-        if probes and probes.get('landmarks') == [list(p) for p in face.landmarks]:
+        if probes and (probes.get('landmarks') == [] or probes.get('landmarks') == [list(p) for p in face.landmarks]):
             result['mask_probes'] = probes
     return result
 
@@ -77,5 +77,7 @@ def draw_mask_probes(draw, probes, bounds, sx, sy):
         draw.ellipse((x-3, y-3, x+3, y+3), fill=color, outline=(0, 0, 0))
         if not inside:
             outside.append(name)
+    worst_label = probes.get('worst_segment', 'lowest coverage')
+    gap_label = probes.get('gap_segment', 'longest gap') if probes['longest_gap'] else 'no gap'
     return ('Contact mask probes · landmarks cyan inside / red outside · outside: '
-            + (', '.join(outside) or 'none') + ' · amber: lowest coverage · pink: longest gap')
+            + (', '.join(outside) or 'none') + f' · amber: {worst_label} · pink: {gap_label}')

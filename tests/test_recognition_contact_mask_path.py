@@ -108,7 +108,8 @@ def test_crop_local_mask_and_inspection_layer_agree_on_outside_landmark_and_gap(
         assert 'rerun recognition' in label and legacy.tobytes() == hidden.tobytes()
 
 
-def test_collector_and_assignment_use_connected_path_without_temporal_support(tmp_path):
+@pytest.mark.parametrize('paired', [False, True])
+def test_collector_and_assignment_use_connected_path_without_temporal_support(tmp_path, paired):
     import uuid
     from types import SimpleNamespace
     from stash_ai.recognition.body_collection import collect
@@ -118,9 +119,9 @@ def test_collector_and_assignment_use_connected_path_without_temporal_support(tm
     from stash_ai.recognition.person_association import resolve
     from tests.test_recognition_contact_confirmation import row
 
-    face, own, peer = partial_pose()
+    face, own, peer = paired_scene(bent=True) if paired else partial_pose()
     people = [own, peer]
-    assignments = resolve([face], people, [[0]])
+    assignments = resolve([face], people, [[0, 1]])
     assert assignments == [0]
     records = []
     pipeline = SimpleNamespace(collect_items=lambda db, image, items: records.extend(items))
@@ -136,17 +137,19 @@ def test_collector_and_assignment_use_connected_path_without_temporal_support(tm
     candidate['quality'] = json.dumps(quality)
     evidence = {}
     assert not questionable_links([candidate], defaults(), None, evidence=evidence)
-    assert evidence['contact']['reason'] == 'same_frame_single_shoulder_connected_mask'
+    expected = 'same_frame_paired_shoulders_connected_mask' if paired else 'same_frame_single_shoulder_connected_mask'
+    assert evidence['contact']['reason'] == expected
     assert evidence['contact']['temporal']['reason'] == 'insufficient_torso_points'
 
 
-def test_inspect_scene_reads_probe_mask_for_body_and_linked_face(tmp_path):
+@pytest.mark.parametrize('paired', [False, True])
+def test_inspect_scene_reads_probe_mask_for_body_and_linked_face(tmp_path, paired):
     from stash_ai.recognition.database import FaceDatabase
     from stash_ai.recognition.retained_body_masks import compress_mask
     from tests.test_recognition_inspection_overlays import linked_fixture
 
     config, reader, face_id = linked_fixture(tmp_path)
-    face, own, peer = partial_pose()
+    face, own, peer = paired_scene(bent=True) if paired else partial_pose()
     face_row = [*face.box, *np.asarray(face.landmarks).ravel(), face.score]
     proof = measure(face, own, [own, peer], face_id=face_id)
     with FaceDatabase(config.database) as state:
@@ -163,12 +166,17 @@ def test_inspect_scene_reads_probe_mask_for_body_and_linked_face(tmp_path):
         for kind, address in [('body', 'accepted-body'), ('face', face_id)]:
             geometry = reader.preview(kind, address)['geometry']
             shown, caption = render(source, geometry, dict(contact_mask_probes=True), database=config.database)
-            assert 'Recorded quality mask' in caption and 'outside: mouth corner 2' in caption
-            assert shown.getpixel((90,107)) == (255, 75, 58)
+            assert 'Recorded quality mask' in caption
+            if paired:
+                probes = proof['upper_body']['mask_probes']
+                assert probes['worst_segment'] in caption and probes['gap_segment'] in caption
+                assert shown.getpixel((90,107)) == (70, 235, 235)
+            else:
+                assert 'outside: mouth corner 2' in caption and shown.getpixel((90,107)) == (255, 75, 58)
             assert shown.getpixel((82,150)) != source.getpixel((82,150))
 
 
-def test_new_collection_contract_keeps_both_previous_association_versions_recognizable(tmp_path):
+def test_new_collection_contract_keeps_previous_association_versions_recognizable(tmp_path):
     from stash_ai.recognition.body_observations import compatible_contracts, contract
     from stash_ai.recognition.config import load
     from stash_ai.recognition.person_association import previous_version
@@ -177,7 +185,148 @@ def test_new_collection_contract_keeps_both_previous_association_versions_recogn
     config = load(root=tmp_path)
     current = person_contract(config)
     compatible = compatible_contracts(config)
-    for version in ('contact-head-ownership-v9', 'contact-head-ownership-v8'):
+    for version in ('contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
         with previous_version(version):
             assert person_contract(config) != current
             assert contract(config) != compatible[0] and contract(config) in compatible[1:]
+
+
+def paired_scene(*, hips=False, bent=False):
+    from tests.test_recognition_contact_upper_body import masked_profile
+
+    face, own = masked_profile(80, hips=hips, two_eyes=True)
+    _, peer = masked_profile(220, hips=hips, two_eyes=True)
+    own['keypoints'][0] = [84.5, 100.]
+    peer['keypoints'][0] = [220., 100.]
+    face.landmarks[2] = [80., 100.]
+    face.landmarks.extend(([70., 107.], [90., 107.]))
+    if bent:
+        for x, person in ((80, own), (220, peer)):
+            mask = get_mask(person)
+            mask[109:119] = False
+            mask[109:119, x+2:x+5] = True
+            set_mask(person, mask)
+    return face, own, peer
+
+
+@pytest.mark.parametrize('case', ['incomplete_peer', 'bent_masks', 'cut_and_incomplete'])
+def test_paired_contact_decides_from_local_evidence(case):
+    face, own, peer = paired_scene(hips=case != 'bent_masks', bent=case != 'incomplete_peer')
+    if case != 'bent_masks':
+        peer['keypoints'][5] = [-1., -1.]
+    if case == 'cut_and_incomplete':
+        mask = get_mask(own)
+        mask[115] = False
+        set_mask(own, mask)
+        peer['keypoints'][:5] = [[-1., -1.]] * 5
+    proof = measure(face, own, [peer, own], face_id='face')
+    upper = proof['upper_body']
+    probes = upper['mask_probes']
+    assert probes['worst_segment'] and 0 <= probes['hits'] <= probes['samples']
+    assert json.loads(json.dumps(proof)) == proof
+    exclusion = upper['peers'][0]['local_exclusion']['reason']
+    if case == 'cut_and_incomplete':
+        assert not proof['confirmed'] and exclusion == 'peer_mask_lacks_connected_anatomy'
+        assert upper['connected_path']['scope'] == 'own_mask_only'
+        assert upper['connected_path']['reason'] == 'disconnected_head_shoulder'
+        return
+    assert proof['confirmed'] and proof['reason'] == 'same_frame_paired_shoulders_connected_mask'
+    assert exclusion == 'separated_local_foreground'
+    if case == 'incomplete_peer':
+        assert proof['full_body_reason'] == 'insufficient_peer_torso'
+        assert upper['checks']['mask'] == 'confirmed'
+    else:
+        assert upper['checks']['mask'] == 'mask_upper_body_gap'
+        assert probes['gap_segment'] and probes['hits'] < probes['samples']
+        assert upper['peers'][0]['reason'] == 'mask_upper_body_conflict'
+        assert upper['peers'][0]['foreign_head_support'] == 0
+
+
+@pytest.mark.parametrize('failure', ['missing_mask', 'mask_disabled', 'unsupported_peer', 'foreign_face',
+    'foreign_shoulder', 'competing_point', 'unmeasured_shoulder', 'cut_neck', 'cut_shoulder',
+    'nearby_detour_through_peer', 'third_body', 'foreign_face_claim'])
+def test_paired_path_keeps_real_ambiguity_withheld(failure):
+    face, own, peer = paired_scene(bent=True)
+    peer['keypoints'][5] = [-1., -1.]
+    others, faces = [peer], [face]
+    if failure == 'missing_mask':
+        del peer['pose_refinement']['overlap_mask']
+    elif failure == 'mask_disabled':
+        peer['mask_usage'] = dict(contact_confirmation=False)
+    elif failure == 'unsupported_peer':
+        mask = get_mask(peer)
+        mask[115] = False
+        set_mask(peer, mask)
+    elif failure in ('foreign_face', 'foreign_shoulder', 'nearby_detour_through_peer'):
+        mask = get_mask(peer)
+        if failure == 'foreign_face':
+            mask[83, 87] = True
+        elif failure == 'foreign_shoulder':
+            mask[120, 100] = True
+        else:
+            mask[116, 82:85] = True
+        set_mask(peer, mask)
+    elif failure == 'competing_point':
+        peer['keypoints'][0] = [80., 100.]
+    elif failure == 'unmeasured_shoulder':
+        own['pose_refinement']['temporal_prompts'] = [[5, own['keypoints'][5]]]
+    elif failure in ('cut_neck', 'cut_shoulder'):
+        mask = get_mask(own)
+        if failure == 'cut_neck':
+            mask[115] = False
+        else:
+            mask[118:123, 58:63] = False
+        set_mask(own, mask)
+    elif failure == 'third_body':
+        others.append(dict(bounds=[42, 63, 180, 195], keypoints=[[-1., -1.]]*17))
+    else:
+        faces.append(deepcopy(face))
+    assert not measure(face, own, [own, *others], face_id='face', faces=faces)['confirmed']
+
+
+@pytest.mark.parametrize('island', [False, True])
+def test_one_eye_outside_edge_needs_direct_entry_to_its_original_pose_point(island):
+    face, own, peer = partial_pose()
+    face.box = (60., 70., 39.55, 45.)
+    face.landmarks[1] = [93.18, 85.]
+    mask = get_mask(own)
+    mask[107, 90] = True
+    mask[82:89, 91:98] = False
+    if island:
+        mask[85, 92] = True
+    set_mask(own, mask)
+    proof = measure(face, own, [own, peer], face_id='face')
+    path = proof['upper_body']['connected_path']
+    assert path['outside_landmark_index'] == 1
+    assert path['landmark_distance_pixels'] == 3 and path['landmark_edge_pixels'] == pytest.approx(1.9775)
+    assert path['pose_distance_pixels'] == pytest.approx(3.18)
+    assert proof['confirmed'] == (not island)
+    if not island:
+        assert path['landmark_support'] == 'corresponding_pose_point'
+
+
+def test_shoulderless_peer_requires_independently_connected_hips_and_head():
+    face, own, peer = paired_scene(hips=True)
+    peer['keypoints'][5:7] = [[-1., -1.], [-1., -1.]]
+    assert measure(face, own, [own, peer], face_id='face')['confirmed']
+    peer['keypoints'][11] = [-1., -1.]
+    proof = measure(face, own, [own, peer], face_id='face')
+    assert not proof['confirmed'] and proof['upper_body']['connected_path']['scope'] == 'own_mask_only'
+
+
+def test_foreign_mask_exclusion_aligns_distinct_crop_origins_and_peer_order():
+    face, own, peer = paired_scene(bent=True)
+    peer['keypoints'][5] = [-1., -1.]
+    for person, bounds in ((own, [40, 50, 270, 205]), (peer, [60, 65, 280, 212])):
+        mask = get_mask(person)
+        person['bounds'] = bounds
+        l, t, r, b = bounds
+        set_mask(person, mask[t:b, l:r])
+    for people in ([own, peer], [peer, own]):
+        assert measure(face, own, people, face_id='face')['reason'] == 'same_frame_paired_shoulders_connected_mask'
+    # The foreign mask occupies only the narrow remaining bridge on this row.
+    original = np.zeros((147, 220), dtype=bool)
+    original[:, 132:189] = True
+    original[116-65, 82-60:85-60] = True
+    set_mask(peer, original)
+    assert not measure(face, own, [own, peer], face_id='face')['confirmed']

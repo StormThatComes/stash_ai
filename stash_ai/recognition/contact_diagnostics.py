@@ -86,10 +86,29 @@ def describe(check):
         if path:
             lines.append(f"  Local head-to-shoulder mask path: {path['reason']} · "
                          f"one outside landmark allowed within {number(path['landmark_edge_pixels'])} px.")
-        if upper.get('mask_probes'):
+            if path.get('scope') == 'own_mask_only':
+                lines.append('  Own-mask continuity only; a nearby peer could not be excluded.')
+            if 'landmark_distance_pixels' in path:
+                lines.append(f"  Outside landmark #{path['outside_landmark_index']+1}: "
+                             f"{number(path['landmark_distance_pixels'])} px to connected foreground.")
+            if 'pose_distance_pixels' in path:
+                lines.append(f"  Corresponding original pose point: {number(path['pose_distance_pixels'])} px "
+                             f"(direct entry limit {number(path['direct_entry_limit_pixels'])} px; {path['reason']}).")
+        probes = upper.get('mask_probes')
+        if probes:
+            if 'worst_segment' in probes:
+                lines.append(f"  Lowest coverage: {probes['worst_segment']} ({probes['hits']}/{probes['samples']} samples).")
+            if 'gap_segment' in probes:
+                lines.append('  Longest gap: '+probes['gap_segment'])
             lines.append('  Inspect Scene → Geometry layers → Contact mask probes shows the recorded samples.')
         for peer in upper['peers']:
             lines.append(f"  Upper-body peer {peer.get('observation', peer['person_index'])}: {peer['reason']}")
+            exclusion = peer.get('local_exclusion')
+            if exclusion:
+                lines.append('    Local peer mask exclusion: '+exclusion['reason'])
+                if 'foreign_probe_support' in exclusion:
+                    lines.append(f"    Foreign endpoint/probe support: {number(exclusion['foreign_endpoint_support'])} / "
+                                 f"{number(exclusion['foreign_probe_support'])}")
             if peer.get('disabled_mask_settings'):
                 lines.append('    Peer contact mask disabled by: '+', '.join(peer['disabled_mask_settings']))
             if 'local_box_separated' in peer:
