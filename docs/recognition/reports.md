@@ -459,13 +459,29 @@ region. Competing face claims still veto the link. All three original head
 points and at least four face landmarks must share the shoulder's connected
 foreground inside narrow face, neck and shoulder bands. One landmark may fall
 within 5% of the shorter face side of that component's edge (1–3 source pixels).
+If the outside point is an eye or nose, the corresponding measured COCO point
+can support it when the segment enters that same component directly, crosses no
+separate foreground island and stays inside it after entry. The detector
+residual must fit twice the edge allowance. Details records the actual distance
+to connected foreground and the pose residual when this rule is tested.
 The search uses four-connected pixels and excludes peer boxes. A break across
 the neck, disconnected islands or a detour through the rest of the silhouette
 cannot establish the link.
 
-In **Geometry layers → Contact mask probes**, cyan dots mark face landmarks inside
+With two measured shoulders, `same_frame_paired_shoulders_connected_mask`
+requires three distinct original nose/eye pairs within 0.15 of the shorter face
+side (or the configured head limit, if lower). The original head points, both
+shoulders and facial landmarks are checked on bounded, connected foreground.
+A nearby rival needs a validated mask supported by its own connected head and
+available shoulders (or both hips if the shoulders are missing). An incomplete rival can be excluded when its mask
+clears the face box. Foreign foreground is removed from the candidate's path.
+Competing head measurements, missing peer evidence and cut connections block
+this recovery. Details can show continuity on the own mask alone while peer
+ownership remains unresolved.
+
+In **Geometry layers → Contact mask probes** for one or two shoulders, cyan dots mark face landmarks inside
 the mask and red dots mark those outside it. Amber marks the lowest-coverage
-sample line. Pink marks the longest consecutive run of missed samples, which
+sample line and its anatomical segment. Pink marks the longest consecutive run of missed samples, which
 can occur on another line. The selected body's mask appears underneath when
 retained. Probe positions remain available without storing the mask image.
 Older records need a new recognition run on the affected scene to collect

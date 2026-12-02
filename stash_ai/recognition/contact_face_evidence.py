@@ -8,9 +8,9 @@ import numpy as np
 from .person_association import DEFAULT_HEAD_ERROR
 from .mask_usage import uses, contact_disabled_settings
 
-VERSION = 'same-cue-head-torso-v5-connected-contact-mask'
-# v4 made the same strict decisions and can still supply its original evidence.
-READABLE_VERSIONS = (VERSION, 'same-cue-head-torso-v4-contact-mask-policy')
+VERSION = 'same-cue-head-torso-v6-local-peer-mask'
+# Historical proofs retain the decision originally measured on their masks.
+READABLE_VERSIONS = (VERSION, 'same-cue-head-torso-v5-connected-contact-mask', 'same-cue-head-torso-v4-contact-mask-policy')
 LIMITS = dict(head_error=DEFAULT_HEAD_ERROR, rival_margin=.12, min_torso_pixels=6.,
               head_projection_min=-.25, head_projection_max=1.25, head_lateral_ratio=.75,
               core_gap_pixels=4., mask_support=.8, foreign_mask_support=.1, mask_overlap=.1)
