@@ -50,28 +50,29 @@ def test_large_overlapping_boxes_with_separate_measured_cores_are_confirmed(angl
     _, peer = sample(220,angle)
     before = deepcopy([own,peer])
     proof = measure(face,own,[own,peer],face_id='face')
-    assert proof['confirmed'] and proof['peers'][0]['reason']=='separated_head_torso'
+    assert proof['confirmed'] and proof['peers'][0]['reason']=='peer_mask_unavailable'
     assert before == [own,peer]
 
 
-def test_rotated_intersecting_core_bounds_need_both_valid_masks():
+def test_rotated_intersecting_core_bounds_use_own_mask_even_when_peer_mask_is_unavailable():
     face, own = sample(angle=np.pi/4)
     _, peer = sample(140,np.pi/4)
     # Translate the parallel peer horizontally so core rectangles intersect,
     # while the two measured silhouettes remain separate.
     for p in peer['keypoints']:
-        if p[0]>=0: p[0]+=15; p[1]-=25
+        if p[0]>=0: p[0]+=25; p[1]-=25
     missing = measure(face,own,[own,peer],face_id='face')
     assert not missing['confirmed']
     mask(own); mask(peer)
     proof = measure(face,own,[own,peer],face_id='face')
-    assert proof['confirmed'] and proof['peers'][0]['reason']=='separated_masks_and_anatomy'
+    assert proof['confirmed'] and proof['peers'][0]['reason']=='peer_mask_clear'
     for application in ('overlap','body_admission'):
         peer['mask_usage'] = {application:False}
-        assert not measure(face,own,[own,peer],face_id='face')['confirmed']
+        proof = measure(face,own,[own,peer],face_id='face')
+        assert proof['confirmed'] and proof['peers'][0]['reason']=='peer_mask_unavailable'
     peer.pop('mask_usage')
     peer['pose_refinement']['mask_valid'] = False
-    assert not measure(face,own,[own,peer],face_id='face')['confirmed']
+    assert measure(face,own,[own,peer],face_id='face')['confirmed']
 
 
 @pytest.mark.parametrize('missing', [0,1,2])
@@ -113,11 +114,11 @@ def test_collapsed_head_points_and_shared_foreground_cannot_confirm():
     packed=base64.b64encode(np.packbits(np.ones((320,320),dtype=bool)).tobytes()).decode()
     for person in (own,peer):person['pose_refinement']['overlap_mask']=packed
     proof=measure(face,own,[own,peer],face_id='face')
-    assert not proof['confirmed'] and proof['peers'][0]['reason']=='mask_core_conflict'
+    assert not proof['confirmed'] and proof['peers'][0]['reason']=='peer_mask_contact'
 
 
 @pytest.mark.parametrize('failure', ['stolen_head','competing_pose','missing_peer','conflicting_nose','competing_face'])
-def test_disjoint_masks_do_not_override_contradictions_or_missing_peer_evidence(failure):
+def test_confirmation_distinguishes_incomplete_peer_from_conflicting_evidence(failure):
     face, own = sample(); other_face, peer = sample(220)
     faces = [face,other_face]
     if failure=='stolen_head':
@@ -131,7 +132,8 @@ def test_disjoint_masks_do_not_override_contradictions_or_missing_peer_evidence(
     else:
         faces = [face,deepcopy(face)]
     mask(own); mask(peer)
-    assert not measure(face,own,[own,peer],face_id='face',faces=faces)['confirmed']
+    proof = measure(face,own,[own,peer],face_id='face',faces=faces)
+    assert proof['confirmed'] == (failure == 'missing_peer')
 
 
 def row(oid='contact',cue=1,owner='A',*,local=True):

@@ -25,7 +25,7 @@ def scene(route):
     _, peer = sample(140, np.pi/4)
     for point in peer['keypoints']:
         if point[0] >= 0:
-            point[0] += 15; point[1] -= 25
+            point[0] += 25; point[1] -= 25
     mask(own); mask(peer)
     return face, own, peer
 
@@ -50,7 +50,7 @@ def test_contact_masks_confirm_independently_of_other_consumers(route, overlap, 
 @pytest.mark.parametrize('route', ['full','upper','single'])
 @pytest.mark.parametrize('owner', [0,1])
 @pytest.mark.parametrize('failure', ['disabled','missing','invalid','conflict'])
-def test_independence_keeps_missing_and_conflicting_masks_blocked(route, owner, failure):
+def test_unavailable_masks_block_only_when_required_to_support_the_candidate(route, owner, failure):
     face, own, peer = scene(route)
     for person in (own,peer):
         person['mask_usage'] = dict(contact_confirmation=True, overlap=False, body_admission=False)
@@ -64,7 +64,7 @@ def test_independence_keeps_missing_and_conflicting_masks_blocked(route, owner, 
     else:
         target['pose_refinement']['mask_conflict'] = True
     proof = measure(face, own, [own,peer], face_id='face')
-    assert not proof['confirmed'], proof
+    assert proof['confirmed'] == (owner == 1), proof
     node = proof if owner == 0 else (proof.get('upper_body') or proof)['peers'][0]
     assert node['disabled_mask_settings'] == (
         ['pose.mask.apply_to.contact_confirmation'] if failure == 'disabled' else [])
@@ -202,7 +202,7 @@ def test_missing_contact_evidence_does_not_suggest_enabling_masks(tmp_path):
     assert result['paths'][0]['title'] == 'Recheck matching and independent support'
 
 
-@pytest.mark.parametrize('reason', ['unused_mask','temporal_identity_conflict'])
+@pytest.mark.parametrize('reason', ['unused_mask','temporal_identity_conflict','peer_mask_contact'])
 def test_inspector_does_not_mislabel_disabled_but_unneeded_masks_as_blockers(tmp_path, reason):
     from stash_ai.recognition.inspection_advice import suggest
     from tests.test_recognition_identity_inspector import advice_fixture, advice_admission

@@ -441,11 +441,13 @@ contact check also evaluates the torso, competing people and temporal evidence.
 If the full head/torso path fails, Details also shows the masked upper-body path:
 aligned original eyes/nose, anatomically eligible ears, shoulders, excluded points
 and their provenance, head/shoulder geometry, own-mask point/corridor coverage and
-the largest gap. Per-peer checks distinguish a remote box intersection from a
-missing nearby mask, competing head claim or foreign foreground in the head
-region. These measurements are retained even when the head-point count fails,
-so an untested mask is not confused with a rejected mask. `same_frame_upper_body`
-identifies links confirmed with both shoulders. `same_frame_single_shoulder`
+the largest gap. For each competing pose, Details records whether its box
+clears the local region, its mask was unavailable, or its mask was measured.
+For measured masks it gives separate foreground pixel counts for the face box
+and for the head/shoulder bands. Any hit records `peer_mask_contact`, even
+when whole-body overlap falls below the usual 0.25 trigger.
+An unavailable peer mask leaves the candidate's own evidence eligible.
+`same_frame_upper_body` identifies links confirmed with both shoulders. `same_frame_single_shoulder`
 identifies the alternative with one original shoulder, independent original head
 evidence, all five face landmarks inside the own mask, and connected mask support.
 Details shows the face-axis geometry and landmark coverage for that alternative;
@@ -454,8 +456,8 @@ the missing shoulder is never synthesized.
 If the strict mask tests fail, `same_frame_single_shoulder_connected_mask` can
 confirm a single shoulder when all three original nose/eye pairs align within
 0.10 of the shorter face side (or a stricter configured head limit), shoulder
-geometry passes, and every competing body box is separated from the local
-region. Competing face claims still veto the link. All three original head
+geometry passes, and the available peer masks clear the face and the local
+head/shoulder bands. Competing face claims still veto the link. All three original head
 points and at least four face landmarks must share the shoulder's connected
 foreground inside narrow face, neck and shoulder bands. One landmark may fall
 within 5% of the shorter face side of that component's edge (1–3 source pixels).
@@ -464,7 +466,7 @@ can support it when the segment enters that same component directly, crosses no
 separate foreground island and stays inside it after entry. The detector
 residual must fit twice the edge allowance. Details records the actual distance
 to connected foreground and the pose residual when this rule is tested.
-The search uses four-connected pixels and excludes peer boxes. A break across
+The search follows four-connected foreground pixels in the selected mask. A break across
 the neck, disconnected islands or a detour through the rest of the silhouette
 cannot establish the link.
 
@@ -472,12 +474,9 @@ With two measured shoulders, `same_frame_paired_shoulders_connected_mask`
 requires three distinct original nose/eye pairs within 0.15 of the shorter face
 side (or the configured head limit, if lower). The original head points, both
 shoulders and facial landmarks are checked on bounded, connected foreground.
-A nearby rival needs a validated mask supported by its own connected head and
-available shoulders (or both hips if the shoulders are missing). An incomplete rival can be excluded when its mask
-clears the face box. Foreign foreground is removed from the candidate's path.
-Competing head measurements, missing peer evidence and cut connections block
-this recovery. Details can show continuity on the own mask alone while peer
-ownership remains unresolved.
+The same local pixel check applies with one or two shoulders, including when a
+rival has incomplete anatomy. Details retains the result of the candidate's
+connectivity test separately from each peer's mask measurement.
 
 In **Geometry layers → Contact mask probes** for one or two shoulders, cyan dots mark face landmarks inside
 the mask and red dots mark those outside it. Amber marks the lowest-coverage

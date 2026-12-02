@@ -90,7 +90,7 @@ def _contact_masks(config, decision):
     if proof.get('reason') != 'unconfirmed_contact_face':
         return None
     contact = proof.get('contact_confirmation') or {}
-    if contact.get('reason') == 'temporal_identity_conflict':
+    if contact.get('reason') in ('temporal_identity_conflict', 'peer_mask_contact'):
         return None
     local = contact.get('same_frame') or {}
     upper = local.get('upper_body') or {}

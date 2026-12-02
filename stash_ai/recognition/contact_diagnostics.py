@@ -1,6 +1,15 @@
 """Readable recorded contact checks for assigned and withheld scene details."""
 
 
+def _peer_mask_detail(peer):
+    if peer['reason'] == 'peer_mask_unavailable':
+        return ['    No usable competing mask was available. This peer casts no veto.']
+    if 'face_pixels' in peer:
+        return [f"    Competing foreground covers {peer['face_pixels']} px in the face box and "
+                f"{peer['pose_pixels']} px in the head/shoulder bands (radius {peer['pose_radius_pixels']} px)."]
+    return []
+
+
 def describe(check):
     if not check:
         return ['Detailed contact evidence was not retained. Run recognition again to collect it.']
@@ -11,6 +20,8 @@ def describe(check):
     crowd = check['crowding']
     lines.append(f"Crowding: {crowd['detected_people']} people; overlap {number(crowd['overlap'])}; "
                  f"box overlap {number(crowd['box_overlap'])}; trigger {number(crowd['threshold'])}")
+    if crowd.get('mask_contact'):
+        lines.append('Competing mask pixels triggered contact verification.')
     local = check['same_frame']
     limits = local.get('thresholds', {})
     lines.append('Same-cue face/body evidence: '+local['reason'])
@@ -29,8 +40,12 @@ def describe(check):
         lines.append(f"Head/torso projection: {number(local['head_projection'])} "
                      f"(range {number(limits.get('head_projection_min'))}..{number(limits.get('head_projection_max'))}); "
                      f"lateral offset: {number(local['head_lateral'])} (limit {number(local['head_lateral_limit'])})")
+    if 'own_mask_support' in local:
+        lines.append('Own torso mask support is '+number(local['own_mask_support'])+
+                     ' (minimum '+number(limits.get('mask_support'))+').')
     for peer in local.get('peers', ()):
         lines.append(f"Peer {peer.get('observation', peer['person_index'])}: {peer['reason']}")
+        lines.extend(_peer_mask_detail(peer))
         if peer.get('disabled_mask_settings'):
             lines.append('  Peer contact mask disabled by: '+', '.join(peer['disabled_mask_settings']))
         if peer.get('head_error') is not None:
@@ -103,6 +118,7 @@ def describe(check):
             lines.append('  Inspect Scene → Geometry layers → Contact mask probes shows the recorded samples.')
         for peer in upper['peers']:
             lines.append(f"  Upper-body peer {peer.get('observation', peer['person_index'])}: {peer['reason']}")
+            lines.extend(_peer_mask_detail(peer))
             exclusion = peer.get('local_exclusion')
             if exclusion:
                 lines.append('    Local peer mask exclusion: '+exclusion['reason'])
