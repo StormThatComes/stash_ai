@@ -82,7 +82,7 @@ def test_local_mask_recovery_preserves_conflicts_and_real_gaps(change):
     if change == 'missing_mask':
         del own['pose_refinement']['overlap_mask']
     proof = measure(face, own, [own, peer], face_id='face', faces=faces, head_error=limit)
-    assert not proof['confirmed'], (change, proof)
+    assert proof['confirmed'] == (change == 'near_peer'), (change, proof)
 
 
 def test_crop_local_mask_and_inspection_layer_agree_on_outside_landmark_and_gap():
@@ -185,7 +185,7 @@ def test_new_collection_contract_keeps_previous_association_versions_recognizabl
     config = load(root=tmp_path)
     current = person_contract(config)
     compatible = compatible_contracts(config)
-    for version in ('contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
+    for version in ('contact-head-ownership-v11', 'contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
         with previous_version(version):
             assert person_contract(config) != current
             assert contract(config) != compatible[0] and contract(config) in compatible[1:]
@@ -220,32 +220,28 @@ def test_paired_contact_decides_from_local_evidence(case):
         set_mask(own, mask)
         peer['keypoints'][:5] = [[-1., -1.]] * 5
     proof = measure(face, own, [peer, own], face_id='face')
-    upper = proof['upper_body']
-    probes = upper['mask_probes']
-    assert probes['worst_segment'] and 0 <= probes['hits'] <= probes['samples']
     assert json.loads(json.dumps(proof)) == proof
-    exclusion = upper['peers'][0]['local_exclusion']['reason']
+    if case == 'incomplete_peer':
+        assert proof['confirmed'] and proof['reason'] == 'same_frame_head_torso'
+        assert proof['own_mask_support'] == 1. and proof['peers'][0]['reason'] == 'peer_mask_clear'
+        return
+    upper = proof['upper_body']
+    assert upper['peers'][0]['reason'] == 'peer_mask_clear'
+    assert upper['connected_path']['scope'] == 'candidate_mask'
     if case == 'cut_and_incomplete':
-        assert not proof['confirmed'] and exclusion == 'peer_mask_lacks_connected_anatomy'
-        assert upper['connected_path']['scope'] == 'own_mask_only'
+        assert not proof['confirmed'] and proof['full_body_reason'] == 'disconnected_head_shoulder'
         assert upper['connected_path']['reason'] == 'disconnected_head_shoulder'
         return
     assert proof['confirmed'] and proof['reason'] == 'same_frame_paired_shoulders_connected_mask'
-    assert exclusion == 'separated_local_foreground'
-    if case == 'incomplete_peer':
-        assert proof['full_body_reason'] == 'insufficient_peer_torso'
-        assert upper['checks']['mask'] == 'confirmed'
-    else:
-        assert upper['checks']['mask'] == 'mask_upper_body_gap'
-        assert probes['gap_segment'] and probes['hits'] < probes['samples']
-        assert upper['peers'][0]['reason'] == 'mask_upper_body_conflict'
-        assert upper['peers'][0]['foreign_head_support'] == 0
+    assert upper['checks']['mask'] == 'mask_upper_body_gap'
+    probes = upper['mask_probes']
+    assert probes['worst_segment'] and probes['gap_segment'] and probes['hits'] < probes['samples']
 
 
 @pytest.mark.parametrize('failure', ['missing_mask', 'mask_disabled', 'unsupported_peer', 'foreign_face',
     'foreign_shoulder', 'competing_point', 'unmeasured_shoulder', 'cut_neck', 'cut_shoulder',
     'nearby_detour_through_peer', 'third_body', 'foreign_face_claim'])
-def test_paired_path_keeps_real_ambiguity_withheld(failure):
+def test_paired_path_distinguishes_rival_foreground_from_missing_peer_evidence(failure):
     face, own, peer = paired_scene(bent=True)
     peer['keypoints'][5] = [-1., -1.]
     others, faces = [peer], [face]
@@ -281,7 +277,11 @@ def test_paired_path_keeps_real_ambiguity_withheld(failure):
         others.append(dict(bounds=[42, 63, 180, 195], keypoints=[[-1., -1.]]*17))
     else:
         faces.append(deepcopy(face))
-    assert not measure(face, own, [own, *others], face_id='face', faces=faces)['confirmed']
+    proof = measure(face, own, [own, *others], face_id='face', faces=faces)
+    assert proof['confirmed'] == (failure in ('missing_mask', 'mask_disabled', 'unsupported_peer',
+                                              'competing_point', 'third_body'))
+    if failure in ('foreign_face', 'foreign_shoulder', 'nearby_detour_through_peer'):
+        assert proof['reason'] == 'peer_mask_contact'
 
 
 @pytest.mark.parametrize('island', [False, True])
@@ -305,13 +305,13 @@ def test_one_eye_outside_edge_needs_direct_entry_to_its_original_pose_point(isla
         assert path['landmark_support'] == 'corresponding_pose_point'
 
 
-def test_shoulderless_peer_requires_independently_connected_hips_and_head():
+def test_shoulderless_peer_with_clear_foreground_needs_no_measured_hips():
     face, own, peer = paired_scene(hips=True)
     peer['keypoints'][5:7] = [[-1., -1.], [-1., -1.]]
     assert measure(face, own, [own, peer], face_id='face')['confirmed']
     peer['keypoints'][11] = [-1., -1.]
     proof = measure(face, own, [own, peer], face_id='face')
-    assert not proof['confirmed'] and proof['upper_body']['connected_path']['scope'] == 'own_mask_only'
+    assert proof['confirmed'] and proof['peers'][0]['reason'] == 'peer_mask_clear'
 
 
 def test_foreign_mask_exclusion_aligns_distinct_crop_origins_and_peer_order():

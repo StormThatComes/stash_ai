@@ -243,19 +243,23 @@ least 0.25) can also be confirmed from independently measured anatomy in the
 same cue. Collection records a compact proof using the complete detected roster,
 including peers that later fail body admission. The full-body path requires two distinct original
 nose/eye points agreeing with the face landmarks, both shoulders and at least one
-hip, a rotation-independent head/torso connection and separation from every peer.
-Face/temporal prompt points and the regional face-landmark fallback cannot count
-as independent head evidence. Competing face/head claims must lose by a measured
-landmark-error margin.
+hip and a rotation-independent head/torso connection. It checks other detected
+faces against the selected pose using the landmark-error margin. Face and
+temporal prompts are excluded from the independent pose points. Where torso
+geometry overlaps or is incomplete on a nearby peer, the candidate's mask
+must support its torso and connect its measured head points to both shoulders.
 
-Separated head/torso regions can explain large overlapping leg boxes. When those
-regions overlap, both validated masks must support their own anatomy and exclude
-the other core, with low mask intersection. Mask-based confirmation respects
-`pose.mask.apply_to.contact_confirmation` (default `true`), independently of
-`overlap` and `body_admission`. Missing,
-invalid or disabled masks do not grant an exemption. Disjoint masks alone cannot
-confirm a missing or incorrectly attached head. These checks are versioned with
-the collected proof; the generic 0.25 crowding trigger remains unchanged.
+For each peer, all three routes check the detected face rectangle and narrow
+bands along the candidate's original head, neck and shoulder geometry. The band
+radius is 15% of the shorter face side, rounded up to at least one source pixel.
+Any validated competing foreground pixel in either region records
+`peer_mask_contact` and withholds the link, including when a neighbouring cue
+supports it. A clear peer mask allows confirmation on the candidate's own
+evidence. A missing, invalid or disabled peer mask records
+`peer_mask_unavailable` and casts no veto. Boxes locate the crop in the cue.
+Contact at the hips or legs alone falls outside this local check.
+`pose.mask.apply_to.contact_confirmation` controls this mask use independently
+of overlap measurement and body admission.
 
 When that path cannot confirm a link, a masked upper-body path also checks the
 head and shoulders. Two original nose/eye points can support it, or one original
@@ -272,23 +276,13 @@ of head/shoulder distance and direction, and guides mask sampling through the
 neck to the visible shoulder. No missing shoulder or other pose point is added.
 The mask must support the connecting corridors, not just landmark islands.
 Available hip measurements may veto contradictory anatomy; missing hips do not.
-All five face landmarks also participate in rival-mask exclusion. Nearby peers
-still need their own measured upper-body anatomy and valid masks. Success is
-retained as `same_frame_single_shoulder`, with geometry and landmark coverage
-shown separately in the inspector. Mask generation and
-`pose.mask.apply_to.contact_confirmation` must be enabled; `overlap` and
-`body_admission` may remain disabled.
+Success is retained as `same_frame_single_shoulder`, with geometry and
+landmark coverage shown separately in the inspector.
 
-This path always requires a valid own mask. It checks the anatomical points and
-dense narrow corridors connecting the head, neck and shoulders, including gaps;
-isolated foreground spots around prompt points cannot confirm ownership. Every
-peer is checked, including rejected bodies. A peer whose entire box is outside
-the local head/shoulder region is excluded geometrically. Otherwise its measured
-upper body and valid mask must support its own anatomy and exclude the candidate
-head and connecting region, and vice versa. Contact below the shoulders does not
-by itself invalidate this local proof. Missing nearby peer anatomy/masks,
-competing head/face claims, borrowed points and explicit mask conflicts remain
-blockers. The existing full-body path is preserved.
+The upper-body routes require a valid mask for the selected pose. They check
+its measured points and the corridors connecting the head, neck and shoulders.
+A partial peer with a valid mask still contributes all of its local foreground
+even when it has no usable keypoints.
 
 Same-cue evidence supplements the existing adjacent-cue and independent-endpoint
 checks. A measured temporal identity conflict still vetoes it. A newly confirmed

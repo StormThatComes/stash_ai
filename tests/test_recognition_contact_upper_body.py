@@ -52,12 +52,12 @@ def test_profiles_and_upper_bodies_confirm_without_neighbours(angle, hips, two_e
     proof = measure(face,own,[own,peer],face_id='face')
     assert proof['confirmed'], proof
     assert proof['reason'] == 'same_frame_upper_body'
-    assert proof['upper_body']['peers'][0]['reason'] == 'separated_upper_body_masks'
+    assert proof['upper_body']['peers'][0]['reason'] == 'peer_mask_clear'
     assert [own,peer] == before
     assert json.loads(json.dumps(proof)) == proof
 
 
-def test_remote_box_intersection_does_not_require_a_complete_peer():
+def test_overlapping_box_alone_cannot_veto_a_compatible_upper_body():
     face, own = masked_profile()
     peer = dict(bounds=[140,160,320,320], keypoints=[[-1.,-1.]]*17)
     proof = measure(face,own,[own,peer],face_id='face')
@@ -65,8 +65,8 @@ def test_remote_box_intersection_does_not_require_a_complete_peer():
     assert proof['upper_body']['peers'][0]['local_box_separated']
     peer['bounds'] = [40,60,320,320]
     proof = measure(face,own,[own,peer],face_id='face')
-    assert not proof['confirmed']
-    assert proof['upper_body']['peers'][0]['reason'] == 'insufficient_peer_upper_body'
+    assert proof['confirmed']
+    assert proof['upper_body']['peers'][0]['reason'] == 'peer_mask_unavailable'
 
 
 def test_right_eye_and_right_ear_use_the_same_confirmation_path():
@@ -89,10 +89,12 @@ def test_crop_local_masks_and_peer_order_do_not_change_ownership():
     for people in ([own,peer],[peer,own]):
         proof = measure(face,own,people,face_id='face')
         assert proof['confirmed']
-        assert proof['upper_body']['peers'][0]['reason'] == 'separated_upper_body_masks'
-    # A third, incomplete nearby detection cannot disappear from competition.
+        assert proof['upper_body']['peers'][0]['reason'] == 'peer_mask_clear'
+    # Every peer is recorded, including an incomplete nearby detection.
     third = dict(bounds=[50,60,120,150],keypoints=[[-1.,-1.]]*17)
-    assert not measure(face,own,[own,peer,third],face_id='face')['confirmed']
+    proof = measure(face,own,[own,peer,third],face_id='face')
+    assert proof['confirmed']
+    assert [p['reason'] for p in proof['upper_body']['peers']] == ['peer_mask_clear', 'peer_mask_unavailable']
 
 
 def test_mask_contact_below_shoulders_does_not_block_exclusive_heads():
@@ -150,7 +152,7 @@ def test_partial_body_never_self_confirms_from_weak_or_conflicting_evidence(chan
 
 @pytest.mark.parametrize('change', ['same_head','same_face','foreign_head','shared_mask',
                                    'peer_mask_missing','peer_mask_disabled','peer_mask_invalid','peer_mask_islands'])
-def test_competing_claims_and_unreliable_peer_masks_veto_confirmation(change):
+def test_only_local_peer_foreground_or_a_competing_face_veto_confirmation(change):
     face, own = masked_profile()
     other_face, peer = masked_profile(220)
     faces = [face,other_face]
@@ -170,7 +172,7 @@ def test_competing_claims_and_unreliable_peer_masks_veto_confirmation(change):
             x,y = map(int,peer['keypoints'][i]); mask[y-2:y+3,x-2:x+3] = True
         set_mask(peer,mask)
     proof = measure(face,own,[own,peer],face_id='face',faces=faces)
-    assert not proof['confirmed'], (change,proof)
+    assert proof['confirmed'] == change.startswith('peer_mask_'), (change, proof)
 
 
 def test_original_report_error_is_accepted_and_temporal_conflict_still_vetoes():
@@ -210,7 +212,7 @@ def test_both_path_diagnostics_survive_an_early_head_failure():
     assert 'Full head/torso path: insufficient_head_points' in text
     assert 'shoulders: left_shoulder, right_shoulder' in text
     assert 'Own mask anatomy/corridor support' in text
-    assert 'separated_upper_body_masks' in text
+    assert 'peer_mask_clear' in text
 
 
 def test_new_evidence_contract_keeps_previous_version_only_as_competitor(tmp_path):

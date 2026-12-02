@@ -5,15 +5,18 @@ ownership. No face landmark is copied into the pose by this module.
 """
 import math
 import numpy as np
+from .contact_mask_path import ContactRegion, anatomical_paths
 from .person_association import DEFAULT_HEAD_ERROR
 from .mask_usage import uses, contact_disabled_settings
 
-VERSION = 'same-cue-head-torso-v6-local-peer-mask'
+VERSION = 'same-cue-head-torso-v7-peer-foreground'
+PEER_MASK_CONTACT = 'peer_mask_contact'
 # Historical proofs retain the decision originally measured on their masks.
-READABLE_VERSIONS = (VERSION, 'same-cue-head-torso-v5-connected-contact-mask', 'same-cue-head-torso-v4-contact-mask-policy')
+READABLE_VERSIONS = (VERSION, 'same-cue-head-torso-v6-local-peer-mask',
+                     'same-cue-head-torso-v5-connected-contact-mask', 'same-cue-head-torso-v4-contact-mask-policy')
 LIMITS = dict(head_error=DEFAULT_HEAD_ERROR, rival_margin=.12, min_torso_pixels=6.,
               head_projection_min=-.25, head_projection_max=1.25, head_lateral_ratio=.75,
-              core_gap_pixels=4., mask_support=.8, foreign_mask_support=.1, mask_overlap=.1)
+              core_gap_pixels=4., mask_support=.8)
 
 
 def _points(person):
@@ -87,10 +90,7 @@ def _mask(person, cache):
     key = id(person)
     if key not in cache:
         from .body_overlap import foreground_mask
-        try:
-            cache[key] = foreground_mask(person)
-        except (ValueError, TypeError):
-            cache[key] = None
+        cache[key] = foreground_mask(person)
     return cache[key]
 
 
@@ -98,6 +98,54 @@ def _coverage(person, mask, points):
     left, top, right, bottom = person['bounds']
     return sum(bool(mask[int(y-top), int(x-left)]) if left <= x < right and top <= y < bottom else False
                for x, y in points)/len(points)
+
+
+def _face_landmarks(face):
+    """All five landmarks corroborate a mask; they never add pose votes."""
+    x, y, w, h = face.box
+    if len(face.landmarks) != 5:
+        return None
+    if any(len(p) != 2 or not all(math.isfinite(v) for v in p)
+           or not (x <= p[0] <= x+w and y <= p[1] <= y+h) for p in face.landmarks):
+        return None
+    return np.asarray(face.landmarks, dtype=float)
+
+
+def peer_masks(region, person, people, cache):
+    """Record each competing mask against the candidate in source coordinates."""
+    peers = []
+    for index, peer in enumerate(people):
+        if peer is person:
+            continue
+        bounds = peer['bounds']
+        separated = not region.intersects_box(bounds)
+        evidence = dict(person_index=index, local_box_separated=separated,
+                        disabled_mask_settings=contact_disabled_settings(peer))
+        peers.append(evidence)
+        if separated:
+            evidence['reason'] = 'separated_peer_box'
+            continue
+        mask = _mask(peer, cache)
+        evidence['mask_available'] = mask is not None
+        if mask is None:
+            evidence['reason'] = 'peer_mask_unavailable'
+            continue
+        face_pixels, pose_pixels = region.mask_hits(bounds, mask[0])
+        evidence.update(reason=PEER_MASK_CONTACT if face_pixels or pose_pixels else 'peer_mask_clear',
+                        face_pixels=face_pixels, pose_pixels=pose_pixels, pose_radius_pixels=region.radius)
+    return peers
+
+
+def _needs_torso_mask(core, head, peer):
+    bounds = peer['bounds']
+    if _separated(core, [bounds[:2], bounds[2:]]):
+        return False
+    other = _points(peer)
+    torso = _torso(other, head)
+    if torso is None:
+        return True
+    peer_core = torso['points'] + [other[i] for i in (0, 1, 2) if i in other]
+    return not _separated(core, peer_core)
 
 
 def _full_body(face, person, people, *, face_id, faces, mask_cache, head_error):
@@ -134,56 +182,36 @@ def _full_body(face, person, people, *, face_id, faces, mask_cache, head_error):
     if person.get('pose_refinement', {}).get('mask_conflict'):
         result['reason'] = 'mask_conflict'
         return result
-    core = [p for _, p, _ in aligned]+torso['points']
-    probes = core+[a+(b-a)*t for a, b in ((head, torso['shoulder']), (torso['shoulder'], torso['hip']))
-                   for t in (.25, .5, .75)]
-    cache = {} if mask_cache is None else mask_cache
-    for index, peer in enumerate(people):
-        if peer is person:
-            continue
-        measured = dict(person_index=index, reason='insufficient_peer_torso',
-                        disabled_mask_settings=contact_disabled_settings(peer))
-        result['peers'].append(measured)
-        left, top, right, bottom = peer['bounds']
-        if _separated(core, [(left,top),(right,bottom)]):
-            measured['reason'] = 'separated_peer_box'
-            continue
-        other = _points(peer)
-        peer_torso = _torso(other, head)
-        if peer_torso is None:
-            continue
-        _, rival_error, strong = _head(face, other, head_error)
-        measured['head_error'] = rival_error
-        if strong and peer_torso['connected'] and rival_error-error < LIMITS['rival_margin']:
-            measured['reason'] = 'competing_head_claim'
-            continue
-        peer_core = peer_torso['points']+[other[i] for i in (0, 1, 2) if i in other]
-        if _separated(core, peer_core):
-            measured['reason'] = 'separated_head_torso'
-            continue
-        own_mask, peer_mask = _mask(person, cache), _mask(peer, cache)
-        measured.update(own_mask_available=own_mask is not None, peer_mask_available=peer_mask is not None)
-        measured['reason'] = ('masks_disabled' if any(not uses(p,'contact_confirmation') for p in (person,peer))
-                              else 'masks_unavailable_or_invalid')
-        if own_mask is None or peer_mask is None:
-            continue
-        # Both masks must support their own torso, and exclude the linked head/core.
-        own_support = _coverage(person, own_mask[0], probes)
-        peer_support = _coverage(peer, peer_mask[0], peer_torso['points'])
-        foreign = _coverage(peer, peer_mask[0], probes)
-        reverse = _coverage(person, own_mask[0], peer_torso['points'])
-        a, b = person['bounds'], peer['bounds']
-        x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
-        overlap = (int(np.count_nonzero(own_mask[0][y0-a[1]:y1-a[1], x0-a[0]:x1-a[0]] &
-                                      peer_mask[0][y0-b[1]:y1-b[1], x0-b[0]:x1-b[0]]))/min(own_mask[1], peer_mask[1])
-                   if x0 < x1 and y0 < y1 else 0.)
-        measured.update(own_mask_support=own_support, peer_mask_support=peer_support,
-                        foreign_mask_support=max(foreign, reverse), mask_overlap=overlap)
-        measured['reason'] = ('separated_masks_and_anatomy' if min(own_support, peer_support) >= LIMITS['mask_support']
-                              and max(foreign, reverse) <= LIMITS['foreign_mask_support']
-                              and overlap <= LIMITS['mask_overlap'] else 'mask_core_conflict')
-    blockers = [p['reason'] for p in result['peers'] if not p['reason'].startswith('separated_')]
-    result.update(confirmed=not blockers, reason=blockers[0] if blockers else 'same_frame_head_torso')
+    head_points = [p for _, p, _ in aligned]
+    landmarks = _face_landmarks(face)
+    targets = landmarks if landmarks is not None else [target for _, _, target in aligned]
+    shoulders = [points[5], points[6]]
+    paths = anatomical_paths(head, shoulders, [*head_points, *targets])
+    region = ContactRegion(face.box, paths)
+    peers = result['peers'] = peer_masks(region, person, people, mask_cache)
+    if any(p['reason'] == PEER_MASK_CONTACT for p in peers):
+        result['reason'] = PEER_MASK_CONTACT
+        return result
+
+    # As before, separated torso geometry is sufficient on its own. When cores
+    # cannot be separated geometrically, corroborate this candidate on its own mask.
+    core = head_points + torso['points']
+    if any(_needs_torso_mask(core, head, peer) for peer in people if peer is not person):
+        own = _mask(person, mask_cache)
+        if own is None:
+            result['reason'] = 'masks_disabled' if not uses(person, 'contact_confirmation') else 'own_mask_unavailable'
+            return result
+        probes = core + [a+(b-a)*t for a, b in ((head, torso['shoulder']), (torso['shoulder'], torso['hip']))
+                         for t in (.25, .5, .75)]
+        result['own_mask_support'] = _coverage(person, own[0], probes)
+        if result['own_mask_support'] < LIMITS['mask_support']:
+            result['reason'] = 'insufficient_own_torso_mask_support'
+            return result
+        part = region.component(person['bounds'], own[0], shoulders[0])
+        if part is None or not all(part.contains(p) for p in [*head_points, *shoulders]):
+            result['reason'] = 'disconnected_head_shoulder'
+            return result
+    result.update(confirmed=True, reason='same_frame_head_torso')
     return result
 
 
@@ -197,12 +225,10 @@ def measure(face, person, people, *, face_id, faces=(), mask_cache=None, head_er
     from .contact_upper_body import measure as upper_body
     upper = upper_body(face, person, people, faces=faces, mask_cache=cache, head_error=head_error)
     result['upper_body'] = upper
-    # Real contradictions in the original anatomy remain vetoes. Whole-torso
-    # overlap alone is not a contradiction in the head/shoulder ownership proof.
-    vetoes = {'head_landmark_mismatch', 'head_torso_mismatch', 'competing_face_claim',
-              'mask_conflict', 'competing_head_claim'}
-    veto = result['reason'] in vetoes or any(p['reason'] in vetoes for p in result['peers'])
-    if upper['confirmed'] and not veto:
+    if upper['reason'] == PEER_MASK_CONTACT:
+        result['reason'] = PEER_MASK_CONTACT
+    elif upper['confirmed'] and result['reason'] not in (
+            'head_landmark_mismatch', 'head_torso_mismatch', 'competing_face_claim', 'mask_conflict', PEER_MASK_CONTACT):
         result.update(confirmed=True, reason=upper['reason'])
     return result
 

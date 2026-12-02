@@ -21,13 +21,16 @@ def clean_witness(row, quality):
         return False
     upper = proof.get('upper_body', {})
     if upper.get('confirmed') and upper.get('mask_available'):
-        return True
+        return all(peer.get('reason') != 'peer_mask_unavailable' for peer in upper.get('peers', ()))
     peers = proof.get('peers', ())
+    if 'own_mask_support' in proof:
+        return bool(peers) and all(peer['reason'] == 'peer_mask_clear' for peer in peers)
+    # Older retained proofs recorded reciprocal torso-mask support on each peer.
     return bool(peers) and all(peer['reason'] == 'separated_masks_and_anatomy' for peer in peers)
 
 
 def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
-    from .contact_face_evidence import retained
+    from .contact_face_evidence import PEER_MASK_CONTACT, retained
     evidence = {} if evidence is None else evidence
     clean = defaultdict(list)
     crowded = []
@@ -99,11 +102,12 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
             temporal['reason'] = ('temporal_identity_conflict' if conflicted else 'confirmed' if supported else
                 next((r for r in ('insufficient_body_margin','low_body_similarity','own_witness_missing') if r in reasons),
                      'no_eligible_witness' if any(n['candidates'] for n in temporal['neighbours']) else 'no_clean_neighbour'))
-        if conflicted:
+        mask_contact = local.get('reason') == PEER_MASK_CONTACT
+        if conflicted or mask_contact:
             contradicted.add(row['id'])
-        if (not supported and not local.get('confirmed')) or conflicted:
+        if (not supported and not local.get('confirmed')) or conflicted or mask_contact:
             questionable.add(row['id'])
-            check['reason'] = temporal['reason']
+            check['reason'] = PEER_MASK_CONTACT if mask_contact else temporal['reason']
         else:
             check.update(status='confirmed', reason='adjacent_clean_witness' if supported else local['reason'])
     # Two independent clean endpoints can corroborate a longer contact. Each

@@ -33,7 +33,7 @@ def test_one_shoulder_with_five_masked_landmarks_confirms_without_mutating_pose(
     assert upper['shoulder_mode'] == 'single'
     assert upper['shoulder_points'] == [shoulder]
     assert upper['face_landmark_mask_support'] == 1.
-    assert upper['peers'][0]['reason'] == 'separated_upper_body_masks'
+    assert upper['peers'][0]['reason'] == 'peer_mask_clear'
     assert json.loads(json.dumps(proof)) == proof
     assert [own,peer] == before
 
@@ -86,7 +86,7 @@ def test_single_shoulder_competes_against_all_faces_and_bodies(change):
     elif change=='peer_mask_missing': peer['pose_refinement'].pop('overlap_mask')
     else: peer['keypoints'] = [[-1.,-1.]]*17
     proof = measure(face,own,[own,peer],face_id='face',faces=faces)
-    assert not proof['confirmed'], (change,proof)
+    assert proof['confirmed'] == (change in ('peer_mask_missing', 'near_incomplete_peer')), (change, proof)
 
 
 def test_remote_incomplete_peer_does_not_block_single_shoulder_and_local_mask_proof():
@@ -94,7 +94,7 @@ def test_remote_incomplete_peer_does_not_block_single_shoulder_and_local_mask_pr
     peer = dict(bounds=[140,160,320,320],keypoints=[[-1.,-1.]]*17)
     proof = measure(face,own,[own,peer],face_id='face')
     assert proof['confirmed']
-    assert proof['upper_body']['peers'][0]['reason'] == 'separated_upper_body_box'
+    assert proof['upper_body']['peers'][0]['reason'] == 'separated_peer_box'
 
 
 def test_single_shoulder_reason_and_diagnostics_survive_temporal_check():
