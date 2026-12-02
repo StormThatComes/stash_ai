@@ -15,7 +15,6 @@ class Region:
     reason: str = ''
     outline: list | None = None
     landmarks: np.ndarray | None = None
-
     association: str = ''
 
     def record(self):
@@ -156,7 +155,7 @@ def surface_region(xy, anchors, near_eye, item, method, *, display_points, prese
 
 
 class Mesh:
-    """One verified mesh-only ORT session owned by the visibility model worker."""
+    """MediaPipe session and on-demand profile regressor owned by the visibility worker."""
     def __init__(self, config, paths):
         from .models import ASSETS, ensure_assets, verified_bytes
         from .runtime import runtime, session
@@ -192,6 +191,7 @@ class Mesh:
                 region = self.profile_model.region(item)
             except VisibilityGeometryError as secondary:
                 secondary.diagnostics['mesh_primary_error'] = str(primary)
+                secondary.diagnostics['mesh_recovery_model'] = '3ddfa_v2'
                 secondary.diagnostics.update({k:v for k,v in primary.diagnostics.items()
                                               if k != 'visibility_geometry_error'})
                 raise

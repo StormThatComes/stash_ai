@@ -127,6 +127,8 @@ def face(quality, geometry, config, policies, fingerprint):
     visibility = quality.get('visibility') or {}
     coverage = visibility.get('source_fraction', quality.get('visibility_source_fraction'))
     visibility_note = quality.get('visibility_geometry_error', 'Requires a retained valid visibility measurement.')
+    if quality.get('mesh_primary_error'):
+        visibility_note = f"MediaPipe: {quality['mesh_primary_error']} 3DDFA-V2: {visibility_note}"
     if coverage is not None:
         visibility_note += f' Face region inside the source: {coverage:.2%}.'
     if visibility.get('region_method'):

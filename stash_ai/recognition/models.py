@@ -260,8 +260,11 @@ def with_mesh_context(faces):
     from dataclasses import replace
     faces = list(faces)
     boxes = [face.box for face in faces]
-    return [replace(face, mesh_isolated=mesh_crop_isolated(boxes[i], (b for j,b in enumerate(boxes) if j != i)))
-            if isinstance(face, Detection) else face for i, face in enumerate(faces)]
+    for i, face in enumerate(faces):
+        if isinstance(face, Detection):
+            peers = (box for j, box in enumerate(boxes) if i != j)
+            faces[i] = replace(face, mesh_isolated=mesh_crop_isolated(boxes[i], peers))
+    return faces
 
 
 def checked_detection(row, *, mesh_isolated=False):
