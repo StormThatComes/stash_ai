@@ -32,21 +32,45 @@ class PresenceFit:
         scale = 1. + MAX_ANCHOR_TOLERANCE_GAIN * presence_weight * overlap_weight
         return BASE_PRESENCE_MEAN_ERROR * scale, BASE_PRESENCE_ANCHOR_ERROR * scale
 
-    def accepted(self):
+    @property
+    def best_four_mean(self):
+        return (5 * self.mean_error - self.max_error) / 4
+
+    def direct_rule(self):
+        if not self.isolated or self.box_iou < MIN_PRESENCE_BOX_IOU:
+            return ''
         mean_limit, max_limit = self.error_limits()
-        return (self.isolated and self.mean_error <= mean_limit
-                and self.max_error <= max_limit and self.box_iou >= MIN_PRESENCE_BOX_IOU)
+        if self.mean_error <= mean_limit and self.max_error <= max_limit:
+            return 'five_anchor_presence_recovery'
+        if self.logit >= -2 and self.box_iou >= .80:
+            if self.best_four_mean <= .06 and self.max_error <= .20:
+                return 'four_close_anchors'
+            if self.mean_error <= .10 and self.max_error <= .12:
+                return 'all_anchors_close'
+        return ''
+
+    def accepted(self):
+        return bool(self.direct_rule())
+
+    def can_compare_surfaces(self):
+        return (self.isolated and self.logit >= -2 and self.box_iou >= .75
+                and self.mean_error <= .16 and self.max_error <= .28)
 
     def record(self):
         mean_limit, max_limit = self.error_limits()
-        return dict(asdict(self), mean_error_limit=mean_limit, max_error_limit=max_limit)
+        return dict(asdict(self), mean_error_limit=mean_limit, max_error_limit=max_limit,
+                    best_four_mean=self.best_four_mean, direct_rule=self.direct_rule())
 
     def caption(self):
         mean_limit, max_limit = self.error_limits()
         ownership = 'isolated crop' if self.isolated else 'crop isolation unconfirmed'
+        extra = ''
+        if self.logit >= -2 and self.box_iou >= .80 and self.isolated:
+            extra = (f', four best mean {self.best_four_mean:.1%} (limit 6% with max 20%)'
+                     ', all-five alternative: mean limit 10% with max 12%')
         return (f'five-anchor error in eye-to-mouth spans: mean {self.mean_error:.1%} (limit {mean_limit:.1%}), '
                 f'max {self.max_error:.1%} (limit {max_limit:.1%}), '
-                f'box IoU {self.box_iou:.2f} (min {MIN_PRESENCE_BOX_IOU:g}), {ownership}')
+                f'box IoU {self.box_iou:.2f} (min {MIN_PRESENCE_BOX_IOU:g}), {ownership}{extra}')
 
 
 @dataclass
@@ -60,6 +84,7 @@ class Region:
     landmarks: np.ndarray | None = None
     association: str = ''
     presence_fit: PresenceFit | None = None
+    comparison: dict | None = None
 
     def record(self):
         record = {'region_method': self.method, 'region_fallback_reason': self.reason}
@@ -67,6 +92,8 @@ class Region:
             record['mesh_association'] = self.association
         if self.presence_fit is not None:
             record['mesh_presence_fit'] = self.presence_fit.record()
+        if self.comparison is not None:
+            record['mesh_surface_comparison'] = self.comparison
         return record
 
 
@@ -136,13 +163,20 @@ def contour_box_iou(box, outline):
     return float(intersection / (w*h + np.prod(high-low) - intersection))
 
 
-def presence_fit(face, anchors, expected, outline, logit):
-    span = max(1., np.linalg.norm(expected[:2].mean(axis=0)-expected[3:].mean(axis=0)))
+def paired_errors(anchors, expected, span, mean_limit, max_limit):
     # Reverse both anatomical pairs together for detectors with the opposite
     # left/right convention. The nose and all five distances must contribute.
     errors = [np.linalg.norm(anchors-reference, axis=1) / span
               for reference in (expected, expected[[1, 0, 2, 4, 3]])]
-    best = min(errors, key=lambda e: max(e.mean()/BASE_PRESENCE_MEAN_ERROR, e.max()/BASE_PRESENCE_ANCHOR_ERROR))
+    return min(errors, key=lambda e: max(e.mean()/mean_limit, e.max()/max_limit))
+
+
+def detector_span(expected):
+    return max(1., np.linalg.norm(expected[:2].mean(axis=0)-expected[3:].mean(axis=0)))
+
+
+def presence_fit(face, anchors, expected, outline, logit):
+    best = paired_errors(anchors, expected, detector_span(expected), BASE_PRESENCE_MEAN_ERROR, BASE_PRESENCE_ANCHOR_ERROR)
     return PresenceFit(float(logit), float(best.mean()), float(best.max()),
                        contour_box_iou(face.box, outline), getattr(face, 'mesh_isolated', False))
 
@@ -176,7 +210,38 @@ def associate(face, anchors, expected, near_eye, outline, method):
     return association
 
 
-def surface_region(xy, anchors, near_eye, item, method, *, display_points, presence=None):
+class MeshNeedsConfirmation(VisibilityGeometryError):
+    """A bounded MediaPipe surface that requires an independent ownership check."""
+    def __init__(self, region, projection, anchors):
+        super().__init__('Mesh did not confirm face presence.')
+        self.region, self.projection, self.anchors = region, projection, anchors
+        fit = region.presence_fit
+        self.diagnostics.update(mesh_presence_logit=fit.logit, mesh_presence_fit=fit.record())
+
+    def confirm(self, witness, projection, anchors, expected, box_iou):
+        # Both masks include the full surface, even where it extends beyond source pixels.
+        intersection = np.count_nonzero(self.projection & projection)
+        iou = intersection / (self.region.total + witness.total - intersection)
+        span = detector_span(expected)
+        detector = paired_errors(anchors, expected, span, .15, .25)
+        models = paired_errors(anchors, self.anchors, span, .12, .22)
+        source = min(self.region.mask.sum()/self.region.total, witness.mask.sum()/witness.total)
+        evidence = dict(contour_iou=float(iou), witness_box_iou=box_iou, source_fraction=float(source),
+                        detector_mean=float(detector.mean()), detector_max=float(detector.max()),
+                        model_mean=float(models.mean()), model_max=float(models.max()))
+        if (iou < .75 or box_iou < .70 or source == 0
+                or detector.mean() > .15 or detector.max() > .25
+                or models.mean() > .12 or models.max() > .22):
+            error = VisibilityGeometryError('3DDFA and MediaPipe did not corroborate the selected face.')
+            error.diagnostics['mesh_surface_comparison'] = evidence
+            raise error
+        self.region.association = 'mediapipe_3ddfa_contour_agreement'
+        self.region.comparison = evidence
+        return self.region
+
+
+def surface_region(xy, anchors, near_eye, item, method, *, display_points, presence=None,
+                   candidate=None, standalone=True):
     """Validate model and detector ownership in one coordinate system before scoring."""
     import cv2
     affine = np.asarray(item.affine).reshape(2, 3)
@@ -192,14 +257,15 @@ def surface_region(xy, anchors, near_eye, item, method, *, display_points, prese
         attempts.append(dict(method=method, outline=outline.tolist(),
                              anchors=(anchors @ affine[:, :2].T + affine[:, 2]).tolist(),
                              detector=item.face.landmarks, presence=presence, presence_fit=fit))
-    if fit is not None and not fit.accepted():
+    rule = fit.direct_rule() if fit is not None else ''
+    pending = (fit is not None and not rule and fit.can_compare_surfaces()
+               and getattr(item, 'profile_input', None) is not None)
+    if fit is not None and not rule and not pending:
         error = VisibilityGeometryError('Mesh did not confirm face presence.')
         error.diagnostics.update(mesh_presence_logit=presence, mesh_presence_fit=fit.record())
         raise error
     if (hull < 1).any() or (hull > 255).any():
         raise VisibilityGeometryError('Mesh contour extends outside the model crop.')
-    association = ('five_anchor_presence_recovery' if fit is not None
-                   else associate(item.face, anchors, expected, near_eye, outline, method))
     mask = np.zeros((256, 256), np.uint8)
     cv2.fillConvexPoly(mask, np.rint((hull-.5)*256).astype('int32'), 1, shift=8)
     total = int(mask.sum())
@@ -210,10 +276,22 @@ def surface_region(xy, anchors, near_eye, item, method, *, display_points, prese
     # Sharpness may use nearby visible skin outside the reference contour, but
     # never all positive logits in the crop (which can include another face).
     support = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))).astype(bool) & real
-    mask = mask.astype(bool) & real
+    projection = mask.astype(bool)
     source_points = display_points @ affine[:, :2].T + affine[:, 2]
-    return Region(mask, total, support, method, outline=outline.tolist(), landmarks=source_points,
-                  association=association, presence_fit=fit)
+    region = Region(projection & real, total, support, method, outline=outline.tolist(), landmarks=source_points,
+                    association=rule, presence_fit=fit)
+    if pending:
+        raise MeshNeedsConfirmation(region, projection, anchors)
+    if rule:
+        return region
+    if standalone:
+        try:
+            region.association = associate(item.face, anchors, expected, near_eye, outline, method)
+            return region
+        except VisibilityGeometryError:
+            if candidate is None:
+                raise
+    return candidate.confirm(region, projection, anchors, expected, contour_box_iou(item.face.box, outline))
 
 
 class Mesh:
@@ -246,18 +324,26 @@ class Mesh:
         except VisibilityGeometryError as primary:
             if getattr(item, 'profile_input', None) is None:
                 raise
+            candidate = primary if isinstance(primary, MeshNeedsConfirmation) else None
+            if candidate is None and not profile_direction(expected_anchors(item)):
+                primary.diagnostics['mesh_recovery_skip'] = '3DDFA-V2 skipped: no profile or eligible MediaPipe contour.'
+                raise
             from .profile_mesh import ProfileMesh
             if self.profile_model is None:
                 self.profile_model = ProfileMesh(self.config, self.paths)
             try:
-                region = self.profile_model.region(item)
+                if candidate is not None:
+                    region = self.profile_model.region(item, candidate=candidate)
+                else:
+                    region = self.profile_model.region(item)
             except VisibilityGeometryError as secondary:
                 secondary.diagnostics['mesh_primary_error'] = str(primary)
                 secondary.diagnostics['mesh_recovery_model'] = '3ddfa_v2'
                 secondary.diagnostics.update({k:v for k,v in primary.diagnostics.items()
                                               if k != 'visibility_geometry_error'})
                 raise
-            region.reason = str(primary)
+            if region.method == '3ddfa_v2':
+                region.reason = str(primary)
             return region
 
     def close(self):
@@ -279,6 +365,10 @@ def resolve(model, item):
         if item[1] is None or not item[2]:
             raise VisibilityGeometryError('Ellipse visibility requires an explicitly prepared ellipse.')
         region = Region(item[1], item[2], item[1], 'ellipse')
+    if region.comparison is not None and region.comparison['source_fraction'] < model.minimum_source_fraction:
+        error = VisibilityGeometryError('Insufficient real-source coverage for the two face contours.')
+        error.diagnostics['mesh_surface_comparison'] = region.comparison
+        raise error
     count = int(region.mask.sum())
     if not count or count/region.total < model.minimum_source_fraction:
         raise VisibilityGeometryError('Insufficient face region coverage in the real source.',

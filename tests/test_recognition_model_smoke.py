@@ -340,6 +340,22 @@ def test_pinned_large_yaw_mesh_fallback(tmp_path):
             assert hidden['visibility']['region_method'] == '3ddfa_v2'
             assert hidden['visible_face_fraction'] < baseline['visible_face_fraction'] - .12
             assert hidden['visibility']['face_pixels'] == pytest.approx(baseline['visibility']['face_pixels'], rel=.1)
+        # Near-frontal, partially covered face: a strict MediaPipe rejection can be
+        # recovered only through agreement with a second projected surface.
+        data = source.read('AFLW2000/image00602.jpg')
+        assert hashlib.sha256(data).hexdigest() == 'c98c33fe198ff268ca3f3df0ac1d387abccda53e30941479cc6aeecc1affed4b'
+        row = [100.93187,129.51888,217.93433,218.34547,165.30348,271.66998,222.18103,192.75116,
+               232.87358,281.56619,236.35101,318.81317,288.94376,253.60399,.999886]
+        target = checked_detection(row, mesh_isolated=True)
+        with Image.open(BytesIO(data)) as original, original.copy() as covered:
+            x,y,w,h = target.box
+            ImageDraw.Draw(covered).rectangle((x-.04*w,y+.60*h,x+1.04*w,y+.76*h), fill=(83,100,123))
+            single = model.measure(covered, target)
+            batch = model.measure_many([(covered, target), items[0]])
+        assert batch[0]['visible_face_fraction'] == pytest.approx(single['visible_face_fraction'], abs=.001)
+        assert single['visibility']['mesh_association'] == 'mediapipe_3ddfa_contour_agreement'
+        assert single['visibility']['region_method'] == 'mesh'
+        assert single['visibility']['mesh_surface_comparison']['contour_iou'] == pytest.approx(.798, abs=.01)
         image, face = items[1]
         with pytest.raises(VisibilityGeometryError, match='presence'):
             model.measure(image, replace(face, mesh_isolated=False))

@@ -71,8 +71,8 @@ face:
     # Count a pixel inside the expected face region when its raw FaceOcc logit is strictly above this value.
     # Lower values include more pixels in visibility and masked sharpness. Range: finite float32; default 0.0.
     visibility_region: mesh
-    # Expected facial surface. mesh uses MediaPipe (default). mesh_3ddfa_fallback retries isolated profiles
-    # with 3DDFA-V2 after mesh rejection. ellipse selects the landmark ellipse.
+    # Expected facial surface. mesh uses MediaPipe (default). mesh_3ddfa_fallback uses 3DDFA-V2 for isolated profiles
+    # or to confirm borderline mesh contours at any yaw. ellipse selects the landmark ellipse.
     min_face_source_fraction: 0.5
     # Minimum fraction of the expected face region inside the source image for a FaceOcc measurement. Range:
     # 0..1. Zero still requires some real pixels; 1 requires the full region.

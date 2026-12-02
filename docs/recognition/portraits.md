@@ -577,8 +577,8 @@ face is uncovered and do not block its portrait.
 The application counts pixels whose raw logit exceeds
 `face.quality.faceocc_logit_threshold` (default `0.0`) within
 the configured reference contour. `mesh` uses MediaPipe and
-`mesh_3ddfa_fallback` can recover an isolated profile through a second dense
-model. `ellipse` explicitly selects the landmark ellipse. Source coverage and
+`mesh_3ddfa_fallback` can recover an isolated profile or corroborate a borderline
+MediaPipe contour at any yaw using a second dense model. `ellipse` explicitly selects the landmark ellipse. Source coverage and
 the full projected contour determine the denominator. FaceOcc counts visible
 pixels in the real image inside that contour. See [detection](detection.md).
 Portrait `margin`, aspect ratio and JPEG

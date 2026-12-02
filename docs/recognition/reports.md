@@ -602,6 +602,9 @@ On failure, the right pane shows any finite, drawable rejected contour and its
 five model anchors, with detector anchors in cyan. The caption identifies the
 model, rejection and available MediaPipe presence logit. When 3DDFA-V2 recovers
 the contour, **Mesh landmarks** also reveals the rejected MediaPipe candidate.
+For a MediaPipe contour confirmed by 3DDFA, the same control shows the
+confirming contour in magenta. The caption reports surface IoU, source coverage
+and the landmark errors between the detector and both models.
 Preview choices never change saved results.
 
 **Show predicted face outside region (purple)** shows positive FaceOcc pixels

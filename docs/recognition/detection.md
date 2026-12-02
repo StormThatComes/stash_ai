@@ -447,7 +447,12 @@ Inspect Scene and `mesh_presence_fit` show the measured errors and the limits us
 for each candidate. FaceOcc then measures visibility using the usual source
 coverage and pixel thresholds.
 
-For extreme profiles, set `face.quality.visibility_region: mesh_3ddfa_fallback`.
+In both mesh modes, an isolated detection with logit at least −2 and box IoU at
+least 0.80 also qualifies if the four closest anchors average at most 6% and the
+worst is within 20%, or if all five average at most 10% and the worst is within
+12%. Inspect displays the selected rule and the best-four mean.
+
+For a second mesh estimate, set `face.quality.visibility_region: mesh_3ddfa_fallback`.
 MediaPipe runs first. On rejection, an isolated profile can use the 3DDFA-V2
 MobileNet V1 regressor and its 38,365-vertex face basis. The regressor receives a
 120px upright BGR crop from the source image. Its predicted large yaw, target
@@ -456,10 +461,21 @@ models use the same FaceOcc coordinate system. The fallback predicts a reference
 surface for counting visibility. FaceOcc still measures external occlusion,
 including pixels behind hands, hair and objects.
 
+When the standalone profile path cannot supply a contour, an isolated MediaPipe
+candidate with logit at least −2, box IoU at least 0.75, mean anchor error at
+most 16% and worst error at most 28% can request corroboration at any yaw.
+3DDFA runs at most once per candidate. Both full projected masks must overlap
+with IoU of at least 0.75 and meet the configured source coverage. The 3DDFA
+box must have at least 0.70 IoU with the detector box. Its five anchors must
+agree with the detector (mean/worst limits 15%/25%) and with MediaPipe
+(12%/22%), using the detector eye-to-mouth span for both comparisons.
+FaceOcc measures the MediaPipe contour on success. Inspect and the stored
+`mesh_surface_comparison` metrics show the two-model evidence.
+
 The optional mode uses about 37.4 MB of SHA-256-verified ONNX and numeric NPZ
 assets. The recovery session is created on the first eligible failure. Scan
 records save whether another detected box could enter the rotated crop. Inspect Scene can reconstruct this check from the other detections in a historical
-cue. Rerun recognition on the selected scenes to update their stored results. Accepted recovery records include
+cue. Rerun recognition on the selected scenes to update their stored results. Standalone 3DDFA recovery records include
 `visibility.region_method: 3ddfa_v2` and the MediaPipe rejection reason.
 If both paths fail, visibility stays unavailable. `ellipse` remains an explicit
 region choice.
