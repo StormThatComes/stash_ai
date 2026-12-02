@@ -5,12 +5,12 @@ import math
 
 DEFAULT_HEAD_ERROR = .20
 
-_version = ContextVar("face_pose_association_version",default="contact-head-ownership-v9")
+_version = ContextVar("face_pose_association_version",default="contact-head-ownership-v10")
 
 
 @contextmanager
-def previous_version():
-    token = _version.set("contact-head-ownership-v8")
+def previous_version(version):
+    token = _version.set(version)
     try:
         yield
     finally:

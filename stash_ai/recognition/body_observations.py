@@ -65,9 +65,10 @@ def contract(config, *, legacy_mask_precision=False):
 def compatible_contracts(config):
     from .person_association import previous_version
     current = [contract(config), *_previous_contracts(config)]
-    with previous_version():
-        prior = [contract(config), *_previous_contracts(config)]
-    return list(dict.fromkeys([*current,*prior]))
+    for version in ('contact-head-ownership-v9', 'contact-head-ownership-v8'):
+        with previous_version(version):
+            current.extend((contract(config), *_previous_contracts(config)))
+    return list(dict.fromkeys(current))
 
 
 def _previous_contracts(config):

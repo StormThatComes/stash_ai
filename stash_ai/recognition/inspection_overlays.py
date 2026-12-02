@@ -8,10 +8,10 @@ from PIL import Image, ImageDraw
 
 from .body_observations import available, contract as body_contract
 from .person_signal import contract as person_contract
-from .inspection_contact import contact_geometry, draw_contact
+from .inspection_contact import contact_geometry, draw_contact, draw_mask_probes
 
 DEFAULT_LAYERS = dict(face_boxes=True, body_boxes=True, landmarks=True, keypoints=True,
-                      skeleton=True, masks=False, contact_landmarks=True)
+                      skeleton=True, masks=False, contact_landmarks=True, contact_mask_probes=False)
 COLORS = {'face': (255, 220, 0), 'body': (80, 230, 120)}
 SKELETON = ((0,1),(0,2),(1,3),(2,4),(5,6),(5,7),(7,9),(6,8),(8,10),
             (5,11),(6,12),(11,12),(11,13),(13,15),(12,14),(14,16))
@@ -58,7 +58,7 @@ def read(db, config, selector, kind, address):
         if linked is not None:
             body = _json(linked['geometry'], {})
             shapes.append(dict(kind='body', id=linked['id'], selected=False, geometry=body))
-            contact = contact_geometry(_json(linked['contact'], {}), address, face, body)
+            contact = contact_geometry(_json(linked['contact'], {}), address, face, body, body_id=linked['id'])
         elif not rows and db.execute("SELECT 1 FROM sqlite_master WHERE name='person_evidence'").fetchone():
             current = person_contract(config)
             rows = db.execute('SELECT metadata,contract FROM person_evidence WHERE observation=? '
@@ -91,7 +91,7 @@ def read(db, config, selector, kind, address):
             face_geometry = _json(face['geometry'], [])
             shapes.append(dict(kind='face', selected=False, geometry=face_geometry))
             proof = quality.get('quality', {}).get('contact_face_evidence')
-            contact = contact_geometry(proof, face['id'], face_geometry, body)
+            contact = contact_geometry(proof, face['id'], face_geometry, body, body_id=address)
     return dict(bounds=bounds, shapes=shapes, notes=notes, contact_landmarks=contact)
 
 
@@ -150,7 +150,10 @@ def render(image, geometry, layers=None, *, database=None):
     sx, sy = image.width/(right-left), image.height/(bottom-top)
     annotated = image.copy()
     draw = ImageDraw.Draw(annotated)
-    masks = _read_masks(database, geometry['shapes']) if layers.get('masks') else {}
+    contact = geometry.get('contact_landmarks') or {}
+    probe_body = contact.get('mask_body') if layers.get('contact_mask_probes') else None
+    mask_shapes = [s for s in geometry['shapes'] if layers.get('masks') or (probe_body and s.get('id') == probe_body)]
+    masks = _read_masks(database, mask_shapes) if mask_shapes else {}
     shown = []
     # Smaller face markers on top of larger pose markers keep coincident points
     # distinguishable. Selection is indicated by box width and caption.
@@ -179,7 +182,7 @@ def render(image, geometry, layers=None, *, database=None):
         mask_label = ''
         if kind == 'face' and points == [[-1., -1.]] * 5:
             mask_label = ' · landmarks unavailable'
-        if kind == 'body' and layers.get('masks'):
+        if kind == 'body' and (layers.get('masks') or (probe_body and shape.get('id') == probe_body)):
             transform = (1/sx, 0, left-box[0], 0, 1/sy, top-box[1])
             mask_label = ' · ' + _draw_mask(annotated, data, masks.get(shape.get('id'), (None, None, None)), transform)
         if kind == 'body' and len(mapped) == 17 and layers.get('skeleton'):
@@ -208,6 +211,11 @@ def render(image, geometry, layers=None, *, database=None):
         shown.append(f"{'Selected' if shape['selected'] else ('Context' if shape.get('context') else 'Linked')} {kind}: {'yellow' if kind=='face' else 'green'} ({sum(p is not None for p in mapped)} points)" + mask_label)
     if layers.get('contact_landmarks') and geometry.get('contact_landmarks'):
         shown.append(draw_contact(draw, geometry['contact_landmarks'], bounds, sx, sy))
+    if probe_body:
+        if contact.get('mask_probes'):
+            shown.append(draw_mask_probes(draw, contact['mask_probes'], bounds, sx, sy))
+        else:
+            shown.append('Contact mask probe locations unavailable · rerun recognition for this scene')
     caption = '; '.join(shown) if shown else 'No retained geometry intersects this crop.'
     if layers.get('masks') and not any(s['kind'] == 'body' for s in geometry['shapes']):
         caption += ' · No linked body mask in this view.'

@@ -60,7 +60,7 @@ def describe(check):
             lines.append('  Need two original nose/eye points, or one original eye with its same-side original ear. '
                          'Missing, borrowed, occluded and out-of-box points cannot support this path.')
         if upper.get('shoulder_mode') == 'single':
-            lines.append('  Single-shoulder path: original head support, all five face landmarks in the mask, '
+            lines.append('  Single-shoulder path: strict check uses original head support, all five face landmarks in the mask, '
                          'and a masked head-to-shoulder connection; no shoulder is synthesized.')
             if 'neck_distance' in upper:
                 single_limits = upper['thresholds']
@@ -72,7 +72,7 @@ def describe(check):
                              f"projection {number(single_limits['single_shoulder_projection_min'])}..{number(single_limits['single_shoulder_projection_max'])}; "
                              f"lateral <= {number(single_limits['single_shoulder_lateral_max'])}")
             if 'face_landmark_mask_support' in upper:
-                lines.append('  Face landmarks inside own mask: '+number(upper['face_landmark_mask_support'])+' (required 1.0000)')
+                lines.append('  Face landmarks inside own mask: '+number(upper['face_landmark_mask_support'])+' (strict check requires 1.0000)')
         elif 'neck_distance' in upper:
             lines.append(f"  Head/shoulder distance: {number(upper['neck_distance'])}; "
                          f"lateral: {number(upper['head_lateral'])}; normal: {number(upper['neck_normal'])}; hips optional")
@@ -82,6 +82,12 @@ def describe(check):
                          f"{number(mask['corridor_support'])}; longest gap / face side: {number(mask['max_gap'])} "
                          f"(support >= {number(upper['thresholds']['mask_support'])}; "
                          f"gap <= {number(upper['thresholds']['mask_gap'])})")
+        path = upper.get('connected_path')
+        if path:
+            lines.append(f"  Local head-to-shoulder mask path: {path['reason']} · "
+                         f"one outside landmark allowed within {number(path['landmark_edge_pixels'])} px.")
+        if upper.get('mask_probes'):
+            lines.append('  Inspect Scene → Geometry layers → Contact mask probes shows the recorded samples.')
         for peer in upper['peers']:
             lines.append(f"  Upper-body peer {peer.get('observation', peer['person_index'])}: {peer['reason']}")
             if peer.get('disabled_mask_settings'):

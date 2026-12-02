@@ -449,7 +449,29 @@ identifies links confirmed with both shoulders. `same_frame_single_shoulder`
 identifies the alternative with one original shoulder, independent original head
 evidence, all five face landmarks inside the own mask, and connected mask support.
 Details shows the face-axis geometry and landmark coverage for that alternative;
-the missing shoulder is never synthesized. Disabled contact masks name the exact
+the missing shoulder is never synthesized.
+
+If the strict mask tests fail, `same_frame_single_shoulder_connected_mask` can
+confirm a single shoulder when all three original nose/eye pairs align within
+0.10 of the shorter face side (or a stricter configured head limit), shoulder
+geometry passes, and every competing body box is separated from the local
+region. Competing face claims still veto the link. All three original head
+points and at least four face landmarks must share the shoulder's connected
+foreground inside narrow face, neck and shoulder bands. One landmark may fall
+within 5% of the shorter face side of that component's edge (1–3 source pixels).
+The search uses four-connected pixels and excludes peer boxes. A break across
+the neck, disconnected islands or a detour through the rest of the silhouette
+cannot establish the link.
+
+In **Geometry layers → Contact mask probes**, cyan dots mark face landmarks inside
+the mask and red dots mark those outside it. Amber marks the lowest-coverage
+sample line. Pink marks the longest consecutive run of missed samples, which
+can occur on another line. The selected body's mask appears underneath when
+retained. Probe positions remain available without storing the mask image.
+Older records need a new recognition run on the affected scene to collect
+probe positions and evaluate the additional path.
+
+Disabled contact masks name the exact
 recorded switch separately for the selected body and its peers. Suggested next
 steps can enable `pose.mask.apply_to.contact_confirmation` and mask generation
 without changing `body_admission` or `overlap`. If current YAML already enables

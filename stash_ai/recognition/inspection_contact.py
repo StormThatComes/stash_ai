@@ -5,7 +5,7 @@ from .contact_face_evidence import _points, head_pairs
 from .models import checked_detection
 
 
-def contact_geometry(proof, face_id, face_row, person):
+def contact_geometry(proof, face_id, face_row, person, *, body_id=None):
     if not isinstance(proof, dict) or proof.get('face') != face_id:
         return None
     thresholds = proof.get('thresholds')
@@ -25,7 +25,14 @@ def contact_geometry(proof, face_id, face_row, person):
             return None
     except (ValueError, KeyError, TypeError, IndexError, OverflowError):
         return None
-    return dict(pairs=pairs, limit=limit, side=min(face.box[2:]))
+    result = dict(pairs=pairs, limit=limit, side=min(face.box[2:]))
+    upper = proof.get('upper_body', {})
+    if upper.get('shoulder_mode') == 'single' and upper.get('mask'):
+        result['mask_body'] = body_id
+        probes = upper.get('mask_probes')
+        if probes and probes.get('landmarks') == [list(p) for p in face.landmarks]:
+            result['mask_probes'] = probes
+    return result
 
 
 def draw_contact(draw, contact, bounds, sx, sy):
@@ -46,3 +53,29 @@ def draw_contact(draw, contact, bounds, sx, sy):
         labels.append(f"{name} {error*side:.2f} px ({'pass' if passes else 'over'})")
     return (f"Contact landmarks · face dots, pose squares · radius {radius:.2f} px "
             f"({limit:.4g} × shorter face side) · " + ', '.join(labels))
+
+
+def draw_mask_probes(draw, probes, bounds, sx, sy):
+    left, top = bounds[:2]
+
+    def project(point):
+        return ((point[0]-left)*sx, (point[1]-top)*sy)
+
+    worst = [project(p) for p in probes['worst_line']]
+    draw.line(worst, fill=(255, 195, 50), width=3)
+    if probes['longest_gap']:
+        start, end = [project(p) for p in probes['longest_gap']]
+        color = (245, 50, 180)
+        draw.line((start, end), fill=color, width=3)
+        for x, y in (start, end):
+            draw.ellipse((x-2, y-2, x+2, y+2), fill=color)
+    outside = []
+    names = ('right eye', 'left eye', 'nose', 'mouth corner 1', 'mouth corner 2')
+    for name, point, inside in zip(names, probes['landmarks'], probes['inside']):
+        x, y = project(point)
+        color = (70, 235, 235) if inside else (255, 75, 58)
+        draw.ellipse((x-3, y-3, x+3, y+3), fill=color, outline=(0, 0, 0))
+        if not inside:
+            outside.append(name)
+    return ('Contact mask probes · landmarks cyan inside / red outside · outside: '
+            + (', '.join(outside) or 'none') + ' · amber: lowest coverage · pink: longest gap')
