@@ -97,6 +97,7 @@ def _retry(model,db,config,scan,cue,image,rows,shot,support,*,seconds=None):
     from .crowded_retry import retry_people
     from .models import checked_detection
     from .person_pipeline import PreparedCollector
+    from .person_association import head_error_limit
     from .sapiensid_backend import associate
     neighbours = []
     if rows:
@@ -142,7 +143,7 @@ def _retry(model,db,config,scan,cue,image,rows,shot,support,*,seconds=None):
         return
     for person in recovered:
         person['future_torso_retry'] = True
-    matches = associate(detections,recovered)
+    matches = associate(detections, recovered, head_error_limit(config))
     if rows:
         from .crowd_context import preserves_faces
         old = [json.loads(row['geometry']) for row in rows]

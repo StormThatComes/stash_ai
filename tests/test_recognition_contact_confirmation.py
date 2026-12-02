@@ -278,3 +278,49 @@ def test_endpoint_confirmation_and_diagnostics_remain_independent_of_local_proof
                                   graph=[(rows,[.99,.99])],evidence=checks)
     assert checks['contact']['reason']=='independent_clean_endpoints'
     assert checks['contact']['witness_ids']==['first','last']
+
+
+def test_yaml_limit_reaches_association_collection_and_evidence_contracts(tmp_path):
+    from stash_ai.recognition.body_collection import collect
+    from stash_ai.recognition.body_observations import contract
+    from stash_ai.recognition.config import load
+    from stash_ai.recognition.models import checked_detection
+    from stash_ai.recognition.person_signal import contract as person_contract
+    from stash_ai.recognition.sapiensid_backend import SapiensIDFaces
+
+    path = tmp_path / 'contact.yml'
+    path.write_text('version: 2\n')
+    baseline = load(path)
+    path.write_text('version: 2\nbody: {collection: {max_head_landmark_error: 0.25}}\n')
+    tuned = load(path)
+    assert contract(tuned) != contract(baseline)
+    assert person_contract(tuned) != person_contract(baseline)
+
+    face, own = sample()
+    _, peer = sample(220)
+    landmarks = [*face.landmarks, [74, 107], [86, 107]]
+    face = checked_detection([*face.box, *(v for pair in landmarks for v in pair), face.score])
+    # Each original point misses its counterpart by exactly 10 / 40.
+    for index in range(3):
+        own['keypoints'][index] = [own['keypoints'][index][0] + 10, own['keypoints'][index][1]]
+    model = SimpleNamespace(config=baseline, person_geometry=lambda *args: None)
+    people = [own, peer]
+    SapiensIDFaces._activate(model, None, [face], people)
+    assert model.face_matches == [None]
+    model.config = tuned
+    SapiensIDFaces._activate(model, None, [face], people)
+    assert model.face_matches == [0]
+    items = []
+    pipeline = SimpleNamespace(collect_items=lambda db, image, batch: items.extend(batch))
+    measurements = [(dict(width=320, height=320, keypoints=7), None) for _ in people]
+    collect(pipeline, None, model, tuned, str(uuid.uuid4()), 0, 0., None,
+            [dict(id='face', rejected=None)], [face], captured=(people, model.face_matches, measurements))
+    proof = items[0][0][1]['quality']['contact_face_evidence']
+    assert proof['confirmed'] and proof['head_points'] == [0, 1, 2]
+    assert proof['head_error'] == proof['thresholds']['head_error'] == .25
+
+    own['keypoints'][0][0] += .01
+    failed = measure(face, own, people, face_id='face', head_error=.25)
+    assert failed['reason'] == failed['upper_body']['checks']['head'] == 'head_landmark_mismatch'
+    SapiensIDFaces._activate(model, None, [face], people)
+    assert model.face_matches == [None]

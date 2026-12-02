@@ -5,10 +5,11 @@ ownership. No face landmark is copied into the pose by this module.
 """
 import math
 import numpy as np
+from .person_association import DEFAULT_HEAD_ERROR
 from .mask_usage import uses, contact_disabled_settings
 
 VERSION = 'same-cue-head-torso-v4-contact-mask-policy'
-LIMITS = dict(head_error=.20, rival_margin=.12, min_torso_pixels=6.,
+LIMITS = dict(head_error=DEFAULT_HEAD_ERROR, rival_margin=.12, min_torso_pixels=6.,
               head_projection_min=-.25, head_projection_max=1.25, head_lateral_ratio=.75,
               core_gap_pixels=4., mask_support=.8, foreign_mask_support=.1, mask_overlap=.1)
 
@@ -26,10 +27,9 @@ def _points(person):
             and (visibility is None or visibility[i] >= .5)}
 
 
-def _head(face, points):
+def head_pairs(face, points):
+    """Yield every comparable original pose/face pair, including mismatches."""
     x, y, w, h = face.box
-    aligned = []
-    errors = []
     for index, landmark in enumerate((2, 1, 0)):
         if index not in points or landmark >= len(face.landmarks):
             continue
@@ -37,9 +37,15 @@ def _head(face, points):
         if not (all(math.isfinite(v) for v in target) and x <= target[0] <= x+w and y <= target[1] <= y+h):
             continue
         error = math.dist(points[index], target) / min(w, h)
+        yield index, points[index], target, error
+
+
+def _head(face, points, head_error):
+    aligned, errors = [], []
+    for index, point, target, error in head_pairs(face, points):
         errors.append(error)
-        if error <= LIMITS['head_error']:
-            aligned.append((index, points[index], target))
+        if error <= head_error:
+            aligned.append((index, point, target))
     independent = any(math.dist(a[1], b[1]) >= 1 and math.dist(a[2], b[2]) >= 1
                       for i, a in enumerate(aligned) for b in aligned[i+1:])
     return aligned, max(errors, default=None), independent
@@ -92,17 +98,17 @@ def _coverage(person, mask, points):
                for x, y in points)/len(points)
 
 
-def _full_body(face, person, people, *, face_id, faces=(), mask_cache=None):
+def _full_body(face, person, people, *, face_id, faces, mask_cache, head_error):
     """Use all detected peers, including rejected/maskless poses, before storage."""
     result = dict(version=VERSION, face=face_id, confirmed=False, reason='insufficient_head_points',
-                  head_points=[], peers=[], thresholds=dict(LIMITS),
+                  head_points=[], peers=[], thresholds=dict(LIMITS, head_error=head_error),
                   disabled_mask_settings=contact_disabled_settings(person))
     points = _points(person)
-    aligned, error, independent = _head(face, points)
+    aligned, error, independent = _head(face, points, head_error)
     result.update(head_points=[i for i, _, _ in aligned], head_error=error)
     if not independent:
         return result
-    if error > LIMITS['head_error']:
+    if error > head_error:
         result['reason'] = 'head_landmark_mismatch'
         return result
     head = np.mean([p for _, p, _ in aligned], axis=0)
@@ -119,7 +125,7 @@ def _full_body(face, person, people, *, face_id, faces=(), mask_cache=None):
     for other in faces:
         if other is face:
             continue
-        _, rival_error, strong = _head(other, points)
+        _, rival_error, strong = _head(other, points, head_error)
         if strong and rival_error-error < LIMITS['rival_margin']:
             result['reason'] = 'competing_face_claim'
             return result
@@ -144,7 +150,7 @@ def _full_body(face, person, people, *, face_id, faces=(), mask_cache=None):
         peer_torso = _torso(other, head)
         if peer_torso is None:
             continue
-        _, rival_error, strong = _head(face, other)
+        _, rival_error, strong = _head(face, other, head_error)
         measured['head_error'] = rival_error
         if strong and peer_torso['connected'] and rival_error-error < LIMITS['rival_margin']:
             measured['reason'] = 'competing_head_claim'
@@ -179,15 +185,15 @@ def _full_body(face, person, people, *, face_id, faces=(), mask_cache=None):
     return result
 
 
-def measure(face, person, people, *, face_id, faces=(), mask_cache=None):
+def measure(face, person, people, *, face_id, faces=(), mask_cache=None, head_error=DEFAULT_HEAD_ERROR):
     """Keep the full-body proof and independently evaluate a masked upper body."""
     cache = {} if mask_cache is None else mask_cache
-    result = _full_body(face, person, people, face_id=face_id, faces=faces, mask_cache=cache)
+    result = _full_body(face, person, people, face_id=face_id, faces=faces, mask_cache=cache, head_error=head_error)
     result['full_body_reason'] = result['reason']
     if result['confirmed']:
         return result
     from .contact_upper_body import measure as upper_body
-    upper = upper_body(face, person, people, faces=faces, mask_cache=cache)
+    upper = upper_body(face, person, people, faces=faces, mask_cache=cache, head_error=head_error)
     result['upper_body'] = upper
     # Real contradictions in the original anatomy remain vetoes. Whole-torso
     # overlap alone is not a contradiction in the head/shoulder ownership proof.

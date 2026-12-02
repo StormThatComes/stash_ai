@@ -236,7 +236,10 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                     from .sapiensid_backend import associate,association_choices
                     from .person_collection import audit_person
                     people=detector.frame_people
-                    matches=associate(faces,people);choices=association_choices(faces,people)
+                    from .person_association import head_error_limit
+                    limit = head_error_limit(config)
+                    matches = associate(faces, people, limit)
+                    choices = association_choices(faces, people, limit)
                     for person_index,person in enumerate(people):
                         stats['persons_detected']+=1
                         # Associated passing faces already have an exact person input.

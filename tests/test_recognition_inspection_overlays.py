@@ -162,3 +162,38 @@ def test_vtt_fractional_bounds_use_actual_rounded_crop_viewport(tmp_path):
         assert result['geometry']['bounds']==[10,20,81,131]
     finally:
         previews.close()
+
+
+def test_contact_landmarks_use_recorded_limit_and_only_measured_pairs(tmp_path):
+    from stash_ai.recognition.contact_face_evidence import measure
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.models import checked_detection
+    config, reader, face_id = linked_fixture(tmp_path)
+    face = checked_detection(FACE)
+    body = dict(BODY, keypoints=[[149, 240], [150, 230], [130, 230]] + [[-1, -1]] * 14,
+                pose_refinement=dict(face_prompt=[1, [150, 230]]))
+    # Recorded limit is 6 px. The running config defaults to 8 px.
+    proof = measure(face, body, [body], face_id=face_id, head_error=.15)
+    with FaceDatabase(config.database) as state:
+        state.connection.execute("UPDATE body_observations SET geometry=?, "
+            "quality=json_set(quality,'$.quality.contact_face_evidence',json(?)) WHERE id='accepted-body'",
+            (json.dumps(body), json.dumps(proof)))
+        state.connection.commit()
+    with Image.new('RGB', (100, 100)) as source:
+        for kind, address in [('body', 'accepted-body'), ('face', face_id)]:
+            geometry = reader.preview(kind, address)['geometry']
+            on, label = render(source, geometry, dict(contact_landmarks=True))
+            assert 'radius 6.00 px' in label and 'nose 9.00 px (over)' in label
+            assert 'right eye 0.00 px (pass)' in label and 'left eye' not in label
+            # 100x200 source crop mapped to a square: radius is 6 x 3 preview pixels.
+            assert on.getpixel((40, 17)) == (255, 88, 68)
+            assert on.getpixel((46, 20)) == (255, 88, 68)
+            assert on.getpixel((30, 12)) == (63, 209, 250)
+            off, _ = render(source, geometry, dict(contact_landmarks=False))
+            assert off.tobytes() == source.tobytes()
+    # Ignore an old proof if the link changes.
+    with FaceDatabase(config.database) as state:
+        state.connection.execute("UPDATE body_observations SET quality=json_set("
+            "quality,'$.quality.contact_face_evidence.face','other') WHERE id='accepted-body'")
+        state.connection.commit()
+    assert reader.preview('body','accepted-body')['geometry']['contact_landmarks'] is None

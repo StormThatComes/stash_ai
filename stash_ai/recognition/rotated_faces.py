@@ -95,6 +95,7 @@ def restore(face, box, ccw):
 
 def detect_head(backend, image, box, turn, people, owner, faces, *, contact=False, outcome=None):
     from .quality import alignment_measurements
+    from .person_association import head_error_limit
     from .sapiensid_backend import associate
     from .face_landmark_repair import same_box
     from .contact_faces import measured_people, nearby_heads, ownership, conflicting_duplicate
@@ -128,7 +129,7 @@ def detect_head(backend, image, box, turn, people, owner, faces, *, contact=Fals
             if outcome is not None:
                 outcome[0] = "duplicate"
             continue
-        if associate(faces+[face], measured)[-1] == owner:
+        if associate(faces+[face], measured, head_error_limit(getattr(backend, 'config', None)))[-1] == owner:
             options.append(candidate)
     if not options or any(not duplicate_face(a[3],b[3]) for i,a in enumerate(options) for b in options[i+1:]):
         return None

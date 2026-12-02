@@ -283,3 +283,14 @@ def test_production_membership_and_replay_snapshot_preserve_the_upper_body_proof
             copy_history(db,replay,[],'scope','ns')
             actual = scene_plan(replay,item['scan'],config)[2]
             assert actual == expected
+
+
+def test_profile_uses_configured_limit_for_its_only_measured_eye():
+    face, own = masked_profile()
+    _, peer = masked_profile(220)
+    x, y = face.landmarks[1]
+    face.landmarks[1] = [x + 6, y]
+    strict = measure(face, own, [own, peer], face_id='face', head_error=.10)
+    assert strict['upper_body']['checks']['head'] == 'head_landmark_mismatch'
+    boundary = measure(face, own, [own, peer], face_id='face', head_error=.15)
+    assert boundary['confirmed'] and boundary['reason'] == 'same_frame_upper_body'

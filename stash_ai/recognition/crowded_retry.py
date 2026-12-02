@@ -30,6 +30,7 @@ def _regions(image, faces, heads, box):
 
 
 def retry_people(model, image, faces, people):
+    from .person_association import head_error_limit
     from .sapiensid_backend import associate
     if len(faces) > 2 or len(people) != 1 or getattr(model, 'pose_refiner', None) is None:
         return people
@@ -96,7 +97,7 @@ def retry_people(model, image, faces, people):
         return people
     bounds, scores = zip(*candidates)
     found = model._people(list(bounds), list(scores), *model.pose_refiner.predict(image, list(bounds)))
-    matches = associate(faces, found)
+    matches = associate(faces, found, head_error_limit(model.config))
     if temporal:
         from .crowd_context import follows, pair
         if not follows(context[4],pair(found)):

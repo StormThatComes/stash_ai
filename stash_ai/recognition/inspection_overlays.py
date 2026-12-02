@@ -8,7 +8,10 @@ from PIL import Image, ImageDraw
 
 from .body_observations import available, contract as body_contract
 from .person_signal import contract as person_contract
+from .inspection_contact import contact_geometry, draw_contact
 
+DEFAULT_LAYERS = dict(face_boxes=True, body_boxes=True, landmarks=True, keypoints=True,
+                      skeleton=True, masks=False, contact_landmarks=True)
 COLORS = {'face': (255, 220, 0), 'body': (80, 230, 120)}
 SKELETON = ((0,1),(0,2),(1,3),(2,4),(5,6),(5,7),(7,9),(6,8),(8,10),
             (5,11),(6,12),(11,12),(11,13),(13,15),(12,14),(14,16))
@@ -39,6 +42,7 @@ def read(db, config, selector, kind, address):
         return dict(bounds=None, shapes=[], notes=['Geometry unavailable in this scope and model.'])
     quality = _json(row['quality'], {})
     notes, shapes = [], []
+    contact = None
     if kind == 'face':
         face = _json(row['geometry'], [])
         shapes.append(dict(kind='face', selected=True, geometry=face))
@@ -46,11 +50,15 @@ def read(db, config, selector, kind, address):
         rows = []
         current = body_contract(config)
         if available(db):
-            rows = db.execute('SELECT id,geometry,contract FROM body_observations WHERE face=? AND scan=? AND cue=? '
+            rows = db.execute('SELECT id,geometry,contract, '
+                "json_extract(quality,'$.quality.contact_face_evidence') AS contact FROM body_observations "
+                'WHERE face=? AND scan=? AND cue=? '
                 'ORDER BY (contract=?) DESC,id LIMIT 2', (address,row['scan'],row['cue'],current)).fetchall()
         linked = _unique(rows, current)
         if linked is not None:
-            shapes.append(dict(kind='body', id=linked['id'], selected=False, geometry=_json(linked['geometry'], {})))
+            body = _json(linked['geometry'], {})
+            shapes.append(dict(kind='body', id=linked['id'], selected=False, geometry=body))
+            contact = contact_geometry(_json(linked['contact'], {}), address, face, body)
         elif not rows and db.execute("SELECT 1 FROM sqlite_master WHERE name='person_evidence'").fetchone():
             current = person_contract(config)
             rows = db.execute('SELECT metadata,contract FROM person_evidence WHERE observation=? '
@@ -80,8 +88,11 @@ def read(db, config, selector, kind, address):
                 gate = anchor_gate(quality, settings, face_evidence=retained_body_face(db, address, settings))
                 proof = gate['keypoint_rules'].get('face_landmark_fallback', {})
                 body_shape['rule_landmarks'] = proof.get('recovered', [])
-            shapes.append(dict(kind='face', selected=False, geometry=_json(face['geometry'], [])))
-    return dict(bounds=bounds, shapes=shapes, notes=notes)
+            face_geometry = _json(face['geometry'], [])
+            shapes.append(dict(kind='face', selected=False, geometry=face_geometry))
+            proof = quality.get('quality', {}).get('contact_face_evidence')
+            contact = contact_geometry(proof, face['id'], face_geometry, body)
+    return dict(bounds=bounds, shapes=shapes, notes=notes, contact_landmarks=contact)
 
 
 def _numbers(value, count):
@@ -135,7 +146,7 @@ def render(image, geometry, layers=None, *, database=None):
     if not _numbers(bounds,4) or not (0 <= bounds[0] < bounds[2] and 0 <= bounds[1] < bounds[3]):
         return image, 'Geometry unavailable: source crop bounds missing or invalid.'
     left, top, right, bottom = bounds
-    layers=layers or dict(face_boxes=True,body_boxes=True,landmarks=True,keypoints=True,skeleton=True,masks=False)
+    layers = DEFAULT_LAYERS if layers is None else layers
     sx, sy = image.width/(right-left), image.height/(bottom-top)
     annotated = image.copy()
     draw = ImageDraw.Draw(annotated)
@@ -195,6 +206,8 @@ def render(image, geometry, layers=None, *, database=None):
         if borrowed:
             shown.append('Regional rules: '+', '.join(borrowed)+' from face detector (orange squares)')
         shown.append(f"{'Selected' if shape['selected'] else ('Context' if shape.get('context') else 'Linked')} {kind}: {'yellow' if kind=='face' else 'green'} ({sum(p is not None for p in mapped)} points)" + mask_label)
+    if layers.get('contact_landmarks') and geometry.get('contact_landmarks'):
+        shown.append(draw_contact(draw, geometry['contact_landmarks'], bounds, sx, sy))
     caption = '; '.join(shown) if shown else 'No retained geometry intersects this crop.'
     if layers.get('masks') and not any(s['kind'] == 'body' for s in geometry['shapes']):
         caption += ' · No linked body mask in this view.'

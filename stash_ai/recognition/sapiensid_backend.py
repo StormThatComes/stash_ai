@@ -8,7 +8,7 @@ from .sapiensid_v1 import EMBEDDING_DIMENSIONS, preprocessing_contract
 from .encoder_resize import BodyResize
 from .sapiensid_loading import UPSTREAM_COMMIT, load_encoder, load_pose
 from .sapiensid_registry import POSE_SHA256, LEGACY_POSE_SHA256, POSE_INFERENCE, MODELS
-from .person_association import association_rejection, policy as association_policy
+from .person_association import DEFAULT_HEAD_ERROR, association_rejection, head_error_limit, policy as association_policy
 
 CONTRACT = 'sapiensid-v1-coco17-pose-face-anchor-square384-v4'
 
@@ -32,7 +32,7 @@ def input_contract(config):
 def identity_contract(config):
     settings = config.data['sapiensid']
     result = {'contract': input_contract(config), 'source_revision': UPSTREAM_COMMIT,
-            'face_person_association': association_policy(),
+            'face_person_association': association_policy(config),
             'model_variant': settings['model']['variant'],
             'model_sha256': MODELS[settings['model']['variant']]['sha256'],
             'model_yaml_sha256': settings['model']['model_yaml_sha256'],
@@ -70,7 +70,7 @@ def identity_contract(config):
     return result
 
 
-def association_choices(faces, people):
+def association_choices(faces, people, head_error=DEFAULT_HEAD_ERROR):
     """Require unique face -> person and person -> face head-region membership.
 
     Contained faces need a measured nose/eye inside the face box. Partially
@@ -78,13 +78,13 @@ def association_choices(faces, people):
     Person-box overlap alone cannot establish ownership. Ambiguity is withheld;
     neither detector confidence nor ordering breaks a cross-person tie.
     """
-    return [[index for index, person in enumerate(people) if association_rejection(face, person) is None]
+    return [[index for index, person in enumerate(people) if association_rejection(face, person, head_error) is None]
             for face in faces]
 
 
-def associate(faces, people):
+def associate(faces, people, head_error=DEFAULT_HEAD_ERROR):
     from .person_association import resolve
-    return resolve(faces, people, association_choices(faces, people))
+    return resolve(faces, people, association_choices(faces, people, head_error), head_error)
 
 
 from .person_geometry import adjust_pose, body_points
@@ -360,7 +360,7 @@ class SapiensIDFaces(YuNetDetector):
         people = retry_people(self, image, faces, people)
         from .crowd_context import remember
         remember(self,image,people)
-        matches = associate(faces, people)
+        matches = associate(faces, people, head_error_limit(getattr(self, 'config', None)))
         from . import contact_faces
         if len(people) >= 2 and faces and contact_faces.enabled(self.config):
             contact_faces.guard_body_inputs(faces, people, matches, image.size)

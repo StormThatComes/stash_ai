@@ -72,6 +72,9 @@ def test_frame_and_vitpose_batches_are_independent_and_do_not_invalidate_evidenc
 
 
 @pytest.mark.parametrize('body', [
+    'body: {collection: {max_head_landmark_error: .nan}}',
+    'body: {collection: {max_head_landmark_error: -0.01}}',
+    'body: {collection: {max_head_landmark_error: 1.01}}',
     'pose: {foo: {}}', 'pose: {detector: {bogus: 1}}', 'face.detector: {}',
     'pose: {estimator: {vitpose_plus_large: {batch_size: true}}}',
     'matching: {face: {samples: false}}', 'recognition: {min_support: 1}',

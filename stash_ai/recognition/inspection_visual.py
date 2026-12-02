@@ -4,10 +4,8 @@ import tkinter as tk
 from tkinter import ttk, simpledialog
 from PIL import ImageTk
 from .inspection_runtime import Worker, check_cancelled
-from .inspection_overlays import render, point_info
+from .inspection_overlays import DEFAULT_LAYERS, render, point_info
 from .inspection_context import locate
-
-DEFAULT_LAYERS=dict(face_boxes=True,body_boxes=True,landmarks=True,keypoints=True,skeleton=True,masks=False)
 
 
 class Visual:
@@ -157,7 +155,7 @@ class Visual:
             ttk.Checkbutton(window, text=label, variable=v).pack(anchor='w')
         ttk.Label(window,text='Only retained geometry/masks can be shown.\nPoint confidence may not have been retained.').pack()
         def apply():
-            if variables['masks'].get():
+            if variables['masks'].get() or variables['contact_landmarks'].get():
                 self.show_geometry.set(True)
             self.layers={k:v.get() for k,v in variables.items()};window.destroy()
             for panel,data in list(self.preview_data.items()):

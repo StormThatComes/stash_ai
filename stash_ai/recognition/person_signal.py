@@ -28,10 +28,12 @@ SCHEMA = SCHEMA.replace('length(embedding)=16384', "(length(embedding)=16384 OR 
 def defaults():
     from .pose_refinement_config import defaults as refinement_defaults
     from .pose_deduplication_config import defaults as deduplication_defaults
+    from .person_association import DEFAULT_HEAD_ERROR
     from .body_observations import defaults as collection_defaults
     from .body_identity import defaults as identity_defaults
     from .body_global import defaults as global_defaults
-    return dict(enabled=False,collection=collection_defaults(),identities=identity_defaults(),global_matching=global_defaults(),
+    return dict(enabled=False, max_head_landmark_error=DEFAULT_HEAD_ERROR,
+        collection=collection_defaults(),identities=identity_defaults(),global_matching=global_defaults(),
         model=dict(variant='wb12m', upscale='bilinear', downscale='bilinear',source_directory='recognition_models/sapiensid_v1/source',
             checkpoint_directory='', model_yaml_sha256=MODEL_YAML_SHA256),
         pose=dict(path='recognition_models/sapiensid_v1/'+POSE_NAME,sha256=POSE_SHA256,score_threshold=.5,keypoint_score_threshold=.5,
@@ -83,6 +85,7 @@ def validate(settings, *, detection_preview=False):
         if type(collection[key]) is not int or not low<=collection[key]<=high:
             raise ValueError('Invalid sapiensid.collection.'+key)
     BODY_SHARPNESS.validate(collection['min_sharpness'], 'sapiensid.collection.min_sharpness')
+    PROBABILITY.validate(settings['max_head_landmark_error'], 'body.collection.max_head_landmark_error')
     _number(collection['max_overlap'],'sapiensid.collection.max_overlap',0,1)
     identity=settings['identities']
     for key in ('correct_contact_face_links','defer_contact_births'):
@@ -230,7 +233,7 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
         evidence.update(variant=variant,model_sha256=model['sha256'],source_revision=UPSTREAM_COMMIT)
     if legacy_association is not True and not legacy_boundaries:
         from .person_association import policy
-        evidence['face_person_association'] = policy()
+        evidence['face_person_association'] = policy(config)
         if legacy_association == 'v7':
             evidence['face_person_association']['version'] = 'contact-head-ownership-v7'
         if legacy_association == 'v6':
