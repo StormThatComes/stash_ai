@@ -1,4 +1,5 @@
 """Readable audit reasons derived from the production face/person pair gates."""
+from .person_association import DEFAULT_HEAD_ERROR
 from .sapiensid_backend import association_choices, association_rejection
 
 
@@ -17,13 +18,13 @@ REASON_LABELS = {
 }
 
 
-def explain_associations(faces, people, matches):
+def explain_associations(faces, people, matches, head_error=DEFAULT_HEAD_ERROR):
     """Respect returned matches; diagnose geometry on original, filtered points.
 
     Missing keypoints may have been suppressed or outside the crop. Do not
     claim a particular threshold rejected them without that evidence.
     """
-    choices = association_choices(faces, people)
+    choices = association_choices(faces, people, head_error)
     owners = {}
     for index, candidates in enumerate(choices):
         for person in candidates:
@@ -41,7 +42,7 @@ def explain_associations(faces, people, matches):
             elif candidates:
                 reason = 'competing_faces' if competing else 'unmatched'
             else:
-                pair_rejections = [dict(person_index=i, reason=association_rejection(face, person))
+                pair_rejections = [dict(person_index=i, reason=association_rejection(face, person, head_error))
                                    for i, person in enumerate(people)]
                 rejections = {item['reason'] for item in pair_rejections}
                 rejections.discard('face_outside_person_box')

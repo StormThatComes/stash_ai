@@ -194,9 +194,9 @@ def _support(person, mask, core, corridors, scale):
                 and gap <= LIMITS['mask_gap'])
 
 
-def measure(face, person, people, *, faces=(), mask_cache):
+def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMITS['head_error']):
     points = _original_points(person)
-    aligned, error, independent = _head(face, points)
+    aligned, error, independent = _head(face, points, head_error)
     indices = [i for i, _, _ in aligned]
     result = dict(confirmed=False, reason='insufficient_head_points', head_points=indices,
                   ear_points=[], shoulder_points=[i for i in (5, 6) if i in points],
@@ -220,7 +220,7 @@ def measure(face, person, people, *, faces=(), mask_cache):
             ears.append(ear)
     head_ok = independent or len(indices) == 1 and bool(ears)
     # Contradictory original nose/eye measurements veto either head route.
-    checks['head'] = ('head_landmark_mismatch' if error is not None and error > FULL_LIMITS['head_error']
+    checks['head'] = ('head_landmark_mismatch' if error is not None and error > head_error
                       else 'confirmed' if head_ok else 'insufficient_head_points')
     result.update(ear_points=ears, head_mode='nose_eyes' if independent else 'eye_ear', head_error=error)
     head_indices = indices + ([] if independent else ears)
@@ -258,7 +258,7 @@ def measure(face, person, people, *, faces=(), mask_cache):
     for other_face in faces:
         if other_face is face:
             continue
-        rival, rival_error, _ = _head(other_face, points)
+        rival, rival_error, _ = _head(other_face, points, head_error)
         if rival and error is not None and rival_error-error < FULL_LIMITS['rival_margin']:
             checks['faces'] = 'competing_face_claim'
             break
@@ -273,7 +273,7 @@ def measure(face, person, people, *, faces=(), mask_cache):
         if core is None:
             continue
         other = _original_points(peer)
-        rival, rival_error, _ = _head(face, other)
+        rival, rival_error, _ = _head(face, other, head_error)
         measured['head_error'] = rival_error
         _, rival_connection = _anatomy(other, head, scale)
         if rival and error is not None and rival_error-error < FULL_LIMITS['rival_margin'] and rival_connection == 'confirmed':

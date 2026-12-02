@@ -424,6 +424,20 @@ endpoints confirmed their contact link. This check precedes later track recovery
 the final membership remains the decision shown above it. Old decisions explicitly
 report unavailable contact diagnostics instead of reconstructing an explanation.
 
+In **Geometry layers → Contact landmarks**, each ring is centred on a measured
+face landmark. A square marks the corresponding original pose point. The line
+is cyan inside the tolerance (including the boundary) and red outside it.
+The caption gives each distance and the radius in source pixels. The overlay
+uses the limit recorded with the selected face/body pair, in both the crop and
+the original full cue. It also works with earlier contact records that retained
+the limit and the matching geometry.
+
+Set `body.collection.max_head_landmark_error` in `facial_recognition.yml` and
+rerun recognition on the scene to apply a different tolerance. The default
+`0.20` allows 8 px on a face whose shorter side is 40 px. Partially contained
+faces still need two corresponding points within 0.15 of that side. The
+contact check also evaluates the torso, competing people and temporal evidence.
+
 If the full head/torso path fails, Details also shows the masked upper-body path:
 aligned original eyes/nose, anatomically eligible ears, shoulders, excluded points
 and their provenance, head/shoulder geometry, own-mask point/corridor coverage and

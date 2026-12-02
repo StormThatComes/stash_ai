@@ -3,6 +3,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import math
 
+DEFAULT_HEAD_ERROR = .20
+
 _version = ContextVar("face_pose_association_version",default="contact-head-ownership-v9")
 
 
@@ -15,9 +17,19 @@ def previous_version():
         _version.reset(token)
 
 
-def policy():
+def head_error_limit(config):
+    """The legacy limit also applies to historical snapshots without this setting."""
+    if config is None:
+        return DEFAULT_HEAD_ERROR
+    return config.data.get('sapiensid', {}).get('max_head_landmark_error', DEFAULT_HEAD_ERROR)
+
+
+def policy(config=None):
     """Version the gates in retained evidence as well as model provenance."""
-    return dict(version=_version.get(), containment_tolerance=.05,
+    limit = head_error_limit(config)
+    # Keep existing contracts for the original distances.
+    override = {} if limit == DEFAULT_HEAD_ERROR else {'max_head_landmark_error': limit}
+    return dict(**override, version=_version.get(), containment_tolerance=.05,
                 min_partial_face_coverage=.5, min_head_landmarks=2, max_head_distance=.15)
 
 
@@ -32,7 +44,7 @@ def _visibility(person, index):
     return 1. if values is None else float(values[index])
 
 
-def association_rejection(face, person):
+def association_rejection(face, person, head_error=DEFAULT_HEAD_ERROR):
     """Keep the contained-face path; rescue partial boxes with aligned landmarks.
 
     Distances use original cue coordinates and the shorter face-box side.
@@ -67,12 +79,12 @@ def association_rejection(face, person):
             pairs.append((pose_point, face_point))
     if contained:
         # A missing far eye is common in profile. Measured contradictions still veto.
-        if any(math.dist(pose, reference) > .20 * min(w, h) for pose, reference in pairs):
+        if any(math.dist(pose, reference) > head_error * min(w, h) for pose, reference in pairs):
             return 'head_landmark_mismatch'
         return None
     if len(pairs) < settings['min_head_landmarks']:
         return 'insufficient_head_landmarks'
-    distance = settings['max_head_distance'] * min(w, h)
+    distance = min(settings['max_head_distance'], head_error) * min(w, h)
     if any(math.dist(pose, measured) > distance for pose, measured in pairs):
         return 'head_landmark_mismatch'
     # Coincident predictions do not provide two independent anatomical points.
@@ -82,7 +94,7 @@ def association_rejection(face, person):
     return None
 
 
-def confirmed_in_contact(face, person, people):
+def confirmed_in_contact(face, person, people, head_error=DEFAULT_HEAD_ERROR):
     x,y,w,h = face.box
     # A peer must encroach on the head to challenge ownership of this face.
     left, top, right, bottom = x,y,x+w,y+h
@@ -97,13 +109,13 @@ def confirmed_in_contact(face, person, people):
             continue
         point = person['keypoints'][index]
         if (_visibility(person,index) >= .5 and min(point) >= 0 and
-                math.dist(point, face.landmarks[landmark]) <= .20 * min(face.box[2:])):
+                math.dist(point, face.landmarks[landmark]) <= head_error * min(face.box[2:])):
             aligned.append((point,face.landmarks[landmark]))
     return any(math.dist(a,c) >= 1 and math.dist(b,d) >= 1
                for i,(a,b) in enumerate(aligned) for c,d in aligned[i+1:])
 
 
-def resolve(faces, people, choices):
+def resolve(faces, people, choices, head_error=DEFAULT_HEAD_ERROR):
     """Resolve competing head claims using a global assignment with abstention."""
     from collections import Counter
     from .contact_face_evidence import measure
@@ -111,11 +123,11 @@ def resolve(faces, people, choices):
     masks = {}
     def supported(face, index):
         person = people[index]
-        if confirmed_in_contact(face, person, people):
+        if confirmed_in_contact(face, person, people, head_error):
             return True
         if not person.get('pose_refinement', {}).get('overlap_mask') or not uses(person,'contact_confirmation'):
             return False
-        proof = measure(face, person, people, face_id=None, faces=faces, mask_cache=masks)
+        proof = measure(face, person, people, face_id=None, faces=faces, mask_cache=masks, head_error=head_error)
         return proof['confirmed'] and proof.get('upper_body', {}).get('confirmed', False)
     choices = [[p for p in candidates if supported(face,p)]
                for face,candidates in zip(faces,choices)]
@@ -139,7 +151,7 @@ def resolve(faces, people, choices):
                 if min(point) >= 0 and j < len(landmarks) and _visibility(people[p],k)>=.5:
                     weights_visible.append(_visibility(people[p],k))
                     distances.append(math.dist(point, landmarks[j]) / min(face.box[2:]))
-            if len(distances) >= 2 and max(distances) <= .20:
+            if len(distances) >= 2 and max(distances) <= head_error:
                 weights[row, columns[p]] = 1 - np.average(distances,weights=weights_visible)
     rows, cols = linear_sum_assignment(weights, maximize=True)
     total = weights[rows, cols].sum()

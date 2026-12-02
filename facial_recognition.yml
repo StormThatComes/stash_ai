@@ -382,6 +382,10 @@ body:
     # Maximum overlap with any peer. A masked person compares only with masked peers. For an unmasked person,
     # use the fraction of their box covered by the peer mask, or by the peer box if both lack masks. Range:
     # 0..1.
+    max_head_landmark_error: 0.2
+    # Maximum nose/eye pose-to-landmark distance divided by the shorter face-box side for face/body association
+    # and contact confirmation. Inclusive; 0 requires coincident points. Partial face boxes also require
+    # distance <= 0.15. Range: 0..1. Rerun recognition to apply.
 
 matching:
   # Build and match identities from retained evidence.

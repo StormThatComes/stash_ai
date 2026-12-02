@@ -11,7 +11,7 @@ from .detection_callouts import draw_leaders, label_height, layout_faces
 from .body_collection import public_person
 from .detection_masks import MaskOptions, append_details, draw_masks, draw_prompts
 from .person_audit import BOX_COLOR, _draw
-from .person_association import policy as association_policy
+from .person_association import head_error_limit, policy as association_policy
 from .pose_mask_capture import capture_masks
 from . import pose_deduplication_audit as dedup_audit
 from . import landmark_repair_audit
@@ -48,7 +48,7 @@ def render_frame(image, detector, scene_id, index, cue, *, mask_options=None, qu
         people = detector.frame_people
         deduplication = dedup_reports[0] if dedup_reports else None
         person_colors = [_person_color(i) for i in range(len(people))]
-        explanations = explain_associations(faces, people, detector.face_matches)
+        explanations = explain_associations(faces, people, detector.face_matches, head_error_limit(getattr(detector, 'config', None)))
         face_labels = [face_label(i, face, match, explanation)
                        for i, (face, match, explanation) in enumerate(zip(
                            faces, detector.face_matches, explanations))]
@@ -215,7 +215,7 @@ def execute(args, config, *, services=None, detector_factory=None):
                     face_color=list(BOX_COLOR),
                     unmatched_face_box_color=list(UNMATCHED_FACE_BOX_COLOR),
                     association_reasons=REASON_LABELS,
-                    face_person_association=association_policy(),
+                    face_person_association=association_policy(config),
                     color_assignment='Per cue, pose colors follow person detection order; fourth and later '
                                      'people are red. Face points and labels are yellow. Face boxes are '
                                      'red when person_index is null, otherwise yellow; each face records box_color.',

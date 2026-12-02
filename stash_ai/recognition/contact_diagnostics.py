@@ -22,7 +22,7 @@ def describe(check):
         names = ('nose','left_eye','right_eye')
         lines.append('Independent pose head points: '+(', '.join(names[i] for i in local['head_points']) or 'none'))
         lines.append('Maximum head/landmark distance / face side: '+number(local.get('head_error'))+
-                     ' (limit '+number(limits.get('head_error'))+')')
+                     ' (limit '+number(limits.get('head_error'))+' · body.collection.max_head_landmark_error)')
     if 'torso_points' in local:
         lines.append(f"Independent torso points: {len(local['torso_points'])}; need both shoulders and at least one hip")
     if 'head_projection' in local:

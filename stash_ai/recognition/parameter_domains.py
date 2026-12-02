@@ -79,6 +79,7 @@ DETECTION_FIELDS = {
     'pose.estimator.pmpose.presence_threshold': PROBABILITY,
     'pose.estimator.pmpose.visibility_threshold': PROBABILITY,
     'face.quality.min_sharpness': FACE_SHARPNESS,
+    'body.collection.max_head_landmark_error': PROBABILITY,
     'body.collection.min_sharpness': BODY_SHARPNESS,
     **{f'{group}.{field}': SHARPNESS for group in ('face.quality', 'body.collection')
        for field in ('min_focus_sharpness', 'min_motion_sharpness')},

@@ -43,7 +43,9 @@ def test_nearby_cue_uses_vtt_order_and_actual_timestamps_without_tracking(tmp_pa
     preview=VttPreviews(config,client_factory=lambda:client,source_factory=source)
     result=reader.detail('face',face)
     try:
+        result['geometry']['contact_landmarks'] = {'pairs': ['selected cue only']}
         image,caption=preview.image('face',face,result['scope'],result['image'],full=True,cue=1,geometry=result['geometry'])
+        assert 'contact_landmarks' not in result['geometry']
         assert image is not None
         assert result['geometry']['cue_index']==1 and result['geometry']['cue_seconds']==137.5
         assert result['geometry']['shapes']==[]  # No guessed identity across cues.

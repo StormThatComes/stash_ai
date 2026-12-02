@@ -116,6 +116,8 @@ class VttPreviews:
                     geometry.update(cue_index=index,cue_count=len(self.source.cues),cue_seconds=self.source.cues[index].start)
                     if full:
                         from .inspection_context import cue_geometry
+                        if index != selected_index:
+                            geometry.pop('contact_landmarks', None)
                         geometry['shapes']=cue_geometry(self.config,row['scan'],index,kind,address)
                         geometry['notes']=[]
                 if full:

@@ -47,6 +47,7 @@ _GROUPS = (
     ('body.encoder', 'sapiensid.model', 'variant upscale downscale source_directory checkpoint_directory model_yaml_sha256'),
     ('body.encoder', 'sapiensid.execution', 'batch_size'),
     ('body.collection', 'sapiensid.collection', 'enabled min_person_pixels min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_keypoints max_overlap'),
+    ('body.collection', 'sapiensid', 'max_head_landmark_error'),
 
     ('matching.face', 'recognition', 'metric match_threshold ambiguity_margin'),
     ('matching.face', 'clustering', 'cohesion_threshold deduplicate_detections'),
