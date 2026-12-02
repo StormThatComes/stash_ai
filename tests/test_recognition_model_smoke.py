@@ -280,7 +280,8 @@ def test_pinned_large_yaw_mesh_fallback(tmp_path):
     from io import BytesIO
     from pathlib import Path
     from zipfile import ZipFile
-    from PIL import Image
+    from PIL import Image, ImageDraw
+    from tests.test_recognition_visibility_rotation import quarter_turn
     from stash_ai.recognition.config import load
     from stash_ai.recognition.models import checked_detection, ensure_assets, mesh_assets
     from stash_ai.recognition.visibility import FaceVisibility, VisibilityGeometryError
@@ -315,6 +316,18 @@ def test_pinned_large_yaw_mesh_fallback(tmp_path):
         for item, value in zip(items, results, strict=True):
             assert model.measure(*item)['visible_face_fraction'] == pytest.approx(value['visible_face_fraction'], abs=.001)
             assert 0 < value['visibility']['visible_pixels'] <= value['visibility']['source_pixels']
+        for (image, face), baseline in zip(items[1:], results[1:], strict=True):
+            rotated, detection = quarter_turn(image, face, 1)
+            with rotated:
+                turned = model.measure(rotated, replace(detection, mesh_isolated=True))
+            assert turned['visible_face_fraction'] == pytest.approx(baseline['visible_face_fraction'], abs=.01)
+            x, y, w, h = face.box
+            with image.copy() as covered:
+                ImageDraw.Draw(covered).rectangle((x-.05*w, y+.65*h, x+1.05*w, y+h), fill=(79,102,127))
+                hidden = model.measure(covered, face)
+            assert hidden['visibility']['region_method'] == '3ddfa_v2'
+            assert hidden['visible_face_fraction'] < baseline['visible_face_fraction'] - .12
+            assert hidden['visibility']['face_pixels'] == pytest.approx(baseline['visibility']['face_pixels'], rel=.1)
         image, face = items[1]
         with pytest.raises(VisibilityGeometryError, match='presence'):
             model.measure(image, replace(face, mesh_isolated=False))
