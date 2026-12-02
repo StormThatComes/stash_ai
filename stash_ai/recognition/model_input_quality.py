@@ -89,10 +89,13 @@ def faces(inputs, masks, *, diagnostics=True, xp=np):
     pixels = np.stack([item[0] for item in inputs])
     if xp is not np:
         pixels = xp.as_tensor(pixels, device=masks.device)
-    summaries = batch(pixels, project_masks(masks, inputs, xp), xp)
+    projected = project_masks(masks, inputs, xp)
+    summaries = batch(pixels, projected, xp)
     summaries = summaries if xp is np else summaries.cpu().tolist()
-    return [dict(value, sharpness_space=SPACE, sharpness_input_size=[112, 112])
-            for value in records(summaries, diagnostics=diagnostics)]
+    from .face_edge_retry import retain_retries
+    quality = records(summaries, diagnostics=diagnostics)
+    retain_retries(quality, inputs, projected)
+    return [dict(value, sharpness_space=SPACE, sharpness_input_size=[112, 112]) for value in quality]
 
 
 def body(image, mask=None, encoder_mask=None, resize=BodyResize()):

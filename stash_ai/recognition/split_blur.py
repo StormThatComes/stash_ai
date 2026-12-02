@@ -7,6 +7,10 @@ ambiguous. All samples stay inside the existing 15x15 foreground footprint.
 """
 import math
 
+DIRECTIONS = ((0, 1), (1, 0), (1, 1), (1, -1))
+MIN_EDGES = 8
+MIN_TILES = 2
+
 METHOD = 'edge-spread-covariance-v2-equal-span'
 LEGACY_METHOD = 'edge-spread-covariance-v1'
 REASONS = ('estimated', 'input_too_small', 'no_foreground_interior',
@@ -17,32 +21,36 @@ def unavailable(zeros, reason, xp):
     return xp.stack((zeros, zeros, zeros, zeros+reason, zeros-1, *([zeros]*8)), axis=1)
 
 
-def estimate(smooth, support, noise, xp):
+def profile_taps(dy, dx):
+    """Nonzero bilinear weights for one point of an edge profile."""
+    y, x = math.floor(dy), math.floor(dx)
+    fy, fx = dy-y, dx-x
+    taps = ((y, x, (1-fy)*(1-fx)), (y, x+1, (1-fy)*fx),
+            (y+1, x, fy*(1-fx)), (y+1, x+1, fy*fx))
+    return [(yy, xx, w) for yy, xx, w in taps if w]
+
+
+PROFILES = tuple(tuple(profile_taps(dy*k/math.hypot(dx, dy), dx*k/math.hypot(dx, dy))
+                       for k in range(-5, 6)) for dy, dx in DIRECTIONS)
+
+
+def estimate(smooth, regions, has_support, xp, *, retain_tiles=None):
     from .blur_quality import _pool, _quartile
     # Smooth already excludes two source pixels per side. Centers retain the
     # original radius-seven footprint; profiles extend at most five more pixels.
     height, width = smooth.shape[-2:]
     def shifted(dy, dx):
         return smooth[:, 5+dy:height-5+dy, 5+dx:width-5+dx]
-    def sample(dy, dx):
-        # Equal Euclidean spacing in every direction. Integer diagonal steps
-        # previously made their profiles sqrt(2) longer, so texture/shading far
-        # from an edge falsely disagreed with the horizontal/vertical widths.
-        y, x = math.floor(dy), math.floor(dx)
-        fy, fx = dy-y, dx-x
-        taps = ((y, x, (1-fy)*(1-fx)), (y, x+1, (1-fy)*fx),
-                (y+1, x, fy*(1-fx)), (y+1, x+1, fy*fx))
-        return sum(w*shifted(yy, xx) for yy, xx, w in taps if w)
     gx = (shifted(0, 1)-shifted(0, -1))*.5
     gy = (shifted(1, 0)-shifted(-1, 0))*.5
     magnitude = (gx*gx+gy*gy)**.5
     spreads, counts, tiles = [], [], []
-    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+    for (dy, dx), taps, (support, noise) in zip(DIRECTIONS, PROFILES, regions, strict=True):
         step = math.hypot(dx, dy)
         derivative = (gx*dx+gy*dy)/step
         # Diverse edge normals prevent sharp stripes from looking like motion.
         selected = support & (abs(derivative) >= .924*magnitude) & (magnitude > 1.)
-        profile = [sample(dy*k/step, dx*k/step) for k in range(-5, 6)]
+        profile = [sum(w*shifted(y, x) for y, x, w in point) for point in taps]
         jumps = [profile[i+1]-profile[i] for i in range(10)]
         total = abs(profile[-1]-profile[0])
         variation = sum(abs(jump) for jump in jumps)
@@ -60,6 +68,8 @@ def estimate(smooth, support, noise, xp):
         signal = _pool(peak*weights)/n.clip(1, None)
         tile_valid = (n >= 2) & (signal > 3*noise+.5)
         local = _pool(variance*weights)/n.clip(1, None)
+        if retain_tiles is not None:
+            retain_tiles.append((selected, tile_valid, local))
         spreads.append(_quartile(local, tile_valid, xp))
         counts.append((n*tile_valid).sum(axis=1))
         tiles.append(tile_valid.sum(axis=1))
@@ -74,10 +84,10 @@ def estimate(smooth, support, noise, xp):
     residual = abs((plus+minus)*.5-mean)/mean.clip(.01, None)
     count = xp.stack(counts, axis=1)
     tile = xp.stack(tiles, axis=1)
-    enough = (count >= 8).all(axis=1) & (tile >= 2).all(axis=1)
+    enough = (count >= MIN_EDGES).all(axis=1) & (tile >= MIN_TILES).all(axis=1)
     good = finite & enough & (minor >= .5) & (residual < .3)
     reason = xp.where(~finite | ~enough, 3., xp.where(minor < .5, 4., xp.where(residual >= .3, 5., 0.)))
-    reason = xp.where(support.sum(axis=(1, 2)) == 0, 2., reason)
+    reason = xp.where(~has_support, 2., reason)
     # Base binomial smoothing contributes variance 1; finite derivatives add
     # approximately 1/3. The two proxies intentionally have independent scales.
     focus = 100/(1+(minor-4/3).clip(0, None)/3)

@@ -87,7 +87,7 @@ def assess(image,detection,method='bilinear'):
     from .inference_cache import many,current
     from .foreground_quality import _diagnostics
     if current() is None:return _assess(image,detection,method)
-    key = ('face-quality-v11-landmark-region', _diagnostics.get())
+    key = ('face-quality-v12-edge-retry', _diagnostics.get())
     if method != 'bilinear':
         key += (method,)
     return many('face_quality',key,[(image,tuple(detection.row))],
