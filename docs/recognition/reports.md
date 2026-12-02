@@ -444,7 +444,8 @@ and their provenance, head/shoulder geometry, own-mask point/corridor coverage a
 the largest gap. For each competing pose, Details records whether its box
 clears the local region, its mask was unavailable, or its mask was measured.
 For measured masks it gives separate foreground pixel counts for the face box
-and for the head/shoulder bands. Any hit records `peer_mask_contact`.
+and for the head/shoulder bands. Any hit records `peer_mask_contact`, even
+when whole-body overlap falls below the usual 0.25 trigger.
 An unavailable peer mask leaves the candidate's own evidence eligible.
 `same_frame_upper_body` identifies links confirmed with both shoulders. `same_frame_single_shoulder`
 identifies the alternative with one original shoulder, independent original head

@@ -8,12 +8,21 @@ from .track_geometry import rejection, torso_points, translation
 import numpy as np
 
 
-def crowded_link(q):
-    return q.get('detected_people',1)>1 and max(q.get('overlap',0), q.get('box_overlap',0))>=.25
+def crowded_link(q, row=None):
+    if q.get('detected_people', 1) > 1 and max(q.get('overlap', 0), q.get('box_overlap', 0)) >= .25:
+        return True
+    # A small peer can cover the face without reaching the whole-body threshold.
+    proof = q.get('contact_face_evidence')
+    if not isinstance(proof, dict):
+        return False
+    from .contact_face_evidence import PEER_MASK_CONTACT, READABLE_VERSIONS, retained
+    if proof.get('reason') != PEER_MASK_CONTACT or proof.get('version') not in READABLE_VERSIONS:
+        return False
+    return row is None or retained(row, q).get('reason') == PEER_MASK_CONTACT
 
 
 def clean_witness(row, quality):
-    if not crowded_link(quality):
+    if not crowded_link(quality, row):
         return True
     from .contact_face_evidence import retained
     proof = retained(row, quality)
@@ -38,7 +47,7 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
         if not row.get('face_person'):
             continue
         quality = json.loads(row['quality']).get('quality',{})
-        if crowded_link(quality):
+        if crowded_link(quality, row):
             crowded.append((row,quality))
         if row.get('face_anchor') and clean_witness(row,quality):
             clean[row['cue']].append((row,quality))
@@ -103,6 +112,8 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
                 next((r for r in ('insufficient_body_margin','low_body_similarity','own_witness_missing') if r in reasons),
                      'no_eligible_witness' if any(n['candidates'] for n in temporal['neighbours']) else 'no_clean_neighbour'))
         mask_contact = local.get('reason') == PEER_MASK_CONTACT
+        if mask_contact:
+            check['crowding']['mask_contact'] = True
         if conflicted or mask_contact:
             contradicted.add(row['id'])
         if (not supported and not local.get('confirmed')) or conflicted or mask_contact:

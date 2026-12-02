@@ -128,6 +128,27 @@ def test_temporal_support_cannot_override_a_measured_mask_conflict():
     assert checks['contact']['temporal']['reason'] == 'confirmed'
 
 
+def test_local_mask_hit_triggers_verification_below_the_box_threshold_for_the_recorded_link():
+    face, own, peer = paired_scene()
+    mask = get_mask(peer)
+    peer['bounds'] = [85, 65, 110, 125]
+    small = mask[65:125,85:110].copy()
+    small[76-65, 96-85] = True
+    set_mask(peer, small)
+    proof = measure(face, own, [own, peer], face_id='face')
+    quality = dict(detected_people=2, contact_face_evidence=proof, **overlap_evidence(own, [own, peer]))
+    assert max(quality['overlap'], quality['box_overlap']) < .25
+    candidate = row(cue=96, local=False)
+    candidate['quality'] = json.dumps(dict(quality=quality))
+    checks = {}
+    assert questionable_links([candidate], defaults(), None, evidence=checks) == {'contact'}
+    assert checks['contact']['reason'] == 'peer_mask_contact'
+    assert checks['contact']['crowding']['mask_contact']
+    assert not clean_witness(candidate, quality)
+    candidate['face'] = 'another-face'
+    assert not questionable_links([candidate], defaults(), None)
+
+
 def test_unmeasured_peer_is_neutral_for_assignment_and_cannot_supply_a_clean_witness():
     face, own, peer = paired_scene()
     peer.pop('pose_refinement')

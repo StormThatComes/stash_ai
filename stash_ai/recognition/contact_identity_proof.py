@@ -7,7 +7,7 @@ from .contact_anchors import crowded_link
 def correct(rows,graph,settings,scores):
     if not settings.get('correct_contact_face_links',False) or not graph:return rows
     from .independent_evidence import count
-    clean=[r for r in rows if r.get('face_anchor') and not crowded_link(json.loads(r['quality']).get('quality',{}))]
+    clean=[r for r in rows if r.get('face_anchor') and not crowded_link(json.loads(r['quality']).get('quality',{}), r)]
     clean_ids={r['id'] for r in clean}
     repairs={}
     for chain,_ in graph:
@@ -19,7 +19,7 @@ def correct(rows,graph,settings,scores):
             if count(refs)<2:continue
             for row in chain[a+1:b]:
                 if not row.get('face_person') or row['face_person']==owner:continue
-                if not crowded_link(json.loads(row['quality']).get('quality',{})):continue
+                if not crowded_link(json.loads(row['quality']).get('quality',{}), row):continue
                 support=min(body_similarity(scores,row,r) for r in (left,right))
                 rival=max((body_similarity(scores,row,r) for r in clean if r['face_person']!=owner),default=-1.)
                 if support<max(settings['match_threshold'],settings['cohesion_threshold']) or support-rival<settings['ambiguity_margin']:continue
@@ -33,8 +33,8 @@ def correct(rows,graph,settings,scores):
 def birth_ready(group,settings,independent):
     if not settings.get('defer_contact_births',False):return True
     quality=lambda r:json.loads(r['quality']).get('quality',{})
-    if not any(crowded_link(quality(r)) for r in group):return True
-    clean=[r for r in group if not crowded_link(quality(r)) and not quality(r).get('query_only')]
+    if not any(crowded_link(quality(r), r) for r in group):return True
+    clean=[r for r in group if not crowded_link(quality(r), r) and not quality(r).get('query_only')]
     return len(independent(clean,settings))>=settings.get('contact_birth_support',2)
 
 
@@ -48,7 +48,7 @@ def rebind(graph, rows):
 
 def pending_proof(group, settings, independent):
     from .config import digest
-    clean = [r for r in group if not crowded_link(json.loads(r['quality']).get('quality',{}))
+    clean = [r for r in group if not crowded_link(json.loads(r['quality']).get('quality',{}), r)
              and not json.loads(r['quality']).get('quality',{}).get('query_only')]
     witnesses = sorted(r['id'] for r in independent(clean,settings))
     return dict(required_clean_support=settings.get('contact_birth_support',2),

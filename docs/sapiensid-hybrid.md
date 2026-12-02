@@ -254,7 +254,8 @@ bands along the candidate's original head, neck and shoulder geometry. The band
 radius is 15% of the shorter face side, rounded up to at least one source pixel.
 Any validated competing foreground pixel in either region records
 `peer_mask_contact` and withholds the link, including when a neighbouring cue
-supports it. A clear peer mask allows confirmation on the candidate's own
+supports it. A local mask hit also triggers verification below the whole-body
+overlap threshold. A clear peer mask allows confirmation on the candidate's own
 evidence. A missing, invalid or disabled peer mask records
 `peer_mask_unavailable` and casts no veto. Boxes locate the crop in the cue.
 Contact at the hips or legs alone falls outside this local check.
