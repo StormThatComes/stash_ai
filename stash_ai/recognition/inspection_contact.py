@@ -79,5 +79,6 @@ def draw_mask_probes(draw, probes, bounds, sx, sy):
             outside.append(name)
     worst_label = probes.get('worst_segment', 'lowest coverage')
     gap_label = probes.get('gap_segment', 'longest gap') if probes['longest_gap'] else 'no gap'
-    return ('Contact mask probes · landmarks cyan inside / red outside · outside: '
-            + (', '.join(outside) or 'none') + f' · amber: {worst_label} · pink: {gap_label}')
+    membership = ('landmarks cyan inside / red outside · outside: '+(', '.join(outside) or 'none')
+                  if probes['landmarks'] else 'face landmark membership unavailable')
+    return f'Contact mask probes · {membership} · amber: {worst_label} · pink: {gap_label}'

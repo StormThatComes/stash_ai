@@ -55,15 +55,15 @@ def _component(person, mask, paths, radius, seed, exclusions):
             draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=1)
     foreground = mask[y0-top:y1-top, x0-left:x1-left] & np.asarray(band, dtype=bool)
     for bounds, foreign_mask in exclusions:
-        l, t, r, b = bounds
-        x, y = max(x0, l), max(y0, t)
-        end_x, end_y = min(x1, r), min(y1, b)
+        left_peer, top_peer, right_peer, bottom_peer = bounds
+        x, y = max(x0, math.floor(left_peer)), max(y0, math.floor(top_peer))
+        end_x, end_y = min(x1, math.ceil(right_peer)), min(y1, math.ceil(bottom_peer))
         if x < end_x and y < end_y:
             region = foreground[y-y0:end_y-y0, x-x0:end_x-x0]
             if foreign_mask is None:
                 region[:] = False
             else:
-                region &= ~foreign_mask[y-t:end_y-t, x-l:end_x-l]
+                region &= ~foreign_mask[y-top_peer:end_y-top_peer, x-left_peer:end_x-left_peer]
 
     # Default four-neighbour connectivity excludes diagonal-only bridges.
     labels, _ = label(foreground)

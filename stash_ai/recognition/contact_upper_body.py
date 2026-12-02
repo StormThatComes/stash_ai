@@ -160,21 +160,22 @@ def _samples(points, head_points, anatomy):
     shoulders = [points[i] for i in (5, 6) if i in points]
     core = [points[i] for i in head_points]+shoulders
     head, shoulder, scale = anatomy['head'], anatomy['shoulder'], anatomy['scale']
-    links = ([(head, anatomy['face_base']), (anatomy['face_base'], anatomy['neck_probe']),
-              (anatomy['neck_probe'], shoulder)]
-             if anatomy.get('shoulder_mode') == 'single' else [(head, shoulder)])
     if anatomy.get('shoulder_mode') == 'single':
-        core.extend((anatomy['face_base'], anatomy['neck_probe']))
-    if len(shoulders) == 2:
-        links.extend((point, shoulder) for point in shoulders)
-    links.extend((points[i], head) for i in head_points)
-    segments = (['head to mouth', 'mouth to neck', 'neck to shoulder']
-                if anatomy.get('shoulder_mode') == 'single' else ['head to shoulder midpoint'])
-    if len(shoulders) == 2:
-        segments.extend(('left shoulder to midpoint', 'right shoulder to midpoint'))
+        face_base, neck = anatomy['face_base'], anatomy['neck_probe']
+        links = [('head to mouth', head, face_base), ('mouth to neck', face_base, neck),
+                 ('neck to shoulder', neck, shoulder)]
+        core.extend((face_base, neck))
+    else:
+        links = [('head to shoulder midpoint', head, shoulder),
+                 ('left shoulder to midpoint', points[5], shoulder),
+                 ('right shoulder to midpoint', points[6], shoulder)]
     names = ('nose', 'left eye', 'right eye', 'left ear', 'right ear')
-    segments.extend(names[i]+' to head' for i in head_points)
-    corridors = [line for a, b in links for line in _corridor(a, b, scale)]
+    links.extend((names[i]+' to head', points[i], head) for i in head_points)
+    corridors, segments = [], []
+    for name, start, end in links:
+        lines = _corridor(start, end, scale)
+        corridors.extend(lines)
+        segments.extend([name]*len(lines))
     return core, corridors, segments
 
 
@@ -189,13 +190,14 @@ def _support(person, mask, core, corridors, scale, *, probes=None, segments=()):
     coverage = 1.
     gap = 0.
     worst_line = longest_gap = None
-    for index_line, line in enumerate(corridors):
+    for line_index, line in enumerate(corridors):
         membership = _membership(person, mask, line)
-        fraction = sum(membership)/len(membership)
+        hits = sum(membership)
+        fraction = hits/len(membership)
         if worst_line is None or fraction < coverage:
             worst_line = line
             if probes is not None:
-                probes.update(worst_segment=segments[index_line//3], hits=sum(membership), samples=len(membership))
+                probes.update(worst_segment=segments[line_index], hits=hits, samples=len(membership))
             coverage = fraction
         step = float(np.linalg.norm(line[1]-line[0]))
         run = 0
@@ -205,7 +207,7 @@ def _support(person, mask, core, corridors, scale, *, probes=None, segments=()):
             if length > gap:
                 gap = length
                 if probes is not None:
-                    probes['gap_segment'] = segments[index_line//3]
+                    probes['gap_segment'] = segments[line_index]
                     longest_gap = (line[index-run+1], line[index])
     if probes is not None:
         probes['worst_line'] = worst_line[[0, -1]].tolist()
