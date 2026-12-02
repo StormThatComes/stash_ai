@@ -1,9 +1,33 @@
 """Independent facial surface geometry; FaceOcc logits never choose its area."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import numpy as np
 
 from .visibility import VisibilityError, VisibilityGeometryError
+
+MAX_PRESENCE_MEAN_ERROR = .08
+MAX_PRESENCE_ANCHOR_ERROR = .15
+MIN_PRESENCE_BOX_IOU = .65
+
+
+@dataclass(frozen=True)
+class PresenceFit:
+    """Independent five-point evidence for a MediaPipe candidate with a negative presence logit."""
+    logit: float
+    mean_error: float
+    max_error: float
+    box_iou: float
+    isolated: bool
+
+    def accepted(self):
+        return (self.isolated and self.mean_error <= MAX_PRESENCE_MEAN_ERROR
+                and self.max_error <= MAX_PRESENCE_ANCHOR_ERROR and self.box_iou >= MIN_PRESENCE_BOX_IOU)
+
+    def caption(self):
+        ownership = 'isolated crop' if self.isolated else 'crop isolation unconfirmed'
+        return (f'five-anchor error in eye-to-mouth spans: mean {self.mean_error:.1%} (limit {MAX_PRESENCE_MEAN_ERROR:.0%}), '
+                f'max {self.max_error:.1%} (limit {MAX_PRESENCE_ANCHOR_ERROR:.0%}), '
+                f'box IoU {self.box_iou:.2f} (min {MIN_PRESENCE_BOX_IOU:g}), {ownership}')
 
 
 @dataclass
@@ -16,11 +40,14 @@ class Region:
     outline: list | None = None
     landmarks: np.ndarray | None = None
     association: str = ''
+    presence_fit: PresenceFit | None = None
 
     def record(self):
         record = {'region_method': self.method, 'region_fallback_reason': self.reason}
         if self.association:
             record['mesh_association'] = self.association
+        if self.presence_fit is not None:
+            record['mesh_presence_fit'] = asdict(self.presence_fit)
         return record
 
 
@@ -83,6 +110,24 @@ def profile_direction(anchors):
     return int(np.sign(offset))
 
 
+def contour_box_iou(box, outline):
+    x, y, w, h = box
+    low, high = outline.min(axis=0), outline.max(axis=0)
+    intersection = np.prod(np.maximum(0., np.minimum(high, (x+w, y+h))-np.maximum(low, (x,y))))
+    return float(intersection / (w*h + np.prod(high-low) - intersection))
+
+
+def presence_fit(face, anchors, expected, outline, logit):
+    span = max(1., np.linalg.norm(expected[:2].mean(axis=0)-expected[3:].mean(axis=0)))
+    # Reverse both anatomical pairs together for detectors with the opposite
+    # left/right convention. The nose and all five distances must contribute.
+    errors = [np.linalg.norm(anchors-reference, axis=1) / span
+              for reference in (expected, expected[[1, 0, 2, 4, 3]])]
+    best = min(errors, key=lambda e: max(e.mean()/MAX_PRESENCE_MEAN_ERROR, e.max()/MAX_PRESENCE_ANCHOR_ERROR))
+    return PresenceFit(float(logit), float(best.mean()), float(best.max()),
+                       contour_box_iou(face.box, outline), getattr(face, 'mesh_isolated', False))
+
+
 def associate(face, anchors, expected, near_eye, outline, method):
     # Compare four of five landmarks by default. Keep the anatomical pairing
     # for the visible-side check, even where points exchange horizontal order.
@@ -98,17 +143,13 @@ def associate(face, anchors, expected, near_eye, outline, method):
     standard = np.mean(inliers) <= .22 and np.max(inliers) <= .45
     association = 'four_anchors'
     if not standard or method == '3ddfa_v2':
-        x, y, w, h = face.box
-        low, high = outline.min(axis=0), outline.max(axis=0)
-        intersection = np.prod(np.maximum(0., np.minimum(high, (x+w, y+h))-np.maximum(low, (x,y))))
-        union = w*h + np.prod(high-low) - intersection
         direction = profile_direction(expected)
         same_profile = direction and direction == profile_direction(anchors)
         near = anchors[[near_eye, 2, 3+near_eye]]
         # Detector conventions may reverse left and right; the eye and corner
         # must still come from the same side, with the nose independently close.
         near_error = min(np.linalg.norm(near-expected[[i, 2, 3+i]], axis=1).max() for i in (0, 1))
-        owned = getattr(face, 'mesh_isolated', False) and same_profile and intersection >= .5*union
+        owned = getattr(face, 'mesh_isolated', False) and same_profile and contour_box_iou(face.box, outline) >= .5
         if not owned or (not standard and near_error > .22*scale):
             raise VisibilityGeometryError('Mesh disagrees with the selected face landmarks.')
         if not standard:
@@ -126,18 +167,20 @@ def surface_region(xy, anchors, near_eye, item, method, *, display_points, prese
         raise VisibilityGeometryError('Mesh returned coordinates outside the supported crop range.')
     hull = cv2.convexHull(xy.astype('float32')).reshape(-1, 2)
     outline = np.vstack((hull, hull[:1])) @ affine[:, :2].T + affine[:, 2]
+    fit = presence_fit(item.face, anchors, expected, outline, presence) if presence is not None and presence < 0 else None
     attempts = getattr(item, 'mesh_attempts', None)
     if attempts is not None:
         attempts.append(dict(method=method, outline=outline.tolist(),
                              anchors=(anchors @ affine[:, :2].T + affine[:, 2]).tolist(),
-                             detector=item.face.landmarks, presence=presence))
-    if presence is not None and presence < 0:
+                             detector=item.face.landmarks, presence=presence, presence_fit=fit))
+    if fit is not None and not fit.accepted():
         error = VisibilityGeometryError('Mesh did not confirm face presence.')
-        error.diagnostics['mesh_presence_logit'] = presence
+        error.diagnostics.update(mesh_presence_logit=presence, mesh_presence_fit=asdict(fit))
         raise error
     if (hull < 1).any() or (hull > 255).any():
         raise VisibilityGeometryError('Mesh contour extends outside the model crop.')
-    association = associate(item.face, anchors, expected, near_eye, outline, method)
+    association = ('five_anchor_presence_recovery' if fit is not None
+                   else associate(item.face, anchors, expected, near_eye, outline, method))
     mask = np.zeros((256, 256), np.uint8)
     cv2.fillConvexPoly(mask, np.rint((hull-.5)*256).astype('int32'), 1, shift=8)
     total = int(mask.sum())
@@ -151,7 +194,7 @@ def surface_region(xy, anchors, near_eye, item, method, *, display_points, prese
     mask = mask.astype(bool) & real
     source_points = display_points @ affine[:, :2].T + affine[:, 2]
     return Region(mask, total, support, method, outline=outline.tolist(), landmarks=source_points,
-                  association=association)
+                  association=association, presence_fit=fit)
 
 
 class Mesh:
