@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from stash_ai.recognition.face_contour import Mesh, mesh_region
+from stash_ai.recognition.face_contour import Mesh, PresenceFit, expected_anchors, mesh_region, resolve
 from stash_ai.recognition.models import checked_detection, with_mesh_context
 from stash_ai.recognition.visibility import prepare_measurement, VisibilityGeometryError
 
@@ -14,7 +14,6 @@ from stash_ai.recognition.visibility import prepare_measurement, VisibilityGeome
 @pytest.mark.parametrize('case', ['close', 'swapped', 'eye_only_swap', 'nose', 'all_offset', 'wrong_box',
                                  'crowded', 'clipped', 'source'])
 def test_negative_presence_requires_independent_five_point_and_box_confirmation(case):
-    from stash_ai.recognition.face_contour import resolve
     from tests.test_recognition_face_contour import sample
     item, points = sample()
     item.face = replace(item.face, mesh_isolated=case != 'crowded')
@@ -49,6 +48,107 @@ def test_negative_presence_requires_independent_five_point_and_box_confirmation(
             assert 'crop' in str(caught.value)
         else:
             assert caught.value.diagnostics['mesh_presence_fit']['isolated'] == (case != 'crowded')
+
+
+def reported_mesh(mode, mean, worst, iou, logit):
+    from tests.test_recognition_face_contour import sample
+    item, points = sample(region_mode=mode)
+    item.face = replace(item.face, mesh_isolated=True)
+    anchors = expected_anchors(item)
+    span = np.linalg.norm(anchors[:2].mean(axis=0) - anchors[3:].mean(axis=0))
+    points[[33,133,362,263,61,291], 0] += (5 * mean - worst) / 4 * span
+    points[1, 0] += worst * span
+    # The fixture has a square detector box in an upright 1.5x crop.
+    radius = 256 / 1.5 * np.sqrt(iou) / 2
+    angles = np.linspace(0, 2*np.pi, 40, endpoint=False)
+    points[200:240, :2] = 128 + radius * np.column_stack((np.cos(angles), np.sin(angles)))
+    mesh = object.__new__(Mesh)
+    mesh.session = SimpleNamespace(run=lambda *_: (points.reshape(1,1,1,1434), np.array([[[[logit]]]])))
+    if mode == 'mesh_3ddfa_fallback':
+        item.profile_input = object()
+        mesh.profile_model = SimpleNamespace(region=lambda *a, **k: pytest.fail('unexpected 3DDFA inference'))
+    return item, mesh, points
+
+
+@pytest.mark.parametrize('mode', ['mesh', 'mesh_3ddfa_fallback'])
+@pytest.mark.parametrize('mean,worst,iou,logit,rule', [
+    (.091, .177, .86, -.16, 'five_anchor_presence_recovery'),
+    (.080, .195, .81, -1.27, 'four_close_anchors'),
+    (.087, .111, .85, -1.03, 'all_anchors_close'),
+])
+def test_reported_borderline_mesh_passes_before_large_yaw_fallback(mode, mean, worst, iou, logit, rule):
+    item, mesh, _ = reported_mesh(mode, mean, worst, iou, logit)
+    region = resolve(SimpleNamespace(mesh=mesh, region_requested=mode, minimum_source_fraction=.85), item)
+    assert region.method == 'mesh' and region.association == rule
+    record = region.record()['mesh_presence_fit']
+    assert record['mean_error'] == pytest.approx(mean)
+    assert record['max_error'] == pytest.approx(worst)
+    assert record['box_iou'] == pytest.approx(iou)
+    assert record['direct_rule'] == rule
+    if rule == 'five_anchor_presence_recovery':
+        assert record['mean_error_limit'] == pytest.approx(.1136)
+        assert record['max_error_limit'] == pytest.approx(.213)
+        assert 'limit 11.4%' in region.presence_fit.caption()
+    else:
+        fit = region.presence_fit
+        assert not replace(fit, isolated=False).accepted()
+        assert not replace(fit, box_iou=.79).accepted()
+        assert not replace(fit, logit=-2.01).accepted()
+
+
+@pytest.mark.parametrize('case', ['agreement', 'wrong_detector', 'wrong_model', 'wrong_contour',
+                                  'clipped', 'source', 'plain_mesh'])
+def test_reported_second_case_requires_two_surfaces_and_three_way_landmark_agreement(case):
+    from stash_ai.recognition.face_contour import surface_region
+    mode = 'mesh' if case == 'plain_mesh' else 'mesh_3ddfa_fallback'
+    item, mesh, points = reported_mesh(mode, .137, .237, .84, -.38)
+    target = expected_anchors(item)
+    span = np.linalg.norm(target[:2].mean(axis=0) - target[3:].mean(axis=0))
+    calls = []
+    def compare(observation, *, candidate):
+        calls.append(1)
+        anchors = target.copy()
+        anchors[:, 0] += {'wrong_detector': .30, 'wrong_model': -.10}.get(case, .06) * span
+        xy = points[200:240, :2].copy()
+        if case == 'wrong_contour':
+            xy[:, 0] = 128 + .70 * (xy[:, 0] - 128)
+        if case == 'clipped':
+            xy[0, 0] = 257
+        return surface_region(xy, anchors, 0, observation, '3ddfa_v2', display_points=anchors,
+                              candidate=candidate, standalone=False)
+    mesh.profile_model = SimpleNamespace(region=compare)
+    if case == 'source':
+        item.source_size = (50, 50)
+    model = SimpleNamespace(mesh=mesh, region_requested=mode, minimum_source_fraction=.85)
+    if case == 'agreement':
+        region = resolve(model, item)
+        assert region.method == 'mesh' and region.association == 'mediapipe_3ddfa_contour_agreement'
+        assert region.record()['mesh_surface_comparison']['contour_iou'] == pytest.approx(1.)
+    else:
+        with pytest.raises(VisibilityGeometryError) as caught:
+            resolve(model, item)
+        if case.startswith('wrong') or case == 'source':
+            comparison = caught.value.diagnostics['mesh_surface_comparison']
+            if case in ('wrong_detector', 'wrong_model'):
+                assert comparison['contour_iou'] == pytest.approx(1.)
+            if case == 'source':
+                assert comparison['source_fraction'] < .85
+    assert len(calls) == (0 if mode == 'mesh' else 1)
+
+
+def test_borderline_tolerance_needs_both_logit_and_box_overlap_and_stays_bounded():
+    reported = PresenceFit(-.16, .091, .177, .86, True)
+    for strict in (replace(reported, logit=-1.), replace(reported, logit=-8.),
+                   replace(reported, box_iou=.75), replace(reported, box_iou=.65)):
+        assert strict.error_limits() == pytest.approx((.08, .15))
+        assert not strict.accepted()
+    halfway = replace(reported, logit=-.5, box_iou=.8)
+    assert halfway.error_limits() == pytest.approx((.09, .16875))
+    near_zero = replace(reported, logit=-1.e-9, box_iou=1.)
+    assert near_zero.error_limits() == pytest.approx((.12, .225))
+    assert not replace(near_zero, mean_error=.121).accepted()
+    assert not replace(near_zero, max_error=.226).accepted()
+    assert not replace(reported, isolated=False).accepted()
 
 
 @pytest.mark.parametrize('mirror', [False, True])

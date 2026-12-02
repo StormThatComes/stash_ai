@@ -45,6 +45,14 @@ def legacy_roi(face, source_size, affine):
     return ellipse_roi((x+width/2,y+height/2),(1,0),ellipse_radii(width,height),source_size,affine)
 
 
+def comparison_caption(evidence):
+    return (f"contour IoU {evidence['contour_iou']:.3f} (min 0.75), "
+            f"3DDFA box IoU {evidence['witness_box_iou']:.2f} (min 0.70), "
+            f"3DDFA vs detector mean/max {evidence['detector_mean']:.1%}/{evidence['detector_max']:.1%} (limits 15%/25%), "
+            f"between models {evidence['model_mean']:.1%}/{evidence['model_max']:.1%} (limits 12%/22%), "
+            f"minimum source coverage {evidence['source_fraction']:.1%}")
+
+
 @dataclass
 class FaceReplay:
     image: Image.Image | None
@@ -70,7 +78,8 @@ class FaceReplay:
         caption = self.caption
         if self.rejected_meshes and (self.contour is None or show_points):
             draw = ImageDraw.Draw(annotated)
-            for candidate, color in zip(self.rejected_meshes, ('orange', 'magenta')):
+            for candidate in self.rejected_meshes:
+                color = 'orange' if candidate['method'] == 'mesh' else 'magenta'
                 outline = [tuple(p) for p in candidate['outline']]
                 if len(outline) >= 2:
                     draw.line(outline, fill=color, width=2)
@@ -79,7 +88,8 @@ class FaceReplay:
                 for x, y in candidate['detector']:
                     draw.line((x-3, y, x+3, y), fill='cyan')
                     draw.line((x, y-3, x, y+3), fill='cyan')
-                caption += f" · Rejected {candidate['method']} ({color}), detector anchors (cyan)"
+                role = 'Confirming' if self.contour is not None and self.contour.comparison is not None else 'Rejected'
+                caption += f" · {role} {candidate['method']} ({color}), detector anchors (cyan)"
                 if candidate['presence'] is not None:
                     caption += f", presence logit {candidate['presence']:.2f}"
                 if candidate.get('presence_fit') is not None:
@@ -206,11 +216,16 @@ def replay(previews, address, scope):
                 result.contour = resolve(model, prepared)
             finally:
                 attempts = prepared.mesh_attempts
-                result.rejected_meshes = tuple(attempts if result.contour is None else attempts[:-1])
+                result.rejected_meshes = tuple(a for a in attempts
+                                               if result.contour is None or a['method'] != result.contour.method)
             result.fit_note = (result.fit_note+' · ' if result.fit_note else '')+'Region: '+result.contour.method
             if result.contour.presence_fit is not None:
                 fit = result.contour.presence_fit
-                result.fit_note += f' · Detector confirmed mesh at presence logit {fit.logit:.2f} · '+fit.caption()
+                by = '3DDFA' if result.contour.comparison is not None else 'Detector'
+                result.fit_note += f' · {by} confirmed mesh at presence logit {fit.logit:.2f} · '+fit.caption()
+                result.fit_note += ' · Rule: '+result.contour.association
+                if result.contour.comparison is not None:
+                    result.fit_note += ' · '+comparison_caption(result.contour.comparison)
             if result.contour.reason:
                 result.fit_note += ' · MediaPipe: '+result.contour.reason
             logits = model.inspect_logits(blob)
@@ -218,9 +233,13 @@ def replay(previews, address, scope):
         result.caption += f' · Replay unavailable: {error}'
         if 'mesh_primary_error' in error.diagnostics:
             result.caption += ' · MediaPipe: '+error.diagnostics['mesh_primary_error']
+        elif 'mesh_recovery_skip' in error.diagnostics:
+            result.caption += ' · '+error.diagnostics['mesh_recovery_skip']
         elif mode == 'mesh_3ddfa_fallback' and getattr(prepared, 'profile_input', None) is None:
             result.caption += (' · 3DDFA-V2 skipped: detector landmarks do not indicate a profile.'
                                if face.mesh_isolated else ' · 3DDFA-V2 skipped: crop isolation unconfirmed.')
+        if 'mesh_surface_comparison' in error.diagnostics:
+            result.caption += ' · '+comparison_caption(error.diagnostics['mesh_surface_comparison'])
         coverage = error.diagnostics.get('visibility_source_fraction')
         if coverage is not None:
             result.caption += f' Source coverage {coverage:.1%} (minimum {minimum:.1%}).'

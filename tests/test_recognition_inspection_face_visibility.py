@@ -168,3 +168,42 @@ def test_mesh_replay_does_not_depend_on_ellipse_or_draw_it_on_failure(tmp_path, 
         replay.image.close()
     finally:
         previews.close()
+
+
+@pytest.mark.parametrize('agrees', [True, False])
+def test_replay_labels_confirming_contour_and_explains_failed_agreement(tmp_path, monkeypatch, agrees):
+    from types import SimpleNamespace
+    from stash_ai.recognition.face_contour import expected_anchors, surface_region
+    from tests.test_recognition_profile_mesh import reported_mesh
+    config, reader, client, _, address, _, _ = vtt_fixture(tmp_path)
+    mode = 'mesh_3ddfa_fallback'
+    from dataclasses import replace
+    config = replace(config, data={**config.data, 'detection': {**config.data['detection'], 'visibility_region':mode}})
+    _, mesh, points = reported_mesh(mode, .137, .237, .84, -.38)
+    def compare(item, *, candidate):
+        anchors = expected_anchors(item)
+        span = np.linalg.norm(anchors[:2].mean(axis=0) - anchors[3:].mean(axis=0))
+        anchors[:, 0] += (.06 if agrees else .30) * span
+        return surface_region(points[200:240, :2], anchors, 0, item, '3ddfa_v2',
+                              display_points=anchors, candidate=candidate, standalone=False)
+    mesh.profile_model = SimpleNamespace(region=compare)
+    model = SimpleNamespace(region_requested=mode, minimum_source_fraction=.85, mesh=mesh,
+                            inspect_logits=lambda _: np.ones((256,256),np.float32), close=lambda:None)
+    monkeypatch.setattr(inspector, 'ensure_assets', lambda *args, **kwargs: {})
+    monkeypatch.setattr(inspector, 'FaceVisibility', lambda *_:model)
+    previews = VttPreviews(config,client_factory=lambda:client)
+    try:
+        replay = inspector.replay(previews,address,reader.scan['scope'])
+        overlay, caption = replay.render(0., show_points=True)
+        with overlay:
+            assert 'contour IoU 1.000' in caption and '3DDFA vs detector' in caption
+            if agrees:
+                assert 'Confirming 3ddfa_v2 (magenta)' in caption
+                assert 'Rejected mesh' not in caption
+                assert 'mediapipe_3ddfa_contour_agreement' in caption
+            else:
+                assert replay.contour is None and replay.logits is None
+                assert 'Rejected mesh (orange)' in caption and 'Rejected 3ddfa_v2 (magenta)' in caption
+        replay.image.close()
+    finally:
+        previews.close()
