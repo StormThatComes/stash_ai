@@ -425,19 +425,37 @@ It includes forehead, jaw, cheeks and profile nose. Projected pixels count once,
 so a profile has no extra denominator for its far side. This convex envelope is
 still an estimate, not exact skin segmentation.
 
-The contour is independent of FaceOcc logits and the old ellipse area. Face
-presence, a noncollapsed surface and crop boundaries must be valid. Association
-checks four of the five interior anchors against the selected detection, allowing
-one faulty point and normalizing by eye-to-mouth distance rather than compressed
-profile eye spacing. This helps reject a neighboring face; it does
-not fit the outline to a five-point shape. All measured regions must meet the
-configured real-source coverage. A failed mesh produces an **unavailable**
-measurement with its reason; it never produces an ellipse-based visibility score.
-Model download/runtime failures remain model errors.
+MediaPipe must confirm face presence. Its contour must fit the model crop, cover a
+plausible area and meet the configured real-source coverage. Four of five detector
+anchors normally establish ownership, using the eye-to-mouth span for scale. An
+isolated profile can also pass if the visible eye, nose and same-side mouth corner
+agree, both sets of anchors indicate the same profile direction, and the contour
+box has at least 0.5 IoU with the target detector box. If both detector eyes
+coincide, upright mesh preparation can use the eye-to-mouth axis when the nose
+supports that direction.
 
-`ellipse` explicitly selects the previous five-landmark geometry without loading
-the mesh. The mesh runs on the visibility model owner, including prepared scan
-and portrait batches; blendshape inference is not needed for visibility.
+For extreme profiles, set `face.quality.visibility_region: mesh_3ddfa_fallback`.
+MediaPipe runs first. On rejection, an isolated profile can use the 3DDFA-V2
+MobileNet V1 regressor and its 38,365-vertex face basis. The regressor receives a
+120px upright BGR crop from the source image. Its predicted large yaw, target
+landmarks, box agreement, model-crop bounds and source coverage must pass. Both
+models use the same FaceOcc coordinate system. The fallback predicts a reference
+surface for counting visibility. FaceOcc still measures external occlusion,
+including pixels behind hands, hair and objects.
+
+The optional mode uses about 37.4 MB of SHA-256-verified ONNX and numeric NPZ
+assets. The recovery session is created on the first eligible failure. Scan
+records save whether another detected box could enter the rotated crop. Inspect Scene can reconstruct this check from the other detections in a historical
+cue. Rerun recognition on the selected scenes to update their stored results. Accepted recovery records include
+`visibility.region_method: 3ddfa_v2` and the MediaPipe rejection reason.
+If both paths fail, visibility stays unavailable. `ellipse` remains an explicit
+region choice.
+
+3DDFA-V2 was trained on 300W-LP. Its authors report limited eyelid accuracy on
+closed eyes. The contour uses the projected facial surface and the association
+uses eye corners. Model and basis files are downloaded separately from the
+application. [3DDFA-V2 implementation and model notes](https://github.com/cleardusk/3DDFA_V2)
+· [Pinned ONNX and BFM assets](https://huggingface.co/kunkunlin1221/face-depth-3d-68_tddfav2-mbv1/tree/39c8cba9a9943627a1cd406f471b4bcf05bd896b)
 
 Visibility counts FaceOcc-positive pixels inside the expected contour divided
 by its **full** area, including externally occluded and off-frame portions.
@@ -462,7 +480,12 @@ The mesh needs accurate upright crops and can fail on extreme profiles, heavy
 occlusion or very small faces. Its presence score is not a calibrated contour
 accuracy score. The pinned-model smoke compares a public-domain portrait with
 an artificial lower-face occluder and quarter-turn rotations; representative VTT
-frames are still needed to calibrate thresholds and assess difficult profiles.
+frames are still needed to calibrate thresholds. The optional
+`test_pinned_large_yaw_mesh_fallback` smoke test reads a local AFLW2000-3D ZIP
+from `STASH_AI_AFLW2000_ZIP`. It covers both profile directions, a frontal
+control, a blank crop, ambiguous ownership, and scalar/batched FaceOcc scores.
+Set `STASH_AI_PROFILE_TEST_MODELS` to an existing recognition model directory
+to reuse installed assets.
 
 Quality records include `sharpness_method` (`faceocc_mask`, `face_ellipse`, or
 `unavailable`), `sharpness_pixels`, and the previous rectangular measurement as

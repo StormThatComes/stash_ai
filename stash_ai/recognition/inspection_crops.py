@@ -61,6 +61,15 @@ class VttPreviews:
                 if row is None:
                     raise PreviewUnavailable('Observation unavailable in this scope and model.')
                 row = dict(row)
+                quality = json.loads(row['quality'])
+                mesh_isolated = quality.get('mesh_isolated')
+                if face_evidence is not None and mesh_isolated is None:
+                    from .models import mesh_crop_isolated
+                    # Older scans stored every cue detection without the isolation flag.
+                    peers = db.execute('SELECT geometry FROM observations WHERE scan=? AND cue=? AND id<>?',
+                                       (row['scan'], row['cue'], address))
+                    mesh_isolated = mesh_crop_isolated(json.loads(row['geometry'])[:4],
+                                                       (json.loads(peer[0])[:4] for peer in peers))
             # No database connection or long-lived read transaction crosses this boundary.
             if self.client is None:
                 self.client = self.client_factory()
@@ -88,7 +97,7 @@ class VttPreviews:
                 if type(cue) is not int or not 0<=cue<len(self.source.cues):
                     raise PreviewUnavailable('Cue is outside this VTT source.')
                 index=cue
-            quality, source_geometry = json.loads(row['quality']), json.loads(row['geometry'])
+            source_geometry = json.loads(row['geometry'])
             with self.source.thumbnail(index) as frame:
                 # PIL crops at rounded integer pixel edges; use that exact
                 # viewport when mapping source geometry onto the preview.
@@ -109,7 +118,7 @@ class VttPreviews:
                 verified = 'pixels verified' if expected is not None else 'source verified; original crop signature unavailable'
                 if face_evidence is not None:
                     visibility = quality.get('visibility')
-                    face_evidence.update(geometry=source_geometry, fraction=quality.get('visible_face_fraction'),
+                    face_evidence.update(geometry=source_geometry, mesh_isolated=mesh_isolated, fraction=quality.get('visible_face_fraction'),
                                          visibility=visibility if isinstance(visibility, dict) else {})
                 if geometry is not None:
                     geometry['bounds'] = [0,0,*full_image.size] if full else list(bounds)

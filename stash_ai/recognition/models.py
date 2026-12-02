@@ -23,7 +23,17 @@ class Asset:
     dimensions: int = 0
 
 
+PROFILE_ASSETS = ('tddfa_regressor', 'tddfa_basis')
+PROFILE_REPO = 'kunkunlin1221/face-depth-3d-68_tddfav2-mbv1'
+PROFILE_REVISION = '39c8cba9a9943627a1cd406f471b4bcf05bd896b'
+
 ASSETS = {
+    'tddfa_regressor': Asset(PROFILE_REPO, PROFILE_REVISION, 'tddfav2_mbv1_fp32.onnx',
+                             'e14154219c9d4bc8719f47c9957336452c71ce36146144194fc19045461bca66',
+                             13045136, '3DDFA-V2 pretrained model'),
+    'tddfa_basis': Asset(PROFILE_REPO, PROFILE_REVISION, 'bfm_noneck_v3.npz',
+                         '01371e84bcbc534b41edf4d9321182d4d5a44adb0b47b4e37eb9948a561642c2',
+                         24394300, 'Basel Face Model derived basis'),
     'expression_mesh': Asset('thedemons/mirayu-models', 'dc44090caa7ce49c81139e4fd7c22b63f81943a3',
                              'mediapipe-face-landmarker/face_landmarks_detector.onnx',
                              'de2cda3bdaab8ba37d8f1236a7091c301c1cff4dd0460f5b43c03df042c6d9c0',
@@ -120,6 +130,12 @@ def verified_bytes(path, asset):
     return load() if cache is None else cache.verified((asset.sha256, asset.size), load)
 
 
+def mesh_assets(mode):
+    if mode == 'mesh_3ddfa_fallback':
+        return ('expression_mesh', *PROFILE_ASSETS)
+    return ('expression_mesh',) if mode == 'mesh' else ()
+
+
 def asset_selection(config):
     from .visibility import required
     selected = [config.data['models']['detector'], config.data['models']['recognizer']]
@@ -130,10 +146,11 @@ def asset_selection(config):
         selected.append('faceocc')
     if detection_visibility:
         identity_assets.add('faceocc')
-    if 'faceocc' in selected and config.data['detection']['visibility_region'] == 'mesh':
-        selected.append('expression_mesh')
+    if 'faceocc' in selected:
+        mesh_keys = mesh_assets(config.data['detection']['visibility_region'])
+        selected.extend(mesh_keys)
         if detection_visibility:
-            identity_assets.add('expression_mesh')
+            identity_assets.update(mesh_keys)
     from .expression import required as expression_required
     if config.data['portraits']['enabled'] and expression_required(config.data['portraits']):
         selected.extend(('expression_mesh', 'expression_blendshapes'))
@@ -206,6 +223,7 @@ UNAVAILABLE_LANDMARKS = (-1.,) * 10
 @dataclass(frozen=True)
 class Detection:
     row: tuple[float, ...]
+    mesh_isolated: bool = False
 
     @property
     def box(self):
@@ -228,14 +246,32 @@ class Detection:
         return self.row[14]
 
 
-def checked_detection(row):
+def mesh_crop_isolated(box, other_boxes):
+    """Bound both rotated crops, including the downward offset of the 3DDFA ROI."""
+    from math import hypot, sqrt
+    x, y, width, height = box
+    cx, cy = x + width/2, y + height/2
+    radius = max(.75*sqrt(2)*max(width, height), hypot(.79, .79+.14)*(width+height)/2)
+    return all(a >= cx+radius or a+w <= cx-radius or b >= cy+radius or b+h <= cy-radius
+               for a, b, w, h in other_boxes)
+
+
+def with_mesh_context(faces):
+    from dataclasses import replace
+    faces = list(faces)
+    boxes = [face.box for face in faces]
+    return [replace(face, mesh_isolated=mesh_crop_isolated(boxes[i], (b for j,b in enumerate(boxes) if j != i)))
+            if isinstance(face, Detection) else face for i, face in enumerate(faces)]
+
+
+def checked_detection(row, *, mesh_isolated=False):
     import math
     values = tuple(float(v) for v in row)
     if len(values) != 15 or not all(math.isfinite(v) for v in values):
         raise ValueError('Face detector returned malformed/non-finite geometry.')
     if values[2] <= 0 or values[3] <= 0 or not 0 <= values[-1] <= 1:
         raise ValueError('Face detector returned invalid dimensions/confidence.')
-    return Detection(values)
+    return Detection(values, mesh_isolated=mesh_isolated is True)
 
 
 def normalized_embedding(value, dimensions):

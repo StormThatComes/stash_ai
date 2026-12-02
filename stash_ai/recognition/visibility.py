@@ -8,10 +8,11 @@ from .models import ASSETS, verified_bytes
 from .sharpness_policy import ALGORITHM
 from .split_blur import METHOD as SPLIT_METHOD
 
-CONTRACT = {'version': 11, 'model': asdict(ASSETS['faceocc']), 'input': 'RGB-256-ImageNet-mean-std',
+CONTRACT = {'version': 12, 'model': asdict(ASSETS['faceocc']), 'input': 'RGB-256-ImageNet-mean-std',
             'crop': 'mesh-box-roll-aligned-or-explicit-landmark-ellipse-v2',
             'region': 'independent-mesh-envelope-no-ellipse-fallback-v2',
-            'mesh': asdict(ASSETS['expression_mesh']), 'sharpness_region': 'contour-dilate-6px-real-source-v1',
+            'mesh': asdict(ASSETS['expression_mesh']),
+            'profile_models': [asdict(ASSETS[key]) for key in ('tddfa_regressor', 'tddfa_basis')], 'sharpness_region': 'contour-dilate-6px-real-source-v1',
             'mask_threshold': 'logit>0', 'fraction': 'visible-pixels/full-region-pixels',
             'sharpness': ALGORITHM, 'sharpness_space': 'encoder-input-sharpness-v1', 'split_sharpness': SPLIT_METHOD}
 CONTRACT_ID = digest(CONTRACT)
@@ -208,7 +209,7 @@ def prepare_measurement(image, face, minimum_source_fraction, *, recognition_pix
                         defer_source_check=False, region_mode='ellipse', method='bilinear'):
     """Prepare upright pixels; model owners may defer coverage until contour selection."""
     from .model_input_quality import face_input
-    if region_mode == 'mesh':
+    if region_mode in ('mesh', 'mesh_3ddfa_fallback'):
         from .face_contour import prepare
         blob, region, count, affine = prepare(image, face)
     elif region_mode == 'ellipse':
@@ -219,6 +220,9 @@ def prepare_measurement(image, face, minimum_source_fraction, *, recognition_pix
     result = PreparedMeasurement((blob, region, count), quality)
     result.face, result.affine, result.source_size = face, affine, image.size
     result.region_mode = region_mode
+    if region_mode == 'mesh_3ddfa_fallback' and getattr(face, 'mesh_isolated', False):
+        from .profile_mesh import prepare_profile
+        result.profile_input = prepare_profile(image, result)
     return result
 
 
@@ -376,7 +380,7 @@ class FaceVisibility:
             self.device = 'cpu'
             self.model.to('cpu').eval()
         try:
-            if config.data['detection']['visibility_region'] == 'mesh':
+            if self.region_requested != 'ellipse':
                 from .face_contour import Mesh
                 self.mesh = Mesh(config, paths)
         except BaseException:

@@ -296,9 +296,10 @@ def choose(database, client, config, scope, target, paths, backend_factory, deco
                         metadata.update(timing)
                         candidates = []
                         exclusions = []
-                        faces = list(identity_backend().detect(image))
+                        from .models import with_mesh_context
+                        faces = with_mesh_context(identity_backend().detect(image))
                         for index, face in enumerate(faces):
-                            quality = assess(image, face, face_filter(config.data))
+                            quality = dict(assess(image, face, face_filter(config.data)), mesh_isolated=getattr(face, 'mesh_isolated', False))
                             similarity, runner = None, None
                             try:
                                 if not quality.get('alignment_valid', False):

@@ -270,3 +270,53 @@ def test_pinned_facebox_landmarks_preserve_box_on_public_domain_portrait(tmp_pat
             assert np.max(np.linalg.norm(np.asarray(faces[0].landmarks)-reference, axis=1)) < 20
     finally:
         backend.close()
+
+
+def test_pinned_large_yaw_mesh_fallback(tmp_path):
+    """Run on the unmodified AFLW2000-3D ZIP with optional preinstalled assets."""
+    from contextlib import ExitStack
+    from dataclasses import replace
+    import hashlib
+    from io import BytesIO
+    from pathlib import Path
+    from zipfile import ZipFile
+    from PIL import Image
+    from stash_ai.recognition.config import load
+    from stash_ai.recognition.models import checked_detection, ensure_assets, mesh_assets
+    from stash_ai.recognition.visibility import FaceVisibility, VisibilityGeometryError
+
+    archive = os.getenv('STASH_AI_AFLW2000_ZIP')
+    if not archive:
+        pytest.skip('set STASH_AI_AFLW2000_ZIP to the labeled profile dataset')
+    mode = 'mesh_3ddfa_fallback'
+    config = load(root=tmp_path, device='cpu')
+    config = replace(config, data={**config.data, 'detection': {**config.data['detection'], 'visibility_region':mode}},
+                     model_dir=Path(os.getenv('STASH_AI_PROFILE_TEST_MODELS', config.model_dir)))
+    # Fixed RetinaFace detections. The independent dataset yaw labels are
+    # +1.0, -85.6 and +86.6 degrees, respectively.
+    cases = [
+        ('image00002.jpg', '5ffd77caf4c2fd6e9071063943de15935b738d054742982b2bcc465ab25a9fa8',
+         [126.873,93.239,207.809,282.382,179.665,198.96,277.484,211.233,223.111,278.889,184.05,306.853,255.931,317.425,.999]),
+        ('image01916.jpg', '2e9a208774d1c8b163b2ddfb4413cb6dca8ab53c76c67b9c2530663b1d3b04f1',
+         [150.937,165.508,114.019,204.335,220.49,229.114,229.464,226.85,258.14,265.093,229.911,313.717,235.947,313.673,.999]),
+        ('image01373.jpg', 'd2f2658fec6b426a3832be7f31ff3b546d038ecee93b3f33fa5d450bdbef9a42',
+         [188.003,129.562,139.67,250.629,223.184,216.704,228.117,219.049,189.191,266.392,224.35,312.442,232.73,313.213,.999])]
+    with ZipFile(archive) as source, ExitStack() as stack:
+        model = FaceVisibility(config, ensure_assets(config, keys=['faceocc', *mesh_assets(mode)]))
+        stack.callback(model.close)
+        items = []
+        for name, checksum, row in cases:
+            data = source.read('AFLW2000/'+name)
+            assert hashlib.sha256(data).hexdigest() == checksum
+            image = stack.enter_context(Image.open(BytesIO(data)))
+            items.append((image, checked_detection(row, mesh_isolated=True)))
+        results = model.measure_many(items)
+        assert [r['visibility']['region_method'] for r in results] == ['mesh','3ddfa_v2','3ddfa_v2']
+        for item, value in zip(items, results, strict=True):
+            assert model.measure(*item)['visible_face_fraction'] == pytest.approx(value['visible_face_fraction'], abs=.001)
+            assert 0 < value['visibility']['visible_pixels'] <= value['visibility']['source_pixels']
+        image, face = items[1]
+        with pytest.raises(VisibilityGeometryError, match='presence'):
+            model.measure(image, replace(face, mesh_isolated=False))
+        with Image.new('RGB',image.size) as blank, pytest.raises(VisibilityGeometryError):
+            model.measure(blank, face)
