@@ -5,9 +5,13 @@ import numpy as np
 
 from .visibility import VisibilityError, VisibilityGeometryError
 
-MAX_PRESENCE_MEAN_ERROR = .08
-MAX_PRESENCE_ANCHOR_ERROR = .15
+BASE_PRESENCE_MEAN_ERROR = .08
+BASE_PRESENCE_ANCHOR_ERROR = .15
 MIN_PRESENCE_BOX_IOU = .65
+PRESENCE_MARGIN_LOGIT = -1.
+PRESENCE_MARGIN_IOU_START = .75
+PRESENCE_MARGIN_IOU_FULL = .85
+MAX_ANCHOR_TOLERANCE_GAIN = .5
 
 
 @dataclass(frozen=True)
@@ -19,14 +23,29 @@ class PresenceFit:
     box_iou: float
     isolated: bool
 
+    def error_limits(self):
+        # Near the zero-logit presence cutoff, strong box overlap can support
+        # a slightly larger error on the five independently predicted anchors.
+        presence_weight = min(1., max(0., (self.logit - PRESENCE_MARGIN_LOGIT) / -PRESENCE_MARGIN_LOGIT))
+        overlap_weight = min(1., max(0., (self.box_iou - PRESENCE_MARGIN_IOU_START)
+                                       / (PRESENCE_MARGIN_IOU_FULL - PRESENCE_MARGIN_IOU_START)))
+        scale = 1. + MAX_ANCHOR_TOLERANCE_GAIN * presence_weight * overlap_weight
+        return BASE_PRESENCE_MEAN_ERROR * scale, BASE_PRESENCE_ANCHOR_ERROR * scale
+
     def accepted(self):
-        return (self.isolated and self.mean_error <= MAX_PRESENCE_MEAN_ERROR
-                and self.max_error <= MAX_PRESENCE_ANCHOR_ERROR and self.box_iou >= MIN_PRESENCE_BOX_IOU)
+        mean_limit, max_limit = self.error_limits()
+        return (self.isolated and self.mean_error <= mean_limit
+                and self.max_error <= max_limit and self.box_iou >= MIN_PRESENCE_BOX_IOU)
+
+    def record(self):
+        mean_limit, max_limit = self.error_limits()
+        return dict(asdict(self), mean_error_limit=mean_limit, max_error_limit=max_limit)
 
     def caption(self):
+        mean_limit, max_limit = self.error_limits()
         ownership = 'isolated crop' if self.isolated else 'crop isolation unconfirmed'
-        return (f'five-anchor error in eye-to-mouth spans: mean {self.mean_error:.1%} (limit {MAX_PRESENCE_MEAN_ERROR:.0%}), '
-                f'max {self.max_error:.1%} (limit {MAX_PRESENCE_ANCHOR_ERROR:.0%}), '
+        return (f'five-anchor error in eye-to-mouth spans: mean {self.mean_error:.1%} (limit {mean_limit:.1%}), '
+                f'max {self.max_error:.1%} (limit {max_limit:.1%}), '
                 f'box IoU {self.box_iou:.2f} (min {MIN_PRESENCE_BOX_IOU:g}), {ownership}')
 
 
@@ -47,7 +66,7 @@ class Region:
         if self.association:
             record['mesh_association'] = self.association
         if self.presence_fit is not None:
-            record['mesh_presence_fit'] = asdict(self.presence_fit)
+            record['mesh_presence_fit'] = self.presence_fit.record()
         return record
 
 
@@ -123,7 +142,7 @@ def presence_fit(face, anchors, expected, outline, logit):
     # left/right convention. The nose and all five distances must contribute.
     errors = [np.linalg.norm(anchors-reference, axis=1) / span
               for reference in (expected, expected[[1, 0, 2, 4, 3]])]
-    best = min(errors, key=lambda e: max(e.mean()/MAX_PRESENCE_MEAN_ERROR, e.max()/MAX_PRESENCE_ANCHOR_ERROR))
+    best = min(errors, key=lambda e: max(e.mean()/BASE_PRESENCE_MEAN_ERROR, e.max()/BASE_PRESENCE_ANCHOR_ERROR))
     return PresenceFit(float(logit), float(best.mean()), float(best.max()),
                        contour_box_iou(face.box, outline), getattr(face, 'mesh_isolated', False))
 
@@ -175,7 +194,7 @@ def surface_region(xy, anchors, near_eye, item, method, *, display_points, prese
                              detector=item.face.landmarks, presence=presence, presence_fit=fit))
     if fit is not None and not fit.accepted():
         error = VisibilityGeometryError('Mesh did not confirm face presence.')
-        error.diagnostics.update(mesh_presence_logit=presence, mesh_presence_fit=asdict(fit))
+        error.diagnostics.update(mesh_presence_logit=presence, mesh_presence_fit=fit.record())
         raise error
     if (hull < 1).any() or (hull > 255).any():
         raise VisibilityGeometryError('Mesh contour extends outside the model crop.')

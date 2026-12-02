@@ -435,14 +435,17 @@ coincide, upright mesh preparation can use the eye-to-mouth axis when the nose
 supports that direction.
 
 A negative MediaPipe presence logit triggers a stricter check in both mesh modes.
-An isolated detection can confirm the candidate when all five mesh anchors match
-its landmarks (mean distance at most 8% of the detector eye-to-mouth span, worst
-distance at most 15%) and the contour bounding box overlaps the detector box
-with IoU of at least 0.65. This produces `mesh_association: five_anchor_presence_recovery`
-and records the logit, distances, box IoU and isolation in `visibility.mesh_presence_fit`.
-Inspect Scene shows these values for a recovered contour and for a rejected
-candidate. FaceOcc then measures visibility using the usual source coverage and
-pixel thresholds.
+An isolated detection can confirm the candidate when all five mesh anchors fit
+its landmarks and the contour box has at least 0.65 IoU with the detector box.
+The base limits for mean and worst landmark distance are 8% and 15% of the
+detector eye-to-mouth span. For logits between −1 and 0 and box IoU above 0.75,
+the limits rise gradually to at most 12% and 22.5%. The increase is proportional
+to both the proximity to zero and the box overlap, with full overlap weight at
+0.85 IoU. For example, a logit of −0.16 and box IoU of 0.86 give limits of
+11.4% and 21.3%. Recovered contours carry `mesh_association: five_anchor_presence_recovery`.
+Inspect Scene and `mesh_presence_fit` show the measured errors and the limits used
+for each candidate. FaceOcc then measures visibility using the usual source
+coverage and pixel thresholds.
 
 For extreme profiles, set `face.quality.visibility_region: mesh_3ddfa_fallback`.
 MediaPipe runs first. On rejection, an isolated profile can use the 3DDFA-V2
