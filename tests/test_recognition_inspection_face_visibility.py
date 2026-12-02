@@ -126,20 +126,22 @@ def test_replay_explains_unavailable_masks_without_guessing(tmp_path, monkeypatc
         previews.close()
 
 
-@pytest.mark.parametrize('mesh_ok', [True, False])
-def test_mesh_replay_does_not_depend_on_ellipse_or_draw_it_on_failure(tmp_path, monkeypatch, mesh_ok):
+@pytest.mark.parametrize('candidate', ['positive', 'corroborated', 'mismatched'])
+def test_mesh_replay_does_not_depend_on_ellipse_or_draw_it_on_failure(tmp_path, monkeypatch, candidate):
     from types import SimpleNamespace
     from stash_ai.recognition.face_contour import mesh_region
     from stash_ai.recognition.visibility import VisibilityGeometryError
     from tests.test_recognition_face_contour import sample
     config, reader, client, _, face, _, _ = vtt_fixture(tmp_path)
     _, points = sample()
+    if candidate == 'mismatched':
+        points[1, 0] += 24  # The nose belongs to a different position.
     def old_ellipse(*args, **kwargs):
         raise VisibilityGeometryError('Old ellipse is inaccurate.')
     monkeypatch.setattr(inspector, 'fit_face_region', old_ellipse)
     monkeypatch.setattr(inspector, 'ensure_assets', lambda *a, **kw: {})
     model = SimpleNamespace(region_requested='mesh', minimum_source_fraction=.85,
-        mesh=SimpleNamespace(region=lambda item: mesh_region(points,5. if mesh_ok else -1.,item)),
+        mesh=SimpleNamespace(region=lambda item: mesh_region(points,5. if candidate == 'positive' else -1.,item)),
         inspect_logits=lambda _: np.ones((256,256),np.float32), close=lambda:None)
     monkeypatch.setattr(inspector, 'FaceVisibility', lambda *_:model)
     previews = VttPreviews(config,client_factory=lambda:client)
@@ -147,8 +149,11 @@ def test_mesh_replay_does_not_depend_on_ellipse_or_draw_it_on_failure(tmp_path, 
         replay = inspector.replay(previews,face,reader.scan['scope'])
         overlay, caption = replay.render(0.)
         with overlay:
-            if mesh_ok:
+            if candidate != 'mismatched':
                 assert 'Region: mesh' in caption and 'contour pixels' in caption
+                if candidate == 'corroborated':
+                    assert 'Detector confirmed mesh at presence logit -1.00' in caption
+                    assert 'isolated crop' in caption
                 assert 'ellipse comparison unavailable' in caption
                 assert replay.region is None  # Only the explicitly selected comparison is unavailable.
                 assert overlay.tobytes() != replay.image.tobytes()
@@ -157,6 +162,7 @@ def test_mesh_replay_does_not_depend_on_ellipse_or_draw_it_on_failure(tmp_path, 
                 assert replay.logits is None and replay.contour is None
                 assert 'Rejected mesh (orange), detector anchors (cyan)' in caption
                 assert 'presence logit -1.00' in caption
+                assert 'five-anchor error' in caption and 'box IoU' in caption
                 assert 'Replay 0.' not in caption
                 assert overlay.tobytes() != replay.image.tobytes()
         replay.image.close()

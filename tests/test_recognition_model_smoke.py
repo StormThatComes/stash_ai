@@ -294,7 +294,7 @@ def test_pinned_large_yaw_mesh_fallback(tmp_path):
     config = replace(config, data={**config.data, 'detection': {**config.data['detection'], 'visibility_region':mode}},
                      model_dir=Path(os.getenv('STASH_AI_PROFILE_TEST_MODELS', config.model_dir)))
     # Fixed RetinaFace detections. The independent dataset yaw labels are
-    # +1.0, -85.6, +86.6 and -78.8 degrees. The last face has a closed visible eye and an open mouth.
+    # +1.0, -85.6, +86.6, -78.8 and +84.3 degrees. The fourth face has a closed visible eye and an open mouth.
     cases = [
         ('image00002.jpg', '5ffd77caf4c2fd6e9071063943de15935b738d054742982b2bcc465ab25a9fa8',
          [126.873,93.239,207.809,282.382,179.665,198.96,277.484,211.233,223.111,278.889,184.05,306.853,255.931,317.425,.999]),
@@ -303,7 +303,9 @@ def test_pinned_large_yaw_mesh_fallback(tmp_path):
         ('image01373.jpg', 'd2f2658fec6b426a3832be7f31ff3b546d038ecee93b3f33fa5d450bdbef9a42',
          [188.003,129.562,139.67,250.629,223.184,216.704,228.117,219.049,189.191,266.392,224.35,312.442,232.73,313.213,.999]),
         ('image00935.jpg', '12f9246bef28dfae4a6806c56bf855188e9b06e6b297ec96231b95819ef86f69',
-         [118.036,124.781,144.837,245.116,221.648,212.989,239.605,216.422,270.002,246.708,211.770,289.796,232.486,293.892,1.0])]
+         [118.036,124.781,144.837,245.116,221.648,212.989,239.605,216.422,270.002,246.708,211.770,289.796,232.486,293.892,1.0]),
+        ('image00260.jpg', 'ec5e394ef768b16260935b87dbec6c75319cd8ba7f9ae20a6b0069548a573bbe',
+         [181.941,102.813,144.590,259.436,217.345,214.991,224.834,216.557,184.453,262.169,213.768,305.205,219.562,306.294,.999])]
     with ZipFile(archive) as source, ExitStack() as stack:
         model = FaceVisibility(config, ensure_assets(config, keys=['faceocc', *mesh_assets(mode)]))
         stack.callback(model.close)
@@ -314,7 +316,10 @@ def test_pinned_large_yaw_mesh_fallback(tmp_path):
             image = stack.enter_context(Image.open(BytesIO(data)))
             items.append((image, checked_detection(row, mesh_isolated=True)))
         results = model.measure_many(items)
-        assert [r['visibility']['region_method'] for r in results] == ['mesh','3ddfa_v2','3ddfa_v2','3ddfa_v2']
+        assert [r['visibility']['region_method'] for r in results] == ['mesh','3ddfa_v2','3ddfa_v2','3ddfa_v2','mesh']
+        recovered = results[-1]['visibility']
+        assert recovered['mesh_presence_fit']['logit'] < 0
+        assert recovered['mesh_association'] == 'five_anchor_presence_recovery'
         for item, value in zip(items, results, strict=True):
             assert model.measure(*item)['visible_face_fraction'] == pytest.approx(value['visible_face_fraction'], abs=.001)
             assert 0 < value['visibility']['visible_pixels'] <= value['visibility']['source_pixels']

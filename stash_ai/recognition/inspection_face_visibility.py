@@ -82,6 +82,8 @@ class FaceReplay:
                 caption += f" · Rejected {candidate['method']} ({color}), detector anchors (cyan)"
                 if candidate['presence'] is not None:
                     caption += f", presence logit {candidate['presence']:.2f}"
+                if candidate.get('presence_fit') is not None:
+                    caption += ' · '+candidate['presence_fit'].caption()
         if self.requested != 'ellipse' and self.contour is None:
             return annotated, caption + ' · Mesh unavailable; no ellipse measurement substituted.'
         if not use_contour and not use_legacy and self.region is None:
@@ -206,6 +208,9 @@ def replay(previews, address, scope):
                 attempts = prepared.mesh_attempts
                 result.rejected_meshes = tuple(attempts if result.contour is None else attempts[:-1])
             result.fit_note = (result.fit_note+' · ' if result.fit_note else '')+'Region: '+result.contour.method
+            if result.contour.presence_fit is not None:
+                fit = result.contour.presence_fit
+                result.fit_note += f' · Detector confirmed mesh at presence logit {fit.logit:.2f} · '+fit.caption()
             if result.contour.reason:
                 result.fit_note += ' · MediaPipe: '+result.contour.reason
             logits = model.inspect_logits(blob)
@@ -213,6 +218,9 @@ def replay(previews, address, scope):
         result.caption += f' · Replay unavailable: {error}'
         if 'mesh_primary_error' in error.diagnostics:
             result.caption += ' · MediaPipe: '+error.diagnostics['mesh_primary_error']
+        elif mode == 'mesh_3ddfa_fallback' and getattr(prepared, 'profile_input', None) is None:
+            result.caption += (' · 3DDFA-V2 skipped: detector landmarks do not indicate a profile.'
+                               if face.mesh_isolated else ' · 3DDFA-V2 skipped: crop isolation unconfirmed.')
         coverage = error.diagnostics.get('visibility_source_fraction')
         if coverage is not None:
             result.caption += f' Source coverage {coverage:.1%} (minimum {minimum:.1%}).'

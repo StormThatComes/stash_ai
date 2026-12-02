@@ -11,6 +11,46 @@ from stash_ai.recognition.models import checked_detection, with_mesh_context
 from stash_ai.recognition.visibility import prepare_measurement, VisibilityGeometryError
 
 
+@pytest.mark.parametrize('case', ['close', 'swapped', 'eye_only_swap', 'nose', 'all_offset', 'wrong_box',
+                                 'crowded', 'clipped', 'source'])
+def test_negative_presence_requires_independent_five_point_and_box_confirmation(case):
+    from stash_ai.recognition.face_contour import resolve
+    from tests.test_recognition_face_contour import sample
+    item, points = sample()
+    item.face = replace(item.face, mesh_isolated=case != 'crowded')
+    if case in ('swapped', 'eye_only_swap'):
+        points[[33,133,362,263]] = points[[362,263,33,133]]
+        if case == 'swapped':
+            points[[61,291]] = points[[291,61]]
+    elif case == 'nose':
+        points[1, 0] += 14  # Four exact anchors cannot excuse the wrong nose.
+    elif case == 'all_offset':
+        points[:, 0] += 7  # All five inside the worst-point limit, mean above its limit.
+    elif case == 'wrong_box':
+        item.face = checked_detection([0,0,180,180,*item.face.row[4:]], mesh_isolated=True)
+    elif case == 'clipped':
+        points[205, 0] = 0
+    elif case == 'source':
+        item.source_size = (45,45)
+
+    mesh = SimpleNamespace(region=lambda sample: mesh_region(points, -8., sample))
+    owner = SimpleNamespace(mesh=mesh, region_requested='mesh', minimum_source_fraction=.85)
+    if case in ('close', 'swapped'):
+        region = resolve(owner, item)
+        assert region.record()['mesh_presence_fit']['logit'] == -8.
+        assert region.association == 'five_anchor_presence_recovery'
+        assert region.total == mesh_region(points, 1., item).total
+    else:
+        with pytest.raises(VisibilityGeometryError) as caught:
+            resolve(owner, item)
+        if case == 'source':
+            assert 'coverage' in str(caught.value)
+        elif case == 'clipped':
+            assert 'crop' in str(caught.value)
+        else:
+            assert caught.value.diagnostics['mesh_presence_fit']['isolated'] == (case != 'crowded')
+
+
 @pytest.mark.parametrize('mirror', [False, True])
 def test_one_visible_side_requires_a_matching_nose_box_and_exclusive_crop(mirror):
     anchors = np.array([[135,98], [144,99], [169,125], [132,151], [141,151]], dtype=float)

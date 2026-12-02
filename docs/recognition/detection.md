@@ -425,7 +425,7 @@ It includes forehead, jaw, cheeks and profile nose. Projected pixels count once,
 so a profile has no extra denominator for its far side. This convex envelope is
 still an estimate, not exact skin segmentation.
 
-MediaPipe must confirm face presence. Its contour must fit the model crop, cover a
+The MediaPipe contour must fit the model crop, cover a
 plausible area and meet the configured real-source coverage. Four of five detector
 anchors normally establish ownership, using the eye-to-mouth span for scale. An
 isolated profile can also pass if the visible eye, nose and same-side mouth corner
@@ -433,6 +433,16 @@ agree, both sets of anchors indicate the same profile direction, and the contour
 box has at least 0.5 IoU with the target detector box. If both detector eyes
 coincide, upright mesh preparation can use the eye-to-mouth axis when the nose
 supports that direction.
+
+A negative MediaPipe presence logit triggers a stricter check in both mesh modes.
+An isolated detection can confirm the candidate when all five mesh anchors match
+its landmarks (mean distance at most 8% of the detector eye-to-mouth span, worst
+distance at most 15%) and the contour bounding box overlaps the detector box
+with IoU of at least 0.65. This produces `mesh_association: five_anchor_presence_recovery`
+and records the logit, distances, box IoU and isolation in `visibility.mesh_presence_fit`.
+Inspect Scene shows these values for a recovered contour and for a rejected
+candidate. FaceOcc then measures visibility using the usual source coverage and
+pixel thresholds.
 
 For extreme profiles, set `face.quality.visibility_region: mesh_3ddfa_fallback`.
 MediaPipe runs first. On rejection, an isolated profile can use the 3DDFA-V2
