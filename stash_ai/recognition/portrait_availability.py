@@ -78,7 +78,7 @@ def refresh_cached_quality(client, existing, metadata, policy, visibility, expre
             for index in range(4, 14, 2):
                 geometry[index] = (geometry[index] - bounds[0]) * scale_x
                 geometry[index + 1] = (geometry[index + 1] - bounds[1]) * scale_y
-            metadata['quality_errors'] = measure_available(client, image, checked_detection(geometry), quality,
+            metadata['quality_errors'] = measure_available(client, image, checked_detection(geometry, mesh_isolated=quality.get('mesh_isolated')), quality,
                                                            policy, visibility, expression,extra_required=extra_required)
     metadata['quality_source'] = 'cached_portrait'
     metadata['quality'] = quality
@@ -191,7 +191,7 @@ def retained_face_geometry(row):
     for index in range(4, 14, 2):
         geometry[index] = (geometry[index] - bounds[0]) * scale_x
         geometry[index + 1] = (geometry[index + 1] - bounds[1]) * scale_y
-    face = checked_detection(geometry)
+    face = checked_detection(geometry, mesh_isolated=quality.get('mesh_isolated'))
     return bounds, pixels, face
 
 

@@ -14,7 +14,7 @@ from stash_ai.runtime import shutdown
 
 
 _executor = ContextVar('recognition_pixel_executor', default=None)
-_VISIBILITY_BYTES = 4*256*256*4 + 25*112*112  # FaceOcc, encoder tensor, mask maps.
+_VISIBILITY_BYTES = 4*256*256*4 + 25*112*112 + 3*120*120  # FaceOcc, encoder maps and optional profile input.
 
 
 @contextmanager
@@ -201,6 +201,7 @@ def prepare_record(image,pair,config,cue,assess,rejection,geometry_contract):
     from .foreground_quality import diagnostics
     with diagnostics(config.data['detection'].get('quality_diagnostics',False)):
         quality=assess(image,face,face_filter(config.data))
+    quality['mesh_isolated'] = getattr(face, 'mesh_isolated', False)
     quality['geometry_contract']=geometry_contract(face,cue)
     policy=config.data['detection']
     # Admission uses the prepared encoder pixels, after optional FaceOcc masks.
@@ -277,6 +278,9 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
     from .pose_policy import measurement_required
     from .visibility import VisibilityError, VisibilityGeometryError, cached
     from stash_ai.runtime.cleanup import closing
+    from .models import with_mesh_context
+    if prepared_records is None:
+        faces = with_mesh_context(faces)
     settings = config.data['execution']
     owned_stage = stage is None
     stage = stage or CpuStage(settings['scan_cpu_workers'], settings['scan_queue_bytes']//2)
@@ -512,6 +516,8 @@ def process_cues(batch, backend, visibility, config, *, stage, **callbacks):
             retained_faces += len(faces)
             if len(batch) == 1 or retained_faces*(3*112*112*4+4096) > config.data['execution']['scan_queue_bytes']//4:
                 continue
+            from .models import with_mesh_context
+            faces = faces_by_frame[position] = with_mesh_context(faces)
             prepared[position] = []
             _, cue, image = chunk[offset]
             for pair in enumerate(faces):

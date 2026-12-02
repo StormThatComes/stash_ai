@@ -228,7 +228,7 @@ def choose_vtt(database, client, config, scope, target, source_factory, visibili
                         elif not reason and (missing or approximate):
                             source_type = 'vtt'
                             try:
-                                face = checked_detection(metadata['geometry'])
+                                face = checked_detection(metadata['geometry'], mesh_isolated=metadata['quality'].get('mesh_isolated'))
                                 image = sources.thumbnail(scene, row)
                             except Exception:
                                 metadata['source_warning'] = 'vtt_source_unavailable_or_changed'
@@ -332,7 +332,7 @@ def choose_vtt(database, client, config, scope, target, source_factory, visibili
                     if reused is not None:
                         return finish(reused)
                     try:
-                        face=framing if category == 'face+pose' else checked_detection(metadata['geometry'])
+                        face=framing if category == 'face+pose' else checked_detection(metadata['geometry'], mesh_isolated=metadata['quality'].get('mesh_isolated'))
                         image=sources.thumbnail(scene,row)
                         data,bounds,encoding=encodings.encode(image,face,policy,
                             config.data['storage']['max_crop_bytes'],

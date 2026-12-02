@@ -10,13 +10,15 @@ def extra_measurements(config):
 
 
 def measurement_quality(quality, config):
-    """Detach mask-derived portrait inputs when the stored cutoff differs."""
+    """Detach mask-derived portrait inputs when the mask cutoff or region changes."""
     from .config import DEFAULT_FACEOCC_LOGIT_THRESHOLD
     record = quality.get('visibility')
     if not isinstance(record, dict):
         return quality
     recorded = record.get('logit_threshold', DEFAULT_FACEOCC_LOGIT_THRESHOLD)
-    if recorded == config.data['detection']['faceocc_logit_threshold']:
+    settings = config.data['detection']
+    if (recorded == settings['faceocc_logit_threshold'] and
+            record.get('region_requested', 'mesh') == settings.get('visibility_region', 'mesh')):
         return quality
     result = dict(quality)
     result.pop('visibility', None)

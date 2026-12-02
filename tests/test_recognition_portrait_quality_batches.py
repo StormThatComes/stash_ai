@@ -196,7 +196,7 @@ def test_native_limit_cleanup_preserves_primary_error(tmp_path,monkeypatch):
     assert any('cleanup' in note for note in caught.value.__notes__)
 
 
-@pytest.mark.parametrize('region_mode',['mesh','ellipse'])
+@pytest.mark.parametrize('region_mode',['mesh','mesh_3ddfa_fallback','ellipse'])
 @pytest.mark.parametrize('parallel',[False,True])
 def test_portrait_preparation_uses_configured_region_on_both_cpu_paths(tmp_path, region_mode, parallel):
     from concurrent.futures import ThreadPoolExecutor
@@ -213,7 +213,7 @@ def test_portrait_preparation_uses_configured_region_on_both_cpu_paths(tmp_path,
             assert threading.get_ident()!=owner
             for item in items:
                 assert item.region_mode == region_mode
-                assert (item[1] is None) == (region_mode=='mesh')
+                assert (item[1] is None) == (region_mode!='ellipse')
                 np.testing.assert_array_equal(item[0],expected[0])
             return [dict(visible_face_fraction=.9,visibility=dict(contract=CONTRACT_ID)) for _ in items]
         visibility.model=SimpleNamespace(measure_prepared_many=measured)

@@ -155,7 +155,10 @@ def test_mesh_replay_does_not_depend_on_ellipse_or_draw_it_on_failure(tmp_path, 
             else:
                 assert 'Mesh unavailable; no ellipse measurement substituted' in caption
                 assert replay.logits is None and replay.contour is None
-                assert overlay.tobytes() == replay.image.tobytes()
+                assert 'Rejected mesh (orange), detector anchors (cyan)' in caption
+                assert 'presence logit -1.00' in caption
+                assert 'Replay 0.' not in caption
+                assert overlay.tobytes() != replay.image.tobytes()
         replay.image.close()
     finally:
         previews.close()

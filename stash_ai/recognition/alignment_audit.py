@@ -173,7 +173,8 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
         for index, cue, image in frames:
             with closing(image, name='close alignment audit image'):
                 stats['cues_examined'] += 1
-                faces = sorted(detector.detect(image), key=lambda item: tuple(item.row))
+                from .models import with_mesh_context
+                faces = with_mesh_context(sorted(detector.detect(image), key=lambda item: tuple(item.row)))
                 for face_index, face in enumerate(faces):
                     stats['faces_detected'] += 1
                     quality = assess(image, face, method=method)

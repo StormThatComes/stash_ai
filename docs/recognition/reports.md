@@ -597,8 +597,11 @@ model crop. It cannot veto or replace an accepted mesh.
 
 **Mesh landmarks** shows points from an accepted mesh. The caption identifies
 both the requested measurement and the selected preview, plus the fraction of
-real-source FaceOcc positives excluded by that preview. A failed mesh shows its
-reason and the original image without drawing an ellipse or inventing a score.
+real-source FaceOcc positives excluded by that preview. The original cue stays visible in the left pane.
+On failure, the right pane shows any finite, drawable rejected contour and its
+five model anchors, with detector anchors in cyan. The caption identifies the
+model, rejection and available MediaPipe presence logit. When 3DDFA-V2 recovers
+the contour, **Mesh landmarks** also reveals the rejected MediaPipe candidate.
 Preview choices never change saved results.
 
 **Show predicted face outside region (purple)** shows positive FaceOcc pixels

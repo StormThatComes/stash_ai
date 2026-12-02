@@ -184,8 +184,8 @@ def validate(data, *, detection_preview=False):
     }.items():
         for key in names:
             PROBABILITY.validate(data[section][key], f'{section}.{key}')
-    if data['detection']['visibility_region'] not in ('mesh', 'ellipse'):
-        raise ValueError('detection.visibility_region must be mesh or ellipse.')
+    if data['detection']['visibility_region'] not in ('mesh', 'mesh_3ddfa_fallback', 'ellipse'):
+        raise ValueError('detection.visibility_region must be mesh, mesh_3ddfa_fallback or ellipse.')
     _number(data['detection']['faceocc_logit_threshold'], 'detection.faceocc_logit_threshold', -MAX_FLOAT32, MAX_FLOAT32)
     data['detection']['faceocc_logit_threshold'] = float(data['detection']['faceocc_logit_threshold'])
     if data['detection']['candidate_score_threshold'] is not None:

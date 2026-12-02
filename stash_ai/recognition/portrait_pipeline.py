@@ -203,8 +203,9 @@ class ModelProxy:
         from .expression import FaceExpression
         factory=getattr(self.model,'factory',None)
         keys=('faceocc',) if factory is FaceVisibility else ('expression_mesh','expression_blendshapes') if factory is FaceExpression else ()
-        if factory is FaceVisibility and self.config.data['detection']['visibility_region'] == 'mesh':
-            keys = ('faceocc', 'expression_mesh')
+        if factory is FaceVisibility:
+            from .models import mesh_assets
+            keys = ('faceocc', *mesh_assets(self.config.data['detection']['visibility_region']))
         try:
             for key in keys:self.model.paths[key]
         except Exception:
@@ -234,7 +235,7 @@ class ModelProxy:
             method = face_filter(self.model.config.data)
             region_mode = self.model.config.data['detection']['visibility_region']
             prepared=[]
-            size=sum(image.width*image.height*3*8 + 1048576 + 13*112*112 for image,_ in items)
+            size=sum(image.width*image.height*3*8 + 1048576 + 13*112*112 + 3*120*120 for image,_ in items)
             if self.cpu is not None and len(items)>1 and size<=self.cpu_limit:
                 from .portrait_cpu import visibility_input
                 futures=[]
@@ -557,7 +558,7 @@ class Pipeline:
                     if group and (len(group)>=maximum or pixels+estimated>allowance):finish();pixels=0
                     source='vtt';warning=None;face=None
                     try:
-                        face=checked_detection(json.loads(row['geometry']))
+                        face=checked_detection(json.loads(row['geometry']), mesh_isolated=quality.get('mesh_isolated'))
                         image=self.thumbnail(scene,row)
                     except Capacity:
                         self.completed+=1;continue

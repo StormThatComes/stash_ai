@@ -61,13 +61,28 @@ class FaceReplay:
     contour: object = None
     source_mask: np.ndarray | None = None
     requested: str = 'ellipse'
+    rejected_meshes: tuple = ()
 
     def render(self, threshold, use_legacy=False, show_outside=False, use_contour=True, show_points=False):
         if self.image is None:
             return None, self.caption
         annotated = self.image.copy()
         caption = self.caption
-        if self.requested == 'mesh' and self.contour is None:
+        if self.rejected_meshes and (self.contour is None or show_points):
+            draw = ImageDraw.Draw(annotated)
+            for candidate, color in zip(self.rejected_meshes, ('orange', 'magenta')):
+                outline = [tuple(p) for p in candidate['outline']]
+                if len(outline) >= 2:
+                    draw.line(outline, fill=color, width=2)
+                for x, y in candidate['anchors']:
+                    draw.ellipse((x-2, y-2, x+2, y+2), outline=color, width=2)
+                for x, y in candidate['detector']:
+                    draw.line((x-3, y, x+3, y), fill='cyan')
+                    draw.line((x, y-3, x, y+3), fill='cyan')
+                caption += f" · Rejected {candidate['method']} ({color}), detector anchors (cyan)"
+                if candidate['presence'] is not None:
+                    caption += f", presence logit {candidate['presence']:.2f}"
+        if self.requested != 'ellipse' and self.contour is None:
             return annotated, caption + ' · Mesh unavailable; no ellipse measurement substituted.'
         if not use_contour and not use_legacy and self.region is None:
             return annotated, caption + ' · Landmark ellipse comparison unavailable.'
@@ -92,7 +107,7 @@ class FaceReplay:
                                         resample=Image.Resampling.NEAREST) as alpha:
                         annotated.paste(color, (0, 0, *annotated.size), alpha)
             visible, source = int(foreground.sum()), int(region.sum())
-            label = 'contour' if use_contour and not use_legacy and self.contour is not None and self.contour.method == 'mesh' else 'ellipse'
+            label = 'contour' if use_contour and not use_legacy and self.contour is not None and self.contour.method != 'ellipse' else 'ellipse'
             caption += (f' · Replay {visible / total:.3f} ({visible:,} visible / {total:,} {label} pixels)'
                         f' · Source coverage {source / total:.1%}')
             if self.comparison and self.region is not None:
@@ -148,7 +163,7 @@ def replay(previews, address, scope):
         else:
             recorded += ' (unknown measurement contract)'
     try:
-        face = checked_detection(evidence['geometry'])
+        face = checked_detection(evidence['geometry'], mesh_isolated=evidence.get('mesh_isolated'))
     except (TypeError, ValueError, OverflowError):
         return FaceReplay(image, f'{recorded} · Replay unavailable: invalid recorded face geometry.')
 
@@ -184,11 +199,20 @@ def replay(previews, address, scope):
         check_cancelled()
         with closing(FaceVisibility(previews.config, paths)) as model:
             from .face_contour import resolve
-            result.contour = resolve(model, prepared)
+            prepared.mesh_attempts = []
+            try:
+                result.contour = resolve(model, prepared)
+            finally:
+                attempts = prepared.mesh_attempts
+                result.rejected_meshes = tuple(attempts if result.contour is None else attempts[:-1])
             result.fit_note = (result.fit_note+' · ' if result.fit_note else '')+'Region: '+result.contour.method
+            if result.contour.reason:
+                result.fit_note += ' · MediaPipe: '+result.contour.reason
             logits = model.inspect_logits(blob)
     except VisibilityGeometryError as error:
         result.caption += f' · Replay unavailable: {error}'
+        if 'mesh_primary_error' in error.diagnostics:
+            result.caption += ' · MediaPipe: '+error.diagnostics['mesh_primary_error']
         coverage = error.diagnostics.get('visibility_source_fraction')
         if coverage is not None:
             result.caption += f' Source coverage {coverage:.1%} (minimum {minimum:.1%}).'
@@ -204,7 +228,7 @@ def replay(previews, address, scope):
     # Pillow maps each displayed source pixel back into the aligned score map.
     result.source_to_model = tuple(np.linalg.inv([affine[:3], affine[3:], (0, 0, 1)])[:2].ravel())
     result.logits, result.region, result.total = logits, region, total
-    if mode == 'mesh':
+    if mode != 'ellipse':
         # Comparison only: an invalid ellipse cannot veto an accepted mesh.
         try:
             fitted = fit_face_region(face)
@@ -302,7 +326,7 @@ class FaceVisibilityWindow:
         if result.logits is not None:
             low, high = result.slider_range(self.configured)
             options = [self.measured_label]
-            if result.requested == 'mesh' and result.region is not None:
+            if result.requested != 'ellipse' and result.region is not None:
                 options.append('Landmark ellipse (comparison)')
             if result.comparison is not None:
                 options.append('Legacy box ellipse (comparison)')
