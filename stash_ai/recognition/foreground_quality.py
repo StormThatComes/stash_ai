@@ -45,6 +45,13 @@ def face(blob, mask, method, *, diagnostics=True):
     return dict(measure(gray,mask,diagnostics=diagnostics),sharpness_method=method)
 
 
+def portrait_measurements(quality):
+    return dict(portrait_sharpness=quality['sharpness'],
+                face_sharpness_256={key: quality.get(key) for key in
+                    ('sharpness_method', 'sharpness', 'focus_sharpness', 'motion_sharpness',
+                     'sharpness_split_reason', 'sharpness_split_diagnostics')})
+
+
 def face_geometry(image, detection, *, diagnostics=False, recognition_pixels=None, method='bilinear'):
     from .visibility import prepare_measurement, VisibilityGeometryError
     try:
@@ -55,7 +62,7 @@ def face_geometry(image, detection, *, diagnostics=False, recognition_pixels=Non
     from .model_input_quality import faces
     portrait = face(blob,region,'face_ellipse',diagnostics=diagnostics)
     return dict(faces([prepared.sharpness_input], region[None], diagnostics=diagnostics)[0],
-                sharpness_method='face_ellipse', portrait_sharpness=portrait['sharpness'])
+                sharpness_method='face_ellipse', **portrait_measurements(portrait))
 
 
 def device_faces(inputs, masks, *, diagnostics=True):

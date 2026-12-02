@@ -83,8 +83,8 @@ enters a valid sample. Small/thin regions with no full footprint have zero
 supported pixels; flat or noise-only regions have no positive sharpness evidence.
 The existing missing-mask policy and `pose.mask.apply_to.sharpness` switch remain.
 
-NumPy and Torch use the same arithmetic. The FaceOcc device path transfers only
-scalar summaries for visibility and both sharpness scales, not image/mask arrays. Noise suppression always
+NumPy and Torch use the same arithmetic. The primary FaceOcc measurements transfer scalar summaries for visibility and both
+sharpness scales. The face-only retry described below also uses a packed mask. Noise suppression always
 runs; `quality_diagnostics` only controls retention of its diagnostic value.
 
 Records include `sharpness_algorithm: foreground-directional-reblur-v1`, the
@@ -156,7 +156,7 @@ estimate. **Zero confidence does not mean zero sharpness.** Split gates require
 confidence at least 0.60 and two finite component scores; otherwise they use
 `min_sharpness`. The implementation shares NumPy/Torch arithmetic and transfers
 17 scalar summaries per image (including reason, fit residual and directional
-support), without transferring device image arrays or loading a model.
+support).
 
 Inspect Scene/Performer Details includes a separate **Sharpness measurements**
 section and a **Sharpness** tab in Decision details: all three scores, confidence, estimator version, measured input size and
@@ -197,3 +197,25 @@ competitors. The merge solver replays the same split/fallback decision using
 retained component measurements; a replay cannot derive missing components from
 an old scalar score. It does not automatically switch sharpness modes or search the new component
 floors; these stay fixed at the configured values during solver exploration.
+
+### Sparse edges on faces
+
+On an aligned 112px face with insufficient edge support or no complete 15×15
+interior, recognition also measures the directional profiles using their exact
+foreground footprints. Each contributing bilinear tap, the 5×5 smoothing
+neighborhood, gradient neighbors and local noise samples must be supported. The
+retry keeps the four-direction edge, tile, noise and fit criteria. For exactly
+three supported normals it reports diagnostic ranges across fits that omit
+each spatial tile, when all fits have valid spread.
+
+Open **Inspect Scene → Decision details → Sharpness** to compare the encoder
+measurement with the 256px portrait measurement. Failed primary fits with a
+retry show the projected foreground mask and the accepted edge centers colored by
+normal direction. The ranges describe sensitivity to the available tiles.
+Scan, query and anchor gates continue to use the primary estimate or the
+configured overall sharpness fallback. The retry and 256px scores are diagnostic
+while recovery accuracy is evaluated on labeled VTT faces.
+
+Rerun recognition for the affected scenes and refresh Inspect to collect these
+fields. A device retry copies only the packed 112px foreground mask for affected
+faces to the CPU, where the original encoder pixels are already available.

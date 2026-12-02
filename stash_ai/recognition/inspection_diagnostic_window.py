@@ -90,7 +90,11 @@ class DiagnosticWindow:
         scrollbar.pack(side='right', fill='y')
         text.configure(yscrollcommand=scrollbar.set)
         text.pack(fill='both', expand=True)
-        text.insert('1.0', decision_text(self.detail.get('admission') or {}))
+        admission = self.detail.get('admission') or {}
+        text.insert('1.0', decision_text(admission))
+        retry = (admission.get('sharpness') or {}).get('face_edge_retry')
+        if isinstance(retry, dict) and retry.get('preview_png'):
+            self.show_edge_preview(text, retry['preview_png'])
         text.configure(state='disabled')
         if self.row and self.row['kind'] == 'body':
             from .inspection_diagnostics import pose_landmarks
@@ -107,6 +111,32 @@ class DiagnosticWindow:
         self.candidates=self.tree('New comparison',('performer','mean','minimum','maximum','references','bank_selection'))
         self.note(contribution(self.detail))
         self.status.configure(text='Retained decision evidence. Double-click an evidence ID to inspect it.')
+
+    def show_edge_preview(self, text, encoded):
+        from base64 import b64decode
+        from io import BytesIO
+        from PIL import Image, ImageTk
+        from .face_edge_retry import ANGLES, EDGE_COLORS
+
+        try:
+            if not isinstance(encoded, str) or len(encoded) > 32768:
+                raise ValueError('Invalid edge map')
+            with Image.open(BytesIO(b64decode(encoded, validate=True)), formats=['PNG']) as image:
+                if image.size != (112, 112):
+                    raise ValueError('Unexpected edge map dimensions')
+                self.edge_image = ImageTk.PhotoImage(image.resize((224, 224), Image.Resampling.NEAREST),
+                                                     master=self.window)
+        except (ValueError, OSError, Image.DecompressionBombError):
+            text.insert('end', '\nEdge map unavailable.')
+            return
+        text.insert('1.0', '\n')
+        text.image_create('1.0', image=self.edge_image)
+        text.insert('1.0', '\n')
+        for angle, color in reversed(list(zip(ANGLES, EDGE_COLORS))):
+            tag = f'edge_{angle}'
+            text.tag_configure(tag, background=color, foreground='black')
+            text.insert('1.0', f' {angle}° ', tag)
+        text.insert('1.0', 'Retry edge normals on the visible 112px face   ')
 
     def load(self):
         self.run.state(['disabled']);self.status.configure(text='Calculating… close or Cancel to stop.')

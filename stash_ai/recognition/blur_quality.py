@@ -10,9 +10,9 @@ import math
 import numpy as np
 
 from .sharpness_policy import ALGORITHM
+from .split_blur import DIRECTIONS
 RADIUS = 7  # smoothing (2), derivative (1), largest reblur (4)
 TILE = 32
-DIRECTIONS = ((0, 1), (1, 0), (1, 1), (1, -1))
 SMOOTH = (1/16, 4/16, 6/16, 4/16, 1/16)
 REBLUR = (SMOOTH, tuple(math.comb(8, k)/256 for k in range(9)))
 
@@ -64,12 +64,12 @@ def _pool(values):
     return padded.reshape(n, rows, TILE, cols, TILE).sum(axis=(2, 4)).reshape(n, -1)
 
 
-def _interior(mask):
-    """Integral-image erosion of the complete 15x15 filter footprint."""
+def _interior(mask, radius=RADIUS):
+    """Integral-image erosion of a complete square filter footprint."""
     n, height, width = mask.shape
     summed = _zeros((n, height+1, width+1), mask)
     summed[:, 1:, 1:] = mask.cumsum(axis=1).cumsum(axis=2)
-    size = 2*RADIUS+1
+    size = 2*radius+1
     return (summed[:, size:, size:]-summed[:, :-size, size:]
             -summed[:, size:, :-size]+summed[:, :-size, :-size]) == size*size
 
@@ -85,6 +85,18 @@ def _quartile(values, valid, xp):
     ordered = ordered.sort(dim=1).values
     index = (counts-1).clamp_min(0)//4
     return ordered.gather(1, index[:, None])[:, 0]
+
+
+def _highpass(values):
+    # Mixed derivative rejects straight edges and smooth shading. Its kernel
+    # norm is 6; the absolute Gaussian mean is sigma*sqrt(2/pi).
+    horizontal = values[:, :, :-2]-2*values[:, :, 1:-1]+values[:, :, 2:]
+    highpass = horizontal[:, :-2]-2*horizontal[:, 1:-1]+horizontal[:, 2:]
+    return highpass[:, 6:-6, 6:-6]
+
+
+def _tile_noise(highpass, weight, denominator):
+    return _pool(abs(highpass)*weight)/denominator*(math.sqrt(math.pi/2)/6)
 
 
 def batch(values, masks, xp=np):
@@ -110,12 +122,7 @@ def batch(values, masks, xp=np):
     count = _pool(weight)
     denominator = count.clip(1, None)
 
-    # Mixed derivative rejects straight edges and smooth shading. Its kernel
-    # norm is 6; the absolute Gaussian mean is sigma*sqrt(2/pi).
-    horizontal = values[:, :, :-2]-2*values[:, :, 1:-1]+values[:, :, 2:]
-    highpass = horizontal[:, :-2]-2*horizontal[:, 1:-1]+horizontal[:, 2:]
-    highpass = highpass[:, 6:-6, 6:-6]
-    noise = _pool(abs(highpass)*weight)/denominator*(math.sqrt(math.pi/2)/6)
+    noise = _tile_noise(_highpass(values), weight, denominator)
     noise_power = noise**2
     smooth = _smooth(values)
     scores = []
@@ -148,7 +155,7 @@ def batch(values, masks, xp=np):
     pixels = weight.sum(axis=(1, 2))
     estimated_noise = (noise*count).sum(axis=1)/pixels.clip(1, None)
     from .split_blur import estimate
-    split = estimate(smooth, support, noise, xp)
+    split = estimate(smooth, [(support, noise)]*4, support.any(axis=(1, 2)), xp)
     return xp.concatenate((xp.stack((score, pixels, contrast, estimated_noise), axis=1), split), axis=1)
 
 

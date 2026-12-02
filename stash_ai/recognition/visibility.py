@@ -290,11 +290,11 @@ def measurement(logits, region, device, *, blob=None, face_pixels=None, threshol
     if sharpness_support is not None:
         foreground = foreground_mask(_pixel_logits(logits), sharpness_support, threshold)
     if blob is not None:
-        from .foreground_quality import face
+        from .foreground_quality import face, portrait_measurements
         result.update(face(blob,foreground,'faceocc_mask',diagnostics=diagnostics))
         if sharpness_input is not None:
             from .model_input_quality import faces
-            result['portrait_sharpness'] = result['sharpness']
+            result.update(portrait_measurements(result))
             result.update(faces([sharpness_input], foreground[None], diagnostics=diagnostics)[0])
     return result
 
@@ -331,7 +331,7 @@ def device_measurements(logits,regions,device,*,inputs=None,face_pixels=None,thr
         support = torch.from_numpy(np.stack(sharpness_supports)).to(logits.device)
         foreground = foreground_mask(logits[:,0], support, threshold)
     if inputs is not None:
-        from .foreground_quality import device_faces
+        from .foreground_quality import device_faces, portrait_measurements
         for result,quality in zip(results,device_faces(inputs,foreground,diagnostics=diagnostics)):
             result.update(quality)
         if sharpness_inputs is not None:
@@ -340,7 +340,7 @@ def device_measurements(logits,regions,device,*,inputs=None,face_pixels=None,thr
             qualities = faces([sharpness_inputs[i] for i in selected], foreground[selected], diagnostics=diagnostics, xp=torch) if selected else []
             for index,quality in zip(selected, qualities):
                 result = results[index]
-                result['portrait_sharpness'] = result['sharpness']
+                result.update(portrait_measurements(result))
                 result.update(quality)
     return results
 

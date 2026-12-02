@@ -13,7 +13,7 @@ REASONS = {
 FIELDS = ('sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
           'sharpness_split_method', 'sharpness_split_status', 'sharpness_split_reason',
           'sharpness_split_diagnostics', 'sharpness_space', 'sharpness_input_size',
-          'sharpness_method', 'sharpness_pixels')
+          'sharpness_method', 'sharpness_pixels', 'face_sharpness_256', 'face_edge_retry')
 
 
 def summary(quality):
@@ -74,6 +74,33 @@ def describe(quality):
         lines.append('  '+ '; '.join(f'{angle} deg: {edge} / {tile}'
                      for angle, edge, tile in zip((0, 90, 45, 135), edges, tiles)))
     lines.append(f"Fit residual: {value(diagnostics, 'fit_residual', 3)} (required < 0.30)")
+    portrait = quality.get('face_sharpness_256')
+    if isinstance(portrait, dict):
+        lines.append(f"Portrait input 256×256 ({portrait.get('sharpness_method')}), diagnostic comparison")
+        lines.append(f"  Sharpness {value(portrait, 'sharpness')} · focus {value(portrait, 'focus_sharpness')} · "
+                     f"motion {value(portrait, 'motion_sharpness')} · {portrait.get('sharpness_split_reason')}")
+        evidence = portrait.get('sharpness_split_diagnostics')
+        if isinstance(evidence, dict):
+            lines.append(f"  0°, 90°, 45°, 135° · edge counts {evidence.get('edge_counts')} · tiles {evidence.get('tile_counts')}")
+    retry = quality.get('face_edge_retry')
+    if isinstance(retry, dict):
+        lines.append(f"Directional mask retry at 112×112 (diagnostic only) · {retry.get('reason')}")
+        lines.append(f"  Focus {value(retry, 'focus_sharpness')} · motion {value(retry, 'motion_sharpness')}"
+                     f" · fit residual {value(retry, 'fit_residual', 3)}")
+        lines.append(f"  0°, 90°, 45°, 135° · edge counts {retry.get('edge_counts')} · tiles {retry.get('tile_counts')}")
+        partial = retry.get('three_directions')
+        if isinstance(partial, dict):
+            lines.append(f"Three-direction fit · ranges after omitting one spatial tile at a time "
+                         f"({partial.get('tiles', '?')} tiles)")
+            for label, key in [('Focus', 'focus_range'), ('Motion', 'motion_range')]:
+                bounds = partial.get(key)
+                if isinstance(bounds, (list, tuple)) and len(bounds) == 2 and all(valid(v) for v in bounds):
+                    lines.append(f"  {label} {bounds[0]:.1f}–{bounds[1]:.1f}")
+        elif 'three_directions' in retry:
+            lines.append("Three directions had support, but the tile checks could not produce a valid range.")
+    elif size == [112, 112] and not portrait and quality.get('sharpness_split_reason') in (
+            'insufficient_edge_support', 'no_foreground_interior'):
+        lines.append("Face retry evidence was not retained. Rerun recognition for this scene to collect it.")
     return lines
 
 
