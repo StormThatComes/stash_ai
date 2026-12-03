@@ -13,10 +13,7 @@ def foreground_mask(person):
             or details.get('bounds') != list(person['bounds'])):
         return None
     left, top, right, bottom = person['bounds']
-    try:
-        mask = unpack_mask(packed, right-left, bottom-top)
-    except (ValueError, TypeError):
-        return None
+    mask = unpack_mask(packed, right-left, bottom-top)
     area = int(np.count_nonzero(mask))
     return (mask, area) if area else None
 
