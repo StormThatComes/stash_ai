@@ -105,6 +105,8 @@ class RTMO:
 
 class SeededPose:
     """Reuse the actual one-stage output for optional mask-only SAM processing."""
+    batch_size = 1  # Apply each person's mask without buffering an inference batch.
+
     def predict_many(self,frames):
         result=[]
         for image,bounds in frames:

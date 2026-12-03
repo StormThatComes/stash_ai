@@ -112,6 +112,13 @@ class Stage:
         else:self.pool.put(self.key,model,self.device)
 
 
+class BatchedPoseStage(Stage):
+    """Expose the person batch limit without acquiring the pose model."""
+    def __init__(self, key, loader, device, *, batch_size):
+        super().__init__(key, loader, device)
+        self.batch_size = batch_size
+
+
 class Encoder(Stage):
     def __init__(self,config,loader,device):
         from .encoder_resize import BodyResize
