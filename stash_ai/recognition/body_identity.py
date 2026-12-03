@@ -15,7 +15,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v57-assigned-face-anchors'
+LOCAL_POLICY_VERSION = 'body-local-v58-bank-support-proof'
 
 
 def defaults():
@@ -505,10 +505,14 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             mean,minimum,person,bank,admissible,_=chosen
             runner,rival=max(((r[5],r[2]) for r in ranked if r[2]!=person),default=(-1.,None))
             good=admissible and mean-runner>=settings['ambiguity_margin']
+            # Single modes have cached independent votes. Cross-look banks already
+            # contain only the independent witnesses selected by FrozenSeeds.rank.
+            support = frozen.support.get(id(bank), len(bank))
             decisions[row['id']]=dict(person=person if good else None,status='accepted' if good else 'withheld',
                 role='auxiliary',reason='frozen_face_body_bank' if good else 'ambiguous_or_insufficient_face_body_bank',
                 score=mean,minimum=minimum,runner=runner,rival=rival,query_owner=person,threshold=settings['match_threshold'],
                 required_margin=settings['ambiguity_margin'], cohesion_threshold=settings['cohesion_threshold'],
+                independent_support=support, required_support=settings['attach_min_support'],
                 reference_count=len(bank), witness_ids=[w['id'] for w in bank[:8]])
             cue_choices[row['id']] = ranked
             if not good and anchor(row,settings):

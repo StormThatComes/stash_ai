@@ -189,7 +189,9 @@ class UnassignedReader:
                     item = _decision(member, proof, self.body_policy)
                     decisions.append(item)
                     metrics, refs = explain.terminal_body_evidence(proof, row['face'])
-                    variants.append(_variant(item, {k: metrics[k] for k in explain.BODY_MEASUREMENTS if k in metrics}, refs))
+                    variant = _variant(item, {k: metrics[k] for k in explain.BODY_MEASUREMENTS if k in metrics}, refs)
+                    variant['bank_checks'] = explain.bank_checks(proof)
+                    variants.append(variant)
                 elif row['face']:
                     associations.append(dict(kind='face', observation=row['face'], label='Linked face'))
             trace = dict(status='unassigned', role='no accepted membership', decisions=variants,
