@@ -22,7 +22,7 @@ from tests.test_recognition_contact_upper_body import get_mask, set_mask
 
 
 @pytest.mark.parametrize('mask_case,peer_reason', [
-    ('absent', 'peer_mask_unavailable'), ('malformed', 'peer_mask_unavailable'),
+    ('absent', 'peer_mask_unavailable'), ('invalid', 'peer_mask_unavailable'),
     ('lower_body', 'peer_mask_clear'),
     ('face', 'peer_mask_contact'), ('shoulder_band', 'peer_mask_contact'),
 ])
@@ -39,8 +39,8 @@ def test_cue_96_from_collection_to_contact_assignment(tmp_path, mask_case, peer_
         elif mask_case == 'shoulder_band':
             mask[124, 95-80] = True  # Outside the face, four pixels off the shoulder line.
         set_mask(peer, mask)
-        if mask_case == 'malformed':
-            peer['pose_refinement']['overlap_mask'] = 'truncated'
+        if mask_case == 'invalid':
+            peer['pose_refinement']['mask_valid'] = False
 
     people = [own, peer]
     settings = load(root=tmp_path)
@@ -78,6 +78,13 @@ def test_cue_96_from_collection_to_contact_assignment(tmp_path, mask_case, peer_
     assert check['temporal']['neighbours'] == []
     details = '\n'.join(describe(check))
     assert ('No usable competing mask' if peer_reason == 'peer_mask_unavailable' else 'Competing foreground covers') in details
+
+
+def test_corrupt_packed_mask_cannot_supply_a_contact_veto():
+    face, own, peer = paired_scene()
+    peer['pose_refinement']['overlap_mask'] = 'truncated'
+    proof = measure(face, own, [own, peer], face_id='face')
+    assert proof['confirmed'] and proof['upper_body']['peers'][0]['reason'] == 'peer_mask_unavailable'
 
 
 @pytest.mark.parametrize('order', [(0, 1, 2), (2, 0, 1), (1, 2, 0)])

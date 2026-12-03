@@ -90,7 +90,10 @@ def _mask(person, cache):
     key = id(person)
     if key not in cache:
         from .body_overlap import foreground_mask
-        cache[key] = foreground_mask(person)
+        try:
+            cache[key] = foreground_mask(person)
+        except (ValueError, TypeError):
+            cache[key] = None
     return cache[key]
 
 
