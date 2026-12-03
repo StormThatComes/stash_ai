@@ -3,6 +3,7 @@ from collections import OrderedDict
 from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 from contextlib import AbstractContextManager, nullcontext
 from queue import Empty
+from .profiling import file_profile, file_stage
 import multiprocessing
 import signal
 import time
@@ -73,6 +74,11 @@ def work(request):
         finally:
             if _reuse is not None:
                 _reuse.completed()
+
+
+def profiled_work(task):
+    from .command_profile import worker
+    return worker(work, task)
 
 
 class Trials(AbstractContextManager):
@@ -155,7 +161,7 @@ class Trials(AbstractContextManager):
                 self.executor = ProcessPoolExecutor(max_workers=self.execution.trials,
                     mp_context=multiprocessing.get_context('spawn'), initializer=initialize,
                     initargs=(self.event, self.updates, context, images, slots, self.delta_directory, self.cpu_state))
-            future = self.executor.submit(work, task)
+            future = self.executor.submit(profiled_work if file_profile.get() is not None else work, task)
         self.pending[name] = settings, future
         self.dispatched[name] = time.monotonic()
         self.peak = max(self.peak, len(self.pending))
@@ -171,10 +177,15 @@ class Trials(AbstractContextManager):
             if future is not None and future.done() and name not in self.ready:
                 try:
                     result = future.result()
-                except BaseException:
+                except BaseException as error:
+                    if stages := getattr(error, 'worker_stage_profile', None):
+                        file_profile.get().merge_worker(stages)
+                        del error.worker_stage_profile
                     if stopping:
                         continue
                     raise
+                if stages := result.pop('_worker_stage_profile', None):
+                    file_profile.get().merge_worker(stages)
                 self.ready[name] = result
                 if self.journal:
                     self.journal.save_raw_result(name, settings, result, delta_directory=self.delta_directory)
@@ -258,7 +269,8 @@ class Trials(AbstractContextManager):
         settings, future = self.pending[name]
         while future is not None and not future.done():
             self.harvest()
-            wait((future,), timeout=.2)
+            with file_stage('Wait for trial workers'):
+                wait((future,), timeout=.2)
         self.harvest()
         if not restored:
             self.event_record('retire', name)
@@ -322,11 +334,13 @@ class Trials(AbstractContextManager):
                     if available:
                         name = available[0]
                         break
-                    wait([f for _, f in self.pending.values()], timeout=.2, return_when=FIRST_COMPLETED)
+                    with file_stage('Wait for trial workers'):
+                        wait([f for _, f in self.pending.values()], timeout=.2, return_when=FIRST_COMPLETED)
             elif independent and self.pending[name][1] is not None and not self.pending[name][1].done():
                 active = [future for _, future in self.pending.values() if future is not None and not future.done()]
                 if active:
-                    wait(active, timeout=.2, return_when=FIRST_COMPLETED)
+                    with file_stage('Wait for trial workers'):
+                        wait(active, timeout=.2, return_when=FIRST_COMPLETED)
                     if not self.pending[name][1].done() and not self.wait_reason and not exhausted:
                         continue
             yield self.retire(name)

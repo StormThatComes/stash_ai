@@ -95,6 +95,10 @@ def solver_scope(function):
             with heartbeat('initialization', kwargs.get('progress'), 'Plan solver resources'), metrics.stage('Plan solver resources'):
                 execution = plan(config, kwargs["execution"], source=args[0] if args else kwargs.get('db'),
                                  scope=goals['scope'], namespace=goals['namespace']) if kwargs.get("execution") is not None else None
+            from .profiling import file_profile
+            capture = file_profile.get()
+            if capture is not None:
+                capture.solver_execution = execution.document() if execution else dict(trials=1, scheduling='serial')
             if progress.telemetry_enabled:
                 if execution is not None:
                     from .report_metrics import admitted_cpus

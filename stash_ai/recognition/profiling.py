@@ -1,6 +1,6 @@
 """Opt-in bounded rebuild measurements. Never retain SQL, IDs or embeddings."""
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import wraps
 import time
@@ -202,6 +202,12 @@ def profile(database, enabled):
 
 
 _pipeline = ContextVar('recognition_pipeline_profile', default=None)
+file_profile = ContextVar('recognition_file_profile', default=None)
+
+
+def file_stage(name, *, boundary=False):
+    capture = file_profile.get()
+    return capture.stage(name, boundary=boundary) if capture is not None else nullcontext()
 
 
 class _Pipeline:
@@ -243,15 +249,18 @@ def pipeline_scope(enabled, *, cuda_sample_every=0):
 def pipeline_bind(function):
     """Capture only telemetry for an owned thread task, never DB/model contexts."""
     state = _pipeline.get()
-    if state is None:
+    capture = file_profile.get()
+    if state is None and capture is None:
         return function
 
     @wraps(function)
     def call(*args, **kwargs):
         token = _pipeline.set(state)
+        file_token = file_profile.set(capture)
         try:
             return function(*args, **kwargs)
         finally:
+            file_profile.reset(file_token)
             _pipeline.reset(token)
     return call
 
@@ -286,29 +295,33 @@ def pipeline_snapshot():
             counts=dict(state.counts), **gpu)
 
 
-@contextmanager
 def pipeline_timing(name):
     state = _pipeline.get()
     if state is None:
-        yield
-        return
-    started, failed = time.perf_counter(), False
-    try:
-        yield
-    except (StopIteration, StopAsyncIteration):
-        raise  # Normal iterator exhaustion is not an operational failure.
-    except BaseException:
-        failed = True
-        raise
-    finally:
-        state.record(name, time.perf_counter()-started, failed)
+        return file_stage(name)
+    return _pipeline_timing(state, name)
+
+
+@contextmanager
+def _pipeline_timing(state, name):
+    with file_stage(name):
+        started, failed = time.perf_counter(), False
+        try:
+            yield
+        except (StopIteration, StopAsyncIteration):
+            raise  # Normal iterator exhaustion is not an operational failure.
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            state.record(name, time.perf_counter()-started, failed)
 
 
 def pipeline_stage(name):
     def decorate(function):
         @wraps(function)
         def call(*args, **kwargs):
-            if _pipeline.get() is None:
+            if _pipeline.get() is None and file_profile.get() is None:
                 return function(*args, **kwargs)
             with pipeline_timing(name):
                 return function(*args, **kwargs)

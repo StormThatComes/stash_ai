@@ -7,6 +7,7 @@ import time
 from tqdm import tqdm
 
 from .console_layout import WindowRate, clock, compact
+from .profiling import file_stage
 
 from stash_ai.runtime.console import status, activity, current_report, phase, skipped
 
@@ -64,7 +65,7 @@ class RunProgress:
         index = self.plan.index(name)
         self._skip_until(index)
         self.cursor = index + 1
-        with phase(self.report, name, phase_step=f'{index + 1}/{len(self.plan)}', **values):
+        with file_stage(name, boundary=True), phase(self.report, name, phase_step=f'{index + 1}/{len(self.plan)}', **values):
             # Liveness belongs to this phase, not a previous scan or replay.
             with self.report.console.lock:
                 self.report.console.completed = None
@@ -150,12 +151,12 @@ def heartbeat_line(row, fields, *, verbose=False):
 
 
 @contextmanager
-def stage(label, **values):
+def stage(label, *, profile_resources=False, **values):
     observer = _update_observer.get()
     if observer is not None:
         observer('stage', dict(label=label, **values))
     try:
-        with _stage(label, **values):
+        with file_stage(label, boundary=profile_resources), _stage(label, **values):
             yield
     finally:
         if observer is not None:

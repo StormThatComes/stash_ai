@@ -9,7 +9,7 @@ from stash_ai.runtime.cleanup import closing, cleanup
 from stash_ai.runtime.console import present, status, activity, phase, skipped
 from stash_ai.runtime.report import RunReport
 from .config import digest
-from .profiling import pipeline_stage, pipeline_timing, pipeline_snapshot
+from .profiling import file_stage, pipeline_stage, pipeline_timing, pipeline_snapshot
 from .database import FaceDatabase, encoded
 from .models import ASSETS, ensure_assets, load_backend, namespace
 from .backend import LazyBackend
@@ -414,7 +414,7 @@ def _execute(args, config, *, services, display):
                 resource_error = None
                 before_cleanup = report.counts['cleanup_failures']
                 try:
-                    with phase(report, 'Recognition resource cleanup'):
+                    with file_stage('Recognition resource cleanup', boundary=True), phase(report, 'Recognition resource cleanup'):
                         gpu.release('final', actions, stop=stop)
                 except BaseException as error:
                     resource_error = error
@@ -426,7 +426,7 @@ def _execute(args, config, *, services, display):
                     display.recognition = outcome
                     # History stays on its SQLite owner, even while a worker's
                     # resources must remain quarantined. Preserve any primary.
-                    with phase(report, 'Recognition final history'):
+                    with file_stage('Recognition final history', boundary=True), phase(report, 'Recognition final history'):
                         cleanup([('collect recognition error summary', collect_errors),
                              ('render recognition error summary', show_errors),
                              ('finish recognition history', finish_history)],
@@ -437,7 +437,8 @@ def _execute(args, config, *, services, display):
                     if outcome == 'success' and not portraits_only:
                         from .db_retention import after_run, format_report
                         try:
-                            retained = after_run(database, config, run, api_key=key)
+                            with file_stage('Recognition auto prune', boundary=True):
+                                retained = after_run(database, config, run, api_key=key)
                         except KeyboardInterrupt:
                             display.retention = 'interrupted'
                             raise
@@ -610,7 +611,7 @@ def _rebuild_scenes(database, client, config, scope, selected, display, gpu, ui,
     reconciling = True
     reconcile_scene = 'selected scenes'
     try:
-        with phase(report, 'Recognition Stash reconciliation'):
+        with file_stage('Recognition Stash reconciliation', boundary=True), phase(report, 'Recognition Stash reconciliation'):
             with work('Reconcile previous merges', 1, unit='step', position=0) as merges:
                 reconcile_legacy_merges(database, client, scope, [s['scene'] for s in selected])
                 merges.advance()

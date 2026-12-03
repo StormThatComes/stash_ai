@@ -61,6 +61,8 @@ class RecognitionParser(argparse.ArgumentParser):
             if result.sweep is not None and result.cue_index is None:
                 self.error('--sweep requires --cue-index.')
         if result.command == 'report-merge':
+            if result.profile_json and not result.solve:
+                self.error('--profile-json requires --solve.')
             for field in ('solver_cpus', 'solver_trials'):
                 value = getattr(result, field)
                 if value is not None and not 1 <= value <= 16:
@@ -202,6 +204,8 @@ def parser():
     repair.add_argument('--faces-db', type=Path, help='Existing recognition database; overrides storage.database.')
     run = commands.add_parser('run', allow_abbrev=False, help='Recognize selected scenes and publish eligible people.')
     _arguments(run)
+    profile_help = 'Write aggregate stage timings and measured resource usage to a new JSON file.'
+    run.add_argument('--profile-json', metavar='FILE', type=Path, help=profile_help)
     run.add_argument('--check-config', action='store_true',
         help='Print advisory threshold diagnostics to stderr before recognition.')
     run.add_argument('--scene-range', action='append', type=scene_range, metavar='START-END',
@@ -415,6 +419,7 @@ def parser():
     merge_report.add_argument('--solver-scheduling', choices=('batch', 'async'), default='batch', help='Deterministic batches or completion-driven search; both support checkpoint resume.')
     merge_report.add_argument('--profile-solver', '--profile-report', dest='profile_solver', action='store_true',
         help='Profile report execution and optional solver trials; final output cost is included in the stderr summary.')
+    merge_report.add_argument('--profile-json', metavar='FILE', type=Path, help=profile_help + ' Requires --solve.')
     merge_report.add_argument('--solver-sampler', choices=('heuristic','tpe'), default='heuristic', help='Optional learned proposal lane alongside heuristics; TPE uses Optuna included in the CPU/GPU profiles.')
     merge_report.add_argument('--compare-anchor-rules', action='store_true',
         help='Reserve up to two trials to compare whole regional anchor rules with the best configured-rule trial.')
@@ -460,8 +465,13 @@ def main(argv=None, *, services=None):
             validate_outputs(configured, (args.faces_db,))
         if args.command == 'report-merge':
             validate_outputs(config, (args.output, args.yaml_output, args.checkpoint))
-        with invocation(config):
-            return _execute(args, config, services)
+        def dispatch():
+            with invocation(config):
+                return _execute(args, config, services)
+        if args.profile_json is not None:
+            from .command_profile import execute as profile_command
+            return profile_command(args, config, dispatch)
+        return dispatch()
     return _execute(args, config, services)
 
 
