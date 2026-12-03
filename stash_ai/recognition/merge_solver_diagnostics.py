@@ -92,7 +92,7 @@ def fair_queries(db, config, goals, selected, births, limit, *, visits=None, pri
         group_streams.append((order(group_ids), weave(member_streams)))
     ordered = weave(group_streams)
     from itertools import islice
-    return set(islice(ordered,max(0,limit))), eligible
+    return set(islice(ordered, min(eligible, max(0, limit)))), eligible
 
 
 def _face_payloads(db, rows):

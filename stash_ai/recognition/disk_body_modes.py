@@ -57,7 +57,7 @@ class ComparisonBudget:
 
     def score(self,left,right):
         if self.count>=self.limit:
-            raise ResourceLimit('Body appearance construction exceeds sapiensid.execution.max_witness_comparisons.')
+            raise ResourceLimit(f'Body appearance construction exceeds execution.rebuild.body.max_witness_comparisons={self.limit}.')
         result=float(np.dot(left,right));self.count+=1
         self.progress.advance()
         return result

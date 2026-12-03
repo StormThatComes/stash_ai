@@ -44,8 +44,10 @@ def local_scene(db, config, references, query_domain):
     return item, ids
 
 
-def observed_scene(db, config, item, goals):
+def observed_scene(db, config, item, goals, *, hint_comparisons=None):
     observer = QueryFeedback(goals)
+    if hint_comparisons is not None:
+        observer.local_budget.start(observer.visits, hint_comparisons)
     with observe_queries(observer):
         _, _, decisions = scene_plan(db, item['scan'], config)
     return decisions, observer.finish(config)
@@ -83,7 +85,7 @@ def test_local_body_proposal_replays_across_page_boundary(tmp_path, count):
                 'accepted', 'auxiliary', membership[ids[0]])
 
 
-def test_local_body_hint_uses_production_rival_and_discards_partial_ranking(tmp_path, monkeypatch):
+def test_local_body_hint_uses_production_rival_and_discards_partial_ranking(tmp_path):
     count = 257
     config = configuration(tmp_path)
     config.data['sapiensid']['identities'].update(mixed_mask_score_penalty=.1, match_threshold=.78,
@@ -101,8 +103,7 @@ def test_local_body_hint_uses_production_rival_and_discards_partial_ranking(tmp_
         assert set(hint['witnesses']) == set(ids[count:-1])
         assert (hint['mean'], hint['minimum'], hint['gap']) == pytest.approx((chosen['score'], chosen['minimum'], .06))
         assert chosen['runner'] == pytest.approx(.74)
-        monkeypatch.setattr('stash_ai.recognition.local_body_hints.COMPARISON_LIMIT', 1)
-        limited, feedback = observed_scene(db, config, item, goals)
+        limited, feedback = observed_scene(db, config, item, goals, hint_comparisons=1)
         assert limited == decisions
         assert feedback['local_body'] == [] and 'local_body_budget' in feedback['truncation_reasons']
         coverage, = feedback['local_body_coverage']

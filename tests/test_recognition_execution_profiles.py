@@ -25,6 +25,49 @@ def test_policy_is_inherited_and_solver_only_overrides_execution(tmp_path):
         load(base,solver_profile=True)
 
 
+def test_body_diagnostics_use_shared_witness_limit_and_sparse_solver_override(tmp_path, monkeypatch):
+    from contextlib import closing
+    from stash_ai.recognition.body_global_search import Evidence
+    from stash_ai.recognition.config_layout import v2_document
+    from stash_ai.recognition.fragmentation_report import _open_readonly
+    from stash_ai.recognition.merge_goals import resolve
+    from stash_ai.recognition.merge_solver import measured_options
+    from tests.test_recognition_body_integration import seeded
+
+    seed, _, _, _ = seeded(tmp_path)
+    policy = v2_document(seed.data)
+    execution = policy.pop('execution')
+    execution['rebuild']['body']['max_witness_comparisons'] = 1_000_000_000
+    shared = tmp_path / 'facial_recognition_execution.yml'
+    shared.write_text(yaml.safe_dump(dict(version=2, execution=execution)))
+    base = tmp_path / 'facial_recognition.yml'
+    base.write_text(yaml.safe_dump(dict(policy, execution_file=shared.name)))
+    override = tmp_path / 'facial_recognition_solver.yml'
+
+    # Start at the former ceiling without computing a million dot products in CI.
+    init = Evidence.__init__
+    def at_million(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        self.stats['body_witness_comparisons'] = 1_000_000
+    monkeypatch.setattr(Evidence, '__init__', at_million)
+
+    def coverage(db, overrides):
+        override.write_text(yaml.safe_dump(dict(version=2, execution=overrides)))
+        config = load(base, database=seed.database, solver_profile=True)
+        goals = resolve(db, config, [['900', '901']])
+        diagnostics = {}
+        measured_options(db, config, goals, hybrid=diagnostics)
+        return diagnostics['measurement_coverage']['body'], diagnostics['independent_person']
+
+    with closing(_open_readonly(seed.database)) as db:
+        status, evidence = coverage(db, {})
+        assert status['complete']
+        assert evidence['search']['body_witness_comparisons'] > 1_000_000
+        status, _ = coverage(db, {'rebuild': {'body': {'max_witness_comparisons': 1_000_000}}})
+        assert not status['complete'] and status['reason'] == 'diagnostic_resource_limit'
+        assert 'execution.rebuild.body.max_witness_comparisons=1000000' in status['detail']
+
+
 def test_explicit_legacy_solver_next_to_a_split_policy_keeps_its_own_threshold(tmp_path):
     (tmp_path/'facial_recognition.yml').write_text('version: 2\nexecution_file: facial_recognition_execution.yml\n')
     solver = tmp_path/'facial_recognition_solver.yml'

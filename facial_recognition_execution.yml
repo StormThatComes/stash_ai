@@ -166,17 +166,17 @@ execution:
     body:
       # Limits for hybrid and body matching plans.
       max_candidate_pairs: 1000000
-      # Maximum nominated identity pairs per hybrid/global body plan, not embedding pairs. Range: positive
-      # integer.
+      # Maximum nominated identity pairs per hybrid/global body plan. Solver diagnostics use the same limit.
+      # Range: positive integer.
       max_witness_comparisons: 100000000
-      # Maximum exact vector comparisons per body scene/global pass, including face vetoes. Range: positive
-      # integer.
+      # Maximum exact vector comparisons per body scene/global pass, including face vetoes. Solver diagnostics
+      # count their work separately against this limit. Range: positive integer.
       reference_mb: 4096
       # Budget in MB for body/hybrid reference banks, metadata and lookup working arrays. Range: >=
       # 9.5367431640625e-07 MB; fractions allowed.
       plan_mb: 2048
-      # Budget in MB for retained body/hybrid matching plans and decision proofs. Range: >= 9.5367431640625e-07
-      # MB; fractions allowed.
+      # Budget in MB for retained body/hybrid matching plans, decision proofs and solver diagnostic plans.
+      # Range: >= 9.5367431640625e-07 MB; fractions allowed.
   solver:
     # Solver configuration policy and strategy comparison on retained training evidence.
     strict: true

@@ -119,8 +119,7 @@ class QueryFeedback:
         self.passes += 1
         pass_id = self.passes
         settings = config.data['sapiensid']['matching']
-        from .solver_measurement_budget import LIMITS
-        limits = {k:min(v,config.data['sapiensid']['execution'][k]) for k,v in LIMITS.items()}
+        limits = config.data['sapiensid']['execution']
         from .merge_solver_diagnostics import fair_queries
         bank_count = max(1, sum(i.person not in births for i,_,_,_ in banks))
         quota = max(0, (limits['max_candidate_pairs']-self.comparisons)//bank_count)

@@ -51,14 +51,16 @@ def test_simulation_of_same_identity_keeps_success_status(tmp_path):
     assert report['simulation']['trials']['baseline']['requested_pair']['fully_merged']
 
 
-def test_query_witness_budget_truncates_only_diagnostics(tmp_path):
+@pytest.mark.parametrize(('limit', 'previous'), [(1, 0), (1_000_000_000, 1_000_000)])
+def test_query_witness_budget_truncates_only_diagnostics(tmp_path, limit, previous):
     from tests.test_recognition_merge_solver_exploration import auxiliary_goals
     from stash_ai.recognition.merge_solver_feedback import QueryFeedback
     from stash_ai.recognition.hybrid_query_observer import observe_queries
     config,goals=auxiliary_goals(tmp_path)
     observer=QueryFeedback(goals);original=observer.begin
+    observer.witness_comparisons = previous
     def limited(db,banks,settings,births):
-        data=plain(settings.data);data['sapiensid']['execution']['max_witness_comparisons']=1
+        data=plain(settings.data);data['sapiensid']['execution']['max_witness_comparisons']=limit
         return original(db,banks,replace(settings,data=data),births)
     observer.begin=limited
     with closing(_open_readonly(config.database)) as db:
@@ -66,19 +68,24 @@ def test_query_witness_budget_truncates_only_diagnostics(tmp_path):
         with observe_queries(observer):actual=evaluate(config,goals,db)['trials']['baseline']['goal_result']
     report=observer.finish(config)
     assert expected==actual
-    assert report['witness_comparisons'] <= 1
-    assert 'max_witness_comparisons' in report['truncation_reasons']
-    assert not report['proposals']
+    if limit == 1:
+        assert report['witness_comparisons'] <= limit
+        assert 'max_witness_comparisons' in report['truncation_reasons']
+        assert not report['proposals']
+    else:
+        assert previous < report['witness_comparisons'] <= limit
+        assert 'max_witness_comparisons' not in report['truncation_reasons']
 
 
 def test_local_hint_budget_reserves_late_scenes_and_rotates_overflow(monkeypatch):
     from stash_ai.recognition import local_body_hints as hints
     goals=dict(groups=[dict(index=0,members=[dict(observations=[dict(id=str(i),scene=str(i)) for i in range(4)])])])
     monkeypatch.setattr(hints,'HINT_LIMIT',2)
-    first=hints.Budget(goals);first.start({})
+    first=hints.Budget(goals);first.start({}, comparison_limit=5)
     early=first.allocation(dict(id='0'))[1];late=first.allocation(dict(id='1'))[1]
     early['hints']=early['hint_limit'];early['comparisons']=early['comparison_limit']
     assert late['hints']==0 and late['comparisons']==0
     assert sum(a['hint_limit'] for a in first.allocations.values())==2
-    second=hints.Budget(goals);second.start({'0':1,'1':1})
+    assert sum(a['comparison_limit'] for a in first.allocations.values()) + first.spare_comparisons == 5
+    second=hints.Budget(goals);second.start({'0':1,'1':1}, comparison_limit=5)
     assert {key[1] for key in second.allocations}=={'2','3'}

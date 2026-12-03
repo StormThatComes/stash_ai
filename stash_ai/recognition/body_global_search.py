@@ -169,7 +169,7 @@ class Evidence:
         charged=self.stats['body_witness_comparisons']+self.stats['face_witness_comparisons']+count
         if charged>self.limit:
             raise ResourceLimit(f'Global body witness comparisons {charged} exceed '
-                f'sapiensid.execution.max_witness_comparisons={self.limit}; '
+                f'execution.rebuild.body.max_witness_comparisons={self.limit}; '
                 f"candidate pairs={self.stats['candidate_pairs']}.")
         self.stats[kind+'_witness_comparisons']+=count
 
@@ -367,7 +367,7 @@ class Search:
                     limit=self.config.data['sapiensid']['execution']['max_candidate_pairs']
                     if self.stats['candidate_pairs']>limit:
                         raise ResourceLimit(f"Global body candidate pairs {self.stats['candidate_pairs']} exceed "
-                            f'sapiensid.execution.max_candidate_pairs={limit}; identities={len(self.identities)}.')
+                            f'execution.rebuild.body.max_candidate_pairs={limit}; identities={len(self.identities)}.')
                     yield pair
 
     def nearest(self,lanes,pairs):

@@ -327,8 +327,12 @@ Each trial's `solver_feedback` contains query-stage blockers, separation interva
 and retained quality measurements. The selected trial's feedback is also available
 in `explanation.solver_feedback`. Query comparisons include all competing cores,
 but the report retains desired routes and compact unwanted witnesses rather than
-a full corpus matrix. Configured SapiensID candidate-pair and plan-memory limits
-also bound the query observer. If that diagnostic budget runs out, it discards the
+a full corpus matrix. The solver reads `max_candidate_pairs`, `max_witness_comparisons`
+and `plan_mb` from `execution.rebuild.body` in the effective execution profile.
+Each diagnostic pass counts its own work separately from replay. The query observer
+tracks its work across passes within a trial, and local body hints divide their
+witness budget across goal sets and scenes. Raising these limits can increase the
+time spent measuring hints. If the query observer exhausts its budget, it discards the
 partly measured query, reports `truncated`, `truncation_reasons` and
 `skipped_query_visits`, and continues with complete hints and independent probes.
 An incomplete competitor scan never supplies a supposedly safe gap. Production

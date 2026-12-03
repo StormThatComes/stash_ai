@@ -33,8 +33,8 @@ execution:
       # Budget in MB for body/hybrid reference banks, metadata and lookup working arrays. Range: >=
       # 9.5367431640625e-07 MB; fractions allowed.
       plan_mb: 256
-      # Budget in MB for retained body/hybrid matching plans and decision proofs. Range: >= 9.5367431640625e-07
-      # MB; fractions allowed.
+      # Budget in MB for retained body/hybrid matching plans, decision proofs and solver diagnostic plans.
+      # Range: >= 9.5367431640625e-07 MB; fractions allowed.
     face:
       # Memory budget for retained face reference banks.
       reference_mb: 1024
