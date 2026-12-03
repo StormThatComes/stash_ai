@@ -41,14 +41,18 @@ def resolve_pending(db, policy, config, *, scans=None):
         f'ON o.id={address(db,"c")} WHERE c.policy=? AND c.person IS NOT NULL '
         "AND c.status IN ('accepted','pending') AND o.rejected IS NULL " + condition +
         'ORDER BY c.person,o.scan,o.cue,o.id', parameters)
-    threshold = max(config.data['recognition']['match_threshold'],
-                    config.data['recognition']['cooccurrence_merge_threshold'])
-    for row in conflicting_claims(rows, threshold, deduplicate=config.data['clustering'].get('deduplicate_detections',False)):
+    for row, proof in pending_conflicts(rows, config):
         if row['status'] != 'pending':
             continue
-        proof = dict(identity=row['person'], scan=row['scan'], cue=row['cue'],
-                     threshold=threshold, simultaneous=True)
         db.execute("UPDATE candidates SET person=NULL,status='withheld',payload=json_set(payload,"
             "'$.prior_reason',json_extract(payload,'$.reason'),'$.reason','co_present_identity_conflict',"
             "'$.decision_conflict',json(?)) WHERE id=? AND status='pending'",
             (encoded(proof), row['candidate']))
+
+
+def pending_conflicts(rows, config):
+    threshold = max(config.data['recognition']['match_threshold'],
+                    config.data['recognition']['cooccurrence_merge_threshold'])
+    for row in conflicting_claims(rows, threshold, deduplicate=config.data['clustering'].get('deduplicate_detections',False)):
+        yield row, dict(identity=row['person'], scan=row['scan'], cue=row['cue'],
+                        threshold=threshold, simultaneous=True)

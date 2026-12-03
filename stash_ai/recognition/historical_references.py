@@ -554,10 +554,10 @@ def reconcile(database,replay,selected,config,scope,namespace,fingerprint,*,prog
             "'$.reason',?,'$.historical_reference',json(?)) WHERE id=?",(target,reason,encoded(proof),row['candidate']))
         bindings[target]=target
     from .cohort_resolution import recover
-    recover(replay,groups,history,config,bindings,source_ids=partial_sources)
+    retained = recover(replay,groups,history,config,bindings,source_ids=partial_sources)
     # Preserve independently recovered members and the cohort verdict on its outlier.
     # Only a source still owning its local candidates can publish a duplicate birth.
     for source, proof in pending_births.items():
-        if source not in bindings:
+        if source not in bindings and source not in retained:
             defer_birth(replay,source,proof)
     return bindings
