@@ -677,20 +677,27 @@ migration is required; raw observations and decisions remain the source of truth
 
 ### Supported cohorts and unresolved outliers
 
-A failed whole-group historical match can now recover independently matched
-cohorts without publishing another identity for their unmatched observations.
-All queries use the original frozen bank, preserve identity-level competition
-and co-presence checks, and repeat exact-medoid support checks after resolving
-simultaneous claims. Recovered members are attachments. Unmatched observations
-remain `cohort_unresolved`; reports include the frozen source, proposed independent
-support and total support in `cohort_resolution`.
+A partial match can dissolve a local group only when more than half of its
+independent evidence passes the final checks. Both selected and historical
+comparisons count independent times and crops after simultaneous conflicts,
+identity competition and per-view support checks. At 2 of 343, the group stays
+assigned. At 8 of 9, eight supported attachments can move and one isolated
+outlier can become `cohort_unresolved`.
 
-Selected-fragment repairs use the existing global-view neighbour shortlist;
-small groups without a confirmed view are considered separately. A selected
-repair requires a strict majority of independent cue times, an unresolved
-remainder, and no target that is itself being repaired. Higher coverage resolves
-unequal proposals; equal cycles remain unchanged. This avoids replay-order chains
-and avoids another exhaustive all-identity scan for unrelated selected people.
+A coherent remainder can keep its identity even when a majority moves. It needs
+at least two independent strict anchors and must meet the configured minimum
+identity support. Its members must match its own bounded strict references.
+A split requires independently supported transfers that beat the strongest
+remaining source reference by the applicable ambiguity margin. A majority can
+still recover a single identity when the evidence cannot establish two distinct cores. Retained members keep their original roles
+and transfers are attachments. The recorded `cohort_resolution` includes the
+proposed and finally accepted independent support, total support, and whether
+the source was retained.
+
+Selected-fragment repairs use the global-view neighbour shortlist and also
+consider small groups without a confirmed view. They require an unmatched
+remainder and exclude targets that are themselves being repaired. All proposals
+use frozen references from before the transfers.
 
 View training now accepts adjacent pose categories near the same uncertainty
 boundary used by matching. Every observed direction must remain compatible;

@@ -1,15 +1,14 @@
 """Recover independently matched cohorts without publishing their outliers.
 
 Every query sees the original frozen bank. A selected-fragment repair additionally
-requires a strict majority of independent times, some unmatched evidence, and a
-higher coverage than any target that is itself proposed for repair. Equal cycles
-stay unresolved. No recovered query becomes another query's reference.
+requires unmatched evidence and higher coverage than any target also proposed
+for repair. Equal cycles stay unresolved.
 """
 from dataclasses import replace
 
 from .clustering import Group,_groups,matching_policy,vector,co_presence_allows
 from .database import encoded
-from .decision_resolution import resolve_pending
+from . import cohort_repair
 from .global_views import _cooccurs
 from .progress import tracking
 from .scoring import scoped
@@ -20,10 +19,11 @@ def recover(db,groups,history,config,bindings,*,selected_only=False,source_ids=N
     from .historical_references import rank
     from .anchor_views import _competing_anchor
     policy=matching_policy(config)
-    from .independent_evidence import count, grouped_counts
+    from .independent_evidence import count
     minimum=config.data['clustering']['view_attach_min_support']
-    db.execute('CREATE TEMP TABLE cohort_claims(observation TEXT PRIMARY KEY,candidate TEXT,source TEXT,target TEXT,mode TEXT,medoids TEXT,proof TEXT)')
+    db.execute('CREATE TEMP TABLE cohort_claims(observation TEXT PRIMARY KEY,candidate TEXT,source TEXT,target TEXT,mode TEXT,medoids TEXT,proof TEXT,veto TEXT,conflict TEXT,separated INTEGER NOT NULL)')
     try:
+        db.execute('CREATE INDEX temp.cohort_by_source ON cohort_claims(source)')
         totals={}
         for group in groups:
             if group.identifier in bindings or (source_ids is not None and group.identifier not in source_ids):
@@ -65,31 +65,32 @@ def recover(db,groups,history,config,bindings,*,selected_only=False,source_ids=N
                     target_refs.extend(g for g in frozen.groups if g.identifier==target)
                     if not any(co_presence_allows(db,row,ref,references,query,config) for ref in target_refs):
                         continue
-                    db.execute('INSERT INTO cohort_claims VALUES (?,?,?,?,?,?,?)',
+                    db.execute('INSERT INTO cohort_claims VALUES (?,?,?,?,?,?,?,NULL,NULL,0)',
                         (row['id'],row['candidate'],group.identifier,target,proof['mode'],encoded(proof['medoids']),encoded(proof)))
-        def insufficient(pending=False):
-            state=" AND c.status='pending' AND c.person=q.target" if pending else ''
-            from .query_support import eligible
-            query=('SELECT o.id,o.scan,o.seconds,o.quality,o.dimensions,o.embedding,q.source,q.target,q.mode,q.medoids FROM cohort_claims q '
-                'JOIN observations o ON o.id=q.observation JOIN candidates c ON c.id=q.candidate WHERE 1=1'+state+
-                ' ORDER BY o.embedding,o.geometry,o.id')
-            supported=eligible(lambda:db.execute(query),config,key=lambda r:(r['source'],r['target'],r['mode']),prototype=lambda r:r['medoids'],
-                minimum=lambda family:minimum if family[2]=='view' else 1)
-            return [r['id'] for r in db.execute(query) if r['id'] not in supported]
-        for observation in insufficient():
+        for observation in cohort_repair.insufficient(db,config,minimum):
             db.execute('DELETE FROM cohort_claims WHERE observation=?',(observation,))
-        counts=grouped_counts(db.execute('SELECT q.source,o.scan,o.seconds,o.quality FROM cohort_claims q '
-            'JOIN observations o ON o.id=q.observation'), 'source')
-        coverage={source:count/totals[source] for source,count in counts.items() if totals[source]}
+        proposed = cohort_repair.support(db)
+        if not proposed:
+            return set()
+        for source, votes in proposed.items():
+            total = totals[source]
+            if votes < total:
+                core = cohort_repair.residual_core(db, source, config)
+                if core is not None:
+                    cohort_repair.mark_separated_claims(db, core)
+            if votes * 2 <= total:
+                db.execute('DELETE FROM cohort_claims WHERE source=? AND separated=0', (source,))
+        counts = cohort_repair.support(db)
+        if not counts:
+            return set(proposed)
         if selected_only:
-            candidates={source for source,ratio in coverage.items() if .5<ratio<1.}
-            for source in counts:
-                if source not in candidates:
-                    db.execute('DELETE FROM cohort_claims WHERE source=?',(source,))
+            coverage = {source: votes / totals[source] for source, votes in counts.items()}
+            candidates = {source for source, ratio in coverage.items() if ratio < 1}
+            for source in counts.keys() - candidates:
+                db.execute('DELETE FROM cohort_claims WHERE source=?', (source,))
             for source,target in db.execute('SELECT DISTINCT source,target FROM cohort_claims').fetchall():
                 if target in candidates and coverage[target]>=coverage[source]:
                     db.execute('DELETE FROM cohort_claims WHERE source=? AND target=?',(source,target))
-        if selected_only:
             active=[r[0] for r in db.execute('SELECT DISTINCT source FROM cohort_claims')]
             db.execute('DELETE FROM cohort_claims WHERE target IN (SELECT value FROM json_each(?))',
                        (encoded(active),))
@@ -105,44 +106,8 @@ def recover(db,groups,history,config,bindings,*,selected_only=False,source_ids=N
                         blocked.update((left,right))
             for source in blocked:
                 db.execute('DELETE FROM cohort_claims WHERE source=? AND target=?',(source,target))
-        if selected_only:
-            # Filtering a conflicting target cannot leave a minority repair.
-            for source,total in grouped_counts(db.execute('SELECT q.source,o.scan,o.seconds,o.quality '
-                    'FROM cohort_claims q JOIN observations o ON o.id=q.observation'), 'source').items():
-                if total<=totals[source]/2:
-                    db.execute('DELETE FROM cohort_claims WHERE source=?',(source,))
-        counts=grouped_counts(db.execute('SELECT q.source,o.scan,o.seconds,o.quality FROM cohort_claims q '
-            'JOIN observations o ON o.id=q.observation'), 'source')
-        sources=list(counts)
-        proofs={source:dict(source=source,proposed_independent_support=counts[source],
-            total_support=totals[source],frozen=True,selected_only=selected_only) for source in sources}
-        for source in sources:
-            db.execute("UPDATE candidates SET person=NULL,status='withheld',payload=json_set(payload,"
-                "'$.prior_reason',json_extract(payload,'$.reason'),'$.reason','cohort_unresolved',"
-                "'$.cohort_resolution',json(?)) WHERE policy=? AND person=?",(encoded(proofs[source]),policy,source))
-            db.execute('DELETE FROM members WHERE person=?',(source,))
-        reason='selected_cohort_identity' if selected_only else 'historical_cohort_identity'
-        field='shared_reference' if selected_only else 'historical_reference'
-        for row in db.execute('SELECT * FROM cohort_claims ORDER BY source,observation'):
-            target=row['target']
-            db.execute('INSERT OR IGNORE INTO people VALUES (?,?,?,?,?,?)',history.people[target])
-            proof=proofs[row['source']]
-            db.execute("UPDATE candidates SET person=?,status='pending',payload=json_set(payload,'$.reason',?,"
-                "'$."+field+"',json(?),'$.cohort_resolution',json(?)) WHERE id=?",
-                (target,reason,row['proof'],encoded(proof),row['candidate']))
-        resolve_pending(db,policy,config)
-        for observation in insufficient(pending=True):
-            db.execute("UPDATE candidates SET person=NULL,status='withheld',payload=json_set(payload,"
-                "'$.reason','cohort_insufficient_support') WHERE status='pending' AND id IN "
-                '(SELECT candidate FROM cohort_claims WHERE observation=?)',
-                (observation,))
-        db.execute("UPDATE candidates SET status='accepted' WHERE policy=? AND status='pending' "
-                   "AND json_extract(payload,'$.reason')=?",(policy,reason))
-        db.execute("INSERT OR IGNORE INTO members SELECT json_extract(payload,'$.observation'),person "
-            "FROM candidates WHERE policy=? AND status='accepted' AND json_extract(payload,'$.reason')=?",(policy,reason))
-        for target, in db.execute("SELECT DISTINCT person FROM candidates WHERE policy=? AND status='accepted' "
-                "AND json_extract(payload,'$.reason')=?",(policy,reason)):
-            bindings[target]=target
+        return cohort_repair.finalize(db, config, policy, history, bindings, proposed,
+                                     totals, selected_only)
     finally:
         db.execute('DROP TABLE cohort_claims')
 

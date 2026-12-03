@@ -68,3 +68,82 @@ def test_one_view_query_is_not_independent_cohort_support(tmp_path):
         owner=candidates(db,first,config)[0][1]
         second=selected(db,config,'2',[C]+[vector(84)]*3)
         assert all(r[1]!=owner for r in candidates(db,second,config))
+
+
+def test_partial_rebuild_preserves_performer_with_two_claims_out_of_343(tmp_path):
+    config = config_for(tmp_path)
+    with FaceDatabase(config.database) as db:
+        reference, _ = scan(db, config, '1', [A] * 9 + [X] * 3, count=12)
+        faces = [A] * 4 + [C] * 2 + [vector(84)] * 341
+        scene, _ = scan(db, config, '2', faces, count=len(faces))
+        both = [{'scene': '1', 'scan': reference}, {'scene': '2', 'scan': scene}]
+        rebuild_selected(db, both, config)
+        original = [row[1] for row in candidates(db, scene, config)]
+        assert None not in original and len(set(original)) == 2
+
+        for _ in range(2):
+            rebuild_selected(db, both[1:], config)
+            rows = candidates(db, scene, config)
+            assert all(status == 'accepted' for status, _, _ in rows)
+            assert [person for _, person, _ in rows] == original
+            assert all(payload['reason'] == 'candidate_group' for _, _, payload in rows[4:])
+
+
+@pytest.mark.parametrize('matches', [2, 6])
+def test_separated_queries_transfer_and_leave_independent_core(tmp_path, matches):
+    # Only the historical identity can train a view. This exercises the
+    # per-observation repair after a whole-group historical match fails.
+    config = config_for(tmp_path, view_min_support=7)
+    with FaceDatabase(config.database) as db:
+        reference = selected(db, config, '1', [A] * 19 + [X] * 8)
+        owner = candidates(db, reference, config)[0][1]
+        scene = selected(db, config, '2', [C] * matches + [vector(110)] * (10 - matches))
+        rows = candidates(db, scene, config)
+        assert all(status == 'accepted' for status, _, _ in rows)
+        assert {person for _, person, _ in rows[:matches]} == {owner}
+        local = rows[-1][1]
+        assert local and local != owner
+        assert {person for _, person, _ in rows[matches:]} == {local}
+        for _, _, payload in rows[:matches]:
+            proof = payload['cohort_resolution']
+            assert proof['proposed_independent_support'] == proof['accepted_independent_support'] == matches
+            assert proof['source_retained'] and proof['total_support'] == 10
+            assert payload['reference_role'] == 'attachment'
+        assert all(row[2]['reason'] == 'candidate_group' for row in rows[matches:])
+
+
+def test_late_simultaneous_veto_reduces_majority_to_exact_half(tmp_path, monkeypatch):
+    from stash_ai.recognition import cohort_repair
+    from stash_ai.recognition.clustering import Group, _groups
+    from stash_ai.recognition.cohort_resolution import recover
+    from stash_ai.recognition.historical_references import History
+    from tests.test_recognition_anchor_views import RIVAL
+
+    config = config_for(tmp_path)
+    with FaceDatabase(config.database) as db:
+        scene = selected(db, config, '1', [C] * 3 + [vector(84)] + [RIVAL] * 3)
+        rows = candidates(db, scene, config)
+        source, target = rows[0][1], rows[-1][1]
+        assert source and target and source != target
+        connection = db.connection
+        groups = _groups(connection, 'scope', 'ns', config.data['clustering'])
+        # The target already owns a different face in one proposed cue.
+        connection.execute('UPDATE observations SET cue=1,seconds=1 WHERE scan=? AND cue=4', (scene,))
+        people = {row['id']: tuple(row) for row in connection.execute('SELECT * FROM people')}
+        history = History((Group(target, (vector(22),), True),), (), people, 'frozen')
+        before = candidates(db, scene, config)
+        members = list(connection.execute('SELECT * FROM members ORDER BY observation'))
+        counts = []
+        screen = cohort_repair.screen_conflicts
+
+        def observe_conflicts(db, config):
+            counts.append(cohort_repair.support(db)[source])
+            screen(db, config)
+            counts.append(cohort_repair.support(db)[source])
+
+        monkeypatch.setattr(cohort_repair, 'screen_conflicts', observe_conflicts)
+        retained = recover(connection, groups, history, config, {}, source_ids={source})
+        assert counts == [3, 2]
+        assert retained == {source}
+        assert candidates(db, scene, config) == before
+        assert list(connection.execute('SELECT * FROM members ORDER BY observation')) == members
