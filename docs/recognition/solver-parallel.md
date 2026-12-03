@@ -69,7 +69,7 @@ versions retain their individual event records.
 ## Resource profiles
 
 Both commands read models, detection, matching and portrait settings from the
-same policy. The solver overrides nine execution settings for eight simultaneous
+same policy. The solver overrides execution settings for eight simultaneous
 trials sharing 16 CPUs and a 64 GiB admission budget.
 
 | Setting | `facial_recognition_execution.yml` (run) | `facial_recognition_solver.yml` (solver) |
@@ -78,6 +78,7 @@ trials sharing 16 CPUs and a 64 GiB admission budget.
 | Evidence / matrix cache | 8 / 64 GiB configured; matrices share the 8 GiB cache | 1 GiB / 512 MiB per trial |
 | CPU work queue | 1 GiB | 128 MiB per trial |
 | Face / body reference limits | 4 / 4 GiB | 1 / 1 GiB per trial |
+| Global body witness embedding cache (within body references) | 16 MiB | 64 MiB per trial |
 | Body matching plan limit | 2 GiB | 256 MiB per trial |
 | Rebuild workers / cohort backend | 16 / threads | CLI allocation (1 without flags) / threads |
 | Hybrid nomination device | measured CPU or CUDA (`auto`) | CPU |
@@ -89,8 +90,9 @@ the planner reserves eight coordinator slots and shares the eight remaining
 CPU slots across active trials. With eight active trials, each numerical window
 has a one-worker allocation and runs on its coordinator. With one active trial,
 a window can borrow up to eight helpers. Windows release their slots after ordered retirement.
-Asynchronous scene prefetch reserves one helper until its read completes. Baseline runs alone with the
-larger CPU allocation but the same per-trial memory limit.
+Asynchronous scene prefetch reserves one helper until its read completes. Initial evidence measurements,
+the optional strict input comparison and baseline can use up to 15 inner workers while the candidate
+pool is idle. Each uses the admitted per-trial memory limit.
 
 The conservative maximum admission is **7.375 GiB per trial**: 5 GiB working,
 1 GiB face references, 1 GiB body references, 0.25 GiB plans and 0.125 GiB queue
@@ -101,6 +103,23 @@ Admission may reserve less for references when the retained input is small.
 These are not OS RSS caps or a guarantee that every 10,000-scene replay fits.
 If a trial exceeds its working limit, reduce the trial count and raise its
 configured working maximum only within the total machine budget.
+
+On a 96 GiB host with heavy scratch I/O, try a 72 GiB admission budget and four
+simultaneous trials. In the existing `execution.rebuild` mapping of
+`facial_recognition_solver.yml`, set `storage: memory`, `memory_mb: 12288`,
+`cache_mb: 2048` and `matrix_cache_mb: 1024`. Append the following flags to the
+usual solve command.
+
+```text
+--solver-cpus 16 --solver-trials 4 --solver-memory-mb 73728 --profile-solver
+```
+
+With the shipped reference, plan and queue limits, the four trials admit at most
+57.5 GiB combined. Private mutable replay databases use RAM and the immutable seed
+is shared on disk. Compare baseline duration and completed trials per hour on the same
+inputs before increasing concurrency. `execution.rebuild.body.witness_cache_mb`
+controls the decoded embedding cache for global body comparisons. The effective cache
+fits within the body reference and available working budgets.
 
 To split an existing v2 policy, move its complete `execution` mapping into
 `facial_recognition_execution.yml` alongside `version: 2`. Replace the mapping

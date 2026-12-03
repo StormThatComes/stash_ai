@@ -3,7 +3,7 @@ from .resource_errors import ResourceLimit
 from stash_ai.byte_units import mb_to_bytes
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import os
 from .available_memory import available as available_memory
 
@@ -195,6 +195,14 @@ def scope(value):
             yield value
     finally:
         _active.reset(token)
+
+
+def exclusive_phase():
+    """Give the only running evaluation the CPU allocation, keeping per-trial RAM."""
+    runtime = current()
+    if runtime is None:
+        return nullcontext()
+    return scope(replace(runtime, trials=1, inner_workers=max(1, runtime.cpus - 1)))
 
 
 def chunks(items, cost, *, target, maximum):

@@ -7,11 +7,14 @@ from .parallel_numeric import map_bounded
 
 
 def _compare(payload):
-    from .body_numeric import vote_count
-    left, right = payload[:2]
-    left_votes, right_votes = payload[2:] or (None, None)
+    return _ordered_compare(*payload)
+
+
+def _ordered_compare(left, right, left_votes=None, right_votes=None, adjustment=None):
+    from .body_numeric import domain_adjusted_score, vote_count
     from stash_ai.runtime.cancellation import current as cancellation
     token = cancellation()
+    penalty, left_domains, right_domains = adjustment or (0., None, None)
     total, minimum = 0., float('inf')
     for i, first in enumerate(left):
         if token is not None:
@@ -22,6 +25,8 @@ def _compare(payload):
                 raise ValueError('Incompatible face namespaces in body consolidation.')
             # Preserve production float32 dot and Python accumulation order.
             score = float(np.dot(first, second))
+            if adjustment is not None:
+                score = domain_adjusted_score(score, left_domains[i], right_domains[j], penalty)
             if vote and (right_votes is None or right_votes[j]):
                 total += score
             minimum = min(minimum, score)
@@ -36,7 +41,7 @@ def comparisons(evidence, requests):
     cache publication belong to the coordinator; no original core is sampled.
     """
     pool = current()
-    if pool is None or pool.workers == 1 or getattr(evidence,'mask_penalty',0.):
+    if pool is None or pool.workers == 1:
         for metadata, left, right, kind in requests:
             yield metadata, evidence.compare(left, right, kind)
         return
@@ -62,24 +67,19 @@ def comparisons(evidence, requests):
                     pool.fallback('body_proof_admission')
                     resolved[position] = evidence.compare(left, right, kind)
                     continue
-                a = evidence.features(left, kind)
-                b = evidence.features(right, kind)
-                from .body_numeric import lookup
                 # The queue estimate includes these masks once the job is admitted.
                 with evidence.votes(left, right, kind) as votes:
-                    identity, found = lookup(a, b, kind, votes)
+                    payload, identity, found = evidence.proof_inputs(left, right, kind, votes)
                 if found is not None:
                     evidence.stats['score_cache_hits'] += 1
                     resolved[position] = found
                     if cacheable:evidence.remember(key,found)
                     continue
                 evidence.charge(len(left)*len(right), kind)
-                for vector in a+b:
-                    vector.flags.writeable = False
                 positions = [position]
                 if cacheable:
                     pending[key] = positions
-                yield key, positions, (a, b, *votes), estimate, cacheable, identity
+                yield key, positions, payload, estimate, cacheable, identity
         for item, value in map_bounded(_compare, prepare(), stream=True, cost=lambda item: item[3],
                                       payload=lambda item: item[2], kind='body_witness_proofs'):
             key, positions, _, _, cacheable, identity = item

@@ -126,3 +126,13 @@ def test_seed_shares_exact_cross_revision_vectors_and_keeps_old_sources(tmp_path
                 assert trial.execute("SELECT embedding FROM body_observations WHERE id='body-old'").fetchone()[0]==vector
                 expected = list(map(tuple,db.execute('SELECT id,embedding FROM observations ORDER BY id')))
                 assert list(map(tuple,trial.execute('SELECT id,embedding FROM observations ORDER BY id')))==expected
+                from stash_ai.recognition.replay_vector_inputs import prepare as attach_vectors
+                from stash_ai.recognition.solver_images import backup
+                with closing(_ram(config)) as inner:
+                    backup(trial, inner)
+                    assert attach_vectors(trial, inner)
+                    query = 'SELECT embedding FROM observations WHERE id=?'
+                    for oid, vector in expected:
+                        assert inner.execute(query, (oid,)).fetchone()[0] == vector
+                    steps = inner.execute('EXPLAIN QUERY PLAN ' + query, (expected[0][0],))
+                    assert all('MATERIALIZE' not in row[3].upper() for row in steps)

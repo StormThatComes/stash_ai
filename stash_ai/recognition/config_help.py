@@ -345,6 +345,7 @@ HELP = {
     'execution.rebuild.body': 'Limits for hybrid and body matching plans.',
     'execution.rebuild.body.max_candidate_pairs': 'Maximum nominated identity pairs per hybrid/global body plan. Solver diagnostics use the same limit. Range: positive integer.',
     'execution.rebuild.body.max_witness_comparisons': 'Maximum exact vector comparisons per body scene/global pass, including face vetoes. Solver diagnostics count their work separately against this limit. Range: positive integer.',
+    'execution.rebuild.body.witness_cache_mb': 'Maximum decoded embedding cache for global body witness comparisons, within the body reference budget. Range: positive MB; fractions allowed.',
     'execution.rebuild.body.reference_mb': 'Budget in MB for body/hybrid reference banks, metadata and lookup working arrays. Range: >= 9.5367431640625e-07 MB; fractions allowed.',
     'execution.rebuild.body.plan_mb': 'Budget in MB for retained body/hybrid matching plans, decision proofs and solver diagnostic plans. Range: >= 9.5367431640625e-07 MB; fractions allowed.',
     'execution.solver': 'Solver configuration policy and strategy comparison on retained training evidence.',

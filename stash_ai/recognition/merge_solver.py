@@ -219,7 +219,8 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     outcome_ids = goal_index().outcome_ids | feasibility.addresses
     proofs = []
     hybrid = {}
-    with heartbeat('initialization', progress, 'Measure retained evidence'):
+    from .solver_execution import exclusive_phase
+    with exclusive_phase(), heartbeat('initialization', progress, 'Measure retained evidence'):
         options = (measured_options(db, config, measurement_goals, proofs, hybrid=hybrid)
                    if scans else {})
     partial_diagnostics = set()

@@ -28,6 +28,7 @@ BYTE_LIMITS = {
     'execution.replay_snapshot_bytes': (1048576, 1099511627776),
     'storage.max_crop_bytes': (1024, 8388608),
     'sapiensid.execution.reference_bytes': (1, None),
+    'sapiensid.execution.witness_cache_bytes': (1, None),
     'sapiensid.execution.plan_bytes': (1, None),
 }
 
