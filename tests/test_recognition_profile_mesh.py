@@ -75,6 +75,7 @@ def reported_mesh(mode, mean, worst, iou, logit):
     (.091, .177, .86, -.16, 'five_anchor_presence_recovery'),
     (.080, .195, .81, -1.27, 'four_close_anchors'),
     (.087, .111, .85, -1.03, 'all_anchors_close'),
+    (.063, .171, .82, -3.97, 'four_close_anchors'),
 ])
 def test_reported_borderline_mesh_passes_before_large_yaw_fallback(mode, mean, worst, iou, logit, rule):
     item, mesh, _ = reported_mesh(mode, mean, worst, iou, logit)
@@ -93,15 +94,21 @@ def test_reported_borderline_mesh_passes_before_large_yaw_fallback(mode, mean, w
         fit = region.presence_fit
         assert not replace(fit, isolated=False).accepted()
         assert not replace(fit, box_iou=.79).accepted()
-        assert not replace(fit, logit=-2.01).accepted()
+        if logit < -2:
+            assert record['best_four_mean'] == pytest.approx(.036)
+            assert record['best_four_mean_limit'] == .04
+            assert 'four best mean 3.6% (limit 4%' in fit.caption()
+        else:
+            assert not replace(fit, logit=-2.01).accepted()
 
 
 @pytest.mark.parametrize('case', ['agreement', 'wrong_detector', 'wrong_model', 'wrong_contour',
                                   'clipped', 'source', 'plain_mesh'])
-def test_reported_second_case_requires_two_surfaces_and_three_way_landmark_agreement(case):
+@pytest.mark.parametrize('mean,worst,iou,logit', [(.137, .237, .84, -.38), (.125, .215, .81, -3.97)])
+def test_borderline_candidate_requires_two_surfaces_and_three_way_landmark_agreement(case, mean, worst, iou, logit):
     from stash_ai.recognition.face_contour import surface_region
     mode = 'mesh' if case == 'plain_mesh' else 'mesh_3ddfa_fallback'
-    item, mesh, points = reported_mesh(mode, .137, .237, .84, -.38)
+    item, mesh, points = reported_mesh(mode, mean, worst, iou, logit)
     target = expected_anchors(item)
     span = np.linalg.norm(target[:2].mean(axis=0) - target[3:].mean(axis=0))
     calls = []
@@ -134,6 +141,28 @@ def test_reported_second_case_requires_two_surfaces_and_three_way_landmark_agree
             if case == 'source':
                 assert comparison['source_fraction'] < .85
     assert len(calls) == (0 if mode == 'mesh' else 1)
+
+
+@pytest.mark.parametrize('mean,worst,iou,blocker', [
+    (.063, .171, .79, 'box IoU 0.790 below 0.80'),
+    (.151, .180, .82, 'mean anchor error 15.10% above 15%'),
+    (.075, .251, .82, 'worst anchor error 25.10% above 25%'),
+])
+def test_low_presence_with_weak_geometry_skips_comparison_and_reports_why(mean, worst, iou, blocker):
+    item, mesh, _ = reported_mesh('mesh_3ddfa_fallback', mean, worst, iou, -3.97)
+    with pytest.raises(VisibilityGeometryError, match='presence') as caught:
+        mesh.region(item)
+    diagnostics = caught.value.diagnostics
+    assert blocker in diagnostics['mesh_recovery_skip']
+    assert blocker in diagnostics['mesh_comparison_blocker']
+
+
+def test_reported_outlier_still_requires_sufficient_real_source_coverage():
+    mode = 'mesh_3ddfa_fallback'
+    item, mesh, _ = reported_mesh(mode, .063, .171, .82, -3.97)
+    item.source_size = (45, 45)
+    with pytest.raises(VisibilityGeometryError, match='real source'):
+        resolve(SimpleNamespace(mesh=mesh, region_requested=mode, minimum_source_fraction=.85), item)
 
 
 def test_borderline_tolerance_needs_both_logit_and_box_overlap_and_stays_bounded():
