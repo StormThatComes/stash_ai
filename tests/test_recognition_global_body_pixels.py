@@ -28,7 +28,7 @@ def addresses(ids, pixels, domains=None):
 
 @pytest.mark.parametrize('workers,penalty,paged,cache_bytes', [
     (1, 0., False, 16 << 20), (4, 0., False, 16 << 20),
-    (1, 0., True, 0), (4, .25, True, 0),
+    (1, 0., True, 0), (4, .25, True, 0), (1, .25, False, 16 << 20),
 ])
 def test_full_core_votes_and_vetoes_on_both_sides(tmp_path, monkeypatch, workers, penalty, paged, cache_bytes):
     monkeypatch.setattr('stash_ai.recognition.compute.available_cpus', lambda: 8)
@@ -49,7 +49,7 @@ def test_full_core_votes_and_vetoes_on_both_sides(tmp_path, monkeypatch, workers
             request = (None, left, right, 'body')
             assert list(comparisons(proof, [request])) == [(None, (.75, -1.-penalty))]
             assert proof.stats['body_witness_comparisons'] == len(a)*len(b)
-            if workers > 1 and not penalty:
+            if workers > 1:
                 assert pool.submitted == 1
 
 
@@ -109,13 +109,21 @@ def test_weight_pattern_is_part_of_every_exact_numerical_cache(tmp_path, layer):
                 result, counts = score(rows)
                 assert result == (expected,0.)
                 assert counts == work
-            # Domain penalties are applied to fresh observations and veto-only
-            # copies by the streamed scalar scorer, even over a warm raw cache.
+            # Raw and domain-adjusted results must coexist in all cache layers.
             config.data['sapiensid']['identities']['mixed_mask_score_penalty'] = .25
             for row in right:
                 row['embedding_foreground'] = 'masked'
             result, counts = score(repeated)
             assert result == (8/9-.25, -.25)
+            assert counts == 16*16
+            assert score(repeated) == (result, 0)
+            right[0]['embedding_foreground'] = None
+            changed, counts = score(repeated)
+            assert changed == (8/9 - .25 * 15/16, -.25)
+            assert counts == 16*16
+            config.data['sapiensid']['identities']['mixed_mask_score_penalty'] = .125
+            changed, counts = score(repeated)
+            assert changed == (8/9 - .125 * 15/16, -.125)
             assert counts == 16*16
 
 

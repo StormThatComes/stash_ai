@@ -43,7 +43,7 @@ def defaults():
                   pmpose_directory='',pmpose_batch_size=1,pmpose_presence_threshold=.5,pmpose_visibility_threshold=0.,
                   refinement=refinement_defaults(), deduplication=deduplication_defaults()),
         matching=dict(face_floor=.4,person_threshold=.85,ambiguity_margin=.1,min_support=3),
-        execution=dict(batch_size=1,reference_bytes=134217728,plan_bytes=16777216,
+        execution=dict(batch_size=1,reference_bytes=134217728,witness_cache_bytes=16*1024**2,plan_bytes=16777216,
                        max_candidate_pairs=100000,max_witness_comparisons=1000000),
         consolidation=dict(scope='selected',scene_ids=[],max_scenes=1000),
         storage=dict(retain_person_crops=True, retain_body_masks=True))
@@ -167,7 +167,7 @@ def validate(settings, *, detection_preview=False):
     MAX_PEOPLE.validate(pose['max_people_per_frame'], 'sapiensid.pose.max_people_per_frame')
     for section,key in (('matching','min_support'),
                         ('execution','batch_size'),('execution','reference_bytes'),
-                        ('execution','plan_bytes'),('execution','max_candidate_pairs'),('execution','max_witness_comparisons')):
+                        ('execution','witness_cache_bytes'),('execution','plan_bytes'),('execution','max_candidate_pairs'),('execution','max_witness_comparisons')):
         value=settings[section][key]
         if type(value) is not int or value<1:
             raise ValueError(f'sapiensid.{section}.{key} must be a positive integer.')

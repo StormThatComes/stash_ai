@@ -92,14 +92,23 @@ class Evidence:
             if reservation is not None:
                 reservation.set(0)
 
-    def in_memory(self, left, right, kind):
+    def proof_inputs(self, left, right, kind, votes):
+        from .body_numeric import domain, lookup
+        a, b = self.features(left, kind), self.features(right, kind)
+        adjustment = None
+        if kind == 'body' and self.mask_penalty:
+            adjustment = (self.mask_penalty, tuple(map(domain, left)), tuple(map(domain, right)))
+        identity, found = lookup(a, b, kind, votes, adjustment=adjustment)
+        return (a, b, *votes, adjustment), identity, found
+
+    def in_memory(self, left, right):
         feature_bytes = (len(left) + len(right)) * (4096*4 + 512)
-        return not (kind == 'body' and self.mask_penalty) and feature_bytes <= self.cache_bytes//2
+        return feature_bytes <= self.cache_bytes//2
 
     def score_key(self, left, right, kind):
         # Scalar reductions that fit their vector budget can also be cached
         # above the small-bank cutoff. Workers must be able to reuse that key.
-        if len(left)+len(right) > 128 and not self.in_memory(left, right, kind):
+        if len(left)+len(right) > 128 and not self.in_memory(left, right):
             return None
         return (kind, tuple(r['id'] for r in left), tuple(r['id'] for r in right))
 
@@ -107,7 +116,7 @@ class Evidence:
         key = self.score_key(left, right, kind)
         if key is not None and key in self.scores:
             self.stats['score_cache_hits']+=1;self.scores.move_to_end(key);return self.scores[key]
-        in_memory = self.in_memory(left, right, kind)
+        in_memory = self.in_memory(left, right)
         if not in_memory:
             self.charge(len(left)*len(right),kind)
         with self.votes(left, right, kind) as votes:
@@ -118,14 +127,12 @@ class Evidence:
         count=len(left)*len(right)
         left_votes, right_votes = votes
         if in_memory:
-            from .body_numeric import lookup, publish
+            from .body_numeric import publish
             from .body_parallel import _compare
-            first = self.features(left, kind)
-            second = self.features(right, kind)
-            identity,found=lookup(first,second,kind,(left_votes,right_votes))
+            payload, identity, found = self.proof_inputs(left, right, kind, votes)
             if found is None:
                 self.charge(count,kind)
-                found=publish(identity,_compare((first,second,left_votes,right_votes)))
+                found=publish(identity,_compare(payload))
             else:self.stats['score_cache_hits']+=1
             self.remember(key,found)
             return found
@@ -199,11 +206,19 @@ class Search:
             working=6*self.block*4096*8+4*1024**2
             if metadata+working+1024**2>limit:
                 raise ResourceLimit('Global body lookup exceeds sapiensid.execution.reference_bytes.')
-            cache_bytes=min(16*1024**2,(limit-metadata-working-1024**2)//2)
+            cache_limit = self.config.data['sapiensid']['execution']['witness_cache_bytes']
+            from .run_cache import current as run_cache
+            cache = run_cache()
+            available = limit
+            if cache is not None and cache.working is not None:
+                available = min(available, cache.working - cache.reserved_size)
+            spare = max(0, available - metadata - working - 1024**2)
+            cache_bytes = min(cache_limit, spare // 2)
             self.reservation=Reservation(limit, label='body-global-lookup')
             self.reservation.set(metadata+working+cache_bytes+1024**2)
             self.stack.callback(self.reservation.set,0)
             self.stats['reference_working_bytes']=metadata+working+cache_bytes+1024**2
+            self.stats['witness_cache_bytes'] = cache_bytes
             self.evidence=Evidence(self.db,self.config,cache_bytes,self.stats)
             from .scratch_space import file
             self.index=self.stack.enter_context(file(prefix='stash-body-means-'))

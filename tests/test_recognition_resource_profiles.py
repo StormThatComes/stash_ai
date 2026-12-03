@@ -19,13 +19,15 @@ def test_profiles_preserve_models_matching_and_input_contracts():
     run = load(ROOT / 'facial_recognition.yml')
     solver = load(ROOT / 'facial_recognition_solver.yml')
     run_data, solver_data = plain(run.data), plain(solver.data)
+    assert run_data['sapiensid']['execution']['witness_cache_bytes'] == 16 << 20
+    assert solver_data['sapiensid']['execution']['witness_cache_bytes'] == 64 << 20
     # Only the per-trial resource limits may differ, including inside execution.
     for data in (run_data, solver_data):
         for key in ('rebuild_workers', 'rebuild_nomination_device', 'rebuild_memory_bytes',
                     'rebuild_cache_bytes', 'rebuild_matrix_cache_bytes', 'rebuild_queue_bytes'):
             data['execution'].pop(key)
         data['clustering'].pop('max_reference_bytes')
-        for key in ('reference_bytes', 'plan_bytes'):
+        for key in ('reference_bytes', 'witness_cache_bytes', 'plan_bytes'):
             data['sapiensid']['execution'].pop(key)
     assert run_data == solver_data
     assert namespace(run) == namespace(solver)
@@ -53,3 +55,19 @@ def test_shipped_solver_profile_admits_eight_trials_without_shrinking_working_me
     with scope(runtime):
         pool = Compute(replay)
         assert pool.workers == 1 and pool.native_threads == 1
+
+
+def test_witness_cache_fits_available_working_memory():
+    from dataclasses import replace
+    from stash_ai.recognition.body_global_search import Search
+    from stash_ai.recognition.run_cache import scope as run_cache
+    config = load(ROOT / 'facial_recognition_solver.yml')
+    data = plain(config.data)
+    data['execution']['rebuild_memory_bytes'] = 32 << 20
+    config = replace(config, data=data)
+    with run_cache(config) as budget:
+        budget.reserve('other work', 8 << 20)
+        with Search(None, config, {}) as search:
+            assert 0 < search.evidence.cache_bytes < 16 << 20
+            assert search.stats['witness_cache_bytes'] == search.evidence.cache_bytes
+            assert budget.reserved_size <= budget.working

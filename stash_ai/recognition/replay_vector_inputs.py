@@ -46,6 +46,10 @@ def install(db):
     db.execute('PRAGMA replay_vectors.cache_size=-2048')
     db.execute('PRAGMA replay_vectors.mmap_size=0')
     fields = [r[1] for r in db.execute('PRAGMA main.table_info(observations)')]
-    columns = ','.join(('v.' if name == 'embedding' else 'o.')+name for name in fields)
-    db.execute('CREATE TEMP VIEW observations AS SELECT o.rowid AS rowid,'+columns+
-        ' FROM main.observations o LEFT JOIN ('+projection(db,'replay_vectors','observations')+') v ON v.id=o.id')
+    # Resolve each selected ID inside the revision-aware projection. Putting that
+    # projection on the right of a LEFT JOIN can materialize every retained BLOB.
+    source = projection(db, 'replay_vectors', 'observations')
+    embedding = f'(SELECT v.embedding FROM ({source}) AS v WHERE v.id=o.id) AS embedding'
+    columns = ','.join(embedding if name == 'embedding' else 'o.' + name for name in fields)
+    db.execute('CREATE TEMP VIEW observations AS SELECT o.rowid AS rowid,' + columns +
+               ' FROM main.observations AS o')

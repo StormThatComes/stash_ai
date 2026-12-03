@@ -94,13 +94,17 @@ def body_similarity(scores,left,right):
     return value
 
 
-def lookup(left, right, kind, votes=(None, None)):
+def lookup(left, right, kind, votes=(None, None), *, adjustment=None):
     cache, shared = current(), shared_current()
     arrays = tuple(left) + tuple(right)
+    from .config import digest
     extra = (kind, len(left), len(right))
+    if adjustment is not None:
+        # Equal embeddings can represent different masked/full-domain sequences.
+        extra += ('mixed-mask-v1', digest(adjustment))
     if any(mask is not None for mask in votes):
         # The same ordered vectors can belong to different physical crops.
-        # Only the two vote patterns affect this unpenalized numerical result.
+        # Only the two vote patterns affect this numerical result.
         from hashlib import sha256
         extra += ('pixel-votes-v1', *(sha256(mask).hexdigest() if mask is not None else None for mask in votes))
     signature = None
@@ -111,7 +115,6 @@ def lookup(left, right, kind, votes=(None, None)):
     work = len(left)*len(right)
     profitable = work >= 256 and work*(len(arrays[0]) if arrays else 0) >= 1024**2
     from .derived_cache import current as derived
-    from .config import digest
     store=derived() if profitable else None
     durable=None
     if found is MISSING and store:

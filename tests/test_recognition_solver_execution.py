@@ -52,3 +52,23 @@ def test_solver_profile_does_not_change_winner(tmp_path):
     for trial in measured['simulation']['trials'].values():
         assert trial['performance']['cpu_seconds'] >= 0
         assert trial['performance']['rebuild']['cpu']['native_threads'] == 1
+
+
+def test_initial_measurement_uses_idle_candidate_cpus(tmp_path, monkeypatch):
+    from stash_ai.recognition import merge_solver, solver_execution
+    monkeypatch.setattr(solver_execution.os, 'process_cpu_count', lambda: 16, raising=False)
+    config, goals = fixture(tmp_path, 'face')
+    observed = []
+    original = merge_solver.measured_options
+
+    def measured(db, settings, *args, **kwargs):
+        runtime = solver_execution.current()
+        observed.append((Compute(settings).workers, runtime.rebuild_memory_bytes))
+        return original(db, settings, *args, **kwargs)
+
+    monkeypatch.setattr(merge_solver, 'measured_options', measured)
+    with _open_readonly(config.database) as db:
+        result = solve(config, goals, db, maximum=1, execution=dict(cpus=16, trials=8))
+    execution = result['simulation']['execution']
+    assert observed[0] == (15, execution['rebuild_memory_bytes'])
+    assert execution['trials'] == 8 and execution['inner_workers'] == 1

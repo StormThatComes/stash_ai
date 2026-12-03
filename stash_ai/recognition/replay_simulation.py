@@ -2,7 +2,6 @@
 from .resource_errors import ResourceLimit
 from collections import Counter, defaultdict
 from contextlib import closing, nullcontext, contextmanager
-from dataclasses import replace
 from types import SimpleNamespace
 import time
 import sqlite3
@@ -187,7 +186,7 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                 retained = dict.fromkeys(observations)
                 retained.update((r[0], r[1]) for r in db.execute('SELECT observation,person FROM members') if r[0] in observations)
                 retained.update((k,v) for k,v in body_members(db,config).items() if k in observations)
-            from .solver_execution import current as solver_execution
+            from .solver_execution import current as solver_execution, exclusive_phase
             from .solver_pool import Trials
             runtime = solver_execution()
             if runtime and runtime.profile:
@@ -209,7 +208,7 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                         from .trial_evaluation import evaluate, settings_for_replay
                         from .solver_progress import heartbeat
                         settings, capture, restore_control = input_control
-                        with heartbeat('initialization', progress, 'Compare original solver configuration'):
+                        with exclusive_phase(), heartbeat('initialization', progress, 'Compare original solver configuration'):
                             baseline = restore_control()
                             if baseline is None:
                                 evaluated = evaluate('input-control', settings_for_replay(settings, runtime),
@@ -269,12 +268,10 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                                     parallel_accept(settings, evaluated)
                             else:
                                 from .trial_evaluation import evaluate
-                                from .solver_execution import scope as execution_scope
-                                baseline_runtime = replace(runtime, trials=1, inner_workers=max(1, runtime.cpus-1)) if runtime and name == 'baseline' else runtime
                                 def rebuild_private(state, selected, settings):
                                     prepare_private_trial(name, state.connection, settings)
                                     return rebuild_selected(state, selected, settings)
-                                with execution_scope(baseline_runtime), trial_context(name) if trial_context else nullcontext():
+                                with (exclusive_phase() if name == 'baseline' else nullcontext()), trial_context(name) if trial_context else nullcontext():
                                     evaluated = evaluate(name, settings, seed=seed, source=db, scope=scope,
                                         namespace=ns, installation=installation, scans=scans, observations=observations,
                                         rebuild=rebuild_private if prepare_private_trial else rebuild_selected,
