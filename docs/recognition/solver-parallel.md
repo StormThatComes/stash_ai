@@ -41,6 +41,10 @@ shared inputs/cache; face/hybrid kernels; complete body proofs and rivals.
 python stash_ai.py recognition report-merge --performer-set 900,901 --solve --face-config facial_recognition_solver.yml --solver-cpus 16 --solver-trials 8 --solver-memory-mb 65536 --profile-solver --checkpoint solver.json
 ```
 
+Use `--profile-json solver-profile.json` for a separate, bounded file with
+phase timings, measured RAM, GPU memory and disk usage across the coordinator
+and parallel trials. [Profile fields and sampling](benchmarking.md#shareable-cli-profiles).
+
 Default execution remains one trial using the existing rebuild settings. Explicit
 solver execution limits BLAS to one native thread and allocates inner workers
 from the joint CPU ceiling. Baseline may use the whole CPU allocation. Trial

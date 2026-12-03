@@ -22,7 +22,7 @@ class Metrics:
     def stage(self, name):
         from .progress import stage
         started, cpu = time.perf_counter(), time.process_time()
-        with stage(name):
+        with stage(name, profile_resources=True):
             try:
                 yield
             finally:

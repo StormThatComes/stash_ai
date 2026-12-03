@@ -19,6 +19,7 @@ from .offline_evaluation import _ram, _selection
 from .rebuild import rebuild_selected
 from .scanning import scan_identity
 from .person_signal import coverage, same_contract
+from .profiling import file_stage
 
 
 def impact(before, after):
@@ -107,7 +108,7 @@ def prepared_replay(db, config, scope, ns, installation, reuse_history, progress
     from contextlib import ExitStack
     from .solver_progress import heartbeat
     with ExitStack() as stack:
-        with heartbeat('initialization', progress, 'Prepare immutable replay inputs'):
+        with file_stage('Prepare immutable replay inputs', boundary=True), heartbeat('initialization', progress, 'Prepare immutable replay inputs'):
             seed = stack.enter_context(prepared_history(db, config, scope, ns, installation)) if reuse_history else None
         if solver:
             from .solver_images import session
@@ -337,7 +338,8 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                             if getattr(progress, 'coordinator_status', False):
                                 progress(name, 'coordinator', dict(text='score goal assignments'))
                             consume_started = time.perf_counter()
-                            item.update(consume(name, observations, retained, predictions))
+                            with file_stage('Score goal assignments'):
+                                item.update(consume(name, observations, retained, predictions))
                             if runtime and runtime.profile:
                                 result['performance']['consume_seconds'] += time.perf_counter()-consume_started
                         if evidence is not None:
@@ -348,7 +350,8 @@ def _replay(config, variants, *, scenes=None, scope=None, source=None, consume=N
                             if getattr(progress, 'coordinator_status', False) and journal is not None:
                                 progress(name, 'coordinator', dict(text='write checkpoint / fsync'))
                             journal_started = time.perf_counter()
-                            record_trial(name,settings,item,inputs)
+                            with file_stage('Record trial result', boundary=True):
+                                record_trial(name,settings,item,inputs)
                             if runtime and runtime.profile:
                                 result['performance']['journal_seconds'] += time.perf_counter()-journal_started
                         finish_trial(name, item)

@@ -10,6 +10,7 @@ from .replay_simulation import replay
 from .merge_solver_search import BeamSearch, cadence, BASELINE_WARMUP, PREFIX, PERSON_PREFIX, GATES
 from .merge_goal_index import solver_scope
 from .parallel_numeric import diagnostic_scope
+from .profiling import file_stage
 
 
 @diagnostic_scope
@@ -196,7 +197,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                     interrupted=False, simulation=dict(trials={}, selection=[]),
                         search=dict(executed=0, attempted=0, restored_trials=0, failed_trials=0, max_trials=maximum,
                     stop_reason='strict_config_budget'))
-    with heartbeat('initialization', progress, 'Validate solver checkpoint'):
+    with file_stage('Validate solver checkpoint', boundary=True), heartbeat('initialization', progress, 'Validate solver checkpoint'):
         journal = Journal(checkpoint, fingerprint(input_config,goals,db,dict(maximum=maximum,strict=strict,stop_on_stagnation=stop_on_stagnation,sampler=sampler_metadata,yaml_mode=yaml_mode,outside_limits=outside_limits,feasibility_trials=feasibility_trials,targeted_trials=targeted_trials,compare_anchor_rules=compare_anchor_rules,**({'scene_strategies':3} if compare_scene_strategies else {}),execution=runtime.signature() if runtime else None)),
                           resume=resume,winner=winner_writer) if checkpoint else None
     budget_history = journal.budgets if journal else (maximum,)
@@ -220,7 +221,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     proofs = []
     hybrid = {}
     from .solver_execution import exclusive_phase
-    with exclusive_phase(), heartbeat('initialization', progress, 'Measure retained evidence'):
+    with exclusive_phase(), file_stage('Measure retained evidence', boundary=True), heartbeat('initialization', progress, 'Measure retained evidence'):
         options = (measured_options(db, config, measurement_goals, proofs, hybrid=hybrid)
                    if scans else {})
     partial_diagnostics = set()

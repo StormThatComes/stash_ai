@@ -191,6 +191,10 @@ class Budget:
             if free<required:
                 raise ResourceLimit(f'Recognition disk free-space reserve at {target} would be exhausted: {required} bytes required, {free} free.',
                     budget='execution.rebuild.disk_free_bytes',limit=free,requested=required)
+        from .profiling import file_profile
+        capture = file_profile.get()
+        if capture is not None and not self.approximated:
+            capture.gauge('tracked_file_bytes', sum(row['used'] for row in volumes.values()))
         self.volumes=volumes
         self.checked=time.monotonic()
         return volumes

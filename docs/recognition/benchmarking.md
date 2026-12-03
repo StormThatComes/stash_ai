@@ -210,6 +210,42 @@ and the physical assignment partition. Compare the incremental result before
 and after revalidating the complete selection against the cold partition.
 A small smoke run can use `--scenes 2 --cues 10 --batch 1 --solver-trials 2`.
 
+## Shareable CLI profiles
+
+Append `--profile-json FILE` to an existing recognition run or merge solver command.
+Choose a new file under the database directory, the configured work directory, or
+`storage.output_directory`. The switch also works with console progress off.
+
+```powershell
+python stash_ai.py recognition run --scene-id 123 --profile-json recognition-profile.json
+python stash_ai.py recognition report-merge --solve --performer-set 900,901 --solver-cpus 16 --solver-trials 4 --profile-json solver-profile.json
+```
+
+In the JSON, start with `stages.Command` for elapsed time and the peak across
+the process tree. Each stage has its call count, errors and total, mean, minimum
+and maximum wall time in seconds. Timings include nested work and asynchronous
+GPU dispatch. Summing parallel or nested stages can exceed command duration.
+`thread/` identifies instrumented background threads. `solver_worker_stages`
+combines fresh trial results across spawned processes, weighted by call count.
+The worker peak is the largest individual worker-tree sample. A resumed solver
+reports work performed during that invocation.
+
+| Field | How to interpret it |
+| --- | --- |
+| `usage.cpu_seconds`, `read_bytes`, `write_bytes` | OS process-tree counter deltas during each major phase. Linux reports storage-layer bytes. Windows reports process I/O transfers, which can include network and device I/O. |
+| `peak.rss_bytes` | Sum of resident memory for the sampled processes. Shared pages can count in several processes. |
+| `peak.database_file_bytes`, `scratch_file_bytes`, `tracked_file_bytes` | Observed file lengths. The database includes SQLite sidecars. The coordinator checks its private scratch tree at most every two seconds and omits incomplete walks. Exact disk-budget scans also contribute the measured size of tracked database, cache and scratch files. |
+| `peak.windows_dedicated_gpu_bytes`, `nvml_compute_process_bytes` | Dedicated GPU memory for the process tree from Windows performance counters and compute-process memory on NVIDIA drivers that expose it. |
+| `peak.torch_allocated_bytes`, `torch_reserved_bytes`, `nvml_device_used_bytes` | The current process's active PyTorch device allocations and reservation, and the total observed use of the NVIDIA devices by all applications. These gauges have different scopes. |
+
+Resource probes run at major phase boundaries and roughly once a second during
+work. The `Profile resource sampling` row records their duration and failures.
+Short inner stages may have timing only. Brief allocations and short-lived
+children can fall between samples. Missing counters are omitted. Only aggregate
+rows are written, with up to 256 labels per table and excess labels grouped as
+`other`. The file includes the command outcome after normal exit, a handled
+failure or Ctrl+C. A forced process kill can prevent publication.
+
 ## Run pipeline profiling
 
 Set `execution.rebuild.profile: true` in the active v2 YAML and run recognition
