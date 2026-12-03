@@ -413,6 +413,14 @@ settings are hash-verified when possible. Otherwise the UI labels them as
 current YAML only. Current quality eligibility does not reconstruct a historical
 matching decision. `Recorded evidence` opens the retained matching proofs.
 
+For `ambiguous_or_insufficient_face_body_bank` and `frozen_face_body_bank`,
+the detail panel and **Decision details → Decision chain** show body similarity,
+weakest reference, independent reference count, and lead over the rival. Each
+check shows the recorded minimum and the signed difference from it. A negative
+difference identifies a failed gate. Earlier attempts are labelled separately.
+A missing measurement or threshold is shown as unknown. Rebuilding the selected
+scene's assignments fills in the independent support for older decisions.
+
 For `unconfirmed_contact_face`, Details explains the recorded contact check:
 crowding measurements, original head points and landmark error, head/torso
 geometry, peer mask support/conflicts, and adjacent-cue witness rejections.

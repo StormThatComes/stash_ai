@@ -1,6 +1,7 @@
 """Project retained evidence into observation-level explanations without replay."""
 from .body_attempts import terminal as terminal_body_proof
 from .decision_evidence import REASONS
+from .inspection_bank_checks import bank_checks
 
 BODY_REASONS = {
     'unconfirmed_contact_face': 'The overlapping body/face link lacks independent ownership confirmation or has conflicting evidence.',
@@ -219,5 +220,6 @@ def body(proof, *, linked_face, role, status, policy, current, merges, target):
     return dict(evidence_status='recorded_current_policy' if current else 'recorded_other_policy',
                 status=status, role=role, decisions=[dict(reason=reason, summary=summary or
                 'See the retained body decision for this assignment.', policy=policy, metrics=metrics,
+                bank_checks=bank_checks(proof),
                 references=refs, reference_role=reference_role, merge_source=source,
                 merges=path, previous_attempts=proof.get('previous_attempts', []), contact_confirmation=proof.get('contact_confirmation'))])

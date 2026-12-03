@@ -23,7 +23,8 @@ def stages(detail):
                            note=group.get('note',''),children=checks))
     trace=detail['trace']
     for decision in trace['decisions']:
-        children=[dict(label=k,status='recorded',value=str(v),note='') for k,v in decision['metrics'].items()]
+        children = list(decision.get('bank_checks', ()))
+        children.extend(dict(label=k,status='recorded',value=str(v),note='') for k,v in decision['metrics'].items())
         children.extend(dict(label=r['label'],status='evidence',value=r['observation'],note='',reference=r)
                         for r in decision['references'])
         for merge in decision['merges']:

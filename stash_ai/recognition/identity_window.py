@@ -21,6 +21,8 @@ def describe(trace):
                      'Membership is recorded. No accepted decision explaining it was retained.')
     for decision in trace['decisions']:
         lines.extend(('', decision['summary'], f"Reason: {decision['reason']}"))
+        for check in decision.get('bank_checks', ()):
+            lines.append(f"[{check['status'].upper()}] {check['label']} · {check['value']} · {check['note']}")
         if decision.get('contact_confirmation') or decision['reason'] == 'unconfirmed_contact_face':
             from .contact_diagnostics import describe as describe_contact
             lines.extend(describe_contact(decision.get('contact_confirmation')))

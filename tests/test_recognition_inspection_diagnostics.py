@@ -16,6 +16,53 @@ from stash_ai.recognition.inspection_candidates import calculate
 from stash_ai.recognition.inspection_search import SearchReader
 
 
+def test_scene_details_show_recorded_bank_thresholds_and_signed_differences(tmp_path):
+    from stash_ai.recognition.identity_window import describe
+    from stash_ai.recognition.scene_inspection import UnassignedReader
+
+    config, _ = scene_fixture(tmp_path)
+    proof = dict(reason='ambiguous_or_insufficient_face_body_bank', score=.75, threshold=.75,
+                 minimum=.5, cohesion_threshold=.625, runner=.875, rival='other', required_margin=.125,
+                 independent_support=1, required_support=2, reference_count=9)
+    with FaceDatabase(config.database) as state:
+        state.connection.execute("UPDATE body_members SET proof=?, policy='older' WHERE observation='withheld-body'",
+                                 (json.dumps(proof),))
+        state.connection.commit()
+    reader = UnassignedReader(config, SceneReader(config, '2').catalogue()['scan'])
+    detail = reader.detail('body', 'withheld-body', pixels=False)
+    stage = next(s for s in stages(detail) if s['label'] == proof['reason'])
+    assert 'historical' in stage['source']
+    checks = [(c['label'], c['status'], c['value']) for c in stage['children'] if c['status'] in ('pass', 'fail')]
+    assert checks == [
+        ('Body similarity', 'pass', '0.75 / required 0.75 (Δ +0)'),
+        ('Weakest reference', 'fail', '0.5 / required 0.625 (Δ -0.125)'),
+        ('Independent references', 'fail', '1 / required 2 (Δ -1)'),
+        ('Lead over rival', 'fail', '-0.125 / required 0.125 (Δ -0.25)'),
+    ]
+    summary = describe(detail['trace'])
+    for label, status, value in checks:
+        assert f'[{status.upper()}] {label} · {value}' in summary
+
+
+def test_assigned_body_preserves_earlier_bank_gates_and_legacy_unknowns(tmp_path):
+    config, owner = scene_fixture(tmp_path)
+    previous = dict(reason='ambiguous_or_insufficient_face_body_bank', reference_count=9,
+                    witness_ids=['a'] * 8, runner=-1., rival=None, required_margin=.125)
+    final = dict(reason='frozen_face_body_bank', score=.75, threshold=.5, runner=-1.,
+                 rival='other', required_margin=.125, previous_attempts=[previous])
+    with FaceDatabase(config.database) as state:
+        state.connection.execute("UPDATE body_members SET proof=? WHERE observation='accepted-body'",
+                                 (json.dumps(final),))
+        state.connection.commit()
+    detail = IdentityReader(config, identity_id=owner).detail('body', 'accepted-body', pixels=False)
+    stage = next(s for s in stages(detail) if s['label'] == final['reason'])
+    checks = {c['label']: c for c in stage['children']}
+    assert checks['Lead over rival']['value'] == '1.75 / required 0.125 (Δ +1.625)'
+    assert checks['Previous attempt 1 · Lead over rival']['status'] == 'n/a'
+    assert checks['Previous attempt 1 · Independent references']['status'] == 'unknown'
+    assert checks['Previous attempt 1 · Independent references']['value'] == 'not recorded / required not recorded'
+
+
 def test_decision_chain_provenance_reference_selection_and_unknown_rival(tmp_path):
     config,person=scene_fixture(tmp_path)
     reader=IdentityReader(config,identity_id=person)

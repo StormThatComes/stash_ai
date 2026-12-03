@@ -30,6 +30,21 @@ def replace_vectors(db, ids, vectors):
         db.execute('UPDATE body_observations SET embedding=? WHERE id=?', (sample.tobytes(), oid))
 
 
+def test_frozen_bank_records_independent_votes_for_the_selected_mode(tmp_path):
+    config = configuration(tmp_path)
+    config.data['sapiensid']['identities']['attach_min_support'] = 2
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        item, ids = body_scene(db, config, [0, 0, 0], ['A', 'A', None])
+        db.executemany("UPDATE body_observations SET quality=json_set(quality,'$.quality.pixel_digest','repeat') "
+                       "WHERE id=?", [(oid,) for oid in ids[:2]])
+        db.commit()
+        proof = saved(state, item, config)[ids[-1]]
+        assert proof['reason'] == 'ambiguous_or_insufficient_face_body_bank'
+        assert proof['independent_support'] == 1
+        assert proof['required_support'] == proof['reference_count'] == 2
+
+
 def test_shipped_policy_checks_every_pose_from_the_same_pixels(tmp_path):
     profile = Path(__file__).resolve().parents[1] / 'facial_recognition.yml'
     config = load(profile, database=tmp_path / 'body.sqlite', device='cpu')
@@ -131,6 +146,7 @@ def test_independent_strict_looks_respect_the_inclusive_minimum(tmp_path, minimu
         proof = saved(state, item, config)[ids[2]]
         assert proof['role'] == 'auxiliary'
         assert proof['minimum'] == COS_30
+        assert proof['independent_support'] == proof['required_support'] == 2
         assert (proof['person'], proof['status']) == (('A', 'accepted') if accepted else (None, 'withheld'))
         assert set(proof['witness_ids']) == set(ids[:2])
 
