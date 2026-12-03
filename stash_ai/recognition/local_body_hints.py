@@ -2,7 +2,6 @@
 from .hybrid_query_observer import _observer
 
 HINT_LIMIT = 128
-COMPARISON_LIMIT = 16384
 
 
 class Budget:
@@ -23,13 +22,14 @@ class Budget:
         self.allocations = None
         self.spare_hints = self.spare_comparisons = 0
 
-    def start(self, visits):
+    def start(self, visits, comparison_limit):
         if self.allocations is not None:return
-        ordered = sorted(self.buckets, key=lambda k:(max(visits.get(o,0) for o in self.buckets[k]), k))[:HINT_LIMIT]
+        slots = min(HINT_LIMIT, comparison_limit)
+        ordered = sorted(self.buckets, key=lambda k:(max(visits.get(o,0) for o in self.buckets[k]), k))[:slots]
         count = max(1,len(ordered))
         self.spare_hints = HINT_LIMIT%count
-        self.spare_comparisons = COMPARISON_LIMIT%count
-        self.allocations = {key:dict(hint_limit=HINT_LIMIT//count, comparison_limit=COMPARISON_LIMIT//count,
+        self.spare_comparisons = comparison_limit%count
+        self.allocations = {key:dict(hint_limit=HINT_LIMIT//count, comparison_limit=comparison_limit//count,
             hints=0, comparisons=0, queries=0) for key in ordered}
 
     def borrow(self, allocation):
@@ -65,11 +65,10 @@ def observe(rows, groups, seeds, scores, guard, config, *, frozen=None):
         return
     from .body_identity import copresent, independent, Scores
     from .body_guards import FaceGuard
-    from .solver_measurement_budget import settings as diagnostic_settings
     from .resource_errors import ResourceLimit
     settings = config.data['sapiensid']['identities']
     # Diagnostic comparisons cannot consume the production scorer's budget.
-    scores = Scores(diagnostic_settings(config))
+    scores = Scores(config)
     guard = FaceGuard(guard.db, config, scores=scores)
     banks = [(g, None, 'min_support') for g in groups]
     if frozen is not None:
@@ -77,7 +76,7 @@ def observe(rows, groups, seeds, scores, guard, config, *, frozen=None):
                   for mode in modes]
     support_counts = dict(frozen.support) if frozen is not None else {}
     witnesses = {id(g): (person or g[0]['id']) for g, person, _ in banks}
-    observer.local_budget.start(observer.visits)
+    observer.local_budget.start(observer.visits, scores.limit)
     completed_keys = set()
     for row in rows:
         if row['id'] not in observer.sets and row.get('face') not in observer.sets:

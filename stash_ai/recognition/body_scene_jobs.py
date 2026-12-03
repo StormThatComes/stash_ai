@@ -99,7 +99,7 @@ def planned(db, items, config, *, ids_only=False):
         target_scans = {s for s, in db.execute(
             'SELECT scan FROM body_observations WHERE id IN (SELECT value FROM json_each(?)) UNION '
             'SELECT scan FROM body_observations WHERE face IN (SELECT value FROM json_each(?))', (addresses,addresses))}
-        observer.local_budget.start(observer.visits)
+        observer.local_budget.start(observer.visits, config.data['sapiensid']['execution']['max_witness_comparisons'])
     backend = config.data['execution']['rebuild_cohort_backend'] if observer is None and ids_only else 'threads'
     worker_config = SimpleNamespace(data=plain(config.data)) if backend == 'processes' else config
     expected = contract(config)

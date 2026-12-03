@@ -204,7 +204,7 @@ class Scores:
         token=current()
         if token is not None:token.check()
         if self.count>=self.limit:
-            raise ResourceLimit('Person matching exceeds sapiensid.execution.max_witness_comparisons.')
+            raise ResourceLimit(f'Person matching exceeds execution.rebuild.body.max_witness_comparisons={self.limit}.')
         self.count+=1
 
     def face_similarity(self,first,second):
