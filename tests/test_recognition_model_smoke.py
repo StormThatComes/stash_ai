@@ -356,6 +356,29 @@ def test_pinned_large_yaw_mesh_fallback(tmp_path):
         assert single['visibility']['mesh_association'] == 'mediapipe_3ddfa_contour_agreement'
         assert single['visibility']['region_method'] == 'mesh'
         assert single['visibility']['mesh_surface_comparison']['contour_iou'] == pytest.approx(.798, abs=.01)
+        # Fixed RetinaFace detections with one eye or the mouth covered in the source image.
+        for name, checksum, row, patch, rule in [
+            ('image02647.jpg', '76f02b26e61744d4657f8edc8a208dd6eb0248a50f36d4c8fb7b2ed51896c671',
+             [185.78584,106.69545,175.10397,280.10052,209.75774,222.85869,243.98567,222.36758,
+              188.72478,278.80441,224.07469,322.27353,252.07762,320.75812,.99882],
+             (.40, .27, 1.04, .44), 'four_close_anchors'),
+            ('image03559.jpg', '5afdd8cf28c907bcbdde21c2746484133db25e60d14ab9f9b94418baad65ff1f',
+             [181.38522,103.64928,186.82266,291.79337,213.77681,209.53317,268.56042,229.26434,
+              195.47704,268.85178,198.76494,315.17093,239.74049,331.92392,.99910],
+             (-.04, .60, 1.04, .76), 'mediapipe_3ddfa_contour_agreement'),
+        ]:
+            data = source.read('AFLW2000/'+name)
+            assert hashlib.sha256(data).hexdigest() == checksum
+            target = checked_detection(row, mesh_isolated=True)
+            x, y, w, h = target.box
+            left, top, right, bottom = patch
+            with Image.open(BytesIO(data)) as covered:
+                ImageDraw.Draw(covered).rectangle((x+left*w, y+top*h, x+right*w, y+bottom*h), fill=(83,100,123))
+                measured = model.measure(covered, target)
+            evidence = measured['visibility']
+            assert evidence['mesh_association'] == rule and evidence['region_method'] == 'mesh'
+            assert evidence['mesh_presence_fit']['logit'] < -3.97
+            assert 0 < measured['visible_face_fraction'] < 1
         image, face = items[1]
         with pytest.raises(VisibilityGeometryError, match='presence'):
             model.measure(image, replace(face, mesh_isolated=False))

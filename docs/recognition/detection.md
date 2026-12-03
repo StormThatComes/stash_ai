@@ -447,10 +447,14 @@ Inspect Scene and `mesh_presence_fit` show the measured errors and the limits us
 for each candidate. FaceOcc then measures visibility using the usual source
 coverage and pixel thresholds.
 
-In both mesh modes, an isolated detection with logit at least −2 and box IoU at
-least 0.80 also qualifies if the four closest anchors average at most 6% and the
-worst is within 20%, or if all five average at most 10% and the worst is within
-12%. Inspect displays the selected rule and the best-four mean.
+In both mesh modes, an isolated detection with box IoU of at least 0.80 can
+also confirm a contour with one outlying anchor. The worst of all five must be
+within 20% of the eye-to-mouth span. The four closest must average at most 4%
+for logits below −2, or 6% for logits of −2 or higher. For example, a logit
+of −3.97 with a 6.3% overall mean and a 17.1% worst error gives a 3.6% mean
+for the other four. At box IoU 0.82 this qualifies as `four_close_anchors`.
+Logits of −2 or higher also qualify when all five average at most 10% and the
+worst is within 12%. Inspect displays the selected rule and its limits.
 
 For a second mesh estimate, set `face.quality.visibility_region: mesh_3ddfa_fallback`.
 MediaPipe runs first. On rejection, an isolated profile can use the 3DDFA-V2
@@ -461,9 +465,11 @@ models use the same FaceOcc coordinate system. The fallback predicts a reference
 surface for counting visibility. FaceOcc still measures external occlusion,
 including pixels behind hands, hair and objects.
 
-When the standalone profile path cannot supply a contour, an isolated MediaPipe
-candidate with logit at least −2, box IoU at least 0.75, mean anchor error at
-most 16% and worst error at most 28% can request corroboration at any yaw.
+An isolated MediaPipe candidate that misses direct confirmation can request
+corroboration at any yaw. For logits of −2 or higher this requires box IoU of
+at least 0.75 and mean/worst anchor errors within 16%/28%. Below −2 it
+requires box IoU of at least 0.80 and the same mean/worst anchor agreement
+required of the 3DDFA witness (15%/25%).
 3DDFA runs at most once per candidate. Both full projected masks must overlap
 with IoU of at least 0.75 and meet the configured source coverage. The 3DDFA
 box must have at least 0.70 IoU with the detector box. Its five anchors must

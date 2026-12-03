@@ -607,7 +607,11 @@ both the requested measurement and the selected preview, plus the fraction of
 real-source FaceOcc positives excluded by that preview. The original cue stays visible in the left pane.
 On failure, the right pane shows any finite, drawable rejected contour and its
 five model anchors, with detector anchors in cyan. The caption identifies the
-model, rejection and available MediaPipe presence logit. When 3DDFA-V2 recovers
+model, rejection and available MediaPipe presence logit. For an isolated
+candidate with a negative logit it also shows the mean error of the four
+closest anchors, the permitted outlier and the required box IoU. If detector
+landmarks show no profile and the candidate misses a threshold for comparing
+contours, the caption names the failed check and its limit. When 3DDFA-V2 recovers
 the contour, **Mesh landmarks** also reveals the rejected MediaPipe candidate.
 For a MediaPipe contour confirmed by 3DDFA, the same control shows the
 confirming contour in magenta. The caption reports surface IoU, source coverage

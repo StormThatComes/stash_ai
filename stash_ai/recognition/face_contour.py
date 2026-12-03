@@ -12,6 +12,13 @@ PRESENCE_MARGIN_LOGIT = -1.
 PRESENCE_MARGIN_IOU_START = .75
 PRESENCE_MARGIN_IOU_FULL = .85
 MAX_ANCHOR_TOLERANCE_GAIN = .5
+MODERATE_PRESENCE_LOGIT = -2.
+CLOSE_BOX_IOU = .80
+SINGLE_OUTLIER_LIMIT = .20
+ALL_CLOSE_MEAN_LIMIT = .10
+ALL_CLOSE_MAX_LIMIT = .12
+SURFACE_DETECTOR_MEAN_LIMIT = .15
+SURFACE_DETECTOR_MAX_LIMIT = .25
 
 
 @dataclass(frozen=True)
@@ -36,38 +43,60 @@ class PresenceFit:
     def best_four_mean(self):
         return (5 * self.mean_error - self.max_error) / 4
 
+    @property
+    def best_four_limit(self):
+        return .06 if self.logit >= MODERATE_PRESENCE_LOGIT else .04
+
     def direct_rule(self):
         if not self.isolated or self.box_iou < MIN_PRESENCE_BOX_IOU:
             return ''
         mean_limit, max_limit = self.error_limits()
         if self.mean_error <= mean_limit and self.max_error <= max_limit:
             return 'five_anchor_presence_recovery'
-        if self.logit >= -2 and self.box_iou >= .80:
-            if self.best_four_mean <= .06 and self.max_error <= .20:
+        if self.box_iou >= CLOSE_BOX_IOU:
+            if self.best_four_mean <= self.best_four_limit and self.max_error <= SINGLE_OUTLIER_LIMIT:
                 return 'four_close_anchors'
-            if self.mean_error <= .10 and self.max_error <= .12:
+            if (self.logit >= MODERATE_PRESENCE_LOGIT and self.mean_error <= ALL_CLOSE_MEAN_LIMIT
+                    and self.max_error <= ALL_CLOSE_MAX_LIMIT):
                 return 'all_anchors_close'
         return ''
 
     def accepted(self):
         return bool(self.direct_rule())
 
-    def can_compare_surfaces(self):
-        return (self.isolated and self.logit >= -2 and self.box_iou >= .75
-                and self.mean_error <= .16 and self.max_error <= .28)
+    def comparison_blocker(self):
+        if not self.isolated:
+            return 'crop isolation unconfirmed'
+        if self.logit >= MODERATE_PRESENCE_LOGIT:
+            min_iou, mean_limit, max_limit = .75, .16, .28
+        else:
+            # Apply the same detector error limits to this candidate and its witness.
+            min_iou, mean_limit, max_limit = CLOSE_BOX_IOU, SURFACE_DETECTOR_MEAN_LIMIT, SURFACE_DETECTOR_MAX_LIMIT
+        if self.box_iou < min_iou:
+            return f'contour box IoU {self.box_iou:.3f} below {min_iou:.2f}'
+        if self.mean_error > mean_limit:
+            return f'mean anchor error {self.mean_error:.2%} above {mean_limit:.0%}'
+        if self.max_error > max_limit:
+            return f'worst anchor error {self.max_error:.2%} above {max_limit:.0%}'
+        return ''
 
     def record(self):
         mean_limit, max_limit = self.error_limits()
         return dict(asdict(self), mean_error_limit=mean_limit, max_error_limit=max_limit,
-                    best_four_mean=self.best_four_mean, direct_rule=self.direct_rule())
+                    best_four_mean=self.best_four_mean, best_four_mean_limit=self.best_four_limit,
+                    single_outlier_limit=SINGLE_OUTLIER_LIMIT, single_outlier_min_box_iou=CLOSE_BOX_IOU,
+                    direct_rule=self.direct_rule())
 
     def caption(self):
         mean_limit, max_limit = self.error_limits()
         ownership = 'isolated crop' if self.isolated else 'crop isolation unconfirmed'
         extra = ''
-        if self.logit >= -2 and self.box_iou >= .80 and self.isolated:
-            extra = (f', four best mean {self.best_four_mean:.1%} (limit 6% with max 20%)'
-                     ', all-five alternative: mean limit 10% with max 12%')
+        if self.isolated:
+            extra = (f', four best mean {self.best_four_mean:.1%} (limit {self.best_four_limit:.0%}'
+                     f' with worst of five at most {SINGLE_OUTLIER_LIMIT:.0%} and box IoU at least {CLOSE_BOX_IOU:.2f})')
+            if self.logit >= MODERATE_PRESENCE_LOGIT:
+                extra += (f', at the same box IoU all five may also qualify with mean at most'
+                          f' {ALL_CLOSE_MEAN_LIMIT:.0%} and max {ALL_CLOSE_MAX_LIMIT:.0%}')
         return (f'five-anchor error in eye-to-mouth spans: mean {self.mean_error:.1%} (limit {mean_limit:.1%}), '
                 f'max {self.max_error:.1%} (limit {max_limit:.1%}), '
                 f'box IoU {self.box_iou:.2f} (min {MIN_PRESENCE_BOX_IOU:g}), {ownership}{extra}')
@@ -223,14 +252,14 @@ class MeshNeedsConfirmation(VisibilityGeometryError):
         intersection = np.count_nonzero(self.projection & projection)
         iou = intersection / (self.region.total + witness.total - intersection)
         span = detector_span(expected)
-        detector = paired_errors(anchors, expected, span, .15, .25)
+        detector = paired_errors(anchors, expected, span, SURFACE_DETECTOR_MEAN_LIMIT, SURFACE_DETECTOR_MAX_LIMIT)
         models = paired_errors(anchors, self.anchors, span, .12, .22)
         source = min(self.region.mask.sum()/self.region.total, witness.mask.sum()/witness.total)
         evidence = dict(contour_iou=float(iou), witness_box_iou=box_iou, source_fraction=float(source),
                         detector_mean=float(detector.mean()), detector_max=float(detector.max()),
                         model_mean=float(models.mean()), model_max=float(models.max()))
         if (iou < .75 or box_iou < .70 or source == 0
-                or detector.mean() > .15 or detector.max() > .25
+                or detector.mean() > SURFACE_DETECTOR_MEAN_LIMIT or detector.max() > SURFACE_DETECTOR_MAX_LIMIT
                 or models.mean() > .12 or models.max() > .22):
             error = VisibilityGeometryError('3DDFA and MediaPipe did not corroborate the selected face.')
             error.diagnostics['mesh_surface_comparison'] = evidence
@@ -258,12 +287,15 @@ def surface_region(xy, anchors, near_eye, item, method, *, display_points, prese
                              anchors=(anchors @ affine[:, :2].T + affine[:, 2]).tolist(),
                              detector=item.face.landmarks, presence=presence, presence_fit=fit))
     rule = fit.direct_rule() if fit is not None else ''
-    pending = (fit is not None and not rule and fit.can_compare_surfaces()
-               and getattr(item, 'profile_input', None) is not None)
-    if fit is not None and not rule and not pending:
-        error = VisibilityGeometryError('Mesh did not confirm face presence.')
-        error.diagnostics.update(mesh_presence_logit=presence, mesh_presence_fit=fit.record())
-        raise error
+    pending = fit is not None and not rule
+    if pending:
+        blocker = fit.comparison_blocker()
+        if blocker or getattr(item, 'profile_input', None) is None:
+            error = VisibilityGeometryError('Mesh did not confirm face presence.')
+            error.diagnostics.update(mesh_presence_logit=presence, mesh_presence_fit=fit.record())
+            if blocker:
+                error.diagnostics['mesh_comparison_blocker'] = blocker
+            raise error
     if (hull < 1).any() or (hull > 255).any():
         raise VisibilityGeometryError('Mesh contour extends outside the model crop.')
     mask = np.zeros((256, 256), np.uint8)
@@ -326,7 +358,9 @@ class Mesh:
                 raise
             candidate = primary if isinstance(primary, MeshNeedsConfirmation) else None
             if candidate is None and not profile_direction(expected_anchors(item)):
-                primary.diagnostics['mesh_recovery_skip'] = '3DDFA-V2 skipped: no profile or eligible MediaPipe contour.'
+                blocker = primary.diagnostics.get('mesh_comparison_blocker')
+                reason = blocker or 'no eligible MediaPipe contour'
+                primary.diagnostics['mesh_recovery_skip'] = f'3DDFA-V2 skipped (no detector profile, {reason}).'
                 raise
             from .profile_mesh import ProfileMesh
             if self.profile_model is None:
