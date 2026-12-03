@@ -10,13 +10,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARDS = {'core': (1, 2, 3), 'video': (1, 2)}
+# Core 1 also loads models, traces filesystem writes and runs the desktop inspector.
+# Place the longer replay suites using timings from full Windows CI runs.
+FULL_CORE_PLACEMENT = {
+    'tests/test_recognition_command_profile.py': 2,
+    'tests/test_recognition_rebuild_cache.py': 2,
+    'tests/test_recognition_publication_ownership.py': 3,
+    'tests/test_recognition_retained_benchmark.py': 3,
+    'tests/test_recognition_solver_progress.py': 3,
+}
 
 
 def _full_core_shard(index, path):
-    # Keep solver progress and resume tests off the model smoke and inspector runner.
-    if path == 'tests/test_recognition_solver_progress.py':
-        return 3
-    return (1, 2, 1, 3)[index % 4]
+    return FULL_CORE_PLACEMENT.get(path, (1, 2, 1, 3)[index % 4])
 
 
 def selected(suite, shard, root=ROOT, *, profile='full'):
