@@ -29,11 +29,11 @@ def _history_attribute(obj, name):
 
 
 def load(config, device):
-    from .resident_models import current,Stage
+    from .resident_models import BatchedPoseStage, current
     if current() is None:return _pipeline(_load_model(config,device),config,device)
     # A miss in downstream refinement need not reload weights for a cached raw pass.
-    pose=Stage('pmpose_raw',lambda:_load_model(config,device),device)
-    pose.batch_size=config.data['sapiensid']['pose']['pmpose_batch_size']
+    pose = BatchedPoseStage('pmpose_raw', lambda: _load_model(config, device), device,
+                            batch_size=config.data['sapiensid']['pose']['pmpose_batch_size'])
     pose.supports_masked_batches=True
     pose.supports_rival_mask=True
     return _pipeline(pose,config,device)

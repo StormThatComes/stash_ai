@@ -107,7 +107,7 @@ class SapiensIDFaces(YuNetDetector):
             if load_detector:
                 super().__init__(config, paths)
             from .sapiensid_inference import resolve_device
-            from .resident_models import current,Stage,Encoder
+            from .resident_models import BatchedPoseStage, Encoder, Stage, current
             lazy=current() is not None
             if lazy:
                 self.device=str(resolve_device(config.data['models']['device']))
@@ -117,21 +117,28 @@ class SapiensIDFaces(YuNetDetector):
                 if load_identity:self.encoder=load_encoder(config)
                 self.device=str(self.encoder.device if self.encoder else resolve_device(config.data['models']['device']))
                 self.pose=load_pose(config)
-            if config.data['sapiensid']['pose'].get('backend', 'yolo') == 'vitpose_plus_large':
-                from .vitpose_pose import load
-                self.pose_refiner = Stage('pose_refiner',lambda:load(config,self.device),self.device) if lazy else load(config,self.device)
-            elif config.data['sapiensid']['pose'].get('backend', 'yolo') == 'sapiens':
-                from .sapiens_pose import load
-                self.pose_refiner = Stage('pose_refiner',lambda:load(config,self.device),self.device) if lazy else load(config,self.device)
-            elif config.data['sapiensid']['pose'].get('backend', 'yolo') == 'pmpose':
+            pose_settings = config.data['sapiensid']['pose']
+            backend = pose_settings['backend']
+            if backend in ('vitpose_plus_large', 'sapiens'):
+                if backend == 'vitpose_plus_large':
+                    from .vitpose_pose import batch_size as vitpose_batch_size, load
+                    people_per_batch = vitpose_batch_size(pose_settings)
+                else:
+                    from .sapiens_pose import load
+                    people_per_batch = pose_settings['sapiens_batch_size']
+                self.pose_refiner = (
+                    BatchedPoseStage('pose_refiner', lambda: load(config, self.device),
+                                     self.device, batch_size=people_per_batch)
+                    if lazy else load(config, self.device)
+                )
+            elif backend == 'pmpose':
                 from .pmpose_pose import load
                 self.pose_refiner = Stage('pose_refiner',lambda:load(config,self.device),self.device) if lazy else load(config,self.device)
-            if config.data['sapiensid']['pose']['backend']=='rtmo' and config.data['sapiensid']['pose']['refinement']['enabled']:
+            if backend == 'rtmo' and pose_settings['refinement']['enabled']:
                 from .rtmo_detector import SeededPose
                 self.pose_refiner=SeededPose()
-            if (self.pose_refiner is not None and config.data['sapiensid']['pose']['backend'] != 'pmpose'
-                    and (config.data['sapiensid']['pose']['refinement']['enabled']
-                         or config.data['sapiensid']['pose']['deduplication']['enabled'])):
+            if (self.pose_refiner is not None and backend != 'pmpose'
+                    and (pose_settings['refinement']['enabled'] or pose_settings['deduplication']['enabled'])):
                 from .pose_masks import wrap
                 self.pose_refiner = wrap(self.pose_refiner, config, self.device)
             if self.pose_refiner is not None:

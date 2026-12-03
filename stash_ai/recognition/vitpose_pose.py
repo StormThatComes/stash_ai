@@ -22,6 +22,10 @@ def assets(config):
     return directory
 
 
+def batch_size(settings):
+    return settings.get('vitpose_batch_size', settings['batch_size'])
+
+
 def load(config, device):
     from .inference_precision import validate
     precision=config.data['execution'].get('vitpose_precision','fp32')
@@ -55,7 +59,7 @@ def load(config, device):
     model = model.float().to(device).eval()
     settings = config.data['sapiensid']['pose']
     return ViTPoseLarge(model, processor, device=device,
-                        batch_size=settings.get('vitpose_batch_size', settings['batch_size']),precision=precision,device_decode=device_decode)
+                        batch_size=batch_size(settings),precision=precision,device_decode=device_decode)
 
 
 class ViTPoseLarge:
