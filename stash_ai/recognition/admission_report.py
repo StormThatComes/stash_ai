@@ -109,9 +109,10 @@ class Policies:
 
 
 def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness'):
-    from .sharpness_gates import floors, policy
+    from .sharpness_gates import floors, gate_quality, policy
     selected = dict(settings) if not prefix else policy(settings, prefix, legacy)
     note = gate_note(quality, selected)
+    quality = gate_quality(quality, selected.get('sharpness_mode'))
     rows = []
     for key, metric, floor in floors(quality, selected):
         parameter = legacy if key == 'min_sharpness' else prefix+key

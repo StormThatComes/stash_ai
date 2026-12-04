@@ -7,8 +7,8 @@ from PIL import Image
 
 from . import blur_quality as blur
 from .split_blur import MIN_EDGES, MIN_TILES, PROFILES, REASONS, estimate
+from .sharpness_recovery import METHOD, SPARSE
 
-METHOD = 'face-directional-footprint-v1'
 ANGLES = (0, 90, 45, 135)
 # Symmetric covariance projected onto each of the four sampled normals.
 DESIGN = np.array([[1., 0., 0.], [0., 0., 1.], [.5, 1., .5], [.5, -1., .5]])
@@ -108,7 +108,7 @@ def measure(gray, mask):
 
 def retain_retries(records, inputs, projected):
     failed = [i for i, record in enumerate(records)
-              if record['sharpness_split_reason'] in ('insufficient_edge_support', 'no_foreground_interior')]
+              if record['sharpness_split_reason'] in SPARSE]
     for record in records:
         # A scan can replace preliminary ellipse evidence with FaceOcc evidence.
         record['face_edge_retry'] = None

@@ -178,7 +178,8 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                 for face_index, face in enumerate(faces):
                     stats['faces_detected'] += 1
                     quality = assess(image, face, method=method)
-                    initial_policy = dict(policy,min_sharpness=0.) if measurement_required(config) else policy
+                    initial_policy = (dict(policy, min_sharpness=0., profile_min_sharpness=0., sharpness_mode='legacy')
+                                      if measurement_required(config) else policy)
                     reason = ('face_detection_score' if face.score <= policy['score_threshold']
                               else rejection(quality, initial_policy))
                     if reason is None and measurement_required(config):

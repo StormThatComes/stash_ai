@@ -404,3 +404,6 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
         'Used only in split mode. Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.')
     HELP[_scope+'.min_motion_sharpness'] = ('Minimum estimated directional-detail score (0..100, higher is sharper). '
         'Used only in split mode. Both components can fail together. 0 disables this component.')
+
+for _scope in ('face.quality', 'matching.face.samples.minimum', 'matching.face.anchors.quality'):
+    HELP[_scope+'.sharpness_mode'] += ' split_with_retry also accepts a reliable four-direction masked face retry.'

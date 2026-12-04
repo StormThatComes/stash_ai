@@ -296,6 +296,7 @@ def quality_feedback(db, config, goals, *, priorities=None):
     """Retained admission boundaries for target observations, never new measurements."""
     import json
     from .visibility import cached
+    from .sharpness_gates import SPLIT_MODES, estimated, gate_quality
     ids = [r['id'] for g in goals['groups'] for m in g['members'] for r in m['observations']
            if priorities is None or priorities.get(r['id'], 0) > 0]
     entries, joint = [], {}
@@ -307,10 +308,11 @@ def quality_feedback(db, config, goals, *, priorities=None):
             continue
         patch, missing = {}, []
         for role in ('anchor', 'auxiliary'):
-            from .sharpness_gates import estimated
+            mode = config.data['clustering'].get(role+'_sharpness_mode')
+            selected = gate_quality(quality, mode)
             fields = [('clustering.min_'+role+'_face_pixels','pixels'),
                       ('clustering.min_'+role+'_visible_face_fraction','visible_face_fraction')]
-            if config.data['clustering'].get(role+'_sharpness_mode') == 'split' and estimated(quality):
+            if mode in SPLIT_MODES and estimated(selected):
                 fields.extend(('clustering.'+role+'_min_'+field,field) for field in ('focus_sharpness','motion_sharpness'))
             else:
                 fields.append(('clustering.min_'+role+'_sharpness','sharpness'))
@@ -318,7 +320,7 @@ def quality_feedback(db, config, goals, *, priorities=None):
                 current = parameter(config.data, key)
                 if not current:
                     continue
-                value = quality.get(field)
+                value = selected.get(field)
                 if (type(value) not in (int,float) or not math.isfinite(value) or
                         field == 'visible_face_fraction' and not cached(quality)):
                     missing.append(field)

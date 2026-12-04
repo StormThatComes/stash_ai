@@ -5,7 +5,7 @@ import json
 
 from .database import encoded
 from .merge_report_policy import parameter
-from .sharpness_gates import estimated, valid
+from .sharpness_gates import estimated, gate_quality, valid
 from .threshold_boundaries import RESOLUTION, at_or_below
 
 MINIMUM = 1 / RESOLUTION
@@ -29,6 +29,15 @@ def with_measured_floors(config, db, goals, scans):
         from .performer_splits import addresses
         ids = chain(ids, addresses(goals))
     measurements = {}
+    parameters = {'body': [], 'face': []}
+    for key in domains:
+        field = next((name for name in ('focus_sharpness', 'motion_sharpness') if key.endswith(name)), 'sharpness')
+        kind = 'body' if key.startswith('sapiensid.') else 'face'
+        mode = None
+        if kind == 'face' and field != 'sharpness':
+            role = 'auxiliary' if 'auxiliary' in key else 'anchor'
+            mode = config.data['clustering'].get(role+'_sharpness_mode')
+        parameters[kind].append((key, field, mode))
 
     def record(kind, rows):
         for raw, in rows:
@@ -41,14 +50,13 @@ def with_measured_floors(config, db, goals, scans):
             quality = payload.get('quality') if kind == 'body' else payload
             if not isinstance(quality, dict):
                 continue
-            metrics = ['sharpness']
-            if estimated(quality):
-                metrics.extend(('focus_sharpness', 'motion_sharpness'))
-            for field in metrics:
-                value = quality.get(field)
+            for key, field, mode in parameters[kind]:
+                selected = gate_quality(quality, mode)
+                if field != 'sharpness' and not estimated(selected):
+                    continue
+                value = selected.get(field)
                 if valid(value) and value >= MINIMUM:
-                    index = kind, field
-                    measurements[index] = min(measurements.get(index, value), value)
+                    measurements[key] = min(measurements.get(key, value), value)
 
     body = observation_contract(db, config)
     hybrid = config.data['sapiensid']['enabled'] and available(db)
@@ -66,10 +74,8 @@ def with_measured_floors(config, db, goals, scans):
 
     bounds = {}
     for key, domain in domains.items():
-        kind = 'body' if key.startswith('sapiensid.') else 'face'
-        field = next((name for name in ('focus_sharpness', 'motion_sharpness') if key.endswith(name)), 'sharpness')
         current = parameter(config.data, key)
-        measured = measurements.get((kind, field), current or MINIMUM)
+        measured = measurements.get(key, current or MINIMUM)
         low = min(measured, current) if current > 0 else measured
         bounds[key] = max(domain.low, at_or_below(min(domain.high, low)))
     query, anchor = 'clustering.min_auxiliary_sharpness', 'clustering.min_anchor_sharpness'

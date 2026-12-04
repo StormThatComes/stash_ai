@@ -40,7 +40,7 @@ def test_recovered_obscured_face_has_exact_edge_map_and_uses_legacy_floor():
     gray[~mask] = np.random.default_rng(42).integers(0, 256, (~mask).sum())
     assert measure(gray, mask) == retry
     text = '\n'.join(describe(summary(json.loads(json.dumps(record, allow_nan=False)))))
-    assert 'Directional mask retry at 112×112 (diagnostic only) · estimated' in text
+    assert 'Directional mask retry at 112×112 (eligible for split_with_retry) · estimated' in text
 
 
 def test_mixed_batch_retries_only_insufficient_faces_on_cpu_and_torch():

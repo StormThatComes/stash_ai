@@ -21,6 +21,10 @@ def compact_quality(raw):
             number=record.get(key)
             if type(number) in (int,float) and math.isfinite(number) and number>=0:
                 selected[key]=number
+        from .sharpness_recovery import FIELDS, usable
+        if usable(record):
+            selected['sharpness_split_reason'] = record['sharpness_split_reason']
+            selected['face_edge_retry'] = {field: record['face_edge_retry'][field] for field in FIELDS}
         if type(record.get('view_shot')) is int and record['view_shot'] >= 0:
             selected['view_shot'] = record['view_shot']
         if isinstance(record.get('evidence_aspect'),(float,int)) and record['evidence_aspect']>0:
