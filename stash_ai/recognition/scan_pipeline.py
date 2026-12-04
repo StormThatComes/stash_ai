@@ -196,11 +196,33 @@ class CpuStage:
             if self.host is not None:self.host.replace(('pixels',id(self)),0)
 
 
+# A partial/custom visibility result still inherits any absent ellipse measurements.
+_ELLIPSE_FIELDS = frozenset("""
+    sharpness sharpness_normalized sharpness_pixels sharpness_contrast sharpness_noise
+    sharpness_algorithm focus_sharpness motion_sharpness sharpness_confidence sharpness_split_method
+    sharpness_split_status sharpness_split_reason sharpness_split_diagnostics face_edge_retry
+    sharpness_space sharpness_input_size sharpness_method portrait_sharpness face_sharpness_256
+""".split())
+
+
+def finish_ellipse(image, entry, config):
+    if entry['ellipse_pending']:
+        from .foreground_quality import diagnostics
+        from .quality import assess
+        with diagnostics(config.data['detection'].get('quality_diagnostics', False)):
+            entry['quality'].update(assess(image, entry['face'], face_filter(config.data)))
+        entry['ellipse_pending'] = False
+
+
 def prepare_record(image,pair,config,cue,assess,rejection,geometry_contract):
     index,face=pair
     from .foreground_quality import diagnostics
+    from .quality import assess as standard_assess, assess_geometry
+    from .pose_policy import measurement_required
+    defer = assess is standard_assess and measurement_required(config)
+    evaluate = assess_geometry if defer else assess
     with diagnostics(config.data['detection'].get('quality_diagnostics',False)):
-        quality=assess(image,face,face_filter(config.data))
+        quality=evaluate(image,face,face_filter(config.data))
     quality['mesh_isolated'] = getattr(face, 'mesh_isolated', False)
     quality['geometry_contract']=geometry_contract(face,cue)
     policy=config.data['detection']
@@ -212,8 +234,12 @@ def prepare_record(image,pair,config,cue,assess,rejection,geometry_contract):
         quality['query_only_reason']='weak_face_detection'
     reason=('face_detection_score' if face.score<=(policy['score_threshold'] if floor is None else floor)
             else rejection(quality,policy))
-    return dict(index=index,face=face,quality=quality,reason=reason,tensor=None,
-                visibility_input=None,vector=None,crop=None)
+    entry = dict(index=index,face=face,quality=quality,reason=reason,tensor=None,
+                 visibility_input=None,vector=None,crop=None,
+                 ellipse_pending=defer and 'sharpness' not in quality)
+    if reason is not None:
+        finish_ellipse(image, entry, config)
+    return entry
 
 
 class CueVisibility:
@@ -373,6 +399,7 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                         for entry, measurement in zip(chunk,measurements):
                             entry['visibility_input'] = None
                             if isinstance(measurement,VisibilityGeometryError):
+                                finish_ellipse(image, entry, config)
                                 entry['reason'] = 'face_visibility_unmeasurable'
                                 entry['quality'].update(measurement.diagnostics)
                                 continue
@@ -380,6 +407,8 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                                 raise measurement
                             if not isinstance(measurement,dict) or not cached(measurement, config.data['detection']['faceocc_logit_threshold']):
                                 raise VisibilityError('Recognition visibility gate received an invalid measurement.')
+                            if entry['ellipse_pending'] and not _ELLIPSE_FIELDS.issubset(measurement):
+                                finish_ellipse(image, entry, config)
                             entry['quality'].update(measurement)
                             if measurement['visible_face_fraction'] < config.data['detection']['min_visible_face_fraction']:
                                 entry['reason'] = 'face_occluded'

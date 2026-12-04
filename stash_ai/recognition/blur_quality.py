@@ -99,7 +99,7 @@ def _tile_noise(highpass, weight, denominator):
     return _pool(abs(highpass)*weight)/denominator*(math.sqrt(math.pi/2)/6)
 
 
-def batch(values, masks, xp=np):
+def batch(values, masks, xp=np, *, score_only=False):
     """Return scalar summaries: legacy four, components/confidence and fit diagnostics.
 
     Inputs are finite float32 N,H,W arrays on the same device, masks are bool.
@@ -114,6 +114,8 @@ def batch(values, masks, xp=np):
     contrast = (((values-means[:, None, None])**2)*weights).sum(axis=(1, 2))/counts
     zeros = contrast*0
     if min(values.shape[-2:]) <= 2*RADIUS:
+        if score_only:
+            return zeros
         from .split_blur import unavailable
         return xp.concatenate((xp.stack((zeros, zeros, contrast, zeros), axis=1),
                                unavailable(zeros, 1, xp)), axis=1)
@@ -152,6 +154,8 @@ def batch(values, masks, xp=np):
     directional = xp.stack(scores, axis=1)
     score = directional.min(axis=1) if xp is np else directional.min(dim=1).values
     score = xp.where(xp.isfinite(score), 100*score, 0.)
+    if score_only:
+        return score
     pixels = weight.sum(axis=(1, 2))
     estimated_noise = (noise*count).sum(axis=1)/pixels.clip(1, None)
     from .split_blur import estimate
@@ -177,11 +181,20 @@ def records(summaries, *, diagnostics):
             for score, count, contrast, noise, focus, motion, confidence, reason, residual, *support in summaries]
 
 
-def measure(values, mask=None, *, diagnostics=True):
+def _pixels(values, mask):
     values = np.asarray(values, dtype=np.float32)
     if values.ndim != 2:
         raise ValueError('Sharpness pixels must be a grayscale 2D array.')
     mask = np.ones(values.shape, dtype=bool) if mask is None else np.asarray(mask)
     if mask.shape != values.shape or mask.dtype != np.bool_:
         raise ValueError('Sharpness mask must be boolean and match the measured pixels.')
-    return records(batch(values[None], mask[None]), diagnostics=diagnostics)[0]
+    return values[None], mask[None]
+
+
+def score(values, mask=None):
+    """Native-resolution portrait ranking consumes only the scalar sharpness."""
+    return float(batch(*_pixels(values, mask), score_only=True)[0])
+
+
+def measure(values, mask=None, *, diagnostics=True):
+    return records(batch(*_pixels(values, mask)), diagnostics=diagnostics)[0]

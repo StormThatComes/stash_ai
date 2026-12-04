@@ -254,3 +254,65 @@ def test_invalid_gpu_configuration_is_rejected(key, value):
     data['execution'][key] = value
     with pytest.raises(ValueError, match='execution.' + key):
         validate(data)
+
+
+@pytest.mark.parametrize('failed', [False, True])
+def test_rotated_recoveries_share_one_model_after_all_body_scenes(tmp_path, monkeypatch, failed):
+    from stash_ai.recognition import rotated_faces
+    from stash_ai.recognition.person_collection import PersonCollector
+    config, _, services, faces = setup(tmp_path, monkeypatch)
+    config = configured(config, 'sequential')
+    config.data['sapiensid']['enabled'] = True
+    config.data['execution']['sequential_scene_batch_size'] = 4
+    monkeypatch.setattr(rotated_faces, 'enabled', lambda _: True)
+    events = []
+    def scene(db, scan):
+        return db.execute('SELECT scene FROM scans WHERE id=?', (scan,)).fetchone()[0]
+    def enrich(self, db, scan, source):
+        identifier = scene(db, scan)
+        events.append(('body', identifier))
+        if failed and identifier == '1':
+            raise RuntimeError('test enrichment failure')
+        return 0
+    def recover(db, scan, source, config, acquire, visibility, release):
+        events.append(('recovery', scene(db, scan)))
+        lease = acquire()
+        lease.close()
+        release()
+    monkeypatch.setattr(PersonCollector, 'enrich', enrich)
+    monkeypatch.setattr(rotated_faces, 'recover', recover)
+    assert run(config, services, '1', '2') == int(failed)
+    assert events == [('body', '1'), ('body', '2')] + ([] if failed else [('recovery', '1')]) + [('recovery', '2')]
+    assert len(faces) == 2 and all(face.closed for face in faces)
+
+
+def test_scan_comparison_detects_individual_withheld_reason_changes(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from benchmarks.compare_recognition_scans import compare, read_only
+    paths = [tmp_path/'before.sqlite', tmp_path/'after.sqlite']
+    for path in paths:
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                CREATE TABLE scans(id,scene,status);
+                INSERT INTO scans VALUES ('scan','1','complete');
+                CREATE TABLE observations(id,scan,cue,rejected);
+                INSERT INTO observations VALUES ('face','scan',2,NULL);
+                CREATE TABLE candidates(scan,policy,status,payload);
+                INSERT INTO candidates VALUES ('scan','p','withheld','{"observation":"face","reason":"a"}');
+                CREATE TABLE body_observations(id,scan,cue,rejected,face);
+                INSERT INTO body_observations VALUES ('body','scan',2,NULL,'face');
+                CREATE TABLE body_members(observation,status,proof);
+                INSERT INTO body_members VALUES ('body','withheld','{"reason":"a"}');
+            """)
+    with closing(read_only(paths[0])) as old, closing(read_only(paths[1])) as new:
+        [row] = compare(old, new, ['1'])
+        assert row['compared'] == 3 and row['differences'] == []
+    with closing(sqlite3.connect(paths[1])) as db, db:
+        db.execute("""UPDATE body_members SET proof='{"reason":"b"}'""")
+        db.execute('UPDATE body_observations SET face=NULL')
+    with closing(read_only(paths[0])) as old, closing(read_only(paths[1])) as new:
+        [row] = compare(old, new, ['1'])
+        [change] = row['differences']
+        assert change['observation'] == 'body' and change['before'] == (None,'face','withheld','a')
+        assert change['after'] == (None,None,'withheld','b')

@@ -140,6 +140,33 @@ marker and data consistency. The complete `merge_cpu` measurement
 includes building and merging markers before SQLite writes or
 Stash API calls.
 
+### Cold scan equivalence and rebuild scaling
+
+Compare fresh recognition databases from the same configuration, Stash scope and
+VTT sources. Supply each scene from the timing run. The comparison opens both
+databases read-only, chooses the latest completed scan of each scene, and checks
+its ID, face rejections, candidate decisions, linked faces and body decisions.
+It prints one JSON record per scene and exits with status 1 when observations differ.
+Compare the `Recognition VTT` and `pixel_result_wait` stages in the two run profiles
+alongside these decisions.
+
+```bash
+python -m benchmarks.compare_recognition_scans before.sqlite after.sqlite --scene-id 30 --scene-id 31
+python -m benchmarks.benchmark_recognition_replay --scene-counts 28 56 112 --repeats 3
+```
+
+The second command reports time, partition equivalence and comparison counters
+for each independent synthetic rebuild, scene count, storage mode and repeat.
+Its fixture contains three face observations per scene and six identities.
+
+To use recorded face and body evidence with the configured rebuild settings, run
+`python -m benchmarks.benchmark_recorded_rebuild --config facial_recognition.yml --scene-counts 7 14 28`.
+It takes a read-only SQLite snapshot and makes a separate working copy per trial.
+Allow space for both copies and rebuild scratch. Each size uses the same ordered
+prefix of scenes, with the most recent complete scan per scene. Results include
+the effective selection after expansion, comparison counters and reuse modes.
+
+
 ## Run history overhead
 
 `python -m benchmarks.benchmark_run_history --frames 128 --labels 12 --repeats 3`

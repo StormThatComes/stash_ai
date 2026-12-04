@@ -10,12 +10,12 @@ def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None, resize=B
     left,top,right,bottom=bounds
     with image.crop(bounds) as crop, crop.convert('RGB') as rgb, rgb.convert('L') as gray:
         values=np.asarray(gray,dtype=np.float32)
-        from .blur_quality import measure as measure_sharpness
+        from .blur_quality import score
         measured=None
         if measure:
             from .model_input_quality import body
             measured=body(rgb,mask,encoder_mask,resize)
-            measured['portrait_sharpness']=measure_sharpness(values,mask)['sharpness']
+            measured['portrait_sharpness']=score(values, mask)
         pixel_digest=hashlib.sha256(str(rgb.size).encode('ascii')+rgb.tobytes()).hexdigest()
         with gray.resize((9,8)) as thumb:
             small=np.asarray(thumb)

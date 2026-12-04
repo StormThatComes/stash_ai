@@ -483,15 +483,17 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
             if backend.model is None and visibility.model is None and person_collector.model is None:return
             gpu.release('scene',[('close person models',person_collector.close),
                 ('unload face models',backend.unload),('unload face visibility',visibility.close)])
+        from .rotated_faces import enabled as rotation_enabled, recover as recover_rotated_faces
+        group_recovery = batch_size > 1 and rotation_enabled(config)
         batches=Batches(ordered,batch_size,release_faces,release_all)
         with closing(batches.events(),name='close scene batches') as events:
             for pass_kind,position,identifier in events:
                 if pass_kind != 'combined':
                     offset = position % batch_size
                     total = min(batch_size, len(ordered) - position + offset)
-                    status(report, batch=f'{"pose" if pass_kind == "body" else "face"} {offset + 1}/{total}')
+                    status(report, batch=f'{"pose" if pass_kind == "body" else pass_kind} {offset + 1}/{total}')
                 cursor = initial = scan = cue_total = None
-                operation = 'pose' if pass_kind == 'body' else 'face'
+                operation = 'pose' if pass_kind in ('body', 'recovery') else 'face'
                 scan_mode = None
                 def started(mode, completed):
                     nonlocal cursor, initial, scan_mode
@@ -505,13 +507,13 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
                     with prepared:
                         scene, source = prepared.scene, prepared.source
                         cue_total = len(source.cues)
-                        if pass_kind!='body':inputs.fill(ordered[position+1:position+1+config.data['execution']['prefetch_scene_depth']])
+                        if pass_kind in ('face', 'combined'):inputs.fill(ordered[position+1:position+1+config.data['execution']['prefetch_scene_depth']])
                         def progress(**values):
                             nonlocal cursor
                             cursor = values.get('scanned', values.get('reused', cursor))
                             status(report, checkpoint=cursor)
                             database.progress(run, 'scan', values)
-                        if pass_kind=='body':scan,reused=batches.results[position]
+                        if pass_kind in ('body', 'recovery'):scan,reused=batches.results[position]
                         else:
                             with activity(report, 'detect and embed VTT faces', scene=identifier), frame_progress(report, identifier, started) as frames:
                                 scan, reused = scan_scene(database, scope, scene, config, model_namespace, source,
@@ -531,15 +533,20 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
                             gpu.release('faces', [('unload face models', backend.unload),
                                 ('unload face visibility', visibility.close)], scene=identifier)
                         operation = 'pose'
-                        person_collector.flush()
-                        filled = person_collector.enrich(database.connection, scan, source) or 0
-                        from .rotated_faces import recover as recover_rotated_faces
+                        if pass_kind == 'recovery':
+                            filled = batches.enriched[position]
+                        else:
+                            person_collector.flush()
+                            filled = person_collector.enrich(database.connection, scan, source) or 0
+                            if group_recovery:
+                                batches.enriched[position] = filled
+                                continue
                         def acquire_face_retry():
-                            if sequential:
+                            if sequential and person_collector.model is not None:
                                 person_collector.close()
                             return backend.borrow()
                         recover_rotated_faces(database.connection,scan,source,config,acquire_face_retry,
-                                             visibility,release_faces if sequential else lambda: None)
+                                             visibility,release_faces if sequential and not group_recovery else lambda: None)
                         counts['pose_backfilled'] += filled
                         counts['pose_cues'] += filled
                         counts['vtt_complete'] += 1
@@ -574,6 +581,8 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
                     scene_work = True
                     raise
                 except Exception as error:
+                    if pass_kind == 'recovery':
+                        report.optional('release_failed_recovery', release_faces)
                     scene_work = True
                     counts['scenes_failed'] += 1
                     report.optional('recognition_error', report.issue, 'recognition', 'scan', identifier, error,
@@ -593,7 +602,7 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
                 scenes.advance(fresh=display.scans['fresh'], resumed=display.scans['resumed'],
                                reused=display.scans['reused'], failed=counts['scenes_failed'],
                                face_cues=counts['face_cues'], pose_cues=counts['pose_cues'])
-                if pass_kind!='body':inputs.fill(ordered[position+1:position+1+config.data['execution']['prefetch_scene_depth']])
+                if pass_kind in ('face', 'combined'):inputs.fill(ordered[position+1:position+1+config.data['execution']['prefetch_scene_depth']])
                 database.progress(run, 'run', dict(counts))
     inputs.close()
     person_collector.flush()

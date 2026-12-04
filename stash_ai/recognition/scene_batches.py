@@ -14,7 +14,7 @@ class Batches:
     def __init__(self,ordered,size,release_faces,release_all):
         self.ordered,self.size=ordered,size
         self.release_faces,self.release_all=release_faces,release_all
-        self.inputs={};self.results={};self.stack=None
+        self.inputs={};self.results={};self.enriched={};self.stack=None
     def events(self):
         if self.size<=1:
             for position,identifier in enumerate(self.ordered):yield 'combined',position,identifier
@@ -29,9 +29,11 @@ class Batches:
                     self.release_faces()
                     for position in range(start,stop):
                         if position in self.results:yield 'body',position,self.ordered[position]
+                    for position in self.enriched:
+                        yield 'recovery', position, self.ordered[position]
                 finally:
                     cleanup([('release batched inference models',self.release_all)])
-                    self.inputs.clear();self.results.clear();self.stack=None
+                    self.inputs.clear();self.results.clear();self.enriched.clear();self.stack=None
     def take(self,phase,position,identifier,inputs):
         if phase=='combined':return inputs.take(identifier)
         if phase=='face':self.inputs[position]=self.stack.enter_context(inputs.take(identifier))
