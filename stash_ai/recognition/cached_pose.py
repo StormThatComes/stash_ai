@@ -80,3 +80,20 @@ class RawPMPose(Pose):
 
     def predict_many(self,frames):
         return many('raw_pmpose',self.contract,list(frames),self.model.predict_many)
+
+
+class RawSapiens:
+    """Cache decoded COCO17 predictions before prompt recovery or deduplication."""
+    def __init__(self, model, config, device):
+        from .sapiens_pose_registry import configured_contract
+        self.model = model
+        self.contract = [configured_contract(config), str(device)]
+
+    def __getattr__(self, name):
+        return getattr(self.model, name)
+
+    def predict(self, image, bounds):
+        return self.predict_many([(image, bounds)])[0]
+
+    def predict_many(self, frames):
+        return many('raw_sapiens', self.contract, list(frames), self.model.predict_many)

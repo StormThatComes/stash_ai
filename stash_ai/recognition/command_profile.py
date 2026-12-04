@@ -71,6 +71,7 @@ class Capture:
         self.active, self.boundaries = Counter(), Counter()
         self.closed = False
         self.solver_execution = None
+        self.inference_profile = None
 
     @staticmethod
     def key(table, name):
@@ -242,6 +243,8 @@ def execute(args, config, action):
                                ('rebuild_workers', 'rebuild_native_threads', 'rebuild_storage', 'scan_cpu_workers')},
                     stages={name: row.document() for name, row in capture.stages.items()},
                     solver_worker_stages={name: row.document() for name, row in capture.workers.items()})
+                if capture.inference_profile is not None:
+                    document['inference_profile'] = capture.inference_profile
                 if capture.solver_execution is not None:
                     document['solver_execution'] = capture.solver_execution
                 cleanup([partial(output.publish, document)])

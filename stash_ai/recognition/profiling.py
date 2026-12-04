@@ -241,9 +241,23 @@ def pipeline_scope(enabled, *, cuda_sample_every=0):
     try:
         yield
     finally:
-        with state.lock:
-            state.closed = True
-        _pipeline.reset(token)
+        try:
+            capture = file_profile.get()
+            if capture is not None:
+                with state.lock:
+                    counts = {key: value for key, value in state.counts.items()
+                              if key.startswith(('sapiens_pose_', 'inference_raw_sapiens_'))}
+                capture.inference_profile = dict(counts=counts)
+                if state.cuda_sample_every:
+                    try:
+                        capture.inference_profile.update(_cuda_snapshot(state))
+                    except RuntimeError:
+                        # CUDA may have already failed; preserve the original error and host timings.
+                        capture.inference_profile['cuda_unavailable'] = True
+        finally:
+            with state.lock:
+                state.closed = True
+            _pipeline.reset(token)
 
 
 def pipeline_bind(function):

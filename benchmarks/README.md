@@ -282,3 +282,17 @@ It reuses 576 dense 4096-dimensional view vectors. The output reports true chang
 nominated scenes, missed changes, SQLite footprint, SQL statement count and process
 I/O where available. Supplying the recognition configuration uses its work directory.
 Without a configuration, the benchmark runs in memory.
+
+### Sapiens Pose on the same VTT scenes
+
+Run from the repository root with the usual Stash connection and model paths. The benchmark reads scenes from Stash, scans and rebuilds in a new temporary database per variant, and writes the comparison JSON to stdout. Allow room for the temporary scan, cache and rebuild files. Use the same three to five scenes, including one with overlapping people.
+
+```sh
+python -m benchmarks.benchmark_sapiens_pose --config facial_recognition.yml --scene-id 30 --scene-id 51 --scene-id 55 --cuda-variants > sapiens-comparison.json
+```
+
+The baseline uses Sapiens 0.6B, four people per batch, FP32, CPU decoding, Spline36 face alignment and eight scan workers. Each subsequent run changes one setting (0.3B, batch six, Lanczos4, or twelve scan workers). `--cuda-variants` also compares FP16, BF16 on supported devices, and CUDA decoding. All variants run with pipeline profiling and sampled CUDA events. A fresh database and inference cache measure first-scan performance. Weight installation and OS file caching can affect the first measurement. Preinstall both variants before timing.
+
+Compare `vtt_seconds`, the batch histogram, and the per-stage times. CUDA events give device time and the host forward timer includes dispatch overhead. Readback time can include waiting for prior GPU work. Compare output points on matching boxes, face associations and withheld contacts. Pass `--labels labels.json` in the crowded VTT format to score false joins, missing poses and fragmentation across labelled appearances. Entirely unlabelled runs can only show changes in assignments.
+
+Production profiling uses `recognition run --profile-json FILE`. Set `execution.rebuild.profile: true` and `execution.gpu.profile_every_n_batches: 10` for sampled device times and raw-pose cache counters in `inference_profile`. `execution.gpu.sapiens_precision` accepts `fp32`, `fp16` and `bf16`. Enable `execution.gpu.sapiens_device_decode` to return compact points. The existing inference-cache and CPU residency budgets govern raw keypoint reuse and parking verified weights between sequential scene windows.

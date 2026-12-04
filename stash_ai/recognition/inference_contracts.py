@@ -41,8 +41,8 @@ def pose(config):
         if config.data['execution'].get('vitpose_device_decode'):
             model = [model,'compact-dark-v1']
     elif backend=='sapiens':
-        from .sapiens_pose_registry import contract
-        model=contract(p['sapiens_variant'])
+        from .sapiens_pose_registry import configured_contract
+        model = configured_contract(config)
     else:
         from .pmpose_registry import contract
         model=contract(p)

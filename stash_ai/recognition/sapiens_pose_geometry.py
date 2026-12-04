@@ -69,8 +69,15 @@ def decode(heatmaps, center, scale):
         except np.linalg.LinAlgError:
             offset = np.zeros(2)
         points[joint] = np.array([x, y]) - offset
+    return source_coordinates(points, scores, center, scale)
+
+
+def source_coordinates(points, scores, center, scale):
+    """Apply the UDP inverse transform and preserve the missing-joint sentinel."""
+    width, height = registry.HEATMAP_SIZE
     valid = scores > 0
     points[valid] = points[valid] / [width - 1, height - 1] * scale + center - scale * .5
+    points[~valid] = -1.
     if not np.isfinite(points).all():
         raise ValueError('Sapiens Pose returned non-finite decoded coordinates.')
     return points, np.clip(scores, 0., 1.)
