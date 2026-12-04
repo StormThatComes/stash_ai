@@ -1,14 +1,19 @@
 """Bounded console state and one rendering owner, also during blocking work."""
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
+from functools import partial
 from queue import Queue, Empty, Full
 import sys
 import threading
 import time
 
+from .console_layout import TerminalRowStream
+
 _current = ContextVar('console_presenter', default=None)
 _quiet_activity = ContextVar('quiet_console_activity', default=False)
+_terminal_owners = set()
+_terminal_lock = threading.Lock()
 
 
 class ConsoleDeliveryError(RuntimeError):
@@ -48,6 +53,19 @@ def progress(factory, *args, **kwargs):
     return presenter.bar(factory, *args, **kwargs) if presenter is not None else factory(*args, **kwargs)
 
 
+@contextmanager
+def external_console_output():
+    """Make room for a library that writes directly to the running command's terminal."""
+    # Model workers share the terminal even when they have no report ContextVar.
+    with _terminal_lock:
+        owners = [owner for owner in _terminal_owners if owner.stream is sys.stderr]
+    with ExitStack() as restore:
+        for owner in owners:
+            if owner.call(partial(owner._pause_rows, 1)):
+                restore.callback(owner.call, partial(owner._pause_rows, -1))
+        yield
+
+
 class ConsolePresenter:
     """Workers update snapshots; only the console thread touches tqdm/output."""
     def __init__(self, write, *, style='auto', stream=None, refresh=.25, heartbeat=5., coordination_timeout=1.,
@@ -55,6 +73,7 @@ class ConsolePresenter:
         self.write, self.style = write, style
         self.stream = sys.stderr if stream is None else stream
         self.tty = bool(self.stream.isatty()) and style != 'off'
+        self._row_stream = TerminalRowStream(self.stream) if self.tty else self.stream
         self.refresh, self.heartbeat = refresh, heartbeat
         self.status_position = status_position
         self.lock = threading.RLock()
@@ -168,6 +187,27 @@ class ConsolePresenter:
         from tqdm import tqdm
         tqdm.write(text, file=self.stream)
 
+    def _pause_rows(self, change):
+        from tqdm import tqdm
+        # Clear before muting and redraw after unmuting. The lock only covers
+        # those transitions. Model loading and concurrent progress can continue.
+        with tqdm.external_write_mode(file=self._row_stream):
+            self._row_stream.pauses += change
+        return True
+
+    def _fit_rows(self):
+        from .console_layout import terminal_width
+        width = terminal_width(self.stream)
+        if width != self._drawn_width:
+            if self._drawn_width is not None:
+                # Resizing can reflow old text past the last live row.
+                from tqdm import tqdm
+                with tqdm.external_write_mode(file=self._row_stream):
+                    self._row_stream.write('\x1b[J')
+            self._drawn_width = width
+            self._drawn_lines = ()
+        return width
+
     def call(self, callback, default=None, *, critical=False):
         def unavailable(error=None):
             if critical:
@@ -253,6 +293,8 @@ class ConsolePresenter:
     def finish_rendering(self):
         self.finalized = True
         def close_rows():
+            if self.tty:
+                self._fit_rows()
             for bar in tuple(self._bars):
                 bar.close()
             for row in (self._resource_row, *reversed(self._status_rows)):
@@ -300,12 +342,9 @@ class ConsolePresenter:
         line = (f"Status: {row['phase']} elapsed={row['elapsed']:.1f}s "
                 f"last completed={age}" + (' | ' + values if values else ''))
         if self.tty:
-            from .console_layout import status_lines, terminal_width
+            from .console_layout import status_lines
             layout = self.status_layout or status_lines
-            width = terminal_width(self.stream)
-            if width != self._drawn_width:
-                self._drawn_lines = ()
-                self._drawn_width = width
+            width = self._fit_rows()
             for bar in tuple(self._bars):
                 bar.expire_postfix(now)
             self._render_status(layout(row, fields, width))
@@ -315,7 +354,7 @@ class ConsolePresenter:
             if text:
                 if self._resource_row is None:
                     from tqdm import tqdm
-                    self._resource_row = tqdm(total=0, position=self.status_position + len(self._status_rows), leave=False, file=self.stream,
+                    self._resource_row = tqdm(total=0, position=self.status_position + len(self._status_rows), leave=False, file=self._row_stream,
                                               bar_format='{desc}', dynamic_ncols=True)
                 self._resource_row.set_description_str(text)
             elif self._resource_row is not None:
@@ -342,7 +381,7 @@ class ConsolePresenter:
         for index, text in enumerate(lines):
             if index == len(self._status_rows):
                 self._status_rows.append(tqdm(total=0, position=self.status_position + index,
-                                             leave=False, file=self.stream, bar_format='{desc}', dynamic_ncols=True))
+                                             leave=False, file=self._row_stream, bar_format='{desc}', dynamic_ncols=True))
             if index >= len(self._drawn_lines) or text != self._drawn_lines[index]:
                 self._status_rows[index].set_description_str(text)
         self._drawn_lines = tuple(lines)
@@ -375,7 +414,7 @@ class ConsolePresenter:
 
     def _dispose(self):
         from .cleanup import cleanup
-        callbacks = []
+        callbacks = [self._fit_rows] if self.tty and (self._bars or self._status_rows) else []
         for bar in tuple(self._bars):
             bar.closed = True
             if bar.target is not None:
@@ -420,6 +459,8 @@ class OwnedBar:
         self.disable = not owner.tty
         self.closed = False
         self.options.update(disable=self.disable, mininterval=owner.refresh, dynamic_ncols=True)
+        if owner.tty and (self.options.get('file') is None or self.options['file'] is owner.stream):
+            self.options['file'] = owner._row_stream
         self.target = owner.call(lambda: factory(total=self.total, **{
             k: v for k, v in self.options.items() if k != 'total'}))
         owner._bars.append(self)
@@ -516,12 +557,17 @@ def present(report, style, *, status_position=4):
         presenter.start()
         report.write = presenter.message
         token = _current.set(presenter)
+        if presenter.tty:
+            with _terminal_lock:
+                _terminal_owners.add(presenter)
         yield presenter
     finally:
         from .cleanup import cleanup
         try:
             cleanup([('finalize console', presenter.close)], report=report)
         finally:
+            with _terminal_lock:
+                _terminal_owners.discard(presenter)
             if token is not None:
                 _current.reset(token)
             report.write = original

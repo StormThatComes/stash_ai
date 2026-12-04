@@ -1,5 +1,6 @@
 """Activity stays visible at ordinary widths and rows survive terminal resizing."""
 from io import StringIO
+import re
 from threading import current_thread
 
 import pytest
@@ -12,6 +13,69 @@ from stash_ai.runtime.console_layout import status_lines, terminal_width
 class Terminal(StringIO):
     def isatty(self):
         return True
+
+
+def visible_rows(output, columns):
+    """Replay the CR/LF and ANSI cursor operations used by tqdm on a terminal."""
+    screen = {}
+    row = column = 0
+    for token in re.findall(r'\x1b\[\d*[AJK]|.', output, re.DOTALL):
+        if token == '\r':
+            column = 0
+        elif token == '\n':
+            row, column = row + 1, 0
+        elif token == '\x1b[A':
+            row = max(0, row - 1)
+        elif token in ('\x1b[K', '\x1b[2K', '\x1b[J'):
+            line = screen.setdefault(row, [])
+            del line[0 if token == '\x1b[2K' else column:]
+            if token == '\x1b[J':
+                screen = {pos: cells for pos, cells in screen.items() if pos <= row}
+        else:
+            if column == columns:
+                row, column = row + 1, 0
+            line = screen.setdefault(row, [])
+            line.extend(' ' * max(0, column + 1 - len(line)))
+            line[column] = token
+            column += 1
+    lines = [''.join(screen.get(pos, ())).rstrip() for pos in range(max(screen, default=-1) + 1)]
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+@pytest.mark.parametrize('finish', [False, True])
+def test_narrower_terminal_removes_reflowed_disk_tail_and_preserves_history(monkeypatch, finish):
+    stream = Terminal()
+    monkeypatch.setenv('COLUMNS', '120')
+    owner = ConsolePresenter(lambda _: None, stream=stream, status_position=1, refresh=60).start()
+    owner.status_layout = lambda row, fields, width: ['Stage: scan'] + (
+        ['DISK: ' + fields['disk']] if 'disk' in fields else [])
+    try:
+        owner.message('Phase: Recognition VTT', decorative=True)
+        with owner.bar(tqdm, total=28, position=0, desc='Recognition scenes', bar_format='{desc}', leave=False):
+            owner.update(disk='free reserve margin 138.30 GiB · held 0.00 GiB · free 138.30 GiB · cap 10240.00 GiB')
+            owner.call(owner._render)
+            wide = visible_rows(stream.getvalue(), 120)
+            assert wide[-1].endswith('cap 10240.00 GiB')
+            # Reflow the visible screen as a terminal would, leaving the cursor
+            # at the first work row. Then replay only the new renderer writes.
+            columns = 36
+            reflowed = [line[i:i + columns] for line in wide for i in range(0, len(line), columns)]
+            screen = '\n'.join(reflowed) + '\r' + '\x1b[A' * (len(reflowed) - 2)
+            offset = len(stream.getvalue())
+            monkeypatch.setenv('COLUMNS', str(columns))
+            owner.update(disk=None)
+            if finish:
+                owner.finish_rendering()
+            else:
+                owner.call(owner._render)
+            expected = ['Phase: Recognition VTT']
+            if not finish:
+                expected += ['Recognition scenes', 'Stage: scan']
+            assert visible_rows(screen + stream.getvalue()[offset:], columns) == expected
+    finally:
+        owner.close()
 
 
 def snapshot():

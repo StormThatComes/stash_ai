@@ -73,6 +73,8 @@ Terminal status separates phase, activity (`Stage`), current work, timing,
 progress, rates and references into labeled rows. Activity appears directly
 after the phase, before counters or ETA fields. Rows wrap to the current output
 terminal width and resize without leaving stale activity or resource rows.
+During ONNX DLL preloading, the terminal clears the live rows so each library
+message has its own line. The bars return below those messages with their current counts.
 The status area uses at most 12 rows, with an overflow marker for exceptionally
 large snapshots. Redirected heartbeats retain their single-line log format.
 

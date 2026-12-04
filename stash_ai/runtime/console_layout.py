@@ -13,6 +13,33 @@ def terminal_width(stream):
     return max(1, columns - 1)
 
 
+class TerminalRowStream:
+    """A stream just for tqdm's transient rows. Ordinary messages use the original stream."""
+    def __init__(self, stream):
+        self.stream = stream
+        self.pauses = 0
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+    def __eq__(self, other):
+        # tqdm.write clears bars on the same stream before emitting a message.
+        return other is self or self.stream == other
+
+    def write(self, text):
+        if self.pauses:
+            return len(text)
+        if not text.startswith('\r'):
+            return self.stream.write(text)
+        from tqdm.utils import disp_trim
+        # tqdm pads to the previous draw's width, which may now wrap.
+        # Erase the physical row even if it used to belong to another bar.
+        line = ' '.join(text[1:].splitlines()).expandtabs().rstrip(' ')
+        line = disp_trim(line, terminal_width(self.stream))
+        self.stream.write('\r\x1b[2K' + line + '\r')
+        return len(text)
+
+
 def status_lines(row, fields, width, *, max_rows=12):
     fields = dict(fields)
     sections = [('Status', row['phase'])]

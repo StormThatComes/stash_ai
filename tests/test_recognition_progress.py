@@ -1,7 +1,10 @@
 """Live recognition progress is separate from durable evidence checkpoints."""
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import Context
 from dataclasses import replace
 from io import StringIO
 import json
+import sys
 from threading import current_thread
 from types import SimpleNamespace
 
@@ -27,6 +30,61 @@ class Terminal(StringIO):
 
 def args(*ids, style='auto'):
     return SimpleNamespace(scene_id=list(ids), all_scenes=False, progress_style=style)
+
+
+@pytest.mark.parametrize('worker', [False, True])
+def test_onnx_preload_keeps_messages_above_live_recognition_rows(monkeypatch, worker):
+    from stash_ai.backends.onnx_session import _execution_providers
+    from stash_ai.recognition.progress import RunProgress
+    from stash_ai.runtime.console import present
+    from tests.test_console_layout import visible_rows
+
+    stream = Terminal()
+
+    class Stdout(Terminal):
+        def write(self, text):
+            return stream.write(text)
+
+    monkeypatch.setattr(sys, 'stdout', Stdout())
+    monkeypatch.setattr(sys, 'stderr', stream)
+    monkeypatch.setenv('COLUMNS', '120')
+    monkeypatch.setitem(sys.modules, 'torch', None)
+    report = RunReport(write=tqdm.write)
+    notice = 'Skip loading CUDA and cuDNN DLLs since torch is imported.'
+    disk = 'free 138.30 GiB · cap 10240.00 GiB'
+
+    def preload():
+        print(notice)
+        # A periodic refresh can run between two prints from the library.
+        owner.update(stage='load model')
+        owner.call(owner._render)
+        print('DLL diagnostic')
+        if worker:
+            raise OSError('DLL failed')
+
+    ort = SimpleNamespace(get_available_providers=lambda: ['CUDAExecutionProvider'], preload_dlls=preload)
+    with present(report, 'auto', status_position=2) as owner:
+        RunProgress(report)
+        with owner.phase('Recognition VTT'), WorkProgress(report, 'Recognition scenes', 28), WorkProgress(
+                report, 'VTT scene 30', 289, unit='frame', transient=True):
+            owner.update(stage='detect and embed VTT faces', disk=disk)
+            owner.call(owner._render)
+            if worker:
+                # Portrait inference can run on a worker with no console context.
+                with ThreadPoolExecutor(1) as pool, pytest.raises(OSError, match='DLL failed'):
+                    pool.submit(Context().run, _execution_providers, ort, SimpleNamespace(device='cuda')).result()
+            else:
+                _execution_providers(ort, SimpleNamespace(device='cuda'))
+            lines = visible_rows(owner.call(stream.getvalue), 120)
+            assert lines[:3] == ['Phase: Recognition VTT', notice, 'DLL diagnostic']
+            assert lines[3].startswith('Recognition scenes: 0/28')
+            assert lines[4].startswith('VTT scene 30: 0/289')
+            assert lines[5:7] == ['Status: Recognition VTT', 'Stage: load model']
+            assert lines[-1] == 'DISK: ' + disk
+            assert sum('10240.00 GiB' in line for line in lines) == 1
+        owner.finish_rendering()
+    assert visible_rows(stream.getvalue(), 120) == ['Phase: Recognition VTT', notice, 'DLL diagnostic',
+                                                    'Phase: Recognition VTT complete']
 
 
 def test_status_row_can_follow_two_work_rows_without_empty_buffer_rows():

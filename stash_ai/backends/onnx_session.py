@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+from stash_ai.runtime.console import external_console_output
+
 
 @dataclass(frozen=True)
 class _OnnxModelIO:
@@ -29,7 +31,8 @@ def _execution_providers(ort, settings):
             import torch  # noqa: F401
         except ImportError:
             pass
-        ort.preload_dlls()
+        with external_console_output():
+            ort.preload_dlls()
     providers = (
         ["CUDAExecutionProvider", "CPUExecutionProvider"]
         if use_cuda else ["CPUExecutionProvider"]
@@ -76,7 +79,8 @@ def _open_session(ort, settings, *, profile_prefix=None):
     except Exception:
         if settings.device != "auto" or not use_cuda:
             raise
-        print(f"{settings.source.title}: CUDA initialization failed; using CPU.")
+        with external_console_output():
+            print(f"{settings.source.title}: CUDA initialization failed; using CPU.")
         session = _create_session(ort, settings, ["CPUExecutionProvider"], profile_prefix)
 
     active = session.get_providers()
