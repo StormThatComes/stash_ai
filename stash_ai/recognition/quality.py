@@ -94,7 +94,12 @@ def assess(image,detection,method='bilinear'):
         lambda values:[_assess(pixels,detection,method) for pixels,_ in values])[0]
 
 
-def _assess(image, detection, method):
+@pipeline_stage('face_geometry_precheck')
+def assess_geometry(image, detection, method):
+    return _assess(image, detection, method, foreground=False)
+
+
+def _assess(image, detection, method, *, foreground=True):
     import numpy as np
     x, y, width, height = detection.box
     complete = x >= 0 and y >= 0 and x + width <= image.width and y + height <= image.height
@@ -129,9 +134,9 @@ def _assess(image, detection, method):
         profile=False
     pose = pose_measurements(points,(width,height))
     from .foreground_quality import face_geometry, _diagnostics
-    foreground = face_geometry(image,detection,diagnostics=_diagnostics.get(),method=method)
+    measured = face_geometry(image,detection,diagnostics=_diagnostics.get(),method=method) if foreground else {}
     return dict(complete=complete, landmarks_inside=inside and ordered, **alignment_measurements(detection, image),
-                pixels=float(min(width, height)), crop_sharpness=sharpness, exposure=exposure, **foreground,
+                pixels=float(min(width, height)), crop_sharpness=sharpness, exposure=exposure, **measured,
                 clipped_fraction=clipped, **pose,
                 face_profile=profile,visibility_method='five-landmark-geometry-estimate-v1')
 

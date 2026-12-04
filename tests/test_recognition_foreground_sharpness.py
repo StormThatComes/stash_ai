@@ -219,3 +219,49 @@ def test_face_scan_and_portrait_policies_refresh_even_without_faceocc(tmp_path):
     old_portrait=dict(_policy_value(config),version=11)
     assert old_portrait['visibility_contract'] is None
     assert policy_identity(config)!=digest(old_portrait)
+
+
+@pytest.mark.parametrize('outcome', ['measured', 'partial', 'geometry-error', 'too-small'])
+def test_deferred_ellipse_preserves_recorded_quality(tmp_path, monkeypatch, outcome):
+    from stash_ai.recognition import foreground_quality, quality
+    from stash_ai.recognition.scan_pipeline import process
+    from stash_ai.recognition.visibility import prepare_measurement, VisibilityGeometryError
+    from tests.helpers.recognition import textured_image
+    from tests.test_recognition_detection_quality import settings
+    config = settings(tmp_path, min_visible_face_fraction=.2, min_face_pixels=160 if outcome == 'too-small' else 8)
+    with textured_image() as image:
+        prepared = prepare_measurement(image, FACE, 0)
+        blob, mask, _ = prepared
+        complete = measurement(np.ones((1,1,256,256), np.float32), mask, 'cpu', blob=blob,
+                               sharpness_input=prepared.sharpness_input)
+        def measure(*args):
+            if outcome == 'geometry-error':
+                raise VisibilityGeometryError('missing contour')
+            return Visibility().measure(*args) if outcome == 'partial' else complete
+        visibility = SimpleNamespace(measure=measure)
+        def scan(assess):
+            [row] = process(image, [FACE], Backend(), visibility, config, None,
+                            assess=assess, rejection=quality.rejection, crop_bytes=quality.crop_bytes,
+                            geometry_contract=lambda *_: 'test')
+            return row[2:4]
+        expected = scan(lambda *args: quality.assess(*args))
+        ellipse = foreground_quality.face_geometry
+        calls = []
+        def observed(*args, **kwargs):
+            calls.append(1)
+            return ellipse(*args, **kwargs)
+        monkeypatch.setattr(foreground_quality, 'face_geometry', observed)
+        assert scan(quality.assess) == expected
+        assert len(calls) == (0 if outcome == 'measured' else 1)
+
+
+@pytest.mark.parametrize('shape', [(8, 8), (51, 96), (180, 96)])
+def test_portrait_scalar_matches_full_blur_and_skips_split(monkeypatch, shape):
+    from stash_ai.recognition import blur_quality, split_blur
+    rng = np.random.default_rng(42)
+    values = rng.uniform(0, 255, shape).astype('float32')
+    mask = np.ones(shape, bool)
+    mask[:, :shape[1]//4] = False
+    expected = blur_quality.measure(values, mask)['sharpness']
+    monkeypatch.setattr(split_blur, 'estimate', lambda *_: pytest.fail('Unused split metrics'))
+    assert blur_quality.score(values, mask) == expected
