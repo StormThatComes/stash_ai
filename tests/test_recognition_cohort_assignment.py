@@ -6,6 +6,7 @@ from stash_ai.recognition.database import FaceDatabase
 from stash_ai.recognition.rebuild import rebuild_selected
 from tests.test_recognition_anchor_views import config_for,A,X,C
 from tests.test_recognition_clustering import scan
+from tests.test_recognition_replay_checkpoints import configured as with_checkpoints
 from tests.test_recognition_scene_context import candidates
 from tests.test_recognition_scoped_global_identities import selected
 
@@ -89,11 +90,15 @@ def test_partial_rebuild_preserves_performer_with_two_claims_out_of_343(tmp_path
             assert all(payload['reason'] == 'candidate_group' for _, _, payload in rows[4:])
 
 
-@pytest.mark.parametrize('matches', [2, 6])
-def test_separated_queries_transfer_and_leave_independent_core(tmp_path, matches):
+@pytest.mark.parametrize(('matches', 'incremental'), [
+    (2, False), (6, False), pytest.param(2, True, id='incremental-checkpoint'),
+])
+def test_separated_queries_transfer_and_leave_independent_core(tmp_path, matches, incremental):
     # Only the historical identity can train a view. This exercises the
     # per-observation repair after a whole-group historical match fails.
     config = config_for(tmp_path, view_min_support=7)
+    if incremental:
+        config = with_checkpoints(config, rebuild_checkpoint_mode='incremental')
     with FaceDatabase(config.database) as db:
         reference = selected(db, config, '1', [A] * 19 + [X] * 8)
         owner = candidates(db, reference, config)[0][1]
