@@ -215,8 +215,8 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
         from .vitpose_registry import contract as vitpose_contract
         evidence['pose_refiner'] = vitpose_contract()
     elif s['pose'].get('backend', 'yolo') == 'sapiens':
-        from .sapiens_pose_registry import contract as sapiens_contract
-        evidence['pose_refiner'] = sapiens_contract(s['pose']['sapiens_variant'])
+        from .sapiens_pose_registry import configured_contract as sapiens_contract
+        evidence['pose_refiner'] = sapiens_contract(config)
     elif s['pose'].get('backend', 'yolo') == 'pmpose':
         from .pmpose_registry import contract as pmpose_contract
         evidence['pose_refiner'] = pmpose_contract(s['pose'])

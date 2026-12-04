@@ -12,7 +12,7 @@ import tempfile
 import time
 
 
-def score(db, selected, labels, *, reference_config=None):
+def score(db, selected, labels, *, reference_config=None, fragmentation=False):
     from stash_ai.recognition.crowd_labels import torso_owner
     scanned = {s['scene']:s['scan'] for s in selected}
     observations = []
@@ -25,6 +25,7 @@ def score(db, selected, labels, *, reference_config=None):
         from stash_ai.recognition.pose_policy import anchor_sql
         face_owner = ("CASE WHEN o.rejected IS NULL AND o.embedding IS NOT NULL AND " + strict_sql('o','fm')
                       + ' AND '+anchor_sql('o',reference_config.data['clustering'])+' THEN fm.person END')
+    owners_by_truth = defaultdict(set)
     wrist_errors = []
     for scene,cues in labels.items():
         for cue,persons in cues.items():
@@ -62,6 +63,8 @@ def score(db, selected, labels, *, reference_config=None):
                 counts['duplicate_poses'] += max(0,len(matches)-1)
                 counts['missing_poses'] += not matches
                 visible[truth] = matches[0] if len(matches)==1 else None
+                if fragmentation and visible[truth] is not None:
+                    owners_by_truth[truth].add(visible[truth])
                 if not label.get('reference'):
                     identity_queries.append((truth,visible[truth]))
                 if label.get('reference'):
@@ -92,6 +95,8 @@ def score(db, selected, labels, *, reference_config=None):
                                                or partner is not None and partner in anchors[a])
         counts['both_correct'] += bool(own is not None and partner is not None and own!=partner
                                        and anchors[a]=={own} and anchors[b]=={partner})
+    if fragmentation:
+        counts['extra_ids_across_labelled_appearances'] = sum(len(ids)-1 for ids in owners_by_truth.values())
     return dict(dict.fromkeys(('labelled_pairs','both_correct','partner_false_joins',
                  'missing_poses','duplicate_poses','unmatched_torsos'),0),**counts,
                  wrist_mean_error_px=sum(wrist_errors)/len(wrist_errors) if wrist_errors else None)
@@ -169,22 +174,32 @@ def pose_records(db, selected):
     return records
 
 
-def compare_pose(reference, candidate):
+def compare_pose(reference, candidate, *, named_joints=None):
     changed_boxes = association = visibility = 0
     max_error = 0.0
+    joints = {name: dict(compared=0, changed_visibility=0, max_displacement_px=0.)
+              for name in (named_joints or {}).values()}
     for key in reference.keys() | candidate.keys():
         a,b = reference.get(key,()), candidate.get(key,())
         if len(a)!=len(b):
             changed_boxes += abs(len(a)-len(b))
         for (p,f),(q,g) in zip(sorted(a,key=lambda v:repr(v)),sorted(b,key=lambda v:repr(v))):
             association += f!=g
-            for left,right in zip(p,q):
+            for index, (left,right) in enumerate(zip(p,q)):
+                if named_joints and index in named_joints:
+                    joint = joints[named_joints[index]]
+                    if (min(left)>=0) != (min(right)>=0):
+                        joint['changed_visibility'] += 1
+                    elif min(left)>=0:
+                        joint['compared'] += 1
+                        joint['max_displacement_px'] = max(joint['max_displacement_px'], math.dist(left,right))
                 if (min(left)>=0) != (min(right)>=0):
                     visibility += 1
                 elif min(left)>=0:
                     max_error = max(max_error,math.dist(left,right))
     return dict(changed_box_counts=changed_boxes,changed_face_associations=association,
-                changed_visible_keypoints=visibility,max_visible_displacement_pixels=max_error)
+                changed_visible_keypoints=visibility,max_visible_displacement_pixels=max_error,
+                **({'joints_on_matched_boxes': joints} if named_joints else {}))
 
 
 def run(config, labels, directory, *, profile_cuda=False, body_batches=None, compare_vitpose=False, compare_contact=False, kpr_config=None, kpr_weights=None, kpr_python=None):

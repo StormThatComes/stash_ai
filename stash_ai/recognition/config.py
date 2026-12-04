@@ -65,7 +65,7 @@ def defaults():
                      'max_video_bytes': 67108864, 'ffmpeg': 'ffmpeg',
                      'weights': {'frontal': 3., 'sharpness': 2., 'resolution': 1., 'exposure': 1., 'visibility': 3.,
                                  'face_isolation': 5., 'neutral_expression': 0., 'closed_mouth': 0., 'open_mouth': 0., 'open_eyes': 0.}},
-        'execution': {'host_memory_bytes': 0, 'pmpose_precision': 'fp32', 'sam_precision': 'fp32', 'profile_cuda_every': 0, 'sam_frame_batch_size': 4, 'sam_prompt_batch_size': 8, 'refinement_queue_bytes': 134217728, 'pmpose_fused_flip': True, 'retained_memory_bytes': 17179869184, 'model_bytes_cache_bytes': 536870912, 'solver_compare_scene_strategies': False, 'solver_strict': True, 'solver_stop_on_stagnation': False, 'cpu_residency_bytes': 0, 'disk_total_bytes': 0, 'disk_free_bytes': 0, 'rebuild_storage': 'disk', 'rebuild_sqlite_cache_bytes': 67108864, 'rebuild_scratch_bytes': 274877906944, 'rebuild_scratch_directory': None, 'rfdetr_precision': 'fp32', 'vitpose_precision': 'fp32', 'vitpose_device_decode': False, 'sequential_scene_batch_size': 1, 'gpu_model_policy': 'phase', 'log_vram': True,
+        'execution': {'host_memory_bytes': 0, 'pmpose_precision': 'fp32', 'sam_precision': 'fp32', 'profile_cuda_every': 0, 'sam_frame_batch_size': 4, 'sam_prompt_batch_size': 8, 'refinement_queue_bytes': 134217728, 'pmpose_fused_flip': True, 'retained_memory_bytes': 17179869184, 'model_bytes_cache_bytes': 536870912, 'solver_compare_scene_strategies': False, 'solver_strict': True, 'solver_stop_on_stagnation': False, 'cpu_residency_bytes': 0, 'disk_total_bytes': 0, 'disk_free_bytes': 0, 'rebuild_storage': 'disk', 'rebuild_sqlite_cache_bytes': 67108864, 'rebuild_scratch_bytes': 274877906944, 'rebuild_scratch_directory': None, 'rfdetr_precision': 'fp32', 'vitpose_precision': 'fp32', 'vitpose_device_decode': False, 'sapiens_precision': 'fp32', 'sapiens_device_decode': False, 'sequential_scene_batch_size': 1, 'gpu_model_policy': 'phase', 'log_vram': True,
                       'rebuild_parallel_scenes': True, 'rebuild_nomination_device': 'cpu', 'rebuild_cohort_backend': 'threads', 'rebuild_workers': 1, 'rebuild_native_threads': 1,
                       'rebuild_queue_bytes': 67108864,
                       'detector_batch_size': 1, 'scan_cpu_workers': 4, 'scan_queue_bytes': 268435456, 'recognizer_batch_size': 1,
@@ -281,8 +281,9 @@ def validate(data, *, detection_preview=False):
         raise ValueError('execution.profile_rebuild must be boolean.')
     if data['execution']['rebuild_nomination_device'] not in ('cpu','auto'):
         raise ValueError('execution.rebuild_nomination_device must be cpu or auto.')
-    if type(data['execution']['vitpose_device_decode']) is not bool:
-        raise ValueError('execution.vitpose_device_decode must be boolean.')
+    for key in ('vitpose_device_decode', 'sapiens_device_decode'):
+        if type(data['execution'][key]) is not bool:
+            raise ValueError(f'execution.{key} must be boolean.')
     directory=data['execution']['rebuild_scratch_directory']
     if directory is not None and (not isinstance(directory,str) or not directory.strip() or '\x00' in directory):
         raise ValueError('execution.rebuild_scratch_directory must be a path or null.')
@@ -293,6 +294,7 @@ def validate(data, *, detection_preview=False):
     if data['execution']['rebuild_storage'] not in ('disk','memory'):
         raise ValueError('execution.rebuild_storage must be disk or memory.')
     for name,active in (('rfdetr_precision',data['sapiensid']['pose']['detector']=='rfdetr_xl'),
+                        ('sapiens_precision', data['sapiensid']['pose']['backend'] == 'sapiens'),
                         ('vitpose_precision',data['sapiensid']['pose']['backend']=='vitpose_plus_large'),
                         ('pmpose_precision',data['sapiensid']['pose']['backend']=='pmpose'),
                         ('sam_precision',data['sapiensid']['pose']['refinement']['enabled'])):

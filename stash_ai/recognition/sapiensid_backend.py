@@ -54,8 +54,8 @@ def identity_contract(config):
         from .vitpose_registry import contract as vitpose_contract
         result['pose_refiner'] = vitpose_contract()
     elif settings['pose'].get('backend', 'yolo') == 'sapiens':
-        from .sapiens_pose_registry import contract as sapiens_contract
-        result['pose_refiner'] = sapiens_contract(settings['pose']['sapiens_variant'])
+        from .sapiens_pose_registry import configured_contract as sapiens_contract
+        result['pose_refiner'] = sapiens_contract(config)
     elif settings['pose'].get('backend', 'yolo') == 'pmpose':
         from .pmpose_registry import contract as pmpose_contract
         result['pose_refiner'] = pmpose_contract(settings['pose'])
@@ -131,6 +131,9 @@ class SapiensIDFaces(YuNetDetector):
                                      self.device, batch_size=people_per_batch)
                     if lazy else load(config, self.device)
                 )
+                if backend == 'sapiens':
+                    from .cached_pose import RawSapiens
+                    self.pose_refiner = RawSapiens(self.pose_refiner, config, self.device)
             elif backend == 'pmpose':
                 from .pmpose_pose import load
                 self.pose_refiner = Stage('pose_refiner',lambda:load(config,self.device),self.device) if lazy else load(config,self.device)

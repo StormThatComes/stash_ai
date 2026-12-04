@@ -27,16 +27,27 @@ def load(config, device):
     except ImportError as error:
         raise RuntimeError('Sapiens Pose requires PyTorch and OpenCV; install requirements-cpu.txt or requirements-gpu.txt '
                            'for the selected runtime.') from error
+    from .inference_precision import validate
+    precision = config.data['execution'].get('sapiens_precision', 'fp32')
+    validate(device, precision)
     # TorchScript is executable model code: only the exact pinned, hash-checked
     # upstream export is admitted. Remap saved CUDA tensors before moving it.
     model = torch.jit.load(str(asset(config)), map_location='cpu').float().eval().to(device)
     return SapiensPose(model, device=device,
-        batch_size=config.data['sapiensid']['pose']['sapiens_batch_size'])
+        batch_size=config.data['sapiensid']['pose']['sapiens_batch_size'], precision=precision,
+        device_decode=config.data['execution'].get('sapiens_device_decode', False))
 
 
 class SapiensPose:
-    def __init__(self, model, *, device, batch_size):
+    def __init__(self, model, *, device, batch_size, precision='fp32', device_decode=False):
+        from .adaptive_gpu import Batches
+        self.batches = Batches(batch_size, 'Sapiens Pose')
+        self.precision = precision
+        self.device_decode = device_decode and str(device).split(':')[0] == 'cuda'
         self.model, self.device, self.batch_size = model, device, batch_size
+
+    def resident_modules(self):
+        return (self.model,)
 
     def predict(self, image, bounds):
         return self.predict_many([(image, bounds)])[0]
@@ -45,8 +56,6 @@ class SapiensPose:
         """Bound crop/heatmap memory by people per batch, including across cues."""
         import numpy as np
         import torch
-        from .sapiens_pose_geometry import prepare, decode
-        from .profiling import count
         frames = list(frames)
         result, jobs = [], []
         for frame, (image, bounds) in enumerate(frames):
@@ -62,20 +71,34 @@ class SapiensPose:
         with torch.inference_mode():
             for start in range(0, len(jobs), self.batch_size):
                 batch = jobs[start:start + self.batch_size]
-                crops = [prepare(frames[frame][0], box) for frame, _, box in batch]
-                inputs = torch.from_numpy(np.stack([crop for crop, _, _ in crops])).to(self.device)
-                count('sapiens_pose_batches')
-                count('sapiens_pose_people', len(batch))
-                output = self.model(inputs)
-                width, height = registry.HEATMAP_SIZE
-                if not isinstance(output, torch.Tensor) or output.shape != (len(batch), 308, height, width):
-                    raise ValueError('Sapiens Pose returned an invalid Goliath heatmap shape.')
-                # Transfer/decode only the 17 required channels, in COCO order.
-                heatmaps = output[:, registry.COCO17_INDICES].detach().float().cpu().numpy()
-                del inputs, output
-                for offset, (frame, index, _) in enumerate(batch):
-                    points, scores = decode(heatmaps[offset], *crops[offset][1:])
+                decoded = self.batches.run(batch, lambda chunk: self._infer(frames, chunk), self.device)
+                for (frame, index, _), (points, scores) in zip(batch, decoded):
                     result[frame][0][index] = points
                     result[frame][1][index] = scores
-                del heatmaps, crops
+        return result
+
+    def _infer(self, frames, batch):
+        import numpy as np
+        import torch
+        from .inference_precision import autocast
+        from .profiling import count, pipeline_cuda_timing, pipeline_timing
+        from .sapiens_pose_geometry import prepare
+        from .sapiens_pose_decode import decode_batch
+
+        with pipeline_timing('sapiens_pose_prepare'):
+            crops = [prepare(frames[frame][0], box) for frame, _, box in batch]
+            host = torch.from_numpy(np.stack([crop for crop, _, _ in crops]))
+        with pipeline_timing('sapiens_pose_upload'), pipeline_cuda_timing('sapiens_pose_upload', self.device):
+            inputs = host.to(self.device)
+        with pipeline_timing('sapiens_pose_forward'), pipeline_cuda_timing('sapiens_pose_forward', self.device):
+            with autocast(self.device, self.precision):
+                output = self.model(inputs)
+        width, height = registry.HEATMAP_SIZE
+        if not isinstance(output, torch.Tensor) or output.shape != (len(batch), 308, height, width):
+            raise ValueError('Sapiens Pose returned an invalid Goliath heatmap shape.')
+        maps = output[:, registry.COCO17_INDICES].detach().float()
+        del inputs, output
+        result = decode_batch(maps, crops, self.device_decode)
+        count('sapiens_pose_batches')
+        count('sapiens_pose_people', len(batch))
         return result

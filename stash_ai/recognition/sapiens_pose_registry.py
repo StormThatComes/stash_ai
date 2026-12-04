@@ -32,3 +32,14 @@ def contract(variant):
                 source_revision=UPSTREAM_COMMIT, input_size=INPUT_SIZE, heatmap_size=HEATMAP_SIZE,
                 mean=MEAN, std=STD, padding=PADDING, blur_kernel=BLUR_KERNEL,
                 coco17_indices=COCO17_INDICES)
+
+
+def configured_contract(config):
+    settings = config.data['execution']
+    model = contract(config.data['sapiensid']['pose']['sapiens_variant'])
+    precision = settings.get('sapiens_precision', 'fp32')
+    if precision != 'fp32':
+        model['forward_precision'] = precision
+    if settings.get('sapiens_device_decode') and config.data['models']['device'] != 'cpu':
+        model['device_decode'] = 'sapiens-dark-v1'
+    return model

@@ -39,19 +39,22 @@ class Pose:
         self.refinement_settings=refinement
     def __getattr__(self,name):return getattr(self.model,name)
     def predict(self,image,bounds):return self.predict_many([(image,bounds)])[0]
+    def _calculate(self, frames):
+        batched = getattr(self.model, 'predict_many', None)
+        if callable(batched):
+            return batched(frames)
+        return [self.model.predict(*frame) for frame in frames]
+
     def predict_many(self,frames):
-        def calculate(values):
-            method=getattr(self.model,'predict_many',None)
-            return method(values) if callable(method) else [self.model.predict(*value) for value in values]
         frames = list(frames)
         from .detection_phases import active
         if any(active(frame[0]) is not None for frame in frames):
             # Cached final poses have no intermediate history. Raw model caches
             # remain reusable; replay the decision pipeline to capture real stages.
-            return calculate(frames)
+            return self._calculate(frames)
         if self.face_prompts and any(hasattr(f[0], '_recognition_scan') for f in frames):
             # Raw inference remains cached. The temporal mask plan consumes cues in order.
-            return calculate(frames)
+            return self._calculate(frames)
         from .inference_cache import fingerprint
         from .prompt_recovery import faces_for
         def key(frame):
@@ -64,7 +67,7 @@ class Pose:
             if reserves:
                 return fingerprint((frame, sorted(reserves.items()), [list(f.row) for f in faces]))
             return fingerprint((frame, [list(f.row) for f in faces])) if faces else fingerprint(frame)
-        return many('pose',self.contract,list(frames),calculate,key=key)
+        return many('pose',self.contract,list(frames),self._calculate,key=key)
 
 
 class RawPMPose(Pose):
@@ -80,3 +83,14 @@ class RawPMPose(Pose):
 
     def predict_many(self,frames):
         return many('raw_pmpose',self.contract,list(frames),self.model.predict_many)
+
+
+class RawSapiens(Pose):
+    """Cache decoded COCO17 predictions before prompt recovery or deduplication."""
+    def __init__(self, model, config, device):
+        from .sapiens_pose_registry import configured_contract
+        self.model = model
+        self.contract = [configured_contract(config), str(device)]
+
+    def predict_many(self, frames):
+        return many('raw_sapiens', self.contract, list(frames), self._calculate)
