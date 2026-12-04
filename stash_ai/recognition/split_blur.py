@@ -10,6 +10,7 @@ import math
 DIRECTIONS = ((0, 1), (1, 0), (1, 1), (1, -1))
 MIN_EDGES = 8
 MIN_TILES = 2
+MAX_RESIDUAL = .3
 
 METHOD = 'edge-spread-covariance-v2-equal-span'
 LEGACY_METHOD = 'edge-spread-covariance-v1'
@@ -85,8 +86,8 @@ def estimate(smooth, regions, has_support, xp, *, retain_tiles=None):
     count = xp.stack(counts, axis=1)
     tile = xp.stack(tiles, axis=1)
     enough = (count >= MIN_EDGES).all(axis=1) & (tile >= MIN_TILES).all(axis=1)
-    good = finite & enough & (minor >= .5) & (residual < .3)
-    reason = xp.where(~finite | ~enough, 3., xp.where(minor < .5, 4., xp.where(residual >= .3, 5., 0.)))
+    good = finite & enough & (minor >= .5) & (residual < MAX_RESIDUAL)
+    reason = xp.where(~finite | ~enough, 3., xp.where(minor < .5, 4., xp.where(residual >= MAX_RESIDUAL, 5., 0.)))
     reason = xp.where(~has_support, 2., reason)
     # Base binomial smoothing contributes variance 1; finite derivatives add
     # approximately 1/3. The two proxies intentionally have independent scales.

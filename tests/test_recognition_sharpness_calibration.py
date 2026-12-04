@@ -1,0 +1,62 @@
+import csv
+from io import StringIO
+import json
+import sqlite3
+
+import pytest
+
+from benchmarks.calibrate_sharpness import calibrate, read_labels
+from stash_ai.recognition.config import defaults
+from stash_ai.recognition.sharpness_policy import INPUT_SPACE
+
+
+def dataset(db):
+    db.execute('CREATE TABLE scans(id, scope, scene)')
+    db.execute('CREATE TABLE observations(id, scan, quality)')
+    db.execute('CREATE TABLE body_observations(id, scan, quality)')
+    labels = StringIO()
+    writer = csv.writer(labels)
+    writer.writerow(['kind', 'observation', 'label', 'partition'])
+    for scene, partition in enumerate(('train', 'holdout')):
+        db.execute('INSERT INTO scans VALUES (?,?,?)', (scene, 'scope', scene))
+        for kind, table, size in [('face', 'observations', 112), ('body', 'body_observations', 384)]:
+            for label, score in [('sharp_profile' if kind == 'face' else 'sharp', 20),
+                                 ('motion', 5 if kind == 'face' else 9)]:
+                oid = f'{kind}-{scene}-{label}'
+                q = dict(sharpness=score, sharpness_pixels=300, sharpness_space=INPUT_SPACE, sharpness_input_size=[size, size],
+                         sharpness_method='faceocc_mask' if kind == 'face' else 'sam_mask',
+                         face_profile=label == 'sharp_profile')
+                db.execute(f'INSERT INTO {table} VALUES (?,?,?)', (oid, scene, json.dumps(q if kind=='face' else {'quality':q})))
+                writer.writerow((kind, oid, label, partition))
+    return labels.getvalue()
+
+
+def test_calibrates_from_actual_db_shapes_and_reports_holdout_profiles():
+    with sqlite3.connect(':memory:') as db:
+        labels = dataset(db)
+        groups = read_labels(db, StringIO(labels))
+    config = defaults()
+    report = calibrate(groups, config, 0)
+    assert report['face']['legacy']['fitted'] == {'min_sharpness': 6}
+    assert report['body']['legacy']['fitted'] == {'min_sharpness': 10}
+    face = report['face']['split_with_retry']
+    assert face['fitted'] == {'min_sharpness': 6}
+    assert face['holdout']['labels']['sharp_profile']['rejected'] == 0
+    assert face['holdout']['labels']['motion']['rejected'] == 1
+    assert face['holdout']['measurements'] == {'overall': 2}
+    with sqlite3.connect(':memory:') as db:
+        labels = dataset(db).replace('face-1-motion,motion,holdout', 'face-1-motion,motion,train')
+        with pytest.raises(ValueError, match='both partitions'):
+            read_labels(db, StringIO(labels))
+
+
+def test_split_thresholds_fit_joint_rejections_and_never_see_holdout():
+    def row(label, focus, motion):
+        return label, dict(sharpness=20, focus_sharpness=focus, motion_sharpness=motion, sharpness_confidence=1.)
+    train = [row('sharp', 20, 20), row('motion', 30, 5), row('defocus', 4, 25)]
+    holdout = [row('sharp', 2, 2), row('motion', 88, 88)]
+    report = calibrate({'face': {'train':train, 'holdout':holdout}}, defaults(), 0)
+    split = report['face']['split']
+    assert split['fitted'] == {'min_focus_sharpness': 5, 'min_motion_sharpness': 6}
+    assert split['holdout']['labels']['sharp']['rejected'] == 1
+    assert split['holdout']['labels']['motion']['rejected'] == 0

@@ -191,12 +191,10 @@ different result. Body previews use the same encoder-size preparation and mask
 policy as recognition. Detection remains unfiltered in the tuner. The preview
 runs only when split mode is selected, and is not persisted as recognition data.
 
-Rerun recognition for affected scenes to obtain the new measurements. Scan,
-visibility and body quality contracts refresh; older body banks remain frozen
-competitors. The merge solver replays the same split/fallback decision using
-retained component measurements; a replay cannot derive missing components from
-an old scalar score. It does not automatically switch sharpness modes or search the new component
-floors; these stay fixed at the configured values during solver exploration.
+The merge solver replays the configured gate using retained measurements. It
+can search component floors for active split modes. It cannot infer missing
+components from a scalar. Rerun recognition when the scan policy changes or
+the observations predate the required measurements.
 
 ### Sparse edges on faces
 
@@ -212,10 +210,59 @@ Open **Inspect Scene → Decision details → Sharpness** to compare the encoder
 measurement with the 256px portrait measurement. Failed primary fits with a
 retry show the projected foreground mask and the accepted edge centers colored by
 normal direction. The ranges describe sensitivity to the available tiles.
-Scan, query and anchor gates continue to use the primary estimate or the
-configured overall sharpness fallback. The retry and 256px scores are diagnostic
-while recovery accuracy is evaluated on labeled VTT faces.
+By default these retries are diagnostic. To use the full four-direction retry
+for a face gate, set `sharpness_mode: split_with_retry` at that stage.
+`face.quality` controls scan admission, `matching.face.samples.minimum`
+controls query admission and `matching.face.anchors.quality` controls the
+additional anchor cut. Set the desired `min_focus_sharpness` and
+`min_motion_sharpness` at each stage. A zero component floor is disabled.
 
-Rerun recognition for the affected scenes and refresh Inspect to collect these
-fields. A device retry copies only the packed 112px foreground mask for affected
-faces to the CPU, where the original encoder pixels are already available.
+The primary estimate has priority. On a sparse primary fit the gate can use the
+retained 112px masked retry if all four directions meet the edge and tile counts
+and the covariance fit succeeded with residual below 0.30. The same component
+floors apply to either fit. Other rows use the existing overall floor, including
+any applicable scan profile override. Three-direction ranges and the 256px
+portrait measurement remain diagnostic. Inspect shows which measurement supplied
+each gate. The tuner labels its ellipse-only preview. There is no additional
+inference for this mode.
+
+Changing scan admission requires a new recognition scan. Query and anchor replay
+can use already retained four-direction retries. Older rows without a retry use
+their primary estimate or overall fallback.
+
+### Calibrating on labelled VTT observations
+
+From Inspect Scene, label individual observation IDs for face and body separately.
+Include visibly sharp profiles and difficult masked examples, including rejected
+observations with valid measurements. Reserve entire scenes for evaluation.
+A CSV can contain either kind or both. The accepted labels are `sharp`,
+`sharp_profile`, `motion`, `defocus` and `mixed`. For example:
+
+```csv
+kind,observation,label,partition
+face,<face observation ID from scene A>,sharp_profile,train
+face,<another face ID from scene A>,motion,train
+face,<face observation ID from scene B>,sharp,holdout
+face,<another face ID from scene B>,defocus,holdout
+```
+
+Run from the repository root:
+
+```shell
+python -m benchmarks.calibrate_sharpness recognition.sqlite labels.csv --config facial_recognition.yml --max-sharp-reject-rate 0.05
+```
+
+The command opens the specified recognition database read-only. It requires masked
+encoder measurements and both sharp and blurred examples in each partition per
+kind. It compares current scan/collection settings with fitted overall and split
+floors. It searches integer floors from 0 to 100. Within each training branch
+(overall fallback or joint focus/motion), it maximizes rejected blurred examples
+under the sharp-rejection budget. Ties favour fewer rejected sharp examples and
+then lower cutoffs. The tool preserves the configured floors in branches missing
+either class. `fitted` lists only the floors supported by the training labels.
+The configured face profile override stays fixed.
+
+On the held-out scenes, inspect rejected/total counts by label (especially
+`sharp_profile`) and sample counts by measurement source. The budget governs
+training and does not guarantee a held-out rate. These counts describe the
+sharpness gate alone. The report writes to stdout and leaves the YAML intact.

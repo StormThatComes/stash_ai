@@ -1,5 +1,6 @@
 """Readable retained blur measurements, separate from admission/advice gates."""
-from .sharpness_gates import estimated, valid
+from .sharpness_gates import SPLIT_MODES, estimated, gate_quality, valid
+from .sharpness_recovery import MODE, usable
 from .split_blur import METHOD
 
 REASONS = {
@@ -41,12 +42,21 @@ def value(quality, key, precision=2):
 
 
 def gate_note(quality, settings):
-    if settings.get('sharpness_mode', 'legacy') != 'split':
+    mode = settings.get('sharpness_mode', 'legacy')
+    selected = gate_quality(quality, mode)
+    if selected is not quality:
+        return f"Split uses four-direction face retry. Primary: {reason(quality)}. Retry confidence {value(selected, 'sharpness_confidence', 3)}."
+    if mode not in SPLIT_MODES:
         return 'Legacy mode: uses min_sharpness; split measurements are informational.'
     confidence = value(quality, 'sharpness_confidence', 3)
     if estimated(quality):
         return f'Split mode: uses focus/motion floors in place of min_sharpness; split confidence {confidence}.'
-    return f'Legacy fallback (split requested): {reason(quality)}. Split confidence {confidence}.'
+    note = f'Legacy fallback (split requested): {reason(quality)}. Split confidence {confidence}.'
+    if mode == MODE:
+        retry = quality.get('face_edge_retry')
+        status = retry.get('reason') if isinstance(retry, dict) else 'not retained'
+        note += f' Four-direction retry unavailable ({status}).'
+    return note
 
 
 def describe(quality):
@@ -58,6 +68,8 @@ def describe(quality):
              'Confidence 0 means the split estimate is unavailable, not zero sharpness.',
              'Confidence measures fit consistency; it is not a calibrated probability or a diagnosis of the blur cause.',
              f"Split status: {'estimated' if estimated(quality) else 'unavailable'}; {reason(quality)}."]
+    if usable(quality):
+        lines.append('The values above describe the primary fit. See the four-direction retry and the effective gates below.')
     method = quality.get('sharpness_split_method')
     lines.append(f'Estimation method: {method or "not retained"}')
     if method != METHOD:
@@ -84,7 +96,8 @@ def describe(quality):
             lines.append(f"  0°, 90°, 45°, 135° · edge counts {evidence.get('edge_counts')} · tiles {evidence.get('tile_counts')}")
     retry = quality.get('face_edge_retry')
     if isinstance(retry, dict):
-        lines.append(f"Directional mask retry at 112×112 (diagnostic only) · {retry.get('reason')}")
+        status = 'eligible for split_with_retry' if usable(quality) else 'diagnostic only'
+        lines.append(f"Directional mask retry at 112×112 ({status}) · {retry.get('reason')}")
         lines.append(f"  Focus {value(retry, 'focus_sharpness')} · motion {value(retry, 'motion_sharpness')}"
                      f" · fit residual {value(retry, 'fit_residual', 3)}")
         lines.append(f"  0°, 90°, 45°, 135° · edge counts {retry.get('edge_counts')} · tiles {retry.get('tile_counts')}")

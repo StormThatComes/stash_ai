@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 import math
 
 from .merge_report_policy import parameter
+from .sharpness_gates import SPLIT_MODES
 from .solver_sharpness import MINIMUM
 
 
@@ -50,7 +51,7 @@ def registry(config, changes=None):
     pose = detection['max_pose_deviation']
     result['clustering.max_anchor_pose_deviation'] = Domain(high=1. if pose is None else pose, relax=1)
     for role in ('anchor', 'auxiliary'):
-        if config.data['clustering'].get(role+'_sharpness_mode') == 'split':
+        if config.data['clustering'].get(role+'_sharpness_mode') in SPLIT_MODES:
             for kind in ('focus','motion'):
                 key = 'clustering.'+role+'_min_'+kind+'_sharpness'
                 result[key] = Domain(high=100.)
@@ -58,7 +59,7 @@ def registry(config, changes=None):
                                      ('sharpness', 'min_sharpness', 100000),
                                      ('visible_face_fraction', 'min_visible_face_fraction', 1.)):
             low = detection[source]
-            if suffix == 'sharpness' and (detection.get('sharpness_mode') == 'split' or config.data['clustering'].get(role+'_sharpness_mode') == 'split'):
+            if suffix == 'sharpness' and (detection.get('sharpness_mode') in SPLIT_MODES or config.data['clustering'].get(role+'_sharpness_mode') in SPLIT_MODES):
                 low = 0
             result[f'clustering.min_{role}_{suffix}'] = Domain(low=low, high=high)
     if not config.data['sapiensid']['enabled']:

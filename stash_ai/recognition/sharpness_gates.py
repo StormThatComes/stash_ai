@@ -1,6 +1,10 @@
 """One decision rule for scans, retained evidence, SQL replay and inspection."""
 import math
 
+from . import sharpness_recovery as recovery
+
+SPLIT_MODES = ('split', recovery.MODE)
+
 FIELDS = ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness')
 
 
@@ -22,8 +26,17 @@ def estimated(quality):
             and all(valid(quality.get(k)) and quality[k] <= 100 for k in ('focus_sharpness', 'motion_sharpness')))
 
 
+def gate_quality(quality, mode):
+    if mode != recovery.MODE or estimated(quality) or not recovery.usable(quality):
+        return quality
+    retry = quality['face_edge_retry']
+    return dict(quality, focus_sharpness=retry['focus_sharpness'], motion_sharpness=retry['motion_sharpness'],
+                sharpness_confidence=1-retry['fit_residual'])
+
+
 def floors(quality, settings):
-    if settings.get('sharpness_mode') == 'split' and estimated(quality):
+    mode = settings.get('sharpness_mode')
+    if mode in SPLIT_MODES and estimated(gate_quality(quality, mode)):
         return [('min_'+kind+'_sharpness', kind+'_sharpness', settings.get('min_'+kind+'_sharpness', 0))
                 for kind in ('focus', 'motion')]
     threshold = settings.get('profile_min_sharpness') if quality.get('face_profile') else None
@@ -31,6 +44,7 @@ def floors(quality, settings):
 
 
 def failure(quality, settings):
+    quality = gate_quality(quality, settings.get('sharpness_mode'))
     for key, metric, floor in floors(quality, settings):
         if floor and (not valid(quality.get(metric)) or quality[metric] < floor):
             return metric
@@ -38,7 +52,7 @@ def failure(quality, settings):
 
 
 def active(settings):
-    return bool(settings.get('min_sharpness') or settings.get('sharpness_mode') == 'split'
+    return bool(settings.get('min_sharpness') or settings.get('sharpness_mode') in SPLIT_MODES
                 and (settings.get('min_focus_sharpness') or settings.get('min_motion_sharpness')))
 
 
@@ -49,7 +63,7 @@ def sql(alias, settings):
         return (f"COALESCE(json_type({alias}.quality,'$.{metric}') IN ('integer','real') AND "
                 f"json_extract({alias}.quality,'$.{metric}') BETWEEN {floor!r} AND 1.7976931348623157e308,0)")
     legacy = minimum('sharpness', settings.get('min_sharpness') or 0)
-    if settings.get('sharpness_mode') != 'split':
+    if settings.get('sharpness_mode') not in SPLIT_MODES:
         return legacy
     ready = ' AND '.join(f"COALESCE(json_type({alias}.quality,'$.{key}') IN ('integer','real') AND "
                         f"json_extract({alias}.quality,'$.{key}') BETWEEN {low} AND {high},0)"
@@ -57,12 +71,17 @@ def sql(alias, settings):
                                               ('focus_sharpness', 0, 100), ('motion_sharpness', 0, 100)))
     split = ' AND '.join(minimum(kind+'_sharpness', settings.get('min_'+kind+'_sharpness', 0))
                          for kind in ('focus', 'motion'))
+    if settings.get('sharpness_mode') == recovery.MODE:
+        retry = ' AND '.join(minimum('face_edge_retry.'+metric, settings.get('min_'+metric, 0))
+                             for metric in recovery.COMPONENTS)
+        return f'(CASE WHEN {ready} THEN ({split}) WHEN {recovery.ready_sql(alias)} THEN ({retry}) ELSE ({legacy}) END)'
     return f'(CASE WHEN {ready} THEN ({split}) ELSE ({legacy}) END)'
 
 
-def validate(settings, name, prefix=""):
+def validate(settings, name, prefix="", *, face=False):
     from .parameter_domains import SHARPNESS
-    if settings.get(prefix+'sharpness_mode', 'legacy') not in ('legacy', 'split'):
-        raise ValueError(name+'.'+prefix+'sharpness_mode must be legacy or split.')
+    modes = ('legacy', *SPLIT_MODES) if face else ('legacy', 'split')
+    if settings.get(prefix+'sharpness_mode', 'legacy') not in modes:
+        raise ValueError(name+'.'+prefix+'sharpness_mode must be one of '+', '.join(modes)+'.')
     for key in FIELDS[1:]:
         SHARPNESS.validate(settings.get(prefix+key, 0), name+'.'+prefix+key)

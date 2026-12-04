@@ -1,4 +1,5 @@
 """Reject blur thresholds whose active pipeline cannot produce semantic masks."""
+from .sharpness_gates import SPLIT_MODES
 
 ALGORITHM = 'foreground-directional-reblur-v1'
 INPUT_SPACE = 'encoder-input-sharpness-v1'
@@ -16,7 +17,7 @@ def validate(data):
     from .sharpness_gates import policy
     active = [path for path, value in face_floors.items() if value and value > 0]
     def split_active(settings):
-        return settings.get('sharpness_mode') == 'split' and any(settings.get(k) for k in ('min_focus_sharpness','min_motion_sharpness'))
+        return settings.get('sharpness_mode') in SPLIT_MODES and any(settings.get(k) for k in ('min_focus_sharpness','min_motion_sharpness'))
     if split_active(detection):active.append('detection.min_focus_sharpness')
     for role in ('anchor', 'auxiliary'):
         if split_active(policy(grouping, role+'_', 'min_'+role+'_sharpness')):

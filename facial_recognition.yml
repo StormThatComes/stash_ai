@@ -50,6 +50,7 @@ face:
     # legacy uses min_sharpness. split replaces that floor with both component floors when the local blur fit is
     # reliable; otherwise min_sharpness remains the fallback. Modes apply independently at each admission stage.
     # Default legacy; calibrate on real VTT crops.
+    # split_with_retry also accepts a reliable four-direction masked face retry.
     min_focus_sharpness: 0.0
     # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.
     # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
@@ -415,6 +416,7 @@ matching:
         # legacy uses min_sharpness. split replaces that floor with both component floors when the local blur
         # fit is reliable; otherwise min_sharpness remains the fallback. Modes apply independently at each
         # admission stage. Default legacy; calibrate on real VTT crops.
+        # split_with_retry also accepts a reliable four-direction masked face retry.
         min_focus_sharpness: 0.0
         # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.
         # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
@@ -451,6 +453,7 @@ matching:
         # legacy uses min_sharpness. split replaces that floor with both component floors when the local blur
         # fit is reliable; otherwise min_sharpness remains the fallback. Modes apply independently at each
         # admission stage. Default legacy; calibrate on real VTT crops.
+        # split_with_retry also accepts a reliable four-direction masked face retry.
         min_focus_sharpness: 0.0
         # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.
         # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.

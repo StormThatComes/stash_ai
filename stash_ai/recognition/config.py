@@ -191,12 +191,12 @@ def validate(data, *, detection_preview=False):
     if data['detection']['candidate_score_threshold'] is not None:
         _number(data['detection']['candidate_score_threshold'],'detection.candidate_score_threshold',0,data['detection']['score_threshold'])
     PROBABILITY.validate(data['detection']['alignment_retry_error'], 'detection.alignment_retry_error')
-    from .sharpness_gates import validate as validate_split
-    validate_split(data['detection'], 'detection')
+    from .sharpness_gates import SPLIT_MODES, validate as validate_split
+    validate_split(data['detection'], 'detection', face=True)
     validate_split(data['sapiensid']['collection'], 'sapiensid.collection')
     validate_split(data['sapiensid']['identities'], 'sapiensid.identities', 'anchor_')
     for role in ('anchor', 'auxiliary'):
-        validate_split(data['clustering'], 'clustering', role+'_')
+        validate_split(data['clustering'], 'clustering', role+'_', face=True)
     if data['detection']['sharpness_metric'] not in ('raw','normalized'):
         raise ValueError('detection.sharpness_metric must be raw or normalized.')
     if data['detection']['profile_min_sharpness'] is not None:
@@ -239,7 +239,7 @@ def validate(data, *, detection_preview=False):
         for role,value in (('anchor',anchor),('auxiliary',auxiliary)):
             if value is not None:
                 low = data['detection'][hard]
-                if suffix == 'sharpness' and (data['detection']['sharpness_mode'] == 'split' or data['clustering'][role+'_sharpness_mode'] == 'split'):
+                if suffix == 'sharpness' and (data['detection']['sharpness_mode'] in SPLIT_MODES or data['clustering'][role+'_sharpness_mode'] in SPLIT_MODES):
                     low = 0
                 _number(value,'clustering.min_'+role+'_'+suffix,low,upper)
         comparable = suffix != 'sharpness' or data['clustering']['anchor_sharpness_mode'] == data['clustering']['auxiliary_sharpness_mode']

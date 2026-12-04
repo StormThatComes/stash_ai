@@ -1,4 +1,6 @@
 """Admission, mask and portrait rules for the offline recognition policy check."""
+from .sharpness_gates import SPLIT_MODES
+
 FACE_FIELDS = ('min_face_pixels', 'min_sharpness', 'min_visible_face_fraction')
 QUERY = 'matching.face.samples.minimum.'
 ANCHOR = 'matching.face.anchors.quality.'
@@ -12,7 +14,7 @@ def _face(c):
     has_band = False
     all_paths = []
     for key in FACE_FIELDS:
-        if key == "min_sharpness" and any(c.value(scope+"sharpness_mode") == "split" for scope in ("face.quality.", QUERY, ANCHOR)):
+        if key == "min_sharpness" and any(c.value(scope+"sharpness_mode") in SPLIT_MODES for scope in ("face.quality.", QUERY, ANCHOR)):
             continue  # legacy fallback floors do not describe the split quality band
         scan, query, anchor = 'face.quality.' + key, QUERY + key, ANCHOR + key
         all_paths.extend((scan, query, anchor))
@@ -25,11 +27,11 @@ def _face(c):
             has_band |= c.value(anchor) > floor
             c.interval('face-anchor-' + key, (scan, query, anchor), c.value(anchor), floor,
                        'Anchor and query admission can share this quality floor.')
-    if c.value(ANCHOR+'sharpness_mode') == 'split':
+    if c.value(ANCHOR+'sharpness_mode') in SPLIT_MODES:
         for component in ('focus', 'motion'):
             key = 'min_'+component+'_sharpness'
             floors = [c.value(scope+key) for scope in ('face.quality.', QUERY)
-                      if c.value(scope+'sharpness_mode') == 'split']
+                      if c.value(scope+'sharpness_mode') in SPLIT_MODES]
             has_band |= c.value(ANCHOR+key) > max([0, *floors])
             all_paths.append(ANCHOR+key)
     scan, anchor = 'face.quality.max_pose_deviation', ANCHOR + 'max_pose_deviation'
