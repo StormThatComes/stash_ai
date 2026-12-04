@@ -296,3 +296,18 @@ The baseline uses Sapiens 0.6B, four people per batch, FP32, CPU decoding, Splin
 Compare `vtt_seconds`, the batch histogram, and the per-stage times. CUDA events give device time and the host forward timer includes dispatch overhead. Readback time can include waiting for prior GPU work. Compare output points on matching boxes, face associations and withheld contacts. Pass `--labels labels.json` in the crowded VTT format to score false joins, missing poses and fragmentation across labelled appearances. Entirely unlabelled runs can only show changes in assignments.
 
 Production profiling uses `recognition run --profile-json FILE`. Set `execution.rebuild.profile: true` and `execution.gpu.profile_every_n_batches: 10` for sampled device times and raw-pose cache counters in `inference_profile`. `execution.gpu.sapiens_precision` accepts `fp32`, `fp16` and `bf16`. Enable `execution.gpu.sapiens_device_decode` to return compact points. The existing inference-cache and CPU residency budgets govern raw keypoint reuse and parking verified weights between sequential scene windows.
+
+### Sapiens output projection
+
+If the CUDA profile points to Sapiens forward time, compare the pinned FP32 export
+with a compact terminal convolution on representative RGB person crops. Supply
+multiple crops to measure the intended batch size. The command verifies heatmaps,
+joint visibility, coordinates and scores after reloading the export. It reports
+median synchronized forward times. An optional output path retains the verified
+experimental archive. Set `execution.gpu.sapiens_coco17_head: true` to apply the
+same projection in recognition after verifying the original pinned weights. The
+default uses the full head. Switching the projection isolates its cached results.
+
+```bash
+python -m benchmarks.benchmark_sapiens_head --config facial_recognition.yml --crop person1.png --crop person2.png --export coco17.pt
+```

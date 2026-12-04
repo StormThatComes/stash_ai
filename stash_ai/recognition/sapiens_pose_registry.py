@@ -38,6 +38,8 @@ def configured_contract(config):
     settings = config.data['execution']
     model = contract(config.data['sapiensid']['pose']['sapiens_variant'])
     precision = settings.get('sapiens_precision', 'fp32')
+    if settings.get('sapiens_coco17_head', False):
+        model['output_projection'] = 'coco17-terminal-filters-v1'
     if precision != 'fp32':
         model['forward_precision'] = precision
     if settings.get('sapiens_device_decode') and config.data['models']['device'] != 'cpu':

@@ -57,6 +57,8 @@ execution:
     # evidence. Validate detection quality before enabling.
     sapiens_precision: fp32
     # Sapiens Pose forward precision: fp32, fp16 or bf16. Mixed precision requires CUDA and changes the body evidence contract.
+    sapiens_coco17_head: false
+    # Compute only the 17 COCO output filters of the verified Sapiens Pose model.
     sapiens_device_decode: false
     # Decode Sapiens COCO17 heatmaps on CUDA with reference fallback for unstable peaks. CPU uses the reference decoder.
     vitpose_precision: fp32
