@@ -19,6 +19,8 @@ def apply(document, event):
         document.setdefault('schedule', []).append(event['entry'])
     elif kind == 'local_family_screen':
         document.setdefault('local_screens',{})[event['family']] = event['entry']
+    elif kind == 'goal_first_score':
+        document.setdefault('goal_first_scores', {})[event['key']] = event['entry']
     elif kind == 'local_screen':
         document['local_screen'] = event['entry']
     elif kind == 'budget':
