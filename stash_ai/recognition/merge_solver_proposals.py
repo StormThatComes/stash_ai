@@ -40,6 +40,10 @@ class TrialPlans:
         self._seen.add(key)
         return True
 
+    def release(self, patch):
+        """Let later full-replay phases nominate an unexecuted preview again."""
+        self._seen.discard(digest(patch['yaml_patch']))
+
     def changes_for(self, name):
         return self.trials[name].changes.copy()
 

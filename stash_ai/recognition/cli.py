@@ -61,6 +61,8 @@ class RecognitionParser(argparse.ArgumentParser):
             if result.sweep is not None and result.cue_index is None:
                 self.error('--sweep requires --cue-index.')
         if result.command == 'report-merge':
+            if result.solver_goal_first and not result.solve:
+                self.error('--solver-goal-first requires --solve.')
             if result.profile_json and not result.solve:
                 self.error('--profile-json requires --solve.')
             for field in ('solver_cpus', 'solver_trials'):
@@ -374,6 +376,8 @@ def parser():
         help='YAML export: full configuration (default) or only changed keys relative to the input baseline; diff must be merged into that baseline before use.')
     merge_report.add_argument('--solver-validation', type=Path, help='After choosing the winner, replay a labelled holdout manifest and up to three omitted cue series.')
     merge_report.add_argument('--solve', action='store_true', help='Search configurations using full replay of merge goals.')
+    merge_report.add_argument('--solver-goal-first', action='store_true',
+        help='Experimentally defer full search trials using a replay on merge and split goal scenes.')
     merge_report.add_argument('--compare-scene-strategies',action='store_true',
         help='Screen tracklet, endpoint and scene-support families on training goals; optionally validate on a labelled holdout.')
     merge_report.add_argument('--include-performer-observation', action='append', type=performer_observation,

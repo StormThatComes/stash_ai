@@ -120,7 +120,7 @@ def rebuilt_goals(db, goals):
 
 
 @solver_scope
-def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, resume=False, winner_writer=None, sampler="heuristic", seed=0, yaml_mode='full', outside_limits=None, feasibility_trials=6, targeted_trials=8, execution=None, compare_anchor_rules=False, compact_report=False, compare_scene_strategies=False, strict=None, stop_on_stagnation=None):
+def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, resume=False, winner_writer=None, sampler="heuristic", seed=0, yaml_mode='full', outside_limits=None, feasibility_trials=6, targeted_trials=8, execution=None, compare_anchor_rules=False, compact_report=False, compare_scene_strategies=False, strict=None, stop_on_stagnation=None, goal_first=False):
     from .solver_execution import current as execution_plan
     runtime = execution_plan()
     from .merge_solver_outside import ReplayBaseline, validate as validate_outside
@@ -198,7 +198,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                         search=dict(executed=0, attempted=0, restored_trials=0, failed_trials=0, max_trials=maximum,
                     stop_reason='strict_config_budget'))
     with file_stage('Validate solver checkpoint', boundary=True), heartbeat('initialization', progress, 'Validate solver checkpoint'):
-        journal = Journal(checkpoint, fingerprint(input_config,goals,db,dict(maximum=maximum,strict=strict,stop_on_stagnation=stop_on_stagnation,sampler=sampler_metadata,yaml_mode=yaml_mode,outside_limits=outside_limits,feasibility_trials=feasibility_trials,targeted_trials=targeted_trials,compare_anchor_rules=compare_anchor_rules,**({'scene_strategies':3} if compare_scene_strategies else {}),execution=runtime.signature() if runtime else None)),
+        journal = Journal(checkpoint, fingerprint(input_config,goals,db,dict(maximum=maximum,strict=strict,stop_on_stagnation=stop_on_stagnation,goal_first=goal_first,sampler=sampler_metadata,yaml_mode=yaml_mode,outside_limits=outside_limits,feasibility_trials=feasibility_trials,targeted_trials=targeted_trials,compare_anchor_rules=compare_anchor_rules,**({'scene_strategies':3} if compare_scene_strategies else {}),execution=runtime.signature() if runtime else None)),
                           resume=resume,winner=winner_writer) if checkpoint else None
     budget_history = journal.budgets if journal else (maximum,)
     initial_budget = budget_history[0] - int(compare_input)
@@ -385,11 +385,17 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
     finalists = []
     from .solver_local_screen import LocalScreen
     local_screen = LocalScreen(journal)
+    from .solver_goal_first import Candidate, GoalFirst
+    goal_screen = GoalFirst(db, config, goals, scans, tuple(hybrid.get('nearest_competitors', ())),
+                            journal, progress) if goal_first else None
+
     def stream():
         nonlocal search, bidirectional, stop_reason, search_limit, rule_profiles
         trials, attempts, probes_attempted = 1, 0, 0
         search_families = ('hybrid', 'face') if config.data['sapiensid']['enabled'] else ('face',)
         def screen(candidates, family):
+            if goal_screen:
+                return candidates
             rivals = hybrid.get('nearest_competitors', ())
             return local_screen.order(candidates, config, db, goals, scans, rivals, family=family)
 
@@ -443,6 +449,26 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                         {v[3] for v in pending_search.values()}):
                 del feedback[old]
         session.retire = completed
+        def dispatch(candidate):
+            nonlocal trials
+            patch, variant, family, phase, parent, strategy, metadata = candidate
+            name = f'trial-{trials}'
+            plan = plans.register(name, patch, family=family, phase=phase, parent=parent, strategy=strategy)
+            plan.origin.update(metadata)
+            pending_search[name] = plan.changes, family, phase, parent, strategy
+            trials += 1
+            return name, variant
+
+        def postpone(candidate):
+            if not goal_screen or summaries[best]['fully_solved']:
+                return False
+            status = summaries[best]
+            unresolved = [not g.get('identity_fully_merged', g['fully_merged']) for g in status['groups']]
+            unresolved.extend(not s['satisfied'] for s in status.get('performer_splits', ()))
+            if not any(unresolved):
+                return False
+            return goal_screen.defer(candidate, trials, unresolved, summaries['baseline'])
+
         for repair in repair_alternatives:
             if trials >= search_limit:
                 break
@@ -475,37 +501,60 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                 polishing = tightening_reserve = stop_reason = None
                 request.independent = False
             # Try measured separation gates before scene profiles consume a small budget.
-            while split_probes and trials < search_limit and any(
+            while split_probes and trials < search_limit and (not goal_screen or trials == 1) and any(
                     not row['satisfied'] for row in summaries[best]['performer_splits']):
+                if goal_screen and goal_screen.due(trials):
+                    yield dispatch(goal_screen.revisit())
+                    continue
                 admitted = admit_trial(config, goals['namespace'], split_probes.popleft(), strict_policy, plans)
                 if admitted is None:
                     continue
                 patch, variant = admitted
-                name = f'trial-{trials}'
                 family = 'hybrid' if any(r['parameter'].startswith(PERSON_PREFIX) for r in patch['changes']) else 'face'
-                strategy = 'split_performer_boundary'
-                plan = plans.register(name, patch, family=family, phase='separation', parent='baseline', strategy=strategy)
-                pending_search[name] = plan.changes, family, 'separation', 'baseline', strategy
-                yield name, variant
-                trials += 1
+                candidate = Candidate(patch, variant, family, 'separation', 'baseline', 'split_performer_boundary', {})
+                if not postpone(candidate):
+                    yield dispatch(candidate)
+            if goal_screen and goal_screen.queue and trials == 1 and trials < search_limit and not summaries[best]['fully_solved']:
+                yield dispatch(goal_screen.revisit())
             while pending_search:
                 yield None
-            if compare_scene_strategies and not epoch:
-                from .solver_trial_schedule import schedule_scene_trials
-                trials = yield from schedule_scene_trials(config, plans, strict_policy, request, trials,
-                    search_limit, scene_trials, summaries, session.failures, scores, ranking, finalists, feedback)
-            while trials < search_limit and attempts < search_limit * 100:
+            compare_pending = compare_scene_strategies and not epoch
+            # Give goal-directed trials the first slots even when the execution
+            # profile requests comparisons of scene strategies.
+            compare_at = 1 + min(goal_screen.window, max(1, (search_limit-1)//2)) if goal_screen else 1
+            while trials < search_limit:
+                if compare_pending and (trials >= compare_at or summaries[best]['fully_solved'] or normal_exhausted):
+                    while pending_search:
+                        yield None
+                    from .solver_trial_schedule import schedule_scene_trials
+                    trials = yield from schedule_scene_trials(config, plans, strict_policy, request, trials,
+                        search_limit, scene_trials, summaries, session.failures, scores, ranking, finalists, feedback)
+                    compare_pending = False
+                    continue
+                if attempts >= search_limit * 100:
+                    if goal_screen and goal_screen.queue and not summaries[best]['fully_solved']:
+                        yield dispatch(goal_screen.revisit())
+                        continue
+                    break
                 reserve = allowance(search_limit, plans.changes_for(best),
                     feedback[best]['provenance']['active_parameters'])
+                if goal_screen and goal_screen.queue and not summaries[best]['fully_solved']:
+                    if goal_screen.due(trials) or normal_exhausted or search.refining or trials >= search_limit-reserve or polishing:
+                        yield dispatch(goal_screen.revisit())
+                        continue
                 if summaries[best]['fully_solved']:
+                    if goal_screen:
+                        goal_screen.release(plans)
                     if tightening_reserve is None:
                         # A solution found during polishing also deserves the
                         # remaining budget, instead of inheriting a stale stop.
                         polishing, stop_reason = None, None
                         tightening_reserve = min(reserve, (search_limit-trials)//4)
                     reserve = min(reserve, tightening_reserve)
+                split_turn = (goal_screen and split_probes and polishing is None and trials < search_limit-reserve
+                              and attempts % 2 == 0 and any(not s['satisfied'] for s in summaries[best]['performer_splits']))
                 target = (targeted.next(best, feedback[best], plans.changes_for(best))
-                          if polishing is None and not summaries[best]['fully_solved'] else None)
+                          if not split_turn and polishing is None and not summaries[best]['fully_solved'] else None)
                 if summaries[best]['fully_solved'] and polishing is None and trials < search_limit-reserve:
                     try:
                         phase, parent, strategy, changes = tightening.next(best, plans.changes_for(best),
@@ -522,6 +571,10 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                             continue
                         stop_reason = 'tightening_frontier_exhausted'
                         polishing = Polisher(config, min(reserve, search_limit-trials))
+                elif split_turn:
+                    changes = split_probes.popleft()
+                    family = 'hybrid' if any(k.startswith(PERSON_PREFIX) for k in changes) else 'face'
+                    phase, parent, strategy = 'separation', 'baseline', 'split_performer_boundary'
                 elif target is not None:
                     changes, strategy = target['patch'], target['route']
                     family = 'hybrid' if any(k.startswith(PERSON_PREFIX) for k in changes) else 'face'
@@ -569,22 +622,23 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                     search.rejected(family, strategy)
                     continue
                 patch, variant = admitted
-                name = f'trial-{trials}'
-                plan = plans.register(name, patch, family=family, phase=phase, parent=parent, strategy=strategy)
-                normalized = plan.changes
+                metadata = {}
+                normalized = {r['parameter']: r['proposed'] for r in patch['changes']}
                 mechanism = max((item for item in feedback.get(parent, {}).get('mechanisms', {}).get('plans', ())
                                   if strategy == 'mechanism_plan' and all(
                                       normalized.get(k, parameter(config.data, k)) == v for k,v in item['patch'].items())),
                                 key=lambda item:len(item['patch']), default=None)
                 if mechanism:
-                    plan.origin['search_mechanism'] = {k:v for k,v in mechanism.items() if k != 'patch'}
+                    metadata['search_mechanism'] = {k:v for k,v in mechanism.items() if k != 'patch'}
                 if phase == 'targeted':
-                    plan.origin['search_target'] = {k:v for k,v in target.items() if k != 'patch'}
-                pending_search[name] = normalized, family, phase, parent, strategy
+                    metadata['search_target'] = {k:v for k,v in target.items() if k != 'patch'}
+                candidate = Candidate(patch, variant, family, phase, parent, strategy, metadata)
+                if polishing is None and phase != 'feasibility' and postpone(candidate):
+                    targeted.executed += int(phase == 'targeted')
+                    continue
                 if polishing is not None:
                     polishing.completed(phase)
-                yield name, variant
-                trials += 1
+                yield dispatch(candidate)
                 probes_attempted += int(phase == 'feasibility')
                 targeted.executed += int(phase == 'targeted')
             if rule_profiles:
@@ -705,7 +759,10 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                     stage=stage, **plans.trials[name].origin, **plans.input_patch(name))
         session.fail(name, item)
         return item
-    with observe_queries(query_feedback):
+    from contextlib import ExitStack
+    with ExitStack() as cleanup, observe_queries(query_feedback):
+        if goal_screen:
+            cleanup.callback(goal_screen.close)
         result = replay(config, {}, source=db, scope=goals['scope'], consume=consume, variant_stream=stream,
             inspect_trial=inspect, lifecycle=session, progress=trial_progress, allow_partial_selection=True,
             restore_trial=restore,record_trial=record,prepared_selection=replay_selection,trial_error=trial_error,
@@ -783,7 +840,7 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
             robustness=dict(selected=best,checks=robustness.get(best,[]),
                 validated=bool(confidence(robustness.get(best,[]))),
                 candidates=robustness,interpretation='Local completed replays only; no global stability guarantee.'),
-            search=dict(local_screen=local_screen.info,scene_finalists=scene_finalists,scene_families_tested=len(scene_trials),
+            search=dict(local_screen=local_screen.info, **({'goal_first': goal_screen.info} if goal_screen else {}), scene_finalists=scene_finalists,scene_families_tested=len(scene_trials),
                         max_trials=maximum,budget_history=list(budget_history),sampler=sampler_metadata, executed=len(result['trials']) + int('input_control' in result),restored_trials=len(session.restored) + int(control_restored),
                         recovered_evaluations=sum(bool(t.get('recovered_evaluation')) for items in
                             (result['trials'], session.failures) for n,t in items.items() if n not in session.restored),

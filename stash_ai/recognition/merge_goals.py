@@ -192,7 +192,7 @@ def execute(args, config):
                 progress = display
             with report_phase('Solve merge goals', quiet=True, interrupted=lambda: result.get('interrupted')):
                 result.update(solve(config, result, db, maximum=args.max_trials,
-                                     strict=getattr(args, 'strict', None),
+                                     strict=getattr(args, 'strict', None), goal_first=getattr(args, 'solver_goal_first', False),
                                     stop_on_stagnation=getattr(args, 'stop_on_stagnation', None),
                                     progress=progress if args.progress_style != 'off' else None,
                                     checkpoint=checkpoint,resume=resume,winner_writer=None if validation_path else writer,

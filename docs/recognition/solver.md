@@ -897,3 +897,46 @@ six-decimal search value. An active zero in the input is repaired before the
 first eligible replay and is included in the exported patch. This applies in
 both strict and non-strict search. Optional null gates, dormant split components
 and scan collection settings retain their input semantics.
+
+### Goal-first search (experimental)
+
+Add `--solver-goal-first` to an existing `report-merge --solve` command to screen
+search proposals on goal scenes before committing a full trial. For example:
+
+```powershell
+python stash_ai.py recognition report-merge --solve --performer-set 900,901 --split-performer 902 --solver-goal-first --max-trials 40 --checkpoint goal-first.json --profile-json goal-first-profile.json
+```
+
+After the full baseline, the solver selects complete compatible training scans.
+Each merge fragment contributes a scene, with priority for missing scenes,
+frozen references and core deficits. A split contributes its named examples
+and another source scene when available. Additional scenes provide observed
+recipients, competing identities and support. The panel starts at up to four
+scenes and can grow to eight when the goals need more scenes or the local
+baseline has insufficient evidence. The panel can use at most half the training
+scans. If the required scenes do not fit, search goes directly to full trials.
+Holdout scenes stay in their separate validation snapshot.
+
+A local merge or split, or progress on any unresolved goal relative to the
+local baseline, gives a proposal priority for full replay. Split previews score
+the sampled physical observations, including linked faces and bodies, valid
+recipient performers, separation of assigned examples and remaining source
+assignments. Withholding is allowed. Other proposals enter a FIFO queue. The
+oldest gets a full replay when four proposals are waiting, after four full
+trial slots, or during plateau refinement and frontier exhaustion while budget
+remains. Once a full trial solves the goals, tightening can nominate any
+unexecuted patch again. Feasibility controls and finalist checks use full trials.
+
+`--max-trials` limits full attempts, including the baseline. Previews add work
+outside that limit. Only full trials determine winners, collateral impact, and
+YAML output. The JSON `search.goal_first` reports selected scenes, local replays,
+restored scores, deferrals, revisits and pending proposals. Dispatched candidates
+carry `goal_first_dispatch` when local progress or a revisit selected them.
+The checkpoint records the screening scores so `--resume` reconstructs the
+queue with the same mode. A larger `--max-trials` can extend the search.
+
+For a comparison, run both modes on the same retained scans and use separate
+checkpoint and profile paths. Compare wall time to the first fully solved trial
+and the best full result at equal elapsed time. Small panels can miss cross-scene
+support or a surviving split source. Returning to deferred proposals gives those
+configurations another opportunity within the full-trial budget.
