@@ -304,7 +304,9 @@ with a compact terminal convolution on representative RGB person crops. Supply
 multiple crops to measure the intended batch size. The command verifies heatmaps,
 joint visibility, coordinates and scores after reloading the export. It reports
 median synchronized forward times. An optional output path retains the verified
-experimental archive. Recognition continues to use its configured pinned model.
+experimental archive. Set `execution.gpu.sapiens_coco17_head: true` to apply the
+same projection in recognition after verifying the original pinned weights. The
+default uses the full head. Switching the projection isolates its cached results.
 
 ```bash
 python -m benchmarks.benchmark_sapiens_head --config facial_recognition.yml --crop person1.png --crop person2.png --export coco17.pt

@@ -24,12 +24,13 @@ def variants(config, directory, *, cuda_variants=False):
     pose = base['sapiensid']['pose']
     pose.update(sapiens_variant='0.6b', sapiens_batch_size=4)
     base['models']['alignment_filter'] = 'spline36'
-    base['execution'].update(scan_cpu_workers=8, sapiens_precision='fp32', sapiens_device_decode=False,
+    base['execution'].update(scan_cpu_workers=8, sapiens_precision='fp32', sapiens_device_decode=False, sapiens_coco17_head=False,
                              profile_rebuild=True, profile_cuda_every=1)
     changes = [('baseline', (), {}), ('0.3b', ('sapiensid', 'pose'), {'sapiens_variant': '0.3b'}),
                ('batch-6', ('sapiensid', 'pose'), {'sapiens_batch_size': 6}),
                ('lanczos4', ('models',), {'alignment_filter': 'lanczos4'}),
                ('workers-12', ('execution',), {'scan_cpu_workers': 12})]
+    changes.append(('coco17-head', ('execution',), {'sapiens_coco17_head': True}))
     if cuda_variants:
         import torch
         if base['models']['device'] == 'cpu' or not torch.cuda.is_available():

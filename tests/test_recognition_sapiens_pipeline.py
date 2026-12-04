@@ -61,7 +61,7 @@ def test_raw_pose_reuse_after_mask_changes_and_numerical_contract_isolation(tmp_
         config.data['sapiensid']['pose']['deduplication']['enabled'] = True
         assert read(box)[1].all() and calls == [1]
         previous = pose(config), evidence(config)
-        for option, value in [('sapiens_precision', 'fp16'), ('sapiens_device_decode', True)]:
+        for option, value in [('sapiens_precision', 'fp16'), ('sapiens_device_decode', True), ('sapiens_coco17_head', True)]:
             config.data['execution'][option] = value
             current = pose(config), evidence(config)
             assert all(a != b for a, b in zip(previous, current))
@@ -70,7 +70,7 @@ def test_raw_pose_reuse_after_mask_changes_and_numerical_contract_isolation(tmp_
         read([[1, 1, 30, 30]])
         image.putpixel((0, 0), (1, 2, 3))
         read(box)
-    assert calls == [1] * 5
+    assert calls == [1] * 6
 
 
 def test_sequential_pool_reuses_sapiens_within_byte_budget():
@@ -121,7 +121,8 @@ def test_yaml_experiment_matrix_varies_one_setting_and_isolates_storage(tmp_path
     assert {name: settings(value) for name, value in results.items()} == {
         'baseline': ('0.6b', 4, 'spline36', 8), '0.3b': ('0.3b', 4, 'spline36', 8),
         'batch-6': ('0.6b', 6, 'spline36', 8), 'lanczos4': ('0.6b', 4, 'lanczos4', 8),
-        'workers-12': ('0.6b', 4, 'spline36', 12)}
+        'workers-12': ('0.6b', 4, 'spline36', 12), 'coco17-head': ('0.6b', 4, 'spline36', 8)}
+    assert [name for name, cfg in results.items() if cfg.data['execution']['sapiens_coco17_head']] == ['coco17-head']
     assert len({c.database for c in results.values()}) == len(results)
     assert plain(config.data) == before
 
@@ -171,9 +172,29 @@ def test_compact_export_prunes_only_a_terminal_independent_head(tmp_path):
     sample = torch.rand(2, 3, 8, 8)
     model = torch.jit.trace(conv, sample)
     output = tmp_path / 'compact.pt'
+    expected = model(sample)[:, COCO17_INDICES].detach().clone()
     compact(model).save(str(output))
     actual = torch.jit.load(str(output))(sample)
-    torch.testing.assert_close(actual, model(sample)[:, COCO17_INDICES])
+    torch.testing.assert_close(actual, expected)
     coupled = torch.jit.trace(torch.nn.Sequential(conv, torch.nn.Softmax(dim=1)).eval(), sample)
     with pytest.raises(ValueError, match='operator'):
         compact(coupled)
+
+
+def test_opt_in_head_uses_selected_channels_and_keeps_movable_weights(tmp_path, monkeypatch):
+    torch = pytest.importorskip('torch')
+    from stash_ai.recognition import sapiens_pose
+    import torch.nn as nn
+    config = configuration(tmp_path)
+    model = nn.Sequential(nn.AvgPool2d(4), nn.Conv2d(3, 308, 1)).eval()
+    file = tmp_path / 'model.pt'
+    torch.jit.trace(model, torch.zeros((1, 3, 16, 16))).save(str(file))
+    monkeypatch.setattr(sapiens_pose, 'asset', lambda _: file)
+    with Image.new('RGB', (160, 200)) as image:
+        expected = sapiens_pose.load(config, 'cpu').predict(image, [[0, 0, 160, 200]])
+        config.data['execution']['sapiens_coco17_head'] = True
+        compact = sapiens_pose.load(config, 'cpu')
+        assert next(compact.resident_modules()[0].parameters()).shape[0] == 17
+        actual = compact.predict(image, [[0, 0, 160, 200]])
+        for a,b in zip(actual, expected):
+            np.testing.assert_allclose(a, b, atol=.01, rtol=0.)

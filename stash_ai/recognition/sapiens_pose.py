@@ -32,16 +32,22 @@ def load(config, device):
     validate(device, precision)
     # TorchScript is executable model code: only the exact pinned, hash-checked
     # upstream export is admitted. Remap saved CUDA tensors before moving it.
-    model = torch.jit.load(str(asset(config)), map_location='cpu').float().eval().to(device)
+    model = torch.jit.load(str(asset(config)), map_location='cpu').float().eval()
+    compact_head = config.data['execution'].get('sapiens_coco17_head', False)
+    if compact_head:
+        from .sapiens_pose_head import compact
+        model = compact(model)
+    model = model.to(device)
     return SapiensPose(model, device=device,
-        batch_size=config.data['sapiensid']['pose']['sapiens_batch_size'], precision=precision,
+        batch_size=config.data['sapiensid']['pose']['sapiens_batch_size'], precision=precision, compact_head=compact_head,
         device_decode=config.data['execution'].get('sapiens_device_decode', False))
 
 
 class SapiensPose:
-    def __init__(self, model, *, device, batch_size, precision='fp32', device_decode=False):
+    def __init__(self, model, *, device, batch_size, precision='fp32', device_decode=False, compact_head=False):
         from .adaptive_gpu import Batches
         self.batches = Batches(batch_size, 'Sapiens Pose')
+        self.compact_head = compact_head
         self.precision = precision
         self.device_decode = device_decode and str(device).split(':')[0] == 'cuda'
         self.model, self.device, self.batch_size = model, device, batch_size
@@ -96,9 +102,10 @@ class SapiensPose:
             with autocast(self.device, self.precision):
                 output = self.model(inputs)
         width, height = registry.HEATMAP_SIZE
-        if not isinstance(output, torch.Tensor) or output.shape != (len(crops), 308, height, width):
+        channels = 17 if self.compact_head else 308
+        if not isinstance(output, torch.Tensor) or output.shape != (len(crops), channels, height, width):
             raise ValueError('Sapiens Pose returned an invalid Goliath heatmap shape.')
-        maps = output[:, registry.COCO17_INDICES].detach().float()
+        maps = (output if self.compact_head else output[:, registry.COCO17_INDICES]).detach().float()
         del inputs, output
         result = decode_batch(maps, crops, self.device_decode)
         count('sapiens_pose_batches')

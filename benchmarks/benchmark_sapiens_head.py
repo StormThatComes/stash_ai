@@ -11,42 +11,13 @@ from PIL import Image
 
 from stash_ai.recognition import sapiens_pose_registry as registry
 from stash_ai.recognition.sapiens_pose import asset
+from stash_ai.recognition.sapiens_pose_head import compact
 from stash_ai.recognition.sapiens_pose_geometry import decode, prepare
-
-
-def compact(model):
-    """Prune only independent output filters of a proven terminal convolution."""
-    import torch
-    frozen = torch.jit.freeze(model.eval(), optimize_numerics=False)
-    graph = frozen.graph
-    node = next(graph.outputs()).node()
-    kind = node.kind()
-    if kind == 'aten::_convolution' and node.inputsAt(6).toIValue() is False:
-        groups = node.inputsAt(8).toIValue()
-    elif kind == 'aten::conv2d':
-        groups = node.inputsAt(6).toIValue()
-    else:
-        raise ValueError(f'Unsupported Sapiens output operator {kind}.')
-    weight = node.inputsAt(1).toIValue()
-    if groups != 1 or not isinstance(weight, torch.Tensor) or weight.ndim != 4 or weight.shape[0] != 308:
-        raise ValueError('Expected an ungrouped terminal 308-channel convolution.')
-    with graph.insert_point_guard(node):
-        for index in (1, 2):
-            parameter = node.inputsAt(index)
-            if parameter.node().kind() != 'prim::Constant':
-                raise ValueError('Expected frozen output weights and bias.')
-            value = parameter.toIValue()
-            if value is not None:
-                selected = value[list(registry.COCO17_INDICES)].contiguous()
-                node.replaceInput(index, graph.insertConstant(selected))
-    torch._C._jit_pass_dce(graph)
-    graph.lint()
-    return frozen
 
 
 def forward(path, crops, device, channels, repetitions):
     import torch
-    model = torch.jit.load(str(path), map_location=device).eval()
+    model = torch.jit.load(str(path), map_location=device).float().eval()
     tensor = torch.from_numpy(np.stack([crop for crop, _, _ in crops])).to(device)
     def sync():
         if device.type == 'cuda':
@@ -108,7 +79,7 @@ def main():
             crops.append(prepare(image, (0, 0, image.width, image.height)))
     with tempfile.TemporaryDirectory(dir=args.export.parent if args.export else None) as directory:
         candidate = Path(directory) / 'coco17.pt'
-        compact(torch.jit.load(str(path), map_location='cpu')).save(str(candidate))
+        compact(torch.jit.load(str(path), map_location='cpu').float().eval()).save(str(candidate))
         result = compare(path, candidate, crops, device, args.repetitions)
         if args.export:
             # Atomically publish only a verified file, without replacing an existing one.

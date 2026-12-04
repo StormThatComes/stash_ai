@@ -294,6 +294,7 @@ HELP = {
     'execution.gpu.sequential_scene_batch_size': 'Scenes per face/body phase when model_policy is sequential. Inputs share the run sprite budget. Range: 1..16.',
     'execution.gpu.rfdetr_precision': 'RF-DETR-XL forward precision: fp32 (default), fp16 or bf16 (CUDA only). Changing this invalidates body evidence. Validate detection quality before enabling.',
     'execution.gpu.sapiens_precision': 'Sapiens Pose forward precision: fp32, fp16 or bf16. Mixed precision requires CUDA and changes the body evidence contract.',
+    'execution.gpu.sapiens_coco17_head': 'Compute only COCO17 output filters on the verified Sapiens model. Changes the numerical evidence contract.',
     'execution.gpu.sapiens_device_decode': 'Decode Sapiens COCO17 heatmaps on CUDA with reference fallback for unstable peaks. CPU uses the reference decoder.',
     'execution.gpu.vitpose_device_decode': 'Use optional compact CUDA DARK decoding for ViTPose; ambiguous heatmaps use the reference processor.',
     'execution.gpu.vitpose_precision': 'ViTPose++ forward precision: fp32 (default), fp16 or bf16 (CUDA only). Decoding uses float32. Changing this invalidates body evidence; validate keypoint quality.',
