@@ -159,6 +159,13 @@ The second command reports time, partition equivalence and comparison counters
 for each independent synthetic rebuild, scene count, storage mode and repeat.
 Its fixture contains three face observations per scene and six identities.
 
+To use recorded face and body evidence with the configured rebuild settings, run
+`python -m benchmarks.benchmark_recorded_rebuild --config facial_recognition.yml --scene-counts 7 14 28`.
+It takes a read-only SQLite snapshot and makes a separate working copy per trial.
+Allow space for both copies and rebuild scratch. Each size uses the same ordered
+prefix of scenes, with the most recent complete scan per scene. Results include
+the effective selection after expansion, comparison counters and reuse modes.
+
 
 ## Run history overhead
 
