@@ -273,11 +273,15 @@ def scope(config):
     finally:store.close()
 
 
+def cache_prefix(stage, contract):
+    return fingerprint(['inference-cache-v2', runtime_versions(), stage, contract])
+
+
 def many(stage,contract,values,calculate,*,key=fingerprint):
     store=current()
     if store is None:return calculate(values)
     from .profiling import count
-    prefix=fingerprint(['inference-cache-v2',runtime_versions(),stage,contract]);results={};missing=OrderedDict();keys=[]
+    prefix=cache_prefix(stage,contract);results={};missing=OrderedDict();keys=[]
     unique = {}
     for value in values:
         identity = prefix + ':' + key(value)

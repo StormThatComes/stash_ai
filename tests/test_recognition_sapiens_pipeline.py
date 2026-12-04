@@ -124,3 +124,56 @@ def test_yaml_experiment_matrix_varies_one_setting_and_isolates_storage(tmp_path
         'workers-12': ('0.6b', 4, 'spline36', 12)}
     assert len({c.database for c in results.values()}) == len(results)
     assert plain(config.data) == before
+
+
+def test_reordered_and_partial_cache_hits_reuse_individual_people(tmp_path):
+    from stash_ai.recognition.cached_pose import RawSapiens
+    from stash_ai.recognition.inference_cache import Store, using, many
+    seen = []
+    def predict(frames):
+        result = []
+        for image, boxes in frames:
+            seen.extend(box[0] for box in boxes)
+            values = np.asarray([box[0] for box in boxes], np.float32)
+            scores = np.repeat(values[:, None], 17, axis=1)
+            result.append((np.repeat(scores[:, :, None], 2, axis=2), scores))
+        return result
+    pose = RawSapiens(SimpleNamespace(predict_many=predict), configuration(tmp_path), 'cpu')
+    a, b, c = [[v, 0, v+5, 5] for v in (1, 2, 3)]
+    with Image.new('RGB', (12, 12)) as image, closing(Store(tmp_path/'cache', 2**20)) as store, using(store):
+        many('raw_sapiens', pose.contract, [(image, [a, b])], predict)
+        pose.predict(image, [a, b])
+        seen.clear()
+        points, scores = pose.predict(image, [b, c, a, b])
+        assert seen == [3] and scores[:, 0].tolist() == [2, 3, 1, 2]
+        assert points[:, 0, 0].tolist() == [2, 3, 1, 2]
+        assert pose.predict(image, [c])[1][0, 0] == 3 and seen == [3]
+        assert pose.predict(image, [])[0].shape == (0, 17, 2)
+
+
+def test_prefetched_host_slots_preserve_pixels_and_order():
+    from stash_ai.recognition.sapiens_pose_geometry import prepare, prepared_batches
+    with Image.new('L', (35, 40), 155) as img:
+        jobs = [(0, i, [i, 0, i+16, 25]) for i in range(5)]
+        for batch, host, geometry in prepared_batches([(img, [])], jobs, 2, prefetch=True):
+            for job, actual, (_, center, scale) in zip(batch, host, geometry):
+                expected, c, s = prepare(img, job[2])
+                np.testing.assert_array_equal(actual, expected)
+                np.testing.assert_array_equal(center, c)
+                np.testing.assert_array_equal(scale, s)
+
+
+def test_compact_export_prunes_only_a_terminal_independent_head(tmp_path):
+    torch = pytest.importorskip('torch')
+    from benchmarks.benchmark_sapiens_head import compact
+    from stash_ai.recognition.sapiens_pose_registry import COCO17_INDICES
+    conv = torch.nn.Conv2d(3, 308, 1).eval()
+    sample = torch.rand(2, 3, 8, 8)
+    model = torch.jit.trace(conv, sample)
+    output = tmp_path / 'compact.pt'
+    compact(model).save(str(output))
+    actual = torch.jit.load(str(output))(sample)
+    torch.testing.assert_close(actual, model(sample)[:, COCO17_INDICES])
+    coupled = torch.jit.trace(torch.nn.Sequential(conv, torch.nn.Softmax(dim=1)).eval(), sample)
+    with pytest.raises(ValueError, match='operator'):
+        compact(coupled)

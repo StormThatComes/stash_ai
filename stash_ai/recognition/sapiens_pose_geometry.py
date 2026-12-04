@@ -8,7 +8,21 @@ import numpy as np
 from . import sapiens_pose_registry as registry
 
 
+def rgb_pixels(image):
+    if image.mode == 'RGB':
+        return np.asarray(image)
+    with image.convert('RGB') as converted:
+        return np.asarray(converted)
+
+
 def prepare(image, box):
+    width, height = registry.INPUT_SIZE
+    target = np.empty((3, height, width), dtype=np.float32)
+    center, scale = prepare_into(rgb_pixels(image), box, target)
+    return target, center, scale
+
+
+def prepare_into(rgb, box, target, scratch=None):
     import cv2
     width, height = registry.INPUT_SIZE
     box = np.asarray(box, dtype=np.float32)
@@ -21,16 +35,57 @@ def prepare(image, box):
     factors = (np.array([width, height]) - 1) / scale
     matrix = np.array([[factors[0], 0, -origin[0] * factors[0]],
                        [0, factors[1], -origin[1] * factors[1]]], dtype=np.float32)
-    if image.mode == 'RGB':
-        rgb = np.asarray(image)
-    else:
-        with image.convert('RGB') as converted:
-            rgb = np.array(converted)
-    crop = cv2.warpAffine(rgb, matrix, (width, height), flags=cv2.INTER_LINEAR,
+    crop = cv2.warpAffine(rgb, matrix, (width, height), dst=scratch, flags=cv2.INTER_LINEAR,
                           borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-    crop = (crop.astype(np.float32) - np.asarray(registry.MEAN, dtype=np.float32))
-    crop /= np.asarray(registry.STD, dtype=np.float32)
-    return np.ascontiguousarray(crop.transpose(2, 0, 1)), center, scale
+    np.copyto(target, crop.transpose(2, 0, 1))
+    target -= np.asarray(registry.MEAN, dtype=np.float32)[:, None, None]
+    target /= np.asarray(registry.STD, dtype=np.float32)[:, None, None]
+    return center, scale
+
+
+def prepared_batches(frames, jobs, size, *, prefetch):
+    """Own at most two host batches. A slot becomes writable after inference returns."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+    from .profiling import pipeline_timing
+    width, height = registry.INPUT_SIZE
+    size = min(size, len(jobs))
+    if not size:
+        return
+    # Jobs follow frame order. Retain only the current frame's RGB conversion.
+    last_frame = last_rgb = None
+    scratch = np.empty((height, width, 3), dtype=np.uint8)
+
+    def allocate():
+        return np.empty((size, 3, height, width), dtype=np.float32)
+
+    def fill(start, buffer):
+        nonlocal last_frame, last_rgb
+        with pipeline_timing('sapiens_pose_prepare'):
+            geometry = []
+            batch = jobs[start:start+size]
+            for dest, (frame, _, box) in zip(buffer, batch):
+                if frame != last_frame:
+                    last_rgb = rgb_pixels(frames[frame][0])
+                    last_frame = frame
+                center, scale = prepare_into(last_rgb, box, dest, scratch)
+                geometry.append((None, center, scale))
+            return batch, buffer[:len(batch)], geometry
+
+    buffer = allocate()
+    if not prefetch or size == len(jobs):
+        for start in range(0, len(jobs), size):
+            yield fill(start, buffer)
+        return
+    spare = allocate()
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='sapiens-prepare') as worker:
+        current = fill(0, buffer)
+        for start in range(size, len(jobs), size):
+            pending = worker.submit(copy_context().run, fill, start, spare)
+            yield current
+            current = pending.result()
+            buffer, spare = spare, buffer
+        yield current
 
 
 def decode(heatmaps, center, scale):

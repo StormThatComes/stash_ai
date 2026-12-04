@@ -93,4 +93,5 @@ class RawSapiens(Pose):
         self.contract = [configured_contract(config), str(device)]
 
     def predict_many(self, frames):
-        return many('raw_sapiens', self.contract, list(frames), self._calculate)
+        from .sapiens_pose_cache import predict
+        return predict(list(frames), self.contract, self._calculate)

@@ -89,7 +89,7 @@ def run(config, scenes, labels, directory, *, cuda_variants=False, services=None
                           vtt_seconds=vtt['total_s'], vtt_peak=vtt.get('peak', {}),
                           profile=report.get('inference_profile', {}),
                           stages={key: row for key, row in report['stages'].items()
-                                  if key.startswith(('sapiens_pose_', 'pose_model_acquire', 'pixel_result_wait'))},
+                                  if key.removeprefix('thread/').startswith(('sapiens_pose_', 'pose_model_acquire', 'pixel_result_wait'))},
                           accepted_identities=db.execute(
                               "SELECT count(*) FROM (SELECT person FROM members UNION SELECT person FROM body_members "
                               "WHERE status='accepted')").fetchone()[0],
