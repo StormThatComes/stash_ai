@@ -96,11 +96,21 @@ class DeltaCheckpoints(base.Checkpoints):
             columns=key.split(',');schema='temp' if table in base.EXTRA_SCHEMA else 'main'
             # A table introduced after the base contributes every existing row.
             replay.execute(f"INSERT OR IGNORE INTO checkpoint_dirty SELECT ?,json_array({key}) FROM {table}",(table,))
-            for event,sides in (('INSERT',('new',)),('DELETE',('old',)),('UPDATE',('old','new'))):
-                commands=''.join(f"INSERT OR IGNORE INTO checkpoint_dirty VALUES ('{table}',json_array({','.join(side+'.'+c for c in columns)}));" for side in sides)
-                replay.execute(f'CREATE TEMP TRIGGER checkpoint_dirty_{table}_{event.lower()} AFTER {event} ON {schema}.{table} BEGIN {commands} END')
+            # An outer UPSERT can override INSERT OR IGNORE inside a trigger.
+            # Handle duplicate journal keys explicitly, including OLD == NEW.
+            on_duplicate = 'ON CONFLICT(name,address) DO NOTHING'
+            for event, sides in (('INSERT', ('new',)), ('DELETE', ('old',)), ('UPDATE', ('old', 'new'))):
+                commands = []
+                for side in sides:
+                    key_columns = ','.join(f'{side}.{column}' for column in columns)
+                    commands.append(f"INSERT INTO checkpoint_dirty VALUES ('{table}',json_array({key_columns})) "
+                                    f"{on_duplicate};")
+                replay.execute(f'CREATE TEMP TRIGGER checkpoint_dirty_{table}_{event.lower()} '
+                               f'AFTER {event} ON {schema}.{table} BEGIN {" ".join(commands)} END')
             if table=='people':
-                replay.execute("CREATE TEMP TRIGGER checkpoint_dirty_people_replace BEFORE INSERT ON main.people BEGIN INSERT OR IGNORE INTO checkpoint_dirty SELECT 'people',json_array(id) FROM people WHERE token=new.token; END")
+                replay.execute('CREATE TEMP TRIGGER checkpoint_dirty_people_replace BEFORE INSERT ON main.people BEGIN '
+                               "INSERT INTO checkpoint_dirty SELECT 'people',json_array(id) FROM people WHERE token=new.token "
+                               f'{on_duplicate}; END')
             self.journal.add(table)
         replay.commit()
 
