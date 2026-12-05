@@ -51,23 +51,25 @@ def test_detail_gate_retains_and_uses_the_same_score_in_sql_and_replay(value):
     assert failure(q, dict(settings, min_sharpness=0)) is None
 
 
-def test_frontal_profile_and_retry_preview_uses_recorded_input_and_exact_projected_mask():
+@pytest.mark.parametrize('method', ['bilinear', 'bicubic', 'lanczos4', 'spline36'])
+def test_frontal_profile_and_retry_preview_uses_recorded_input_and_exact_projected_mask(method):
     from stash_ai.recognition.visibility import prepare_measurement
     from stash_ai.recognition.face_edge_retry import measure as retry_fit
     from stash_ai.recognition.sharpness_preview import unpack_mask
     with textured_image() as frame:
         # Distinct recognizer pixels exercise the lossless alignCrop correction.
         rgb = np.random.default_rng(16).integers(0, 256, (112,112,3), np.uint8)
-        prepared = prepare_measurement(frame, FACE, 0., recognition_pixels=rgb, method='bicubic')
+        prepared = prepare_measurement(frame, FACE, 0., recognition_pixels=rgb, method=method)
         _, region, _ = prepared
         item = prepared.sharpness_input
         q, = faces([item], region[None])
+        record = json.loads(json.dumps(q['sharpness_preview']))
         mask = project_masks(region[None], [item])[0]
         np.testing.assert_array_equal(unpack_mask(q['sharpness_preview']['support'], mask.shape), mask)
         retry = retry_fit(item[0], mask)
         for profile in (True, False):
             q['face_profile'] = profile
-            images = reconstruct(frame, 'face', q['sharpness_preview'], retry)
+            images = reconstruct(frame, 'face', record, retry)
             assert all(im.size == (112,112) for _, im in images)
             np.testing.assert_array_equal(images[0][1], display_pixels(item[0]))
             from base64 import b64decode
@@ -101,11 +103,12 @@ def test_body_preview_matches_measured_square_with_padding_and_encoder_mask(mask
         assert len(images) == 2 and images[1][1].size == (384,384)
 
 
-def test_inspector_loads_rejected_face_from_its_verified_vtt_without_a_stored_crop(tmp_path):
+@pytest.mark.parametrize('method', ['bilinear', 'spline36'])
+def test_inspector_loads_rejected_face_from_its_verified_vtt_without_a_stored_crop(tmp_path, method):
     from stash_ai.recognition.inspection_crops import VttPreviews
     from stash_ai.recognition.sharpness_preview import load
     from tests.test_recognition_identity_inspector import vtt_fixture
-    config, reader, client, _, address, _, _ = vtt_fixture(tmp_path)
+    config, reader, client, _, address, _, _ = vtt_fixture(tmp_path, alignment_filter=method)
     detail = reader.detail('face', address)
     q = detail['admission']['sharpness']
     assert detail['rejection'] and q['sharpness_preview']

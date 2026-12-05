@@ -94,7 +94,9 @@ def _layers(pixels, mask, retry):
 
 def reconstruct(source, kind, record, retry=None, *, body_mask=None):
     if kind == 'face':
-        matrix = np.asarray(record['matrix'], np.float64)
+        # Restore similarity_matrix's dtype after JSON. Spline36 inverts the
+        # transform in that precision, which affects the rounded display pixels.
+        matrix = np.asarray(record['matrix'], np.float32)
         method = record['filter']
         if matrix.shape != (2,3) or not np.isfinite(matrix).all() or method not in FACE_FILTERS:
             raise ValueError('Invalid recorded face alignment.')

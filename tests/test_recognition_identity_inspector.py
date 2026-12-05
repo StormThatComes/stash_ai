@@ -494,7 +494,7 @@ def test_native_scene_tree_expands_all_scenes_and_unassigned_rejections(tmp_path
         gc.collect()
 
 
-def vtt_fixture(tmp_path, *, logit_threshold=0.0):
+def vtt_fixture(tmp_path, *, logit_threshold=0.0, alignment_filter='bilinear'):
     from dataclasses import replace
     import json
     from types import SimpleNamespace
@@ -510,6 +510,7 @@ def vtt_fixture(tmp_path, *, logit_threshold=0.0):
     from tests.test_recognition_scanning import config as configuration
     config = configuration(tmp_path)
     data = plain(config.data)
+    data['models']['alignment_filter'] = alignment_filter
     data['detection']['faceocc_logit_threshold'] = logit_threshold
     data['detection']['min_face_pixels'] = 256  # Rejected before embedding/crop encoding.
     data['execution']['media_cache_bytes'] = 0
