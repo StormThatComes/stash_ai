@@ -168,6 +168,10 @@ def test_solver_builder_shares_inspector_goals_and_copies_validated_command(tmp_
         comparison.add_goal.invoke()
         assert open_for(child.root, config, 'scope') is builder
         assert builder.plan.groups[0].members == ['901', '902']
+        member = 'g0-members-901'
+        assert builder.tree.selection() == (member,)
+        assert 'member' in builder.tree.item(member, 'tags')
+        assert '✓' in builder.tree.item(member, 'text')
         wait(lambda: builder.copy_button.instate(['!disabled']))
         builder.shell.set('Bash')
         builder.refresh()
@@ -183,8 +187,108 @@ def test_solver_builder_shares_inspector_goals_and_copies_validated_command(tmp_
         builder.save()
         builder.open_draft()
         assert builder.plan.splits['900'] == faces[:2]
+        gallery = builder.gallery
+        gallery.browse(None, scene='')
+        wait(lambda: '902' in gallery.portrait_tiles)
+        def tile(performer):
+            return gallery.portrait_tiles[performer][0]
+        assert '✓ Merge 1' in tile('901').cget('text')
+        assert '✓ Split' in tile('900').cget('text')
+        builder.tree.selection_set('g0')
+        tile('902').invoke()
+        assert '▶' in builder.tree.item('g0-members-902', 'text')
+        assert builder.tree.selection() == ('g0',)
+        builder.tree.selection_set('g0-members-902')
+        builder.edit(builder.remove)
+        assert '✓' not in tile('902').cget('text') and tile('902').instate(['selected'])
+        builder.edit(builder.merge)
+        wait(lambda: '902' in gallery.portrait_tiles)
+        assert '✓ Merge 2' in tile('902').cget('text')
+        assert builder.tree.selection() == ('g1-members-902',)
+        tile('902').invoke()
+        builder.tree.selection_set('g0')
+        builder.edit(builder.move)
+        wait(lambda: '902' in gallery.portrait_tiles)
+        assert '✓ Merge 1' in tile('902').cget('text')
+        assert builder.tree.selection() == ('g0-members-902',)
+        gallery.scene.set('1')
+        gallery.apply_filters()
+        wait(lambda: set(gallery.portrait_tiles) == {'900'})
+        gallery.scene.set('2')  # Editing the filter alone must not change what a displayed tile opens.
+        gallery.activate('900')
+        wait(lambda: len(gallery.tiles.winfo_children()) == 3)
+        builder.inspect_goal(None)  # A plan member opens across scenes even if the portrait filter differs.
+        wait(lambda: gallery.performer == '902' and len(gallery.tiles.winfo_children()) == 3)
+        builder.save()
         builder.close()
     finally:
         ui.close()
         root.destroy()
         gc.collect()
+
+
+def test_builder_groups_scenes_and_copies_explicit_cast_only(tmp_path, monkeypatch):
+    import os
+    import shlex
+    import time
+    import pytest
+    tk = pytest.importorskip('tkinter')
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        if os.environ.get('STASH_AI_DESKTOP_TEST'):
+            raise
+        pytest.skip('No graphical desktop')
+    from stash_ai.recognition.goal_builder_window import Catalogue, GoalBuilder, simpledialog
+    from tests.test_recognition_observation_exclusions import linked_fixture
+    config, _, _, _ = linked_fixture(tmp_path)
+    builder = GoalBuilder(root, Catalogue(config))
+    gallery = builder.gallery
+
+    def wait(predicate):
+        deadline = time.monotonic() + 8
+        while not predicate() and time.monotonic() < deadline:
+            root.update()
+            time.sleep(.01)
+        assert predicate(), builder.message.get()
+
+    try:
+        wait(lambda: len(gallery.portrait_tiles) == 3)
+        assert not gallery.grouped.get()
+        gallery.grouped.set(True)
+        gallery.reload_groups()
+        wait(lambda: set(gallery.portrait_tiles) == {'900'})
+        assert gallery.groups_list.get(0, 'end') == ('1', '2', '3')
+        gallery.portrait_tiles['900'][0].invoke()
+        gallery.cast_button.invoke()
+        assert builder.plan.complete_cast_scenes == '1'
+        gallery.groups_list.selection_clear(0, 'end')
+        gallery.groups_list.selection_set(1)
+        gallery.groups_list.event_generate('<<ListboxSelect>>')
+        wait(lambda: set(gallery.portrait_tiles) == {'901'})
+        assert not gallery.cast_checked.get()
+        gallery.portrait_tiles['901'][0].invoke()
+        builder.edit(builder.merge)
+        assert builder.plan.groups[0].members == ['900','901']
+        monkeypatch.setattr(simpledialog, 'askstring', lambda *args, **kwargs: '1-3')
+        builder.edit_cast_scenes()
+        assert gallery.cast_checked.get()
+        gallery.cast_button.invoke()
+        gallery.activate('901')
+        wait(lambda: gallery.group_scene == '2' and len(gallery.tiles.winfo_children()) == 3)
+        assert gallery.groups_list.get(0, 'end') == ('2',)
+        gallery.browse(None)
+        wait(lambda: gallery.group_scene == '2' and set(gallery.portrait_tiles) == {'901'})
+        gallery.grouped.set(False)
+        gallery.reload_groups()
+        wait(lambda: len(gallery.portrait_tiles) == 3)
+        assert builder.plan.complete_cast_scenes == '1,3'
+        builder.shell.set('Bash')
+        builder.refresh()
+        wait(lambda: builder.copy_button.instate(['!disabled']))
+        builder.copy_button.invoke()
+        wait(lambda: builder.message.get().startswith('Copied'))
+        parsed = parser().parse_args(shlex.split(root.clipboard_get())[3:])
+        assert parsed.complete_cast_scenes == [(1,1),(3,3)]
+    finally:
+        root.destroy()
