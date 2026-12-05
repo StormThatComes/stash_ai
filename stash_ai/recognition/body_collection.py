@@ -40,7 +40,7 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         encoder_mask = unpack_mask(packed,right-left,bottom-top) if packed else None
         sharp,pixel_digest,appearance_hash = _pixels(image,bounds,mask,encoder_mask=encoder_mask,resize=resize)
     else:
-        key = 'body-pixels-v7-spatial-detail'
+        key = 'body-pixels-v8-retained-mask-preview'
         if resize.contract():
             key = [key, resize.contract()]
         sharp,pixel_digest,appearance_hash=many('body_quality',key,[(image,bounds)],
@@ -88,7 +88,7 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
 def inspection_quality(measured, config):
     recipe = measured.get('sharpness_preview')
     if (recipe and not config.data['sapiensid']['storage']['retain_body_masks']
-            and (measured.get('sharpness_method') == 'sam_mask' or 'encoder_mask' in recipe)):
+            and (measured.get('sharpness_method') == 'sam_mask' or recipe.get('masked_input') or 'encoder_mask' in recipe)):
         return dict(measured, sharpness_preview=None, sharpness_preview_status='mask_retention_disabled')
     return measured
 

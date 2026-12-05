@@ -126,11 +126,11 @@ def faces(inputs, masks, *, diagnostics=True, xp=np):
     return [dict(value, sharpness_space=SPACE, sharpness_input_size=[112, 112]) for value in quality]
 
 
-def body(image, mask=None, encoder_mask=None, resize=BodyResize()):
+def body_input(image, mask, encoder_mask, resize, prepare):
     """Use the same square padding and resampling as SapiensID."""
     import torch
     from PIL import Image
-    from .sapiensid_v1 import quality_input, square_resize
+    from .sapiensid_v1 import square_resize
     with image.convert('RGB') as rgb:
         source = np.asarray(rgb).copy()
     support = np.ones(source.shape[:2], bool) if mask is None else np.asarray(mask, bool).copy()
@@ -145,11 +145,19 @@ def body(image, mask=None, encoder_mask=None, resize=BodyResize()):
                        | cv2.erode((~encoder_mask).astype('uint8'), kernel))
         support &= homogeneous.astype(bool)
     with Image.fromarray(source) as pixels:
-        prepared = quality_input(pixels, resize)[0]
-    from .sharpness_preview import body_luminance, body_recipe
+        prepared = prepare(pixels, resize)[0]
+    from .sharpness_preview import body_luminance
     gray = body_luminance(prepared)
     valid = square_resize(torch.from_numpy(support.astype(np.float32))[None], fill=0, resize=resize, support=True)[0] >= 1-1e-6
+    return gray, valid
+
+
+def body(image, mask=None, encoder_mask=None, resize=BodyResize()):
+    import torch
+    from .sapiensid_v1 import quality_input
+    from .sharpness_preview import body_recipe
+    gray, valid = body_input(image, mask, encoder_mask, resize, quality_input)
     value = records(batch(gray[None], valid[None], torch).tolist(), diagnostics=True)[0]
-    return dict(value, sharpness_preview=body_recipe(gray.numpy(), valid.numpy(), encoder_mask, resize),
+    return dict(value, sharpness_preview=body_recipe(gray.numpy(), valid.numpy(), mask is not None, encoder_mask is not None, resize),
                 sharpness_space=SPACE, sharpness_input_size=[384, 384],
                 sharpness_source_size=list(image.size), sharpness_scale=384/resize.square_side(*image.size))

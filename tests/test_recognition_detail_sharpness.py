@@ -90,7 +90,9 @@ def test_body_preview_matches_measured_square_with_padding_and_encoder_mask(mask
         mask[:13] = False
         resize = BodyResize('no_upscale', 'area')
         q = body(crop, mask, mask if masked else None, resize)
-        images = reconstruct(crop, 'body', json.loads(json.dumps(q['sharpness_preview'])))
+        images = reconstruct(crop, 'body', json.loads(json.dumps(q['sharpness_preview'])), body_mask=mask)
+        with pytest.raises(ValueError, match='differs'):
+            reconstruct(crop, 'body', q['sharpness_preview'], body_mask=~mask)
         rgb = np.asarray(crop).copy()
         if masked:
             rgb[~mask] = 127
@@ -143,7 +145,7 @@ def test_excluding_body_masks_from_storage_preserves_scores_and_hides_mask_recip
     from types import SimpleNamespace
     from stash_ai.recognition.body_collection import inspection_quality
     config = SimpleNamespace(data={'sapiensid': {'storage': {'retain_body_masks': False}}})
-    for method, recipe in [('sam_mask', {'support': 'measured'}), ('person_crop', {'encoder_mask': 'owned'})]:
+    for method, recipe in [('sam_mask', {'support': 'measured'}), ('person_crop', {'masked_input': True})]:
         measured = dict(sharpness_method=method, sharpness_preview=recipe, detail_sharpness=32.)
         result = inspection_quality(measured, config)
         assert result['sharpness_preview'] is None and result['detail_sharpness'] == 32.

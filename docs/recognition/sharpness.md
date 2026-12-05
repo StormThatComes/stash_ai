@@ -134,10 +134,12 @@ accepted edge centers overlaid on the same luminance. Faces use 112×112 and
 bodies use 384×384 including the recorded padding and encoder masking. The
 Sharpness tab also contains measurements and the effective floors for each stage.
 
-Recognition retains the projected support, transform, and an 8-bit display
-digest. For faces it retains a compressed correction when the recognizer's
-alignment differs from the standard warp. For masked body encoder input it
-retains the source replacement mask. Mask-dependent body previews follow
+For faces, recognition retains the projected support, transform, and an 8-bit display
+digest. A compressed correction preserves any difference when the recognizer's
+alignment differs from the standard warp. For bodies the inspector reconstructs
+the support and encoder pixels from the recorded resize and the observation's
+retained SAM mask when needed. It verifies both against the scan digests.
+Mask-dependent body previews follow
 `storage.retain_body_masks`. The inspector loads the verified VTT cue
 on demand and checks the reconstructed luminance before displaying it. Earlier
 observations without this evidence require a new recognition scan. Regenerate

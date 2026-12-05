@@ -28,6 +28,8 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
             for key in ('focus_sharpness', 'motion_sharpness', 'sharpness_confidence'):
                 quality.pop(key, None)
             quality.update(sharpness=sharpness, **split)
+            if not split:
+                quality.pop('detail_sharpness', None)  # Legacy observations predate both newer estimators.
             database.connection.execute('UPDATE observations SET quality=? WHERE id=?',
                                         (json.dumps(quality), row['id']))
         database.connection.commit()
@@ -40,8 +42,15 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
             for row in replay.execute('SELECT * FROM observations ORDER BY id'):
                 source = next(item for item in original if item['id'] == row['id'])
                 compact = json.loads(row['quality'])
+                original_quality = json.loads(source['quality'])
+                detail_fields = {'detail_sharpness'} if 'detail_sharpness' in original_quality else set()
                 retained_split = {key: value for key, value in split.items() if value is not None}
-                assert set(compact) == {'pose_deviation','pixels','sharpness','roll_deviation','alignment_valid','alignment_error','alignment_scale','alignment_coverage','alignment_face_coverage','view_shot','transition_verified','face_profile'} | set(retained_split)
+                assert set(compact) == {'pose_deviation','pixels','sharpness','roll_deviation','alignment_valid','alignment_error','alignment_scale','alignment_coverage','alignment_face_coverage','view_shot','transition_verified','face_profile'} | set(retained_split) | detail_fields
+                detail_score = original_quality.get('detail_sharpness')
+                assert compact.get('detail_sharpness') == detail_score
+                for threshold in ((detail_score, detail_score + .01) if detail_score is not None else (1.,)):
+                    detail_gate = dict(sharpness_mode='detail', min_sharpness=threshold)
+                    assert failure(original_quality, detail_gate) == failure(compact, detail_gate)
                 assert all(compact[key] == value for key, value in retained_split.items())
                 assert failure(json.loads(source['quality']), settings) == failure(compact, settings) == reason
                 assert json.loads(row['quality'])['view_shot'] == json.loads(source['quality'])['view_shot']
@@ -70,7 +79,7 @@ def test_pose_aware_replay_retains_only_pose_not_full_quality(tmp_path):
             rows = replay.execute('SELECT quality,crop FROM observations').fetchall()
             assert rows
             assert all(json.loads(row['quality'])['pose_deviation'] == 0.0
-                       and set(json.loads(row['quality'])) == {'pose_deviation','pixels','sharpness','sharpness_confidence','roll_deviation','alignment_valid','alignment_error','alignment_scale','alignment_coverage','alignment_face_coverage','view_shot','transition_verified','face_profile'}
+                       and set(json.loads(row['quality'])) == {'pose_deviation','pixels','sharpness','detail_sharpness','sharpness_confidence','roll_deviation','alignment_valid','alignment_error','alignment_scale','alignment_coverage','alignment_face_coverage','view_shot','transition_verified','face_profile'}
                        and row['crop'] is None for row in rows)
 
 
