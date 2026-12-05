@@ -199,6 +199,7 @@ class CpuStage:
 # A partial/custom visibility result still inherits any absent ellipse measurements.
 _ELLIPSE_FIELDS = frozenset("""
     sharpness sharpness_normalized sharpness_pixels sharpness_contrast sharpness_noise
+    detail_sharpness detail_sharpness_method detail_sharpness_tiles sharpness_preview
     sharpness_algorithm focus_sharpness motion_sharpness sharpness_confidence sharpness_split_method
     sharpness_split_status sharpness_split_reason sharpness_split_diagnostics face_edge_retry
     sharpness_space sharpness_input_size sharpness_method portrait_sharpness face_sharpness_256

@@ -397,7 +397,7 @@ HELP.update({
 
 for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum',
                'matching.face.anchors.quality', 'matching.body.anchors'):
-    HELP[_scope+'.sharpness_mode'] = ('legacy uses min_sharpness. split replaces that floor with both component floors '
+    HELP[_scope+'.sharpness_mode'] = ('legacy uses min_sharpness. detail applies min_sharpness to multiscale detail (0..100). split replaces that floor with both component floors '
         'when the local blur fit is reliable; otherwise min_sharpness remains the fallback. '
         'Modes apply independently at each admission stage. Default legacy; calibrate on real VTT crops.')
     HELP[_scope+'.min_focus_sharpness'] = ('Minimum estimated isotropic-detail score (0..100, higher is sharper). '

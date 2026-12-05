@@ -17,7 +17,7 @@ from tests.test_recognition_face_edge_retry import encoder_input, head
 
 @pytest.fixture(scope='module')
 def recovered():
-    gray, mask = head('spiral-side', 1)
+    gray, mask = head('spiral-entry', 1)
     mask[62:] = False
     record, = faces([encoder_input(gray)], mask[None])
     assert record['face_edge_retry']['reason'] == 'estimated'

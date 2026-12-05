@@ -36,6 +36,8 @@ class DiagnosticWindow:
         self.window=tk.Toplevel(host.root);self.window.title({'decision':'Decision details','review':'Review queue','summary':'Unassigned summary'}[mode])
         self.window.geometry('1050x650')
         self.worker=Worker('inspector-diagnostics')
+        previews = getattr(host, 'previews', None)
+        self.preview_worker = Worker('inspector-sharpness', resource=previews.fork) if mode=='decision' and previews else None
         bar=ttk.Frame(self.window,padding=6);bar.pack(fill='x')
         self.run=ttk.Button(bar,text='Calculate candidates' if mode=='decision' else 'Refresh',command=self.load)
         self.run.pack(side='left')
@@ -92,6 +94,7 @@ class DiagnosticWindow:
         text.pack(fill='both', expand=True)
         admission = self.detail.get('admission') or {}
         text.insert('1.0', decision_text(admission))
+        self.sharpness_inputs(admission.get('sharpness') or {})
         retry = (admission.get('sharpness') or {}).get('face_edge_retry')
         if isinstance(retry, dict) and retry.get('preview_png'):
             self.show_edge_preview(text, retry['preview_png'])
@@ -111,6 +114,57 @@ class DiagnosticWindow:
         self.candidates=self.tree('New comparison',('performer','mean','minimum','maximum','references','bank_selection'))
         self.note(contribution(self.detail))
         self.status.configure(text='Retained decision evidence. Double-click an evidence ID to inspect it.')
+
+    def sharpness_inputs(self, quality):
+        from .sharpness_preview import load
+        from .inspection_runtime import local
+        from PIL import ImageTk
+
+        frame = ttk.Frame(self.tabs)
+        self.tabs.add(frame, text='Sharpness inputs')
+        from .sharpness_details import value
+        body = self.row and self.row['kind'] == 'body'
+        kind = 'Body' if body else ('Profile face' if quality.get('face_profile') else 'Frontal face' if quality.get('face_profile') is False else 'Face')
+        status = ttk.Label(frame, wraplength=950)
+        status.pack(anchor='w', padx=8, pady=4)
+        if not quality.get('sharpness_preview') or self.preview_worker is None:
+            message = ('Body mask retention was disabled for this measurement.' if quality.get('sharpness_preview_status') == 'mask_retention_disabled'
+                       else 'No sharpness pixels were measured.' if quality.get('sharpness_split_reason') == 'mask_unavailable'
+                       else 'Input recipe unavailable. Rerun recognition for this scene.' if not quality.get('sharpness_preview')
+                       else 'VTT source access is unavailable.')
+            status.configure(text=f'{kind} · {message}')
+            return
+        panel = tk.Text(frame, wrap='word', padx=8, pady=4, state='disabled')
+        scroll = ttk.Scrollbar(frame, command=panel.yview)
+        scroll.pack(side='right', fill='y')
+        panel.configure(yscrollcommand=scroll.set)
+        panel.pack(fill='both', expand=True)
+        status.configure(text=f'{kind} · Open this tab to load the measured input.')
+        def display(result):
+            images, caption = result
+            scores = ' · '.join(f"{label} {value(quality, key)}" for label, key in
+                                [('Detail', 'detail_sharpness'), ('Legacy', 'sharpness'),
+                                 ('Focus', 'focus_sharpness'), ('Motion', 'motion_sharpness')])
+            retry = quality.get('face_edge_retry')
+            if isinstance(retry, dict):
+                scores += f" · Retry focus {value(retry, 'focus_sharpness')} / motion {value(retry, 'motion_sharpness')}"
+            status.configure(text=f'{kind} · {scores}\n{caption}')
+            panel.configure(state='normal')
+            self.sharpness_photos = []
+            for label, image in images:
+                photo = ImageTk.PhotoImage(image, master=self.window)
+                self.sharpness_photos.append(photo)
+                panel.insert('end', label+'\n')
+                panel.image_create('end', image=photo)
+                panel.insert('end', '\n')
+            panel.configure(state='disabled')
+        def selected(_event):
+            if self.tabs.select() == str(frame):
+                self.tabs.unbind('<<NotebookTabChanged>>', binding)
+                status.configure(text=f'{kind} · Verifying VTT pixels…')
+                self.preview_worker.request(lambda: load(local.preview, self.row, self.scope, quality),
+                    display, lambda error: status.configure(text=f'{kind} · Sharpness preview unavailable: {error}'))
+        binding = self.tabs.bind('<<NotebookTabChanged>>', selected, add='+')
 
     def show_edge_preview(self, text, encoded):
         from base64 import b64decode
@@ -216,9 +270,14 @@ class DiagnosticWindow:
     def cancel(self):self.worker.invalidate();self.finished('Cancelled. Previous results remain visible.')
     def error(self,error):self.finished(str(error))
     def poll(self):
-        if not self.closed:self.worker.poll();self.timer=self.window.after(30,self.poll)
+        if not self.closed:
+            self.worker.poll()
+            if self.preview_worker:self.preview_worker.poll()
+            self.timer=self.window.after(30,self.poll)
     def close(self):
         if self.closed:return
-        self.closed=True;self.window.after_cancel(self.timer);self.worker.close();self.window.destroy()
+        self.closed=True;self.window.after_cancel(self.timer);self.worker.close()
+        if self.preview_worker:self.preview_worker.close()
+        self.window.destroy()
         self.actions.clear();self.review_rows.clear();self.detail=None
         if self in self.host.visual_windows:self.host.visual_windows.remove(self)

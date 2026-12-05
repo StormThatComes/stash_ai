@@ -40,13 +40,14 @@ def floors(quality, settings):
         return [('min_'+kind+'_sharpness', kind+'_sharpness', settings.get('min_'+kind+'_sharpness', 0))
                 for kind in ('focus', 'motion')]
     threshold = settings.get('profile_min_sharpness') if quality.get('face_profile') else None
-    return [('min_sharpness', 'sharpness', settings.get('min_sharpness', 0) if threshold is None else threshold)]
+    return [('min_sharpness', 'detail_sharpness' if mode == 'detail' else 'sharpness', settings.get('min_sharpness', 0) if threshold is None else threshold)]
 
 
 def failure(quality, settings):
     quality = gate_quality(quality, settings.get('sharpness_mode'))
     for key, metric, floor in floors(quality, settings):
-        if floor and (not valid(quality.get(metric)) or quality[metric] < floor):
+        if floor and (not valid(quality.get(metric)) or quality[metric] < floor or
+                      metric == 'detail_sharpness' and quality[metric] > 100):
             return metric
     return None
 
@@ -60,9 +61,10 @@ def sql(alias, settings):
     def minimum(metric, floor):
         if not floor:
             return '1=1'
+        maximum = '100' if metric == 'detail_sharpness' else '1.7976931348623157e308'
         return (f"COALESCE(json_type({alias}.quality,'$.{metric}') IN ('integer','real') AND "
-                f"json_extract({alias}.quality,'$.{metric}') BETWEEN {floor!r} AND 1.7976931348623157e308,0)")
-    legacy = minimum('sharpness', settings.get('min_sharpness') or 0)
+                f"json_extract({alias}.quality,'$.{metric}') BETWEEN {floor!r} AND {maximum},0)")
+    legacy = minimum('detail_sharpness' if settings.get('sharpness_mode') == 'detail' else 'sharpness', settings.get('min_sharpness') or 0)
     if settings.get('sharpness_mode') not in SPLIT_MODES:
         return legacy
     ready = ' AND '.join(f"COALESCE(json_type({alias}.quality,'$.{key}') IN ('integer','real') AND "
@@ -80,8 +82,14 @@ def sql(alias, settings):
 
 def validate(settings, name, prefix="", *, face=False):
     from .parameter_domains import SHARPNESS
-    modes = ('legacy', *SPLIT_MODES) if face else ('legacy', 'split')
+    modes = ('legacy', 'detail', *SPLIT_MODES) if face else ('legacy', 'detail', 'split')
     if settings.get(prefix+'sharpness_mode', 'legacy') not in modes:
         raise ValueError(name+'.'+prefix+'sharpness_mode must be one of '+', '.join(modes)+'.')
+    if settings.get(prefix+'sharpness_mode') == 'detail':
+        keys = (('min_'+prefix+'sharpness',) if name == 'clustering' else
+                (prefix+'min_sharpness', 'profile_min_sharpness'))
+        for key in keys:
+            if settings.get(key) is not None:
+                SHARPNESS.validate(settings[key], name+'.'+key)
     for key in FIELDS[1:]:
         SHARPNESS.validate(settings.get(prefix+key, 0), name+'.'+prefix+key)

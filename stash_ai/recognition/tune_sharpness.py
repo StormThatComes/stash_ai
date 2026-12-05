@@ -9,7 +9,7 @@ EDITABLE = frozenset(scope+'.'+key for scope in ('face.quality', 'body.collectio
 def preview(image, faces, people, data):
     result = []
     mode = data['detection'].get('sharpness_mode')
-    if mode in SPLIT_MODES:
+    if mode in (*SPLIT_MODES, 'detail'):
         from .foreground_quality import face_geometry
         for index, face in enumerate(faces):
             quality = face_geometry(image, face, method=face_filter(data))
@@ -19,7 +19,7 @@ def preview(image, faces, people, data):
                 region += ' · four-direction retry'
             result.append(dict(label=f'F{index}', region=region, quality=selected,
                                failed=failure(quality, data['detection'])))
-    if data['sapiensid']['collection'].get('sharpness_mode') == 'split':
+    if data['sapiensid']['collection'].get('sharpness_mode') in ('detail', 'split'):
         from .body_collection import quality as body_quality
         for index, person in enumerate(people):
             quality, _ = body_quality(image, person, people, data['sapiensid']['collection'], BodyResize.from_data(data))
@@ -33,7 +33,7 @@ def caption(rows):
     def value(q, key):
         v = q.get(key)
         return 'unavailable' if v is None else f'{v:.1f}'
-    return '\n'.join(f"{row['label']} focus {value(row['quality'], 'focus_sharpness')} | "
+    return '\n'.join(f"{row['label']} detail {value(row['quality'], 'detail_sharpness')} | focus {value(row['quality'], 'focus_sharpness')} | "
                      f"motion {value(row['quality'], 'motion_sharpness')} | "
                      f"confidence {value(row['quality'], 'sharpness_confidence')} | "
                      f"{row['region']} | {row['failed'] or 'blur gates pass'} | "

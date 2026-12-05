@@ -36,7 +36,7 @@ def available(db):
 def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,legacy_mask_quality=False,
               legacy_mask_overlap=True,legacy_foreground_sharpness=True,legacy_drift_mask=True,legacy_mask_prompts=True,
               legacy_pair_fallback=False,legacy_contact_masks=True,legacy_sharpness=True,legacy_input_sharpness=True,
-              legacy_split_sharpness=True,legacy_split_profiles=False,legacy_selective_pose=True,legacy_mask_precision=True):
+              legacy_split_sharpness=True,legacy_split_profiles=False,legacy_selective_pose=True,legacy_mask_precision=True,legacy_tile_fit=False):
     from .person_signal import contract as person_contract
     settings=plain(config.data['sapiensid']['collection']);settings.pop('enabled')
     if legacy_split_sharpness:
@@ -52,14 +52,14 @@ def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,
                                           legacy_sharpness=legacy_sharpness,legacy_input_sharpness=legacy_input_sharpness,
                                           legacy_split_sharpness=legacy_split_sharpness,legacy_split_profiles=legacy_split_profiles,
                                           legacy_selective_pose=legacy_selective_pose,
-                                          legacy_mask_precision=legacy_mask_precision),settings])
+                                          legacy_mask_precision=legacy_mask_precision,legacy_tile_fit=legacy_tile_fit),settings])
 
 
-def contract(config, *, legacy_mask_precision=False):
+def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False):
     return _contract(config,'independent-person-v12-equal-span-sharpness',legacy_selective_pose=False,legacy_split_sharpness=False,legacy_mask_overlap=False,
                      legacy_foreground_sharpness=False,legacy_drift_mask=False,legacy_mask_prompts=False,
                      legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
-                     legacy_mask_precision=legacy_mask_precision)
+                     legacy_mask_precision=legacy_mask_precision, legacy_tile_fit=legacy_tile_fit)
 
 
 def compatible_contracts(config):
@@ -80,7 +80,7 @@ def _previous_contracts(config):
     pose = config.data['sapiensid']['pose']
     old_precision = [contract(config, legacy_mask_precision=True)] if (
         pose.get('backend') != 'pmpose' and pose.get('refinement', {}).get('enabled')) else []
-    return [*old_precision, _contract(config,'independent-person-v12-equal-span-sharpness',legacy_split_sharpness=False,
+    return [contract(config, legacy_tile_fit=True), *old_precision, _contract(config,'independent-person-v12-equal-span-sharpness',legacy_split_sharpness=False,
                       legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,
                       legacy_mask_prompts=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False),
             _contract(config,'independent-person-v11-split-sharpness',legacy_split_profiles=True,

@@ -15,7 +15,7 @@ from tests.test_recognition_reblur_sharpness import scene
 
 @pytest.mark.parametrize('kind', ['face', 'body'])
 def test_equal_length_profiles_resolve_natural_edges_with_the_original_fit_limits(kind):
-    _, _, pixels, mask = next(row for row in samples({'attitude'}) if row[0] == 'attitude-0-'+kind)
+    _, _, pixels, mask = next(row for row in samples({'spiral-entry'}) if row[0] == 'spiral-entry-0-'+kind)
     quality = measure(pixels, mask)
     assert quality['sharpness_confidence'] > .8
     diagnostic = quality['sharpness_split_diagnostics']
@@ -26,7 +26,7 @@ def test_equal_length_profiles_resolve_natural_edges_with_the_original_fit_limit
 
 
 def test_natural_crop_still_responds_to_added_focus_motion_and_mixed_blur():
-    _, _, pixels, mask = next(row for row in samples({'attitude'}) if row[0] == 'attitude-0-body')
+    _, _, pixels, mask = next(row for row in samples({'twisted'}) if row[0] == 'twisted-0-body')
     sharp = measure(pixels, mask)
     focus = measure(cv2.GaussianBlur(pixels, (0, 0), 2), mask)
     motion = measure(cv2.blur(pixels, (9, 1)), mask)
@@ -39,7 +39,7 @@ def test_natural_crop_still_responds_to_added_focus_motion_and_mixed_blur():
 
 
 def test_inconsistent_natural_edges_keep_fallback_and_explain_the_fit_failure():
-    _, _, pixels, mask = next(row for row in samples({'beach-solo'}) if row[1] == 'body')
+    _, _, pixels, mask = next(row for row in samples({'attitude'}) if row[0] == 'attitude-0-body')
     quality = measure(pixels, mask)
     assert quality['sharpness_confidence'] == 0
     assert quality['sharpness_split_reason'] == 'inconsistent_edge_widths'
