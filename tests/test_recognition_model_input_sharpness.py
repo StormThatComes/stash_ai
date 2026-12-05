@@ -81,6 +81,8 @@ def test_resized_mask_excludes_holes_and_external_texture(size):
     pixels[~mask] = np.random.default_rng(72).integers(0,256,(~mask).sum())
     with Image.fromarray(pixels).convert('RGB') as image:
         after = body(image,mask)
+    # Display verification covers the full input, including excluded pixels.
+    assert before.pop('sharpness_preview')['digest'] != after.pop('sharpness_preview')['digest']
     assert before == after
 
 
@@ -106,9 +108,9 @@ def test_face_encoder_mask_projection_cpu_device_parity_and_scalar_transfers(mon
     monkeypatch.setattr(torch.Tensor,'cpu',cpu)
     actual = device_measurements(torch.from_numpy(logits),[region],'cpu',inputs=torch.from_numpy(blob),
         face_pixels=[count],sharpness_inputs=[prepared.sharpness_input])[0]
-    for name in ('sharpness','portrait_sharpness','sharpness_pixels','sharpness_noise','visible_face_fraction'):
+    for name in ('sharpness','detail_sharpness','portrait_sharpness','sharpness_pixels','sharpness_noise','visible_face_fraction'):
         assert actual[name] == pytest.approx(expected[name],abs=1e-4)
-    assert copied == [1,17,17]
+    assert copied == [1,23,23]
     for result in (expected, actual):
         portrait = result['face_sharpness_256']
         assert portrait['sharpness'] == result['portrait_sharpness']

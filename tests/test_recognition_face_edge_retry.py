@@ -25,7 +25,7 @@ def encoder_input(gray):
 
 
 def test_recovered_obscured_face_has_exact_edge_map_and_uses_legacy_floor():
-    gray, mask = head('spiral-side', 1)
+    gray, mask = head('spiral-entry', 1)
     mask[62:] = False
     record, = faces([encoder_input(gray)], mask[None])
     assert record['sharpness_split_reason'] == 'insufficient_edge_support'
@@ -47,7 +47,7 @@ def test_mixed_batch_retries_only_insufficient_faces_on_cpu_and_torch():
     import torch
 
     first, first_mask = head('floor-trio', 0)
-    second, second_mask = head('attitude', 0)
+    second, second_mask = head('attitude', 1)
     inputs = [encoder_input(gray) for gray in (first, second)]
     masks = np.stack((first_mask, second_mask))
     cpu = faces(inputs, masks)
@@ -74,7 +74,7 @@ def test_ambiguous_faces_keep_both_retry_scores_unavailable(gray):
 
 
 def test_exact_support_excludes_mask_holes_padding_and_nonfinite_pixels():
-    gray, mask = head('attitude', 0)
+    gray, mask = head('attitude', 1)
     mask[:24] = False
     mask[26:68, 41:45] = False
     gray[~mask] = np.nan

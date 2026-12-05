@@ -1,5 +1,6 @@
 """Retained SAM pixels follow the observation through collection, replay and migration."""
 from contextlib import closing
+import json
 import sqlite3
 from types import SimpleNamespace
 import zlib
@@ -84,7 +85,20 @@ def test_collection_stores_exact_quality_pixels_for_accepted_and_rejected_bodies
             assert ('Recorded quality mask' if retain else 'Mask not retained') in caption
             assert (annotated.getpixel((52, 13)) != image.getpixel((52, 13))) is retain
             assert annotated.getpixel((40, 15)) == image.getpixel((40, 15))
+        from stash_ai.recognition.sharpness_preview import load
+        for row in records[:2]:
+            quality = json.loads(row['quality'])['quality']
+            if retain:
+                assert 'support' not in quality['sharpness_preview']
+                layers, caption = load(previews, dict(kind='body', id=row['id']), scope, quality)
+                assert 'verified' in caption and layers[1][1].size == (384, 384)
+            else:
+                assert quality['sharpness_preview_status'] == 'mask_retention_disabled'
         if retain:
+            with FaceDatabase(config.database) as state, state.connection as db:
+                db.execute('DELETE FROM body_quality_masks WHERE observation=?', (records[0]['id'],))
+            with pytest.raises(ValueError, match='body mask is unavailable'):
+                load(previews, dict(kind='body', id=records[0]['id']), scope, json.loads(records[0]['quality'])['quality'])
             with FaceDatabase(config.database) as state, state.connection as db:
                 db.execute('UPDATE body_observations SET quality=json_set(quality, '
                            "'$.quality.source_pixel_digest', 'wrong') WHERE id=?", (records[1]['id'],))

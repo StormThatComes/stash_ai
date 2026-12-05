@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from .split_blur import MAX_RESIDUAL, MIN_EDGES, MIN_TILES
 
 MODE = 'split_with_retry'
-METHOD = 'face-directional-footprint-v1'
+METHOD = 'face-directional-footprint-v2-spatial-stability'
 SPARSE = ('insufficient_edge_support', 'no_foreground_interior')
 COMPONENTS = ('focus_sharpness', 'motion_sharpness')
 COUNTS = {'edge_counts': MIN_EDGES, 'tile_counts': MIN_TILES}
@@ -59,6 +59,7 @@ def fingerprint_fields(config):
     grouping = config.data['clustering']
     modes = (config.data['detection'].get('sharpness_mode'), grouping.get('anchor_sharpness_mode'),
              grouping.get('auxiliary_sharpness_mode'))
+    fields = ",'$.detail_sharpness'" if 'detail' in modes else ''
     if MODE not in modes:
-        return ''
-    return ",'$.sharpness_split_reason'" + ''.join(f",'$.face_edge_retry.{field}'" for field in FIELDS)
+        return fields
+    return fields + ",'$.sharpness_split_reason'" + ''.join(f",'$.face_edge_retry.{field}'" for field in FIELDS)

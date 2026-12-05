@@ -8,7 +8,7 @@ from .models import ASSETS, verified_bytes
 from .sharpness_policy import ALGORITHM
 from .split_blur import METHOD as SPLIT_METHOD
 
-CONTRACT = {'version': 16, 'model': asdict(ASSETS['faceocc']), 'input': 'RGB-256-ImageNet-mean-std',
+CONTRACT = {'version': 17, 'model': asdict(ASSETS['faceocc']), 'input': 'RGB-256-ImageNet-mean-std',
             'crop': 'mesh-box-roll-aligned-or-explicit-landmark-ellipse-v2',
             'region': 'independent-mesh-envelope-no-ellipse-fallback-v2',
             'mesh': asdict(ASSETS['expression_mesh']),

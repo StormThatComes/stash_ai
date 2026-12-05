@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 
 from . import blur_quality as blur
-from .split_blur import MIN_EDGES, MIN_TILES, PROFILES, REASONS, estimate
+from .split_blur import MIN_EDGES, MIN_TILES, PROFILES, REASONS, estimate, median
 from .sharpness_recovery import METHOD, SPARSE
 
 ANGLES = (0, 90, 45, 135)
@@ -53,7 +53,7 @@ def _three_directions(tiles, directions):
             keep[:, omitted] = False
         if not keep.any(axis=1).all():
             return None
-        spread = blur._quartile(widths, keep, np)
+        spread = median(widths, keep, np)
         xx, cross, yy = np.linalg.solve(DESIGN[directions], spread)
         minor, major = np.linalg.eigvalsh([[xx, cross], [cross, yy]])
         if minor < .5:
@@ -94,9 +94,12 @@ def measure(gray, mask):
     row = estimate(blur._smooth(values[None]), regions, supported, np, retain_tiles=tiles)[0]
     focus, motion, confidence, reason, residual = row[:5]
     counts = row[5:9].astype(int)
-    tile_counts = row[9:].astype(int)
+    tile_counts = row[9:13].astype(int)
     result = dict(method=METHOD, reason=REASONS[int(reason)], edge_counts=counts.tolist(),
-                  tile_counts=tile_counts.tolist(), fit_residual=float(residual) if residual >= 0 else None,
+                  tile_counts=tile_counts.tolist(),
+                  focus_range=row[13:15].tolist() if row[13]>=0 else None,
+                  motion_range=row[15:17].tolist() if row[15]>=0 else None,
+                  fit_residual=float(residual) if residual >= 0 else None,
                   focus_sharpness=float(focus) if confidence else None,
                   motion_sharpness=float(motion) if confidence else None,
                   preview_png=_preview(mask, tiles))
@@ -112,18 +115,5 @@ def retain_retries(records, inputs, projected):
     for record in records:
         # A scan can replace preliminary ellipse evidence with FaceOcc evidence.
         record['face_edge_retry'] = None
-    if not failed:
-        return
-    if isinstance(projected, np.ndarray):
-        masks = projected[failed]
-    elif projected.device.type == 'cpu':
-        masks = projected[failed].numpy()
-    else:
-        # RGB is already on the host. Transfer 1,568 bytes per failed mask.
-        import torch
-        parts = projected[failed].reshape(len(failed), 112, 14, 8)
-        weights = torch.tensor([1 << i for i in range(8)], dtype=torch.uint8, device=parts.device)
-        packed = (parts*weights).sum(dim=-1).to(torch.uint8).cpu().numpy()
-        masks = np.unpackbits(packed, axis=-1, bitorder='little').astype(bool)
-    for index, mask in zip(failed, masks, strict=True):
-        records[index]['face_edge_retry'] = measure(inputs[index][0], mask)
+    for index in failed:
+        records[index]['face_edge_retry'] = measure(inputs[index][0], projected[index])

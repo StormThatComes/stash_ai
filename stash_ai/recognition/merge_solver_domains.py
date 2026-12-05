@@ -59,8 +59,10 @@ def registry(config, changes=None):
                                      ('sharpness', 'min_sharpness', 100000),
                                      ('visible_face_fraction', 'min_visible_face_fraction', 1.)):
             low = detection[source]
-            if suffix == 'sharpness' and (detection.get('sharpness_mode') in SPLIT_MODES or config.data['clustering'].get(role+'_sharpness_mode') in SPLIT_MODES):
+            if suffix == 'sharpness' and (detection.get('sharpness_mode') != config.data['clustering'].get(role+'_sharpness_mode') or detection.get('sharpness_mode') in SPLIT_MODES):
                 low = 0
+            if suffix == 'sharpness' and config.data['clustering'].get(role+'_sharpness_mode') == 'detail':
+                high = 100.
             result[f'clustering.min_{role}_{suffix}'] = Domain(low=low, high=high)
     if not config.data['sapiensid']['enabled']:
         result = {k: v for k, v in result.items() if not k.startswith('sapiensid.')}
@@ -73,7 +75,7 @@ def registry(config, changes=None):
         'sapiensid.identities.attach_min_support': Domain(int, MIN_SUPPORT, MAX_SUPPORT),
         'sapiensid.identities.min_appearance_distance':Domain(int,0,64),
         'sapiensid.identities.anchor_min_keypoints':Domain(int,1,17),
-        'sapiensid.identities.anchor_min_sharpness':Domain(high=1000000),
+        'sapiensid.identities.anchor_min_sharpness':Domain(high=100. if config.data['sapiensid']['identities'].get('anchor_sharpness_mode') == 'detail' else 1000000),
         'sapiensid.identities.anchor_min_person_pixels':Domain(int,1,8192),
         'sapiensid.global_matching.min_support': Domain(
             int, MIN_SUPPORT, min(MAX_SUPPORT, config.data['sapiensid']['global_matching']['max_references'])),
@@ -146,6 +148,8 @@ def normalize(config, changes):
                 patch[lower] = b
     ordered('clustering.cohesion_threshold', 'recognition.match_threshold')
     for suffix in ('face_pixels', 'sharpness', 'visible_face_fraction'):
+        if suffix == 'sharpness' and config.data['clustering'].get('anchor_sharpness_mode') != config.data['clustering'].get('auxiliary_sharpness_mode'):
+            continue
         ordered('clustering.min_auxiliary_'+suffix, 'clustering.min_anchor_'+suffix)
     key = 'clustering.anchor_view_matching'
     if key in patch:

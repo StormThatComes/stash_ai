@@ -15,7 +15,7 @@ def compress_mask(packed):
     return zlib.compress(base64.b64decode(packed, validate=True), level=1)
 
 
-def mask_image(payload, width, height):
+def mask_pixels(payload, width, height):
     """Decode exactly the expected crop, including a partial final byte."""
     import numpy as np
     from PIL import Image
@@ -29,4 +29,9 @@ def mask_image(payload, width, height):
     if len(packed) != size or not decoder.eof or decoder.unused_data:
         raise ValueError('Stored mask differs from the crop dimensions.')
     bits = np.unpackbits(np.frombuffer(packed, dtype=np.uint8), count=count)
-    return Image.fromarray(bits.reshape(height, width) * 70)
+    return bits.reshape(height, width).view(np.bool_)
+
+
+def mask_image(payload, width, height):
+    from PIL import Image
+    return Image.fromarray(mask_pixels(payload, width, height).astype('uint8') * 70)

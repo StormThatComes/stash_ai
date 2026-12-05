@@ -84,7 +84,7 @@ supported pixels; flat or noise-only regions have no positive sharpness evidence
 The existing missing-mask policy and `pose.mask.apply_to.sharpness` switch remain.
 
 NumPy and Torch use the same arithmetic. The primary FaceOcc measurements transfer scalar summaries for visibility and both
-sharpness scales. The face-only retry described below also uses a packed mask. Noise suppression always
+sharpness scales and a bit-packed 112px support mask for inspection and retry. Noise suppression always
 runs; `quality_diagnostics` only controls retention of its diagnostic value.
 
 Records include `sharpness_algorithm: foreground-directional-reblur-v1`, the
@@ -106,6 +106,49 @@ and estimation with a new no-reference perceptual blur metric* (2007),
 [doi:10.1117/12.702790](https://doi.org/10.1117/12.702790). This implementation
 uses local noise-corrected gradient energies and conservative directional pooling;
 it is not the paper's original metric or a call to scikit-image.
+
+## Multiscale detail and threshold inspection
+
+Set `sharpness_mode: detail` independently in `face.quality`,
+`matching.face.samples.minimum`, `matching.face.anchors.quality`,
+`body.collection` and `matching.body.anchors`. The stage's `min_sharpness`
+uses `detail_sharpness` (0–100, higher means more resolved detail).
+At the face scan gate a configured `profile_min_sharpness` overrides that
+floor for profiles. Focus and motion remain available as diagnostics.
+The default mode is `legacy`. Calibrate each new floor on encoder crops.
+A positive detail floor requires an available score. A zero floor disables it.
+
+At the encoder resolution, two isotropic binomial smoothing scales (sigma
+approximately 0.71 and 1.58 px) measure how much local gradient energy is
+lost under additional blur. Each 32×32 tile needs at least 32 supported
+centers with sufficient noise-corrected gradient energy. The median relative
+energy loss across at least two informative tiles supplies the score.
+A single textured region occupying one tile cannot supply a score by itself.
+The stored tile count helps interpret smooth, tiny, or partly obscured inputs.
+
+In **Inspect Scene** or **Inspect Performer**, select an observation and open
+**Decision details → Sharpness inputs**. This loads its source crop, the measured
+encoder luminance at native size, and the projected support. Amber shows the
+filter margin and excluded pixels are dimmed. A face retry adds a view with
+accepted edge centers overlaid on the same luminance. Faces use 112×112 and
+bodies use 384×384 including the recorded padding and encoder masking. The
+Sharpness tab also contains measurements and the effective floors for each stage.
+
+For faces, recognition retains the projected support, transform, and an 8-bit display
+digest. A compressed correction preserves any difference when the recognizer's
+alignment differs from the standard warp. For bodies the inspector reconstructs
+the support and encoder pixels from the recorded resize and the observation's
+retained SAM mask when needed. It verifies both against the scan digests.
+Mask-dependent body previews follow
+`storage.retain_body_masks`. The inspector loads the verified VTT cue
+on demand and checks the reconstructed luminance before displaying it. Earlier
+observations without this evidence require a new recognition scan. Regenerate
+the scene if the VTT source has changed.
+
+Run `python -m benchmarks.benchmark_detail_sharpness` to compare detail,
+legacy, and a masked variance-of-Laplacian reference on fixture faces and
+bodies with controlled blur. It reports paired ordering, coverage and
+cross-photo ordering for each metric. These crops have no human quality labels.
 
 ## Optional focus and motion thresholds
 
@@ -135,6 +178,12 @@ score. Motion and defocus may coexist. The method cannot establish the physical
 cause of blur: resizing, complex camera motion, texture and compression can
 produce ambiguous or misleading evidence. Real VTT calibration is required.
 
+Both the primary estimate and four-direction face retry use median tile widths
+in each direction. They refit the covariance with each occupied tile omitted
+in turn. Every refit must remain valid and the full span of each score, including
+the original fit, must be at most 15 points. An unstable fit leaves both
+components unavailable and the existing split fallback applies.
+
 The optional estimator fits an edge-spread covariance from four supported edge
 normal directions. It samples monotonic edge profiles within the same eroded
 foreground support, rejects oscillating/ringing profiles, requires local signal
@@ -155,11 +204,10 @@ Confidence is `1 - residual` for a supported fit and zero for an unavailable
 estimate. **Zero confidence does not mean zero sharpness.** Split gates require
 confidence at least 0.60 and two finite component scores; otherwise they use
 `min_sharpness`. The implementation shares NumPy/Torch arithmetic and transfers
-17 scalar summaries per image (including reason, fit residual and directional
-support).
+23 scalar summaries per image including the detail score, tile count and jackknife ranges.
 
 Inspect Scene/Performer Details includes a separate **Sharpness measurements**
-section and a **Sharpness** tab in Decision details: all three scores, confidence, estimator version, measured input size and
+section and a **Sharpness** tab in Decision details: detail and legacy scores, both split components, confidence, estimator version, measured input size and
 region, supported pixels, edge/tile counts by direction and fit residual. Each
 stage's gate notes distinguish configured legacy mode, active split components
 and legacy fallback. The PNG/JSON admission exports include the same diagnostics.
@@ -167,7 +215,7 @@ Unavailable estimates retain one of these causes:
 
 - input too small or no complete foreground footprint;
 - too few reliable edges or tiles in one or more directions;
-- invalid fitted covariance or inconsistent directional widths;
+- invalid fitted covariance, inconsistent directional widths or an unstable spatial fit;
 - required foreground mask unavailable.
 
 Old measurements without a retained cause explicitly say it is unknown; Details
@@ -189,7 +237,7 @@ gates, with the reason when the split estimate is unavailable. Face previews use
 FaceOcc, and are labeled accordingly; production FaceOcc masking can give a
 different result. Body previews use the same encoder-size preparation and mask
 policy as recognition. Detection remains unfiltered in the tuner. The preview
-runs only when split mode is selected, and is not persisted as recognition data.
+runs when detail or a split mode is selected, and is not persisted as recognition data.
 
 The merge solver replays the configured gate using retained measurements. It
 can search component floors for active split modes. It cannot infer missing
@@ -219,7 +267,7 @@ additional anchor cut. Set the desired `min_focus_sharpness` and
 
 The primary estimate has priority. On a sparse primary fit the gate can use the
 retained 112px masked retry if all four directions meet the edge and tile counts
-and the covariance fit succeeded with residual below 0.30. The same component
+and the covariance and spatial stability checks passed. The same component
 floors apply to either fit. Other rows use the existing overall floor, including
 any applicable scan profile override. Three-direction ranges and the 256px
 portrait measurement remain diagnostic. Inspect shows which measurement supplied
@@ -227,7 +275,7 @@ each gate. The tuner labels its ellipse-only preview. There is no additional
 inference for this mode.
 
 Changing scan admission requires a new recognition scan. Query and anchor replay
-can use already retained four-direction retries. Older rows without a retry use
+can use four-direction retries from the spatial-stability estimator. Earlier retries fall back. Rows without a usable retry use
 their primary estimate or overall fallback.
 
 ### Calibrating on labelled VTT observations

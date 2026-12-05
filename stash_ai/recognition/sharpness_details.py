@@ -7,11 +7,12 @@ REASONS = {
     'input_too_small': 'Input is too small for the 15x15 measurement footprint',
     'no_foreground_interior': 'No foreground interior contains the full 15x15 footprint',
     'insufficient_edge_support': 'Too few reliable edges or tiles in one or more directions',
+    'unstable_spatial_fit': 'Removing one spatial tile changes the scores too much or invalidates the fit',
     'invalid_spread': 'Edge widths do not support a valid blur covariance',
     'inconsistent_edge_widths': 'Directional edge widths disagree with the blur model',
     'mask_unavailable': 'The required foreground mask is unavailable',
 }
-FIELDS = ('sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
+FIELDS = ('face_profile', 'detail_sharpness', 'detail_sharpness_tiles', 'sharpness_preview', 'sharpness_preview_status', 'sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
           'sharpness_split_method', 'sharpness_split_status', 'sharpness_split_reason',
           'sharpness_split_diagnostics', 'sharpness_space', 'sharpness_input_size',
           'sharpness_method', 'sharpness_pixels', 'face_sharpness_256', 'face_edge_retry')
@@ -46,6 +47,8 @@ def gate_note(quality, settings):
     selected = gate_quality(quality, mode)
     if selected is not quality:
         return f"Split uses four-direction face retry. Primary: {reason(quality)}. Retry confidence {value(selected, 'sharpness_confidence', 3)}."
+    if mode == 'detail':
+        return 'Detail mode uses min_sharpness on the multiscale detail score. A positive floor requires a measured score.'
     if mode not in SPLIT_MODES:
         return 'Legacy mode: uses min_sharpness; split measurements are informational.'
     confidence = value(quality, 'sharpness_confidence', 3)
@@ -61,6 +64,7 @@ def gate_note(quality, settings):
 
 def describe(quality):
     lines = ['Sharpness measurements (0-100; higher means sharper)',
+             f"Multiscale detail: {value(quality, 'detail_sharpness')} · informative tiles: {value(quality, 'detail_sharpness_tiles', 0)} (requires 2)",
              f"Legacy sharpness: {value(quality, 'sharpness')}",
              f"Focus sharpness (isotropic softness): {value(quality, 'focus_sharpness')}",
              f"Motion sharpness (directional smear): {value(quality, 'motion_sharpness')}",
@@ -73,7 +77,7 @@ def describe(quality):
     method = quality.get('sharpness_split_method')
     lines.append(f'Estimation method: {method or "not retained"}')
     if method != METHOD:
-        lines.append('Older or missing split measurement: rerun recognition and refresh to use equal-length profiles and retain the cause.')
+        lines.append('Older or missing split measurement: rerun recognition and refresh to measure spatial stability.')
     size = quality.get('sharpness_input_size')
     dimensions = 'x'.join(map(str, size)) if isinstance(size, (list, tuple)) else 'not retained'
     lines.append(f"Measured input: {dimensions}; space: {quality.get('sharpness_space') or 'not retained'}")
@@ -86,6 +90,13 @@ def describe(quality):
         lines.append('  '+ '; '.join(f'{angle} deg: {edge} / {tile}'
                      for angle, edge, tile in zip((0, 90, 45, 135), edges, tiles)))
     lines.append(f"Fit residual: {value(diagnostics, 'fit_residual', 3)} (required < 0.30)")
+    def stability(record):
+        from .split_blur import MAX_TILE_RANGE
+        for field in ('focus', 'motion'):
+            bounds = record.get(field+'_range')
+            if isinstance(bounds, list) and len(bounds) == 2 and all(valid(v) for v in bounds):
+                lines.append(f"  {field.capitalize()} after omitting a tile: {bounds[0]:.1f}–{bounds[1]:.1f} (maximum span {MAX_TILE_RANGE:g})")
+    stability(diagnostics)
     portrait = quality.get('face_sharpness_256')
     if isinstance(portrait, dict):
         lines.append(f"Portrait input 256×256 ({portrait.get('sharpness_method')}), diagnostic comparison")
@@ -101,6 +112,7 @@ def describe(quality):
         lines.append(f"  Focus {value(retry, 'focus_sharpness')} · motion {value(retry, 'motion_sharpness')}"
                      f" · fit residual {value(retry, 'fit_residual', 3)}")
         lines.append(f"  0°, 90°, 45°, 135° · edge counts {retry.get('edge_counts')} · tiles {retry.get('tile_counts')}")
+        stability(retry)
         partial = retry.get('three_directions')
         if isinstance(partial, dict):
             lines.append(f"Three-direction fit · ranges after omitting one spatial tile at a time "
