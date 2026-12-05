@@ -6,6 +6,17 @@ from .blur_quality import batch, records
 from .sharpness_policy import INPUT_SPACE as SPACE
 
 
+class FaceInput(tuple):
+    """The projected-mask coordinates plus the recipe for inspector replay."""
+    def __new__(cls, coords, preview):
+        item = super().__new__(cls, coords)
+        item.preview = preview
+        return item
+
+    def __getnewargs__(self):
+        return tuple(self), self.preview
+
+
 def face_input(image, face, affine, pixels=None, method='bilinear'):
     """Keep exact encoder pixels and map their centers into the FaceOcc mask.
 
@@ -19,10 +30,12 @@ def face_input(image, face, affine, pixels=None, method='bilinear'):
     except ValueError as error:
         from .visibility import VisibilityGeometryError
         raise VisibilityGeometryError('Cannot align recognition sharpness input: '+str(error)) from error
+    from .sharpness_preview import LUMA, face_recipe
+    supplied = pixels is not None
     if pixels is None:
         with image.convert('RGB') as rgb:
             pixels = warp_face(np.asarray(rgb), matrix, method)
-    gray = np.asarray(pixels, np.float32) @ np.array([.299, .587, .114], np.float32)
+    gray = np.asarray(pixels, np.float32) @ LUMA
     if gray.shape != (112, 112):
         raise ValueError('Face sharpness requires the recognizer 112x112 RGB input.')
     y, x = np.indices((112, 112), dtype=np.float32)
@@ -40,11 +53,12 @@ def face_input(image, face, affine, pixels=None, method='bilinear'):
     mx = inverse[0, 0]*(sx+.5) + inverse[0, 1]*(sy+.5) + inverse[0, 2] - .5
     my = inverse[1, 0]*(sx+.5) + inverse[1, 1]*(sy+.5) + inverse[1, 2] - .5
     coords = gray, real, mx.astype(np.float32), my.astype(np.float32)
+    recipe = face_recipe(matrix, method, gray, image, supplied)
     if method == 'bilinear':
-        return coords
+        return FaceInput(coords, recipe)
     # Map the source kernel's full square footprint to the mask lattice.
     reach = np.ceil(radius * np.abs(inverse[:, :2]).sum(axis=1)).astype(int)
-    return (*coords, tuple(reach))
+    return FaceInput((*coords, tuple(reach)), recipe)
 
 
 def project_masks(masks, inputs, xp=np):
@@ -94,7 +108,21 @@ def faces(inputs, masks, *, diagnostics=True, xp=np):
     summaries = summaries if xp is np else summaries.cpu().tolist()
     from .face_edge_retry import retain_retries
     quality = records(summaries, diagnostics=diagnostics)
-    retain_retries(quality, inputs, projected)
+    from .sharpness_preview import pack_mask
+    if xp is np:
+        masks_cpu = projected
+    elif projected.device.type == 'cpu':
+        masks_cpu = projected.numpy()
+    else:
+        # Only packed mask bits cross the device boundary. Reuse for retry.
+        parts = projected.reshape(len(inputs), 112, 14, 8)
+        weights = xp.tensor([128 >> i for i in range(8)], dtype=xp.uint8, device=parts.device)
+        packed = (parts*weights).sum(dim=-1).to(xp.uint8).cpu().numpy()
+        masks_cpu = np.unpackbits(packed, axis=-1).astype(bool)
+    retain_retries(quality, inputs, masks_cpu)
+    for value, item, mask in zip(quality, inputs, masks_cpu, strict=True):
+        if hasattr(item, 'preview'):
+            value['sharpness_preview'] = dict(item.preview, support=pack_mask(mask & np.isfinite(item[0])))
     return [dict(value, sharpness_space=SPACE, sharpness_input_size=[112, 112]) for value in quality]
 
 
@@ -118,8 +146,10 @@ def body(image, mask=None, encoder_mask=None, resize=BodyResize()):
         support &= homogeneous.astype(bool)
     with Image.fromarray(source) as pixels:
         prepared = quality_input(pixels, resize)[0]
-    gray = (((prepared+1)*127.5)*prepared.new_tensor([.299, .587, .114])[:, None, None]).sum(dim=0)
+    from .sharpness_preview import body_luminance, body_recipe
+    gray = body_luminance(prepared)
     valid = square_resize(torch.from_numpy(support.astype(np.float32))[None], fill=0, resize=resize, support=True)[0] >= 1-1e-6
     value = records(batch(gray[None], valid[None], torch).tolist(), diagnostics=True)[0]
-    return dict(value, sharpness_space=SPACE, sharpness_input_size=[384, 384],
+    return dict(value, sharpness_preview=body_recipe(gray.numpy(), valid.numpy(), encoder_mask, resize),
+                sharpness_space=SPACE, sharpness_input_size=[384, 384],
                 sharpness_source_size=list(image.size), sharpness_scale=384/resize.square_side(*image.size))

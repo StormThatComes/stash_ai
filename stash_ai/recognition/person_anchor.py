@@ -50,7 +50,8 @@ def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
     try:
         record=json.loads(metadata) if isinstance(metadata,str) else metadata
         quality=record.get('quality') or {}
-        points=quality.get('keypoints');sharpness=quality.get('sharpness')
+        points=quality.get('keypoints')
+        sharpness=quality.get('detail_sharpness' if settings.get('anchor_sharpness_mode') == 'detail' else 'sharpness')
         valid=lambda value:type(value) in (int,float) and math.isfinite(value) and value>=0
         person=record.get('person') or {}
         if 'keypoints' in person:
@@ -90,7 +91,7 @@ def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
             reason=('body_anchor_keypoints_missing' if not valid(points) else
                     'body_anchor_keypoints' if points<settings['anchor_min_keypoints'] else
                     regional['reason'] if not regional['eligible'] else
-                    'body_anchor_sharpness_missing' if not valid(sharpness) else
+                    'body_anchor_sharpness_missing' if not valid(sharpness) and settings.get('anchor_sharpness_mode') != 'detail' else
                     'body_anchor_'+blur_failure if blur_failure else None)
     except (ValueError,TypeError,AttributeError,KeyError,OverflowError):
         points=sharpness=None;reason='body_anchor_quality_missing'

@@ -116,6 +116,8 @@ def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness')
     rows = []
     for key, metric, floor in floors(quality, selected):
         parameter = legacy if key == 'min_sharpness' else prefix+key
+        if key == 'min_sharpness' and quality.get('face_profile') and selected.get('profile_min_sharpness') is not None:
+            parameter = 'profile_min_sharpness'
         rows.append(check(path+parameter, quality.get(metric), floor, enabled=bool(floor), note=note))
     return rows
 

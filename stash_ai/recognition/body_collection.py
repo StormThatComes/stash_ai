@@ -40,7 +40,7 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         encoder_mask = unpack_mask(packed,right-left,bottom-top) if packed else None
         sharp,pixel_digest,appearance_hash = _pixels(image,bounds,mask,encoder_mask=encoder_mask,resize=resize)
     else:
-        key = 'body-pixels-v6-equal-span-blur'
+        key = 'body-pixels-v7-spatial-detail'
         if resize.contract():
             key = [key, resize.contract()]
         sharp,pixel_digest,appearance_hash=many('body_quality',key,[(image,bounds)],
@@ -53,6 +53,7 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
     if masked_sharpness and mask is None:
         sharp=dict(sharp,crop_sharpness=sharp['sharpness'],sharpness=0.,sharpness_normalized=0.,
                    portrait_sharpness=0.,sharpness_pixels=0, focus_sharpness=None, motion_sharpness=None,
+                   detail_sharpness=None, detail_sharpness_tiles=0, sharpness_preview=None,
                    sharpness_confidence=0., sharpness_split_status='unavailable',
                    sharpness_split_reason='mask_unavailable', sharpness_split_diagnostics=None)
     sharpness=sharp['sharpness']
@@ -82,6 +83,14 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
             'person_keypoints' if points<settings['min_keypoints'] else
             'person_overlap' if overlap is not None and overlap>settings['max_overlap'] else None)
     return measured,reason
+
+
+def inspection_quality(measured, config):
+    recipe = measured.get('sharpness_preview')
+    if (recipe and not config.data['sapiensid']['storage']['retain_body_masks']
+            and (measured.get('sharpness_method') == 'sam_mask' or 'encoder_mask' in recipe)):
+        return dict(measured, sharpness_preview=None, sharpness_preview_status='mask_retention_disabled')
+    return measured
 
 
 def foreground_mask_available(person):
@@ -184,6 +193,7 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         face=faces[associated] if associated is not None else None
         row=rows[associated] if associated is not None else None
         measured,reason=measurements[index]
+        measured = inspection_quality(measured, config)
         if 'overlap_peer_index' in measured:
             peer = people[measured['overlap_peer_index']]
             measured['overlap_peer_observation'] = identifier(scan, cue, peer, expected)

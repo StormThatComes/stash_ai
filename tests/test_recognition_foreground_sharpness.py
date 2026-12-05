@@ -157,7 +157,7 @@ def test_device_mask_sharpness_matches_cpu_without_transferring_images(monkeypat
         assert a['visible_face_fraction']==b['visible_face_fraction']
         for key in ('sharpness_normalized','sharpness_contrast','sharpness_noise'):
             assert a[key]==pytest.approx(b[key],rel=1e-4,abs=1e-4)
-    assert copied==[2,34]  # Only scalar statistics/fit diagnostics cross the device boundary.
+    assert copied==[2,46]  # Only scalar statistics/fit diagnostics cross the device boundary.
 
 
 @pytest.mark.parametrize('batch_size',[1,2])

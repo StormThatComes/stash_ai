@@ -34,9 +34,13 @@ def with_measured_floors(config, db, goals, scans):
         field = next((name for name in ('focus_sharpness', 'motion_sharpness') if key.endswith(name)), 'sharpness')
         kind = 'body' if key.startswith('sapiensid.') else 'face'
         mode = None
-        if kind == 'face' and field != 'sharpness':
+        if kind == 'face':
             role = 'auxiliary' if 'auxiliary' in key else 'anchor'
             mode = config.data['clustering'].get(role+'_sharpness_mode')
+        else:
+            mode = config.data['sapiensid']['identities'].get('anchor_sharpness_mode')
+        if field == 'sharpness' and mode == 'detail':
+            field = 'detail_sharpness'
         parameters[kind].append((key, field, mode))
 
     def record(kind, rows):
@@ -52,7 +56,7 @@ def with_measured_floors(config, db, goals, scans):
                 continue
             for key, field, mode in parameters[kind]:
                 selected = gate_quality(quality, mode)
-                if field != 'sharpness' and not estimated(selected):
+                if field in ('focus_sharpness', 'motion_sharpness') and not estimated(selected):
                     continue
                 value = selected.get(field)
                 if valid(value) and value >= MINIMUM:
@@ -79,6 +83,7 @@ def with_measured_floors(config, db, goals, scans):
         low = min(measured, current) if current > 0 else measured
         bounds[key] = max(domain.low, at_or_below(min(domain.high, low)))
     query, anchor = 'clustering.min_auxiliary_sharpness', 'clustering.min_anchor_sharpness'
-    if query in bounds and anchor in bounds and parameter(config.data, query) < MINIMUM:
+    if (config.data['clustering'].get('anchor_sharpness_mode') == config.data['clustering'].get('auxiliary_sharpness_mode')
+            and query in bounds and anchor in bounds and parameter(config.data, query) < MINIMUM):
         bounds[query] = max(domains[query].low, min(bounds[query], bounds[anchor]))
     return replace(config, solver_sharpness_floors=tuple(bounds.items()))

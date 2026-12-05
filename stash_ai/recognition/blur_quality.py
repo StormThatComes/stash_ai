@@ -118,7 +118,7 @@ def batch(values, masks, xp=np, *, score_only=False):
             return zeros
         from .split_blur import unavailable
         return xp.concatenate((xp.stack((zeros, zeros, contrast, zeros), axis=1),
-                               unavailable(zeros, 1, xp)), axis=1)
+                               unavailable(zeros, 1, xp), xp.stack((zeros-1, zeros), axis=1)), axis=1)
     support = _interior(weights)
     weight = xp.where(support, values[:, RADIUS:-RADIUS, RADIUS:-RADIUS]*0+1, 0.)
     count = _pool(weight)
@@ -160,13 +160,18 @@ def batch(values, masks, xp=np, *, score_only=False):
     estimated_noise = (noise*count).sum(axis=1)/pixels.clip(1, None)
     from .split_blur import estimate
     split = estimate(smooth, [(support, noise)]*4, support.any(axis=(1, 2)), xp)
-    return xp.concatenate((xp.stack((score, pixels, contrast, estimated_noise), axis=1), split), axis=1)
+    from .detail_sharpness import measure as detail
+    return xp.concatenate((xp.stack((score, pixels, contrast, estimated_noise), axis=1), split,
+                           detail(values, weight, count, noise_power, xp)), axis=1)
 
 
 def records(summaries, *, diagnostics):
     # Both legacy selectors now expose the same units for every quality gate.
     from .split_blur import METHOD, REASONS
-    return [dict(sharpness=float(score), sharpness_normalized=float(score),
+    from .detail_sharpness import METHOD as DETAIL_METHOD
+    return [dict(detail_sharpness=float(support[12]) if support[12] >= 0 else None,
+                 detail_sharpness_tiles=int(support[13]), detail_sharpness_method=DETAIL_METHOD,
+                 sharpness=float(score), sharpness_normalized=float(score),
                  sharpness_pixels=int(count), sharpness_contrast=float(contrast),
                  sharpness_noise=float(noise) if diagnostics else None,
                  sharpness_algorithm=ALGORITHM,
@@ -177,7 +182,9 @@ def records(summaries, *, diagnostics):
                  sharpness_split_status="estimated" if confidence >= .6 else "unavailable",
                  sharpness_split_reason=REASONS[int(reason)],
                  sharpness_split_diagnostics=dict(fit_residual=float(residual) if residual >= 0 else None,
-                     edge_counts=[int(v) for v in support[:4]], tile_counts=[int(v) for v in support[4:]]))
+                     edge_counts=[int(v) for v in support[:4]], tile_counts=[int(v) for v in support[4:8]],
+                     focus_range=list(map(float,support[8:10])) if support[8]>=0 else None,
+                     motion_range=list(map(float,support[10:12])) if support[10]>=0 else None))
             for score, count, contrast, noise, focus, motion, confidence, reason, residual, *support in summaries]
 
 

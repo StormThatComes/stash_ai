@@ -62,6 +62,9 @@ def read_labels(db, labels):
 
 
 def measurements(quality, mode):
+    if mode == 'detail':
+        score = quality.get('detail_sharpness')
+        return ('detail', (score,)) if valid(score) and score <= 100 else ('detail_unavailable', ())
     selected = gate_quality(quality, mode)
     if mode == 'legacy' or not estimated(selected):
         return 'overall', (quality['sharpness'],)
@@ -114,20 +117,21 @@ def calibrate(groups, data, max_sharp_reject_rate):
         if kind == 'face':
             baseline['profile_min_sharpness'] = settings['profile_min_sharpness']
         result = {'configured': dict(settings=baseline, holdout=score(partitions['holdout'], baseline, kind))}
-        for mode in (('legacy', 'split', MODE) if kind == 'face' else ('legacy', 'split')):
+        for mode in (('legacy', 'detail', 'split', MODE) if kind == 'face' else ('legacy', 'detail', 'split')):
             overall, split = [], []
             for label, quality in partitions['train']:
                 if kind == 'body' and quality['sharpness_pixels'] == 0:
                     continue
                 source, scores = measurements(quality, mode)
-                if source != 'overall':
+                if source in ('primary', 'retry'):
                     split.append((label, scores))
                 elif not (quality.get('face_profile') and baseline.get('profile_min_sharpness') is not None):
-                    overall.append((label, scores))
+                    # An unavailable detail score passes exactly the disabled floor.
+                    overall.append((label, (0,) if source == 'detail_unavailable' else scores))
             candidate = dict(baseline, sharpness_mode=mode)
             fitted = {}
             branches = [(overall, ('min_sharpness',))]
-            if mode != 'legacy':
+            if mode in ('split', MODE):
                 branches.append((split, ('min_focus_sharpness', 'min_motion_sharpness')))
             for samples, fields in branches:
                 thresholds = fit(samples, fields, max_sharp_reject_rate)

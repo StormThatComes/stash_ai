@@ -16,8 +16,8 @@ from .tune_sharpness import EDITABLE
 PMPOSE_SWITCHES = ('pose.deduplication.enabled',)
 
 CHOICES = {
-    'face.quality.sharpness_mode': ('legacy', 'split', 'split_with_retry'),
-    'body.collection.sharpness_mode': ('legacy', 'split'),
+    'face.quality.sharpness_mode': ('legacy', 'detail', 'split', 'split_with_retry'),
+    'body.collection.sharpness_mode': ('legacy', 'detail', 'split'),
     'face.detector.backend': ('scrfd_10g', 'scrfd_2_5g', 'yunet', 'retinaface_r50'),
     'pose.detector.backend': ('rfdetr_xl', 'dfine_x', 'dfine_l', 'yolo', 'rtmo'),
     'pose.estimator.backend': ('vitpose_plus_large', 'pmpose', 'sapiens', 'yolo', 'rtmo'),

@@ -14,7 +14,7 @@ def _face(c):
     has_band = False
     all_paths = []
     for key in FACE_FIELDS:
-        if key == "min_sharpness" and any(c.value(scope+"sharpness_mode") in SPLIT_MODES for scope in ("face.quality.", QUERY, ANCHOR)):
+        if key == "min_sharpness" and (len({c.value(scope+"sharpness_mode") for scope in ("face.quality.", QUERY, ANCHOR)}) > 1 or any(c.value(scope+"sharpness_mode") in SPLIT_MODES for scope in ("face.quality.", QUERY, ANCHOR))):
             continue  # legacy fallback floors do not describe the split quality band
         scan, query, anchor = 'face.quality.' + key, QUERY + key, ANCHOR + key
         all_paths.extend((scan, query, anchor))
@@ -51,7 +51,7 @@ def _face(c):
 def _pose(c):
     collection, anchor = 'body.collection.', 'matching.body.anchors.'
     for key in ('min_person_pixels', 'min_sharpness', 'min_keypoints'):
-        if key == 'min_sharpness' and any(c.value(scope+'sharpness_mode') == 'split' for scope in (collection, anchor)):
+        if key == 'min_sharpness' and (c.value(collection+'sharpness_mode') != c.value(anchor+'sharpness_mode') or any(c.value(scope+'sharpness_mode') == 'split' for scope in (collection, anchor))):
             continue
         first, second = collection + key, anchor + key
         if c.value(second) is not None and c.value(second) > 0:

@@ -387,9 +387,9 @@ class SapiensIDFaces(YuNetDetector):
     def observation_quality(self, image, face):
         self._owner()
         person = self._person(image, face)
-        from .body_collection import quality, public_person
+        from .body_collection import quality, public_person, inspection_quality
         measured=quality(image,person,self.frame_people,self.config.data['sapiensid']['collection'], self.resize)[0] if person else {}
-        return {'identity_input': input_contract(self.config), 'person': public_person(person), 'quality': measured,
+        return {'identity_input': input_contract(self.config), 'person': public_person(person), 'quality': inspection_quality(measured, self.config),
                 'identity_rejection': None if person else 'person_face_association_unavailable'}
 
     def _person_geometry(self, image, face):
