@@ -1,0 +1,347 @@
+"""Native command builder shared by the standalone CLI and related inspector windows."""
+from copy import deepcopy
+from functools import partial
+import os
+import sqlite3
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from .config import load
+from .goal_builder_catalogue import Catalogue, context as catalogue_context
+from .goal_builder_gallery import Gallery
+from .goal_builder_plan import OPTIONS, Plan, command, command_parser
+from .inspection_runtime import Worker
+
+
+class GoalBuilder:
+    def __init__(self, window, catalogue):
+        self.window, self.catalogue = window, catalogue
+        self.plan = Plan()
+        self.parser = command_parser()
+        self.worker = Worker('solver-goal-validation')
+        self.saved = deepcopy(self.plan)
+        self.shell = tk.StringVar(window, 'PowerShell' if os.name == 'nt' else 'Bash')
+        self.message = tk.StringVar(window)
+        window.title('Solver goal builder')
+        window.geometry('1120x780')
+        bar = ttk.Frame(window, padding=4)
+        bar.pack(fill='x')
+        for label, action in [('Open draft…', self.open_draft), ('Save draft…', self.save),
+                              ('Settings…', self.settings)]:
+            ttk.Button(bar, text=label, command=action).pack(side='left', padx=2)
+        self.source = ttk.Label(bar)
+        self.source.pack(side='left', padx=8)
+        panes = ttk.Panedwindow(window, orient='horizontal')
+        panes.pack(fill='both', expand=True)
+        self.gallery = Gallery(panes, catalogue, self.message.set)
+        panes.add(self.gallery, weight=3)
+        right = ttk.Frame(panes, padding=5)
+        panes.add(right, weight=2)
+        for label, actions in [
+            ('Performer goals', [('New merge group', self.merge), ('Move to group', self.move),
+                                 ('Split performer', self.split)]),
+            ('Selected observations', [('Add split examples', self.examples),
+                                       ('Include in group', lambda: self.label('include')),
+                                       ('Exclude from group', lambda: self.label('exclude'))])]:
+            frame = ttk.LabelFrame(right, text=label, padding=3)
+            frame.pack(fill='x', pady=2)
+            for title, action in actions:
+                ttk.Button(frame, text=title, command=partial(self.edit, action)).pack(side='left')
+        ttk.Label(right, text='For split examples, select one sample per different person. Assigned examples must '
+                             'resolve to different existing performers. Withheld samples are allowed.',
+                  wraplength=410).pack(anchor='w', pady=5)
+        tree_frame = ttk.Frame(right)
+        tree_frame.pack(fill='both', expand=True)
+        self.tree = ttk.Treeview(tree_frame, show='tree', selectmode='browse')
+        scroll = ttk.Scrollbar(tree_frame, command=self.tree.yview)
+        scroll.pack(side='right', fill='y')
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(fill='both', expand=True)
+        self.tree.bind('<Double-Button-1>', self.inspect_goal)
+        ttk.Button(right, text='Remove selected item', command=lambda: self.edit(self.remove)).pack(anchor='w')
+        bottom = ttk.Frame(window, padding=5)
+        bottom.pack(fill='x')
+        self.preview = tk.Text(bottom, height=3, width=70, wrap='word', state='disabled')
+        self.preview.pack(fill='x')
+        controls = ttk.Frame(bottom)
+        controls.pack(fill='x')
+        choice = ttk.Combobox(controls, textvariable=self.shell, values=('PowerShell','Bash'), width=12, state='readonly')
+        choice.pack(side='left')
+        choice.bind('<<ComboboxSelected>>', lambda _: self.refresh())
+        self.copy_button = ttk.Button(controls, text='Copy command', command=lambda: self.check(copy=True))
+        self.copy_button.pack(side='left', padx=4)
+        ttk.Label(controls, textvariable=self.message, wraplength=800).pack(side='left', padx=3)
+        self.refresh()
+        self.timer = window.after(50, self.poll)
+        window.protocol('WM_DELETE_WINDOW', self.close)
+        window.bind('<Destroy>', self.destroyed, add='+')
+
+    def poll(self):
+        self.gallery.poll()
+        self.worker.poll()
+        self.timer = self.window.after(50, self.poll)
+
+    def close(self):
+        if not self.discard():
+            return
+        self.window.destroy()
+
+    def destroyed(self, event):
+        if event.widget is self.window:
+            self.window.after_cancel(self.timer)
+            self.gallery.close()
+            self.worker.close()
+
+    def discard(self):
+        return self.plan == self.saved or messagebox.askyesno('Solver draft', 'Discard unsaved goal changes?',
+                                                            parent=self.window)
+
+    def edit(self, action):
+        try:
+            action()
+            self.refresh()
+        except ValueError as error:
+            self.message.set(str(error))
+
+    def portraits(self):
+        if self.gallery.performer:
+            return [self.gallery.performer]
+        return list(self.gallery.selected_people)
+
+    def merge(self):
+        self.plan.add_members(self.portraits())
+        self.gallery.selected_people.clear()
+        self.gallery.load(self.gallery.offset)
+
+    def selected_node(self):
+        items = self.tree.selection()
+        if not items:
+            raise ValueError('Select a goal or member in the plan.')
+        return self.nodes[items[0]]
+
+    def group(self):
+        group, _, _ = self.selected_node()
+        if isinstance(group, str):
+            raise ValueError('Select the destination merge group.')
+        return group
+
+    def move(self):
+        target = self.group()
+        people = self.portraits()
+        for group in self.plan.groups:
+            if group is not target and (group.include or group.exclude) and set(group.members) <= set(people):
+                raise ValueError('Remove or reassign this group’s observation labels before moving its last member.')
+        self.plan.add_members(people, target, move=True)
+        self.gallery.selected_people.clear()
+        self.gallery.load(self.gallery.offset)
+
+    def split(self):
+        people = self.portraits()
+        if len(people) != 1:
+            raise ValueError('Select one performer to split.')
+        self.plan.add_split(people[0], [])
+        if self.gallery.performer != people[0]:
+            self.gallery.browse(people[0])
+
+    def examples(self):
+        if not self.gallery.performer or not self.gallery.selected_samples:
+            raise ValueError('Open a performer portrait and select sample tiles first.')
+        self.plan.add_split(self.gallery.performer, self.gallery.selected_samples)
+
+    def label(self, kind):
+        self.plan.label(self.group(), kind, list(self.gallery.selected_samples))
+
+    def remove(self):
+        goal, kind, value = self.selected_node()
+        if isinstance(goal, str):
+            if kind:
+                self.plan.splits[goal].remove(value)
+            else:
+                del self.plan.splits[goal]
+        elif kind == 'members' and len(goal.members) == 1 and (goal.include or goal.exclude):
+            raise ValueError('Select the group itself to remove its last member and observation labels.')
+        elif not kind or kind == 'members' and len(goal.members) == 1:
+            self.plan.groups.remove(goal)
+        else:
+            getattr(goal, kind).remove(value)
+
+    def inspect_goal(self, _event):
+        if not self.tree.selection():
+            return
+        goal, kind, value = self.selected_node()
+        if isinstance(goal, str):
+            self.gallery.browse(goal)
+        elif kind == 'members':
+            self.gallery.browse(value)
+
+    def refresh(self):
+        self.worker.invalidate()
+        self.source.configure(text=f'Scope {self.catalogue.scope} · {self.catalogue.config.database.name}')
+        old = self.tree.selection()
+        self.tree.delete(*self.tree.get_children())
+        self.nodes = {}
+        def node(parent, key, text, data):
+            self.tree.insert(parent, 'end', iid=key, text=text, open=True)
+            self.nodes[key] = data
+        for index, group in enumerate(self.plan.groups):
+            key = f'g{index}'
+            node('', key, f'Merge {index+1} · '+', '.join(group.members), (group, None, None))
+            for kind, prefix in [('members','Performer'), ('include','Include'), ('exclude','Exclude')]:
+                for item in getattr(group, kind):
+                    node(key, f'{key}-{kind}-{item}', f'{prefix} {item}', (group, kind, item))
+        for performer, examples in self.plan.splits.items():
+            key = 's'+performer
+            node('', key, 'Split performer '+performer, (performer, None, None))
+            for oid in examples:
+                node(key, f'{key}-{oid}', 'Different person · '+oid, (performer, 'examples', oid))
+        if old and self.tree.exists(old[0]):
+            self.tree.selection_set(old[0])
+        self.message.set('')
+        args = self.plan.arguments(self.catalogue.context)
+        try:
+            parsed = self.parser.parse_args(args)
+            if parsed.max_trials < 1:
+                raise ValueError('Total trial budget must be positive.')
+            self.check()
+        except ValueError as error:
+            self.copy_button.state(['disabled'])
+            self.message.set(str(error) if self.nodes else 'Select portraits to build a goal.')
+        self.command_text = command(args, self.shell.get()) if self.nodes else ''
+        self.preview.configure(state='normal')
+        self.preview.delete('1.0', 'end')
+        self.preview.insert('1.0', self.command_text)
+        self.preview.configure(state='disabled')
+
+    def check(self, copy=False):
+        self.copy_button.state(['disabled'])
+        self.message.set('Checking goals against the retained database…')
+        def done(_):
+            self.copy_button.state(['!disabled'])
+            self.message.set('Goal selectors checked.')
+            if copy:
+                self.window.clipboard_clear()
+                self.window.clipboard_append(self.command_text)
+                self.message.set('Copied '+self.shell.get()+' command.')
+        self.worker.request(partial(self.catalogue.validate, deepcopy(self.plan), full=copy), done,
+                            lambda error: self.message.set(str(error)))
+
+    def save(self):
+        path = filedialog.asksaveasfilename(parent=self.window, defaultextension='.json',
+                                           filetypes=[('Solver draft', '*.json')])
+        if path:
+            try:
+                self.plan.save(path, self.catalogue.context)
+                self.saved = deepcopy(self.plan)
+                self.message.set('Saved draft · '+Path(path).name)
+            except (OSError, ValueError) as error:
+                self.message.set(str(error))
+
+    def open_draft(self):
+        path = filedialog.askopenfilename(parent=self.window, filetypes=[('Solver draft', '*.json')])
+        if path:
+            try:
+                plan = Plan.read(path, self.catalogue.context)
+                if self.discard():
+                    self.plan = plan
+                    self.saved = deepcopy(plan)
+                    self.gallery.selected_people.clear()
+                    self.gallery.browse(None)
+                    self.refresh()
+            except (ValueError, OSError) as error:
+                self.message.set(str(error))
+
+    def settings(self):
+        window = tk.Toplevel(self.window)
+        window.title('Solver settings')
+        window.transient(self.window)
+        window.grab_set()
+        fields = {}
+        context = self.catalogue.context
+        for row, (key, label) in enumerate([('yaml','Input YAML'), ('database','Faces database'), ('scope','Stash scope'),
+                                           *OPTIONS.items()]):
+            ttk.Label(window, text=label).grid(row=row, column=0, sticky='w', padx=5)
+            var = fields[key] = tk.StringVar(window, context.get(key, self.plan.options.get(key, '')))
+            if key == 'yaml-mode':
+                entry = ttk.Combobox(window, values=('', 'full', 'diff'), textvariable=var, state='readonly')
+            else:
+                entry = ttk.Entry(window, textvariable=var, width=47)
+            entry.grid(row=row, column=1, sticky='ew', pady=2)
+            if key in ('yaml', 'database', 'checkpoint', 'output', 'yaml-output'):
+                def choose(k=key, v=var):
+                    picker = filedialog.askopenfilename if k in ('yaml','database') else filedialog.asksaveasfilename
+                    if path := picker(parent=window):
+                        v.set(path)
+                ttk.Button(window, text='Browse…', command=choose).grid(row=row, column=2)
+        row = len(fields)
+        first = tk.BooleanVar(window, self.plan.goal_first)
+        resume = tk.BooleanVar(window, self.plan.resume)
+        for title, variable in [('Screen goals first',first), ('Resume checkpoint',resume)]:
+            ttk.Checkbutton(window, text=title, variable=variable).grid(row=row, column=1, sticky='w')
+            row += 1
+        error = ttk.Label(window, wraplength=430)
+        error.grid(row=row, columnspan=3)
+        def apply():
+            values = {key: v.get().strip() for key,v in fields.items()}
+            try:
+                catalogue = self.catalogue
+                if any(values[key] != context[key] for key in ('yaml', 'database', 'scope')):
+                    config = load(values['yaml'] or None, database=values['database'] or None, solver_profile=True)
+                    catalogue = Catalogue(config, values['scope'])
+                    # Keep existing goals bound to the same database, scope and recognition namespace.
+                    if self.nodes and (catalogue.scope, config.database, catalogue.ns) != (
+                            self.catalogue.scope, self.catalogue.config.database, self.catalogue.ns):
+                        raise ValueError('Remove existing goals before switching catalogue or scope.')
+                plan = deepcopy(self.plan)
+                plan.options = {key: values[key] for key in OPTIONS if values[key]}
+                plan.goal_first, plan.resume = first.get(), resume.get()
+                # Validate settings even for a draft with no goals or a split still being assembled.
+                probe = Plan(groups=[], options=plan.options, goal_first=plan.goal_first, resume=plan.resume)
+                probe.add_members(['1'])
+                self.parser.parse_args(probe.arguments(catalogue.context))
+                if catalogue is not self.catalogue:
+                    self.catalogue = self.gallery.catalogue = catalogue
+                    self.gallery.selected_people.clear()
+                    self.gallery.browse(None)
+                self.plan = plan
+                self.refresh()
+                window.destroy()
+            except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+                error.configure(text=str(exc))
+        ttk.Button(window, text='Apply', command=apply).grid(row=row+1, column=1, sticky='e', pady=5)
+
+
+def open_for(parent, config, scope, *, performers=(), observations=(), scene=None, pair=False):
+    """Related Tk inspectors share one editor per catalogue, including child/graph windows."""
+    root = parent._root()
+    key = catalogue_context(config, scope)
+    editor = next((widget.solver_builder for widget in root.winfo_children()
+                   if hasattr(widget, 'solver_builder') and widget.solver_builder.catalogue.context == key), None)
+    if editor is None:
+        if config.source_path:
+            config = load(config.source_path, database=config.database, solver_profile=True)
+        catalogue = Catalogue(config, scope)
+        window = tk.Toplevel(root)
+        editor = window.solver_builder = GoalBuilder(window, catalogue)
+    editor.window.deiconify()
+    editor.window.lift()
+    if pair:
+        editor.edit(lambda: editor.plan.add_members(performers))
+    elif performers or observations or scene:
+        gallery = editor.gallery
+        gallery.scene.set(scene or '')
+        gallery.search.set('')
+        gallery.selected_people = dict.fromkeys(performers)
+        gallery.browse(performers[0] if len(performers) == 1 else None, observations)
+    return editor
+
+
+def execute(args, config):
+    catalogue = Catalogue(config, args.scope)
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        raise RuntimeError('Solver builder requires a graphical desktop. Check with python -m tkinter.') from error
+    GoalBuilder(root, catalogue)
+    root.mainloop()
+    return 0

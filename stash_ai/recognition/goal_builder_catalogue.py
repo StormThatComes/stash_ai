@@ -1,0 +1,179 @@
+"""Page the local portrait catalogue and the physical samples used by split goals."""
+from contextlib import closing
+from io import BytesIO
+
+from PIL import Image
+
+from .body_reports import observation_contract
+from .identity_inspection import _image
+from .identity_report import _select
+from .inspection_policy import selection
+from .inspection_runtime import open_readonly, check_cancelled
+from .merge_observation_exclusions import resolve as resolve_labels
+from .models import namespace
+from .performer_splits import freeze as freeze_splits
+
+PAGE = 12
+
+
+def context(config, scope):
+    return dict(database=str(config.database), yaml=str(config.source_path or ''), scope=scope,
+                namespace=namespace(config))
+
+
+class Catalogue:
+    def __init__(self, config, scope=None):
+        self.config = config
+        self.ns = namespace(config)
+        with closing(open_readonly(config.database)) as db:
+            if scope:
+                if not db.execute('SELECT 1 FROM scans WHERE scope=? AND namespace=? LIMIT 1', (scope, self.ns)).fetchone():
+                    raise ValueError('No retained scans for this scope and model namespace.')
+            else:
+                scopes = list(db.execute('SELECT DISTINCT scope FROM scans WHERE namespace=? LIMIT 2', (self.ns,)))
+                if len(scopes) != 1:
+                    raise ValueError('Select a database with one retained Stash scope or specify --scope.')
+                scope = scopes[0][0]
+        self.context = context(config, scope)
+        self.scope = scope
+
+    def _members(self, db, *, scene=None, person=None, physical=False):
+        parts, params = [], []
+        kinds = [('face', 'observations', 'members')]
+        if observation_contract(db, self.config) is not None:
+            kinds.append(('body', 'body_observations', 'body_members'))
+        for kind, table, members in kinds:
+            current, args = selection(self.config, kind)
+            where = ["s.scope=?", "s.namespace=?", "s.status='complete'", "s.cursor=s.total", current]
+            params.extend((self.scope, self.ns, *args))
+            if scene:
+                where.append('s.scene=?')
+                params.append(scene)
+            if person:
+                where.append('m.person=?')
+                params.append(person)
+            if kind == 'body':
+                where.append("m.status='accepted'")
+                if physical:
+                    # A linked face accepted by this owner already represents this sample.
+                    where.append('NOT EXISTS (SELECT 1 FROM observations f JOIN members fm ON fm.observation=f.id '
+                                 'WHERE f.id=o.face AND f.scan=o.scan AND f.cue=o.cue AND fm.person=m.person)')
+            columns = f"m.person,o.id,s.scene,o.cue,o.seconds,'{kind}' AS kind,(o.crop IS NOT NULL) AS has_crop"
+            parts.append(f'SELECT {columns} FROM {table} o JOIN scans s ON s.id=o.scan '
+                         f'JOIN {members} m ON m.observation=o.id WHERE ' + ' AND '.join(where))
+        return ' UNION ALL '.join(parts), params
+
+    def portraits(self, search='', scene='', offset=0):
+        with closing(open_readonly(self.config.database)) as db:
+            sql = ('SELECT p.id,p.performer FROM people p WHERE p.scope=? AND p.namespace=? '
+                   "AND p.performer<>'' AND NOT EXISTS (SELECT 1 FROM identity_merges WHERE source=p.id)")
+            params = [self.scope, self.ns]
+            if search:
+                sql += ' AND p.performer LIKE ?'
+                params.append('%' + search + '%')
+            if scene:
+                members, args = self._members(db, scene=scene)
+                sql += ' AND p.id IN (SELECT person FROM (' + members + '))'
+                params.extend(args)
+            rows = db.execute(sql + ' ORDER BY length(p.performer),p.performer,p.id LIMIT ? OFFSET ?',
+                              (*params, PAGE+1, offset)).fetchall()
+            cards = []
+            for person, performer in rows[:PAGE]:
+                check_cancelled()
+                portrait = db.execute("SELECT image FROM portraits WHERE id=(SELECT id FROM portraits WHERE scope=? AND person=? AND image IS NOT NULL "
+                                      "AND status IN ('published','selected','candidate') ORDER BY "
+                                      "CASE status WHEN 'published' THEN 0 WHEN 'selected' THEN 1 ELSE 2 END,rowid DESC LIMIT 1)",
+                                      (self.scope, person)).fetchone()
+                image = None
+                if portrait:
+                    try:
+                        with Image.open(BytesIO(portrait[0])) as source:
+                            source.thumbnail((104, 100))
+                            image = source.convert('RGB')
+                    except (ValueError, OSError, Image.DecompressionBombError):
+                        pass
+                if image is None:
+                    # Limit crop reads to one compatible sample when no portrait has been retained.
+                    members, args = self._members(db, person=person, scene=scene)
+                    row = db.execute('SELECT kind,id FROM ('+members+') WHERE has_crop LIMIT 1', args).fetchone()
+                    if row:
+                        image = self._crop(db, *row)
+                cards.append((performer, 'Performer '+performer, image))
+            return cards, len(rows) > PAGE
+
+    @staticmethod
+    def _linked_body(db, face, contract):
+        if contract is None:
+            return None
+        row = db.execute("SELECT b.id FROM body_observations b JOIN body_members bm ON bm.observation=b.id "
+                         "JOIN observations f ON f.id=b.face AND f.scan=b.scan AND f.cue=b.cue "
+                         "JOIN members fm ON fm.observation=f.id AND fm.person=bm.person "
+                         "WHERE b.face=? AND b.contract=? AND bm.status='accepted' "
+                         "ORDER BY (b.crop IS NOT NULL) DESC,b.id LIMIT 1", (face, contract)).fetchone()
+        return row[0] if row else None
+
+    def _crop(self, db, kind, oid, size=(104, 100), linked=None):
+        scope = dict(scope=self.scope, namespace=self.ns)
+        image, _ = _image(db, scope, kind, oid)
+        if image is None and linked:
+            image, _ = _image(db, scope, 'body', linked)
+        if image is not None:
+            image.thumbnail(size, Image.Resampling.LANCZOS)
+        return image
+
+    def samples(self, performer, scene='', offset=0):
+        with closing(open_readonly(self.config.database)) as db:
+            _, person = _select(db, self.ns, None, performer, self.scope)
+            members, args = self._members(db, person=person['id'], scene=scene, physical=True)
+            rows = list(db.execute('SELECT * FROM ('+members+') ORDER BY length(scene),scene,cue,kind,id LIMIT ? OFFSET ?',
+                                   (*args, PAGE+1, offset)))
+            cards = []
+            contract = observation_contract(db, self.config)
+            for row in rows[:PAGE]:
+                check_cancelled()
+                linked = self._linked_body(db, row['id'], contract) if row['kind'] == 'face' else None
+                kind = 'face + body' if linked else row['kind']
+                caption = f"Scene {row['scene']} · {row['seconds']:.1f}s\n{kind} · cue {row['cue']}"
+                cards.append((row['id'], caption, self._crop(db, row['kind'], row['id'], linked=linked)))
+            return cards, len(rows) > PAGE
+
+    def zoom(self, observation):
+        with closing(open_readonly(self.config.database)) as db:
+            contract = observation_contract(db, self.config)
+            for kind in ('face', 'body'):
+                if kind == 'body' and contract is None:
+                    continue
+                linked = self._linked_body(db, observation, contract) if kind == 'face' else None
+                image = self._crop(db, kind, observation, (960, 720), linked)
+                if image is not None:
+                    return image
+        raise ValueError('No retained crop for this observation.')
+
+    def validate(self, plan, *, full=True):
+        """Use the solver's alias, sample ownership and physical label rules before copying."""
+        owners = {}
+        with closing(open_readonly(self.config.database)) as db:
+            for index, group in enumerate(plan.groups):
+                for performer in group.members:
+                    _, person = _select(db, self.ns, None, performer, self.scope)
+                    if owners.setdefault(person['id'], index) != index:
+                        raise ValueError(f'Performer {performer} resolves to an identity in another merge group.')
+            if not full:
+                # A plan edit only needs identity lookups. Materialize replay inputs on explicit copy.
+                for performer in plan.splits:
+                    _, person = _select(db, self.ns, None, performer, self.scope)
+                    if person['id'] in owners:
+                        raise ValueError(f'Performer {performer} is targeted for both merging and splitting.')
+                return
+            if plan.splits:
+                freeze_splits(db, self.config, self.scope, plan.splits.items(), owners)
+            claimed, forbidden = {}, set()
+            for kind in ('exclude', 'include'):
+                pairs = [(g.members[0], oid) for g in plan.groups for oid in getattr(g, kind)]
+                for label in resolve_labels(db, self.config, pairs, self.scope, owners, positive=kind=='include'):
+                    group = label['set']
+                    for oid in label['observation_ids']:
+                        if kind == 'exclude':
+                            forbidden.add((group, oid))
+                        elif (group, oid) in forbidden or claimed.setdefault(oid, group) != group:
+                            raise ValueError('Contradictory labels for a linked physical observation.')

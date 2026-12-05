@@ -20,6 +20,7 @@ class PerformerInspector(Inspector):
         ttk.Button(bar, text='Graph…', command=self.open_graph).pack(side='left')
         ttk.Button(bar, text='Performer…', command=self.change_performer).pack(side='left')
         ttk.Button(bar, text='Inspect scene', command=self.open_scene).pack(side='left')
+        ttk.Button(bar, text='Solver builder…', command=self.open_builder).pack(side='left')
         self.kind = ttk.Combobox(bar, values=['All', 'face', 'body'], width=6, state='readonly')
         self.kind.set('All'); self.kind.pack(side='left')
         self.kind.bind('<<ComboboxSelected>>', lambda _: self.search())
@@ -35,6 +36,7 @@ class PerformerInspector(Inspector):
         self.summary_label.grid(row=2, column=0, columnspan=2, sticky='w')
 
     def search(self):
+        self.summary_data = None
         super().search()
         self.metadata_worker.request(partial(summary, self.reader), self.show_summary, self.error)
 
@@ -76,6 +78,19 @@ class PerformerInspector(Inspector):
         if selected and selected[0] in self.rows:
             self.detail_reader = self.rows[selected[0]].get('reader', self.reader)
         super().select(event)
+
+    def open_builder(self):
+        from .goal_builder_window import open_for
+        if not self.summary_data:
+            self.status.set('Load a performer first.')
+            return
+        person = self.summary_data['person']
+        try:
+            open_for(self.root, self.reader.config, person['scope'],
+                     performers=[person['performer']] if person['performer'] else [],
+                     observations=self.selected_observation_ids())
+        except (ValueError, OSError) as error:
+            self.error(error)
 
     def open_graph(self):
         from .inspection_graph_window import GraphWindow

@@ -44,6 +44,22 @@ See [solver report interpretation](solver-report.md) for JSON fields and blocker
 [parallel execution](solver-parallel.md) for CPU/RAM controls and
 [feasibility and checkpoints](solver-feasibility.md) for recovery.
 
+## Build a command from portraits
+
+Launch the desktop builder from the repository directory with the same recognition YAML and faces database used for the scans.
+
+```powershell
+python stash_ai.py recognition solver-builder --face-config facial_recognition.yml
+```
+
+Use `--faces-db` to select another database and `--scope` when it contains more than one Stash scope. The gallery reads retained portraits and crops a page at a time. Filter by performer ID or scene, select portraits across pages, and choose **New merge group**. Each group becomes one `--performer-set`. To move selected performers into another group, select that group in the plan and use **Move to group**.
+
+Choose **Split performer** for a mixed identity. Double-click its portrait to browse samples in scene and cue order. Select one sample per different person and click **Add split examples**, or leave the split without examples. A face and its linked, accepted body are one sample. Double-click a sample to enlarge its retained image. See the [split criteria](#split-a-performer-containing-different-people) below.
+
+**Solver builder…** in Inspect Scene and Inspect Performer transfers the selected performers and observations. To label an observation, select its destination merge group and choose **Include in group** or **Exclude from group**. A single-performer group can hold these labels. **Add pair to solver** in Compare performers creates a merge group for the displayed pair. Related inspector windows share the editor for their database, YAML and scope.
+
+**Settings…** controls the trial and resource budgets, goal-first screening, checkpoint/resume, report path and full or diff YAML export. **Save draft…** stores the editable goals and settings in a JSON file for the current catalogue. You can save a split while still picking its examples. **Copy command** checks the goals against retained evidence and copies the command for PowerShell or Bash. Run it from the repository directory when ready.
+
 ## Split a performer containing different people
 
 Use `--split-performer` when an existing Stash performer groups observations

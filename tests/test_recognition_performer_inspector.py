@@ -115,3 +115,76 @@ def test_desktop_performer_graph_navigation_and_shutdown(tmp_path):
         assert graph not in ui.visual_windows
     finally:
         ui.close();root.destroy();del ui,root;gc.collect()
+
+
+def test_solver_builder_shares_inspector_goals_and_copies_validated_command(tmp_path, monkeypatch):
+    import gc
+    import os
+    import time
+    import shlex
+    import yaml
+    import pytest
+    tk = pytest.importorskip('tkinter')
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        if os.environ.get('STASH_AI_DESKTOP_TEST'):
+            raise
+        pytest.skip('No graphical desktop')
+    from stash_ai.recognition.goal_builder_window import open_for, filedialog
+    from stash_ai.recognition.performer_window import PerformerInspector
+    from tests.test_recognition_observation_exclusions import linked_fixture
+    config, faces, _, _ = linked_fixture(tmp_path)
+    config.source_path.write_text(yaml.safe_dump({**config.data, 'version': 1}))
+    ui = PerformerInspector(root, IdentityReader(config, performer_id='900', scope='scope'), '900')
+    def wait(predicate):
+        deadline = time.monotonic() + 8
+        while not predicate() and time.monotonic() < deadline:
+            root.update()
+            time.sleep(.01)
+        assert predicate()
+    try:
+        wait(lambda: ui.summary_data and ui.rows)
+        ui.open_builder()
+        builder = open_for(root, config, 'scope')
+        assert builder.gallery.performer == '900'
+        wait(lambda: len(builder.gallery.tiles.winfo_children()) == 3)
+        builder.gallery.clear()
+        wait(lambda: len(builder.gallery.tiles.winfo_children()) == 3)
+        for tile in builder.gallery.tiles.winfo_children()[:2]:
+            tile.invoke()
+        builder.edit(builder.examples)
+        assert builder.plan.splits['900'] == faces[:2]
+        from stash_ai.recognition.performer_window import open_window
+        from stash_ai.recognition.scene_window import SceneInspector
+        from stash_ai.recognition.scene_inspection import SceneReader
+        child = open_window(ui, SceneInspector, SceneReader(config, '2', scope='scope'))
+        wait(lambda: child.merge_groups)
+        child.open_builder()
+        child.compare_performers()
+        comparison = child.merge_window
+        from stash_ai.recognition.inspection_pair_evidence import find_identity
+        comparison.set_b(find_identity(child.reader, 'scope', '902'))
+        comparison.add_goal.invoke()
+        assert open_for(child.root, config, 'scope') is builder
+        assert builder.plan.groups[0].members == ['901', '902']
+        wait(lambda: builder.copy_button.instate(['!disabled']))
+        builder.shell.set('Bash')
+        builder.refresh()
+        wait(lambda: builder.copy_button.instate(['!disabled']))
+        builder.copy_button.invoke()
+        wait(lambda: builder.message.get().startswith('Copied'))
+        parsed = parser().parse_args(shlex.split(root.clipboard_get())[3:])
+        assert parsed.performer_set == [['901','902']]
+        assert parsed.split_performer == [('900', tuple(faces[:2]))]
+        draft = tmp_path / 'draft.json'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_: str(draft))
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_: str(draft))
+        builder.save()
+        builder.open_draft()
+        assert builder.plan.splits['900'] == faces[:2]
+        builder.close()
+    finally:
+        ui.close()
+        root.destroy()
+        gc.collect()
