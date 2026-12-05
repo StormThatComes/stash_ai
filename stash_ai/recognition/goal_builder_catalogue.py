@@ -71,10 +71,14 @@ class Catalogue:
             if search:
                 sql += ' AND p.performer LIKE ?'
                 params.append('%' + search + '%')
+            members, args = self._members(db, scene=scene, physical=True)
             if scene:
-                members, args = self._members(db, scene=scene)
+                # Read owners once for the selected scene.
                 sql += ' AND p.id IN (SELECT person FROM (' + members + '))'
-                params.extend(args)
+            else:
+                # Probe the membership indexes per owner and stop at the first displayable sample.
+                sql += ' AND EXISTS (SELECT 1 FROM (' + members + ') sample WHERE sample.person=p.id)'
+            params.extend(args)
             rows = db.execute(sql + ' ORDER BY length(p.performer),p.performer,p.id LIMIT ? OFFSET ?',
                               (*params, PAGE+1, offset)).fetchall()
             cards = []

@@ -5,7 +5,7 @@ import os
 import sqlite3
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 
 from .config import load
 from .goal_builder_catalogue import Catalogue, context as catalogue_context
@@ -54,11 +54,15 @@ class GoalBuilder:
         tree_frame = ttk.Frame(right)
         tree_frame.pack(fill='both', expand=True)
         self.tree = ttk.Treeview(tree_frame, show='tree', selectmode='browse')
+        self.member_font = font.Font(root=window, font='TkDefaultFont')
+        self.member_font.configure(weight='bold')
+        self.tree.tag_configure('member', font=self.member_font)
         scroll = ttk.Scrollbar(tree_frame, command=self.tree.yview)
         scroll.pack(side='right', fill='y')
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(fill='both', expand=True)
         self.tree.bind('<Double-Button-1>', self.inspect_goal)
+        self.gallery.bind('<<SolverPerformerSelection>>', self.highlight_selection)
         ttk.Button(right, text='Remove selected item', command=lambda: self.edit(self.remove)).pack(anchor='w')
         bottom = ttk.Frame(window, padding=5)
         bottom.pack(fill='x')
@@ -99,8 +103,7 @@ class GoalBuilder:
 
     def edit(self, action):
         try:
-            action()
-            self.refresh()
+            self.refresh(reveal=action())
         except ValueError as error:
             self.message.set(str(error))
 
@@ -109,10 +112,15 @@ class GoalBuilder:
             return [self.gallery.performer]
         return list(self.gallery.selected_people)
 
+    def add_merge(self, people):
+        self.plan.add_members(people)
+        return people[0]
+
     def merge(self):
-        self.plan.add_members(self.portraits())
+        reveal = self.add_merge(self.portraits())
         self.gallery.selected_people.clear()
         self.gallery.load(self.gallery.offset)
+        return reveal
 
     def selected_node(self):
         items = self.tree.selection()
@@ -135,6 +143,7 @@ class GoalBuilder:
         self.plan.add_members(people, target, move=True)
         self.gallery.selected_people.clear()
         self.gallery.load(self.gallery.offset)
+        return people[0]
 
     def split(self):
         people = self.portraits()
@@ -143,6 +152,7 @@ class GoalBuilder:
         self.plan.add_split(people[0], [])
         if self.gallery.performer != people[0]:
             self.gallery.browse(people[0])
+        return people[0]
 
     def examples(self):
         if not self.gallery.performer or not self.gallery.selected_samples:
@@ -171,32 +181,61 @@ class GoalBuilder:
             return
         goal, kind, value = self.selected_node()
         if isinstance(goal, str):
-            self.gallery.browse(goal)
+            self.gallery.browse(goal, scene='')
         elif kind == 'members':
-            self.gallery.browse(value)
+            self.gallery.browse(value, scene='')
 
-    def refresh(self):
+    def highlight_selection(self, event=None):
+        # Keep the destination group selected while marking the source portraits of a move.
+        people = [self.gallery.performer] if self.gallery.performer else self.gallery.selected_people
+        highlighted = self.member_rows.keys() & people
+        for performer in self.highlighted ^ highlighted:
+            row, caption = self.member_rows[performer]
+            marker = '▶' if performer in highlighted else '✓'
+            self.tree.item(row, text=f'{marker} {caption}')
+        self.highlighted = highlighted
+        if event and people:
+            last = next(reversed(people))
+            if last in highlighted:
+                self.tree.see(self.member_rows[last][0])
+
+    def refresh(self, *, reveal=None):
         self.worker.invalidate()
         self.source.configure(text=f'Scope {self.catalogue.scope} · {self.catalogue.config.database.name}')
         old = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
         self.nodes = {}
-        def node(parent, key, text, data):
-            self.tree.insert(parent, 'end', iid=key, text=text, open=True)
+        memberships = {}
+        self.member_rows = {}
+        self.highlighted = set()
+        def node(parent, key, text, data, *, member=None, group=None):
+            tags = ()
+            if member is not None:
+                memberships[member] = group
+                self.member_rows[member] = key, text
+                text = '✓ ' + text
+                tags = ('member',)
+            self.tree.insert(parent, 'end', iid=key, text=text, open=True, tags=tags)
             self.nodes[key] = data
         for index, group in enumerate(self.plan.groups):
             key = f'g{index}'
             node('', key, f'Merge {index+1} · '+', '.join(group.members), (group, None, None))
             for kind, prefix in [('members','Performer'), ('include','Include'), ('exclude','Exclude')]:
                 for item in getattr(group, kind):
-                    node(key, f'{key}-{kind}-{item}', f'{prefix} {item}', (group, kind, item))
+                    node(key, f'{key}-{kind}-{item}', f'{prefix} {item}', (group, kind, item),
+                         member=item if kind == 'members' else None, group=f'Merge {index+1}')
         for performer, examples in self.plan.splits.items():
             key = 's'+performer
-            node('', key, 'Split performer '+performer, (performer, None, None))
+            node('', key, 'Split performer '+performer, (performer, None, None), member=performer, group='Split')
             for oid in examples:
                 node(key, f'{key}-{oid}', 'Different person · '+oid, (performer, 'examples', oid))
-        if old and self.tree.exists(old[0]):
-            self.tree.selection_set(old[0])
+        self.gallery.set_memberships(memberships)
+        self.highlight_selection()
+        selected = self.member_rows[reveal][0] if reveal in self.member_rows else next(iter(old), None)
+        if selected and self.tree.exists(selected):
+            self.tree.selection_set(selected)
+            if reveal is not None:
+                self.tree.see(selected)
         self.message.set('')
         args = self.plan.arguments(self.catalogue.context)
         try:
@@ -326,13 +365,11 @@ def open_for(parent, config, scope, *, performers=(), observations=(), scene=Non
     editor.window.deiconify()
     editor.window.lift()
     if pair:
-        editor.edit(lambda: editor.plan.add_members(performers))
+        editor.edit(partial(editor.add_merge, performers))
     elif performers or observations or scene:
         gallery = editor.gallery
-        gallery.scene.set(scene or '')
-        gallery.search.set('')
         gallery.selected_people = dict.fromkeys(performers)
-        gallery.browse(performers[0] if len(performers) == 1 else None, observations)
+        gallery.browse(performers[0] if len(performers) == 1 else None, observations, scene=scene or '')
     return editor
 
 

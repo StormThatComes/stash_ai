@@ -16,6 +16,9 @@ class Gallery(ttk.Frame):
         self.zoom_worker = Worker('solver-sample-preview')
         self.performer = None
         self.selected_people, self.selected_samples = {}, {}
+        self.memberships = {}
+        self.portrait_tiles = {}
+        self.filters = ('', '')
         self.offset = 0
         self.photos = []
         bar = ttk.Frame(self)
@@ -27,8 +30,8 @@ class Gallery(ttk.Frame):
             ttk.Label(bar, text=label).pack(side='left')
             entry = ttk.Entry(bar, width=8, textvariable=variable)
             entry.pack(side='left')
-            entry.bind('<Return>', lambda _: self.load(0))
-        ttk.Button(bar, text='Filter', command=lambda: self.load(0)).pack(side='left')
+            entry.bind('<Return>', self.apply_filters)
+        ttk.Button(bar, text='Filter', command=self.apply_filters).pack(side='left')
         self.title = ttk.Label(self)
         self.title.pack(anchor='w', pady=4)
         self.tiles = ttk.Frame(self)
@@ -55,13 +58,27 @@ class Gallery(ttk.Frame):
     def clear(self):
         self.selected.clear()
         self.selected_samples.clear()
+        self.event_generate('<<SolverPerformerSelection>>')
         self.load(self.offset)
 
-    def browse(self, performer, observations=()):
+    def apply_filters(self, _event=None):
+        search, scene = self.search.get().strip(), self.scene.get().strip()
+        if any(value and (not value.isascii() or not value.isdecimal()) for value in (scene, search)):
+            self.status('Use numeric IDs.')
+            return
+        self.filters = search, scene
+        self.load(0)
+
+    def browse(self, performer, observations=(), *, scene=None):
+        if scene is not None:
+            self.search.set('')
+            self.scene.set(scene)
+            self.filters = '', scene
         self.performer = performer
         self.selected_samples = dict.fromkeys(observations)
         self.zoom_worker.invalidate()
         self.back.state(['!disabled' if performer else 'disabled'])
+        self.event_generate('<<SolverPerformerSelection>>')
         self.load(0)
 
     def load(self, offset):
@@ -70,14 +87,11 @@ class Gallery(ttk.Frame):
         self.prev.state(['disabled'])
         for widget in self.tiles.winfo_children():
             widget.destroy()
+        self.portrait_tiles.clear()
         self.photos.clear()
         self.tip()
         self.range.configure(text='Loading…')
-        scene, search = self.scene.get().strip(), self.search.get().strip()
-        if any(value and (not value.isascii() or not value.isdecimal()) for value in (scene, search)):
-            self.worker.invalidate()
-            self.range.configure(text='Use numeric IDs.')
-            return
+        search, scene = self.filters
         if self.performer:
             read = partial(self.catalogue.samples, self.performer, scene, self.offset)
         else:
@@ -99,18 +113,37 @@ class Gallery(ttk.Frame):
         cards, more = result
         self.prev.state(['!disabled' if self.offset else 'disabled'])
         self.next.state(['!disabled' if more else 'disabled'])
-        self.range.configure(text=f' {self.offset+1}–{self.offset+len(cards)}' if cards else ' No matches')
+        empty = 'No matches'
+        if self.performer:
+            scene = self.filters[1]
+            empty = 'No current solver samples' + (f' in scene {scene}' if scene else '')
+        self.range.configure(text=f' {self.offset+1}–{self.offset+len(cards)}' if cards else empty)
         for index, (key, caption, image) in enumerate(cards):
             value = tk.BooleanVar(self, key in self.selected)
             photo = ImageTk.PhotoImage(image, master=self) if image is not None else None
             self.photos.append((value, photo))
-            tile = ttk.Checkbutton(self.tiles, text=caption if photo else caption+'\nNo retained image',
+            if photo is None:
+                caption += '\nNo retained image'
+            tile = ttk.Checkbutton(self.tiles, text=caption,
                                    variable=value, image=photo, compound='top', style='Toolbutton',
                                    command=partial(self.toggle, key, value))
+            if not self.performer:
+                self.portrait_tiles[key] = tile, caption
+                self.mark_portrait(key)
             tile.grid(row=index//3, column=index%3, sticky='nsew', padx=2, pady=2)
             tile.bind('<Double-Button-1>', lambda _, k=key: self.activate(k))
             for event in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
                 tile.bind(event, self.wheel)
+
+    def set_memberships(self, memberships):
+        self.memberships = memberships
+        for performer in self.portrait_tiles:
+            self.mark_portrait(performer)
+
+    def mark_portrait(self, performer):
+        tile, caption = self.portrait_tiles[performer]
+        group = self.memberships.get(performer)
+        tile.configure(text=f'{caption}\n✓ {group}' if group else caption)
 
     def wheel(self, event):
         down = event.num == 5 or event.delta < 0
@@ -124,6 +157,8 @@ class Gallery(ttk.Frame):
             self.selected[key] = None
         else:
             self.selected.pop(key, None)
+        if not self.performer:
+            self.event_generate('<<SolverPerformerSelection>>')
         self.tip()
 
     def activate(self, key):

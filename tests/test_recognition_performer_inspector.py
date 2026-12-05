@@ -168,6 +168,10 @@ def test_solver_builder_shares_inspector_goals_and_copies_validated_command(tmp_
         comparison.add_goal.invoke()
         assert open_for(child.root, config, 'scope') is builder
         assert builder.plan.groups[0].members == ['901', '902']
+        member = 'g0-members-901'
+        assert builder.tree.selection() == (member,)
+        assert 'member' in builder.tree.item(member, 'tags')
+        assert '✓' in builder.tree.item(member, 'text')
         wait(lambda: builder.copy_button.instate(['!disabled']))
         builder.shell.set('Bash')
         builder.refresh()
@@ -183,6 +187,39 @@ def test_solver_builder_shares_inspector_goals_and_copies_validated_command(tmp_
         builder.save()
         builder.open_draft()
         assert builder.plan.splits['900'] == faces[:2]
+        gallery = builder.gallery
+        gallery.browse(None, scene='')
+        wait(lambda: '902' in gallery.portrait_tiles)
+        def tile(performer):
+            return gallery.portrait_tiles[performer][0]
+        assert '✓ Merge 1' in tile('901').cget('text')
+        assert '✓ Split' in tile('900').cget('text')
+        builder.tree.selection_set('g0')
+        tile('902').invoke()
+        assert '▶' in builder.tree.item('g0-members-902', 'text')
+        assert builder.tree.selection() == ('g0',)
+        builder.tree.selection_set('g0-members-902')
+        builder.edit(builder.remove)
+        assert '✓' not in tile('902').cget('text') and tile('902').instate(['selected'])
+        builder.edit(builder.merge)
+        wait(lambda: '902' in gallery.portrait_tiles)
+        assert '✓ Merge 2' in tile('902').cget('text')
+        assert builder.tree.selection() == ('g1-members-902',)
+        tile('902').invoke()
+        builder.tree.selection_set('g0')
+        builder.edit(builder.move)
+        wait(lambda: '902' in gallery.portrait_tiles)
+        assert '✓ Merge 1' in tile('902').cget('text')
+        assert builder.tree.selection() == ('g0-members-902',)
+        gallery.scene.set('1')
+        gallery.apply_filters()
+        wait(lambda: set(gallery.portrait_tiles) == {'900'})
+        gallery.scene.set('2')  # Editing the filter alone must not change what a displayed tile opens.
+        gallery.activate('900')
+        wait(lambda: len(gallery.tiles.winfo_children()) == 3)
+        builder.inspect_goal(None)  # A plan member opens across scenes even if the portrait filter differs.
+        wait(lambda: gallery.performer == '902' and len(gallery.tiles.winfo_children()) == 3)
+        builder.save()
         builder.close()
     finally:
         ui.close()
