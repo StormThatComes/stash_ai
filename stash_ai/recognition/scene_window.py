@@ -33,6 +33,7 @@ class SceneInspector(Inspector):
         self.merge_groups = []
         self.merge_button = ttk.Button(bar, text='Compare performers', command=self.compare_performers, state='disabled')
         self.merge_button.pack(side='left', padx=4)
+        ttk.Button(bar, text='Solver builder…', command=self.open_builder).pack(side='left')
         self.summary = ttk.Label(bar)
         self.summary.pack(side='left', padx=10)
         left = ttk.Frame(panel)
@@ -158,6 +159,22 @@ class SceneInspector(Inspector):
                 return self.merge_owner_items[item]
             item = self.listing.parent(item)
         return None
+
+    def open_builder(self):
+        from .goal_builder_window import open_for
+        if not self.merge_groups and not self.rows and not self.groups:
+            self.status.set('Load a scene first.')
+            return
+        selected = self.listing.selection()
+        owners = {self.selected_owner(item) for item in selected}
+        performers = [g['performer'] for g in self.merge_groups if g['identity'] in owners and g['performer']]
+        scenes = {self.rows[item]['scene'] for item in selected if item in self.rows}
+        scene = next(iter(scenes)) if len(scenes) == 1 else None if scenes else self.scan['scene']
+        try:
+            open_for(self.root, self.reader.config, self.scan['scope'], performers=performers,
+                     observations=self.selected_observation_ids(), scene=scene)
+        except (ValueError, OSError) as error:
+            self.error(error)
 
     def inspect_performer(self):
         selected = self.listing.selection()

@@ -434,7 +434,13 @@ def execute(args, config):
         else:
             title = 'Performer ' + args.performer_id if args.performer_id else 'Identity ' + args.identity_id
             window = Inspector(root, reader, title, args.observation_id)
-        root.protocol('WM_DELETE_WINDOW', root.quit)
+        def quit_inspectors():
+            for child in root.winfo_children():
+                builder = getattr(child, 'solver_builder', None)
+                if builder and not builder.discard():
+                    return
+            root.quit()
+        root.protocol('WM_DELETE_WINDOW', quit_inspectors)
         try:
             root.mainloop()
         finally:

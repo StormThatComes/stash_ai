@@ -158,8 +158,8 @@ def performer_observation(value):
     return stash_id(parts[0].strip()), parts[1].strip()
 
 
-def parser():
-    root = RecognitionParser(prog='stash_ai.py recognition', allow_abbrev=False,
+def parser(*, parser_class=RecognitionParser):
+    root = parser_class(prog='stash_ai.py recognition', allow_abbrev=False,
                                    description='On-demand facial recognition independent of tagging.')
     commands = root.add_subparsers(dest='command', required=True)
     check = commands.add_parser('check-config', allow_abbrev=False,
@@ -353,6 +353,11 @@ def parser():
     scene_inspect.add_argument('--scope', help='Stash instance scope, required for ambiguous scene IDs.')
     scene_inspect.add_argument('--face-config', type=Path, help='Recognition YAML selecting the model namespace.')
     scene_inspect.add_argument('--faces-db', type=Path, help='Existing recognition SQLite database.')
+    builder = commands.add_parser('solver-builder', allow_abbrev=False,
+        help='Build and copy a solver command from retained performer portraits and sample goals.')
+    builder.add_argument('--face-config', type=Path, help='Input recognition YAML.')
+    builder.add_argument('--faces-db', type=Path, help='Existing recognition SQLite database.')
+    builder.add_argument('--scope', help='Stash scope; required for a multi-scope catalogue.')
     merge_report = commands.add_parser('report-merge', allow_abbrev=False,
         help='Compare two Stash performers or internal identities and propose verified YAML changes for frozen-catalogue consolidation (offline, read-only).')
     merge_report.add_argument('--split-performer', action='append', type=split_performer, default=[],
@@ -453,7 +458,7 @@ def main(argv=None, *, services=None):
     args = parser().parse_args(argv)
     config = load(args.face_config, database=getattr(args, 'faces_db', None),
                   device=getattr(args, 'device', None), detection_preview=args.command == 'tune-detection',
-                  solver_profile=args.command == 'report-merge' and args.solve)
+                  solver_profile=args.command == 'solver-builder' or args.command == 'report-merge' and args.solve)
     if args.command == 'check-config':
         from .config_check import display, report
         display(report(config, args.min_score_gap), show_all=args.show_all, as_json=args.json)
@@ -519,9 +524,12 @@ def _execute(args, config, services):
     if args.command == 'report':
         from .fragmentation_report import execute
         return execute(args, config)
-    if args.command in ('inspect-identity', 'inspect-scene', 'inspect-performer'):
+    if args.command in ('inspect-identity', 'inspect-scene', 'inspect-performer', 'solver-builder'):
         try:
-            from .identity_window import execute
+            if args.command == 'solver-builder':
+                from .goal_builder_window import execute
+            else:
+                from .identity_window import execute
         except ImportError as error:
             if error.name not in ('tkinter', '_tkinter', 'PIL.ImageTk'):
                 raise

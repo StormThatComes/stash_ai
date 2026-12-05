@@ -13,6 +13,7 @@ class MergeWindow:
     def __init__(self, host, groups):
         self.host, self.reader, self.scan = host, host.reader, host.scan
         self.ids = [g['identity'] for g in groups]
+        self.performers = {g['identity']: g['performer'] for g in groups}
         self.witness_window = self.changes_window = self.variants_window = None
         self.fragment_window = None
         self.views_window = None
@@ -87,12 +88,22 @@ class MergeWindow:
         self.changes.pack(side='left')
         self.batch = ttk.Button(actions,text='Compare YAML variants…',command=self.open_variants)
         self.batch.pack(side='left',padx=4)
+        self.add_goal = ttk.Button(actions, text='Add pair to solver', command=self.add_to_solver)
+        self.add_goal.pack(side='left')
         self.reset()
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.timer = self.window.after(50, self.poll)
 
     def pair(self):
         return tuple(self.ids[c.current()] for c in self.selectors if c.current() >= 0)
+
+    def add_to_solver(self):
+        from .goal_builder_window import open_for
+        try:
+            open_for(self.window, self.reader.config, self.scan['scope'],
+                     performers=[self.performers[key] for key in self.pair()], pair=True)
+        except (OSError, ValueError) as error:
+            self.status.configure(text=str(error))
 
     def find_b(self):
         from .inspection_pair_evidence import find_identity
@@ -151,6 +162,7 @@ class MergeWindow:
 
     def set_b(self, group):
         address = group['identity']
+        self.performers[address] = group['performer']
         if address not in self.ids:
             self.ids.append(address)
             self.labels.append((f"Performer {group['performer']}" if group['performer'] else 'Unpublished identity') + ' · ' + address)
@@ -187,6 +199,7 @@ class MergeWindow:
         self.revision = None
         self.tree.delete(*self.tree.get_children())
         valid = len(set(self.pair())) == 2 and self.protected not in self.pair()
+        self.add_goal.state(['!disabled' if valid and all(self.performers.get(i) for i in self.pair()) else 'disabled'])
         self.ready('Select Analyse paths to compare this pair.' if valid else 'A, B and optional C must be different identities.')
 
     def ready(self, message):
