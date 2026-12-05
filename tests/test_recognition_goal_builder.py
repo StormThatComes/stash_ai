@@ -152,3 +152,63 @@ def test_portrait_pages_only_offer_performers_with_browsable_samples(tmp_path):
         state.connection.execute("UPDATE scans SET policy_sha='previous-scan-policy' WHERE scene='1'")
         state.connection.commit()
     assert catalogue.portraits() == ([], False)
+
+
+def test_complete_cast_drafts_ranges_and_copy_validation(tmp_path):
+    config, _, _, _ = linked_fixture(tmp_path)
+    catalogue = Catalogue(config)
+    plan = Plan(groups=[Group(['900'])])
+    path = tmp_path / 'draft.json'
+    plan.save(path, catalogue.context)
+    legacy = json.loads(path.read_text())
+    del legacy['complete_cast_scenes']
+    path.write_text(json.dumps(legacy))
+    assert Plan.read(path, catalogue.context).complete_cast_scenes == ''
+    plan.set_cast_scenes('002, 1-3, 3')
+    assert plan.complete_cast_scenes == '1-3'
+    with pytest.raises(ValueError, match='Invalid complete cast'):
+        plan.set_cast_scenes('3-1')
+    assert plan.complete_cast_scenes == '1-3'
+    plan.toggle_cast_scene('2', False)
+    assert plan.complete_cast_scenes == '1,3'
+    plan.toggle_cast_scene('2', True)
+    plan.save(path, catalogue.context)
+    loaded = Plan.read(path, catalogue.context)
+    assert loaded == plan
+    parsed = parser().parse_args(loaded.arguments(catalogue.context))
+    assert parsed.complete_cast_scenes == [(1, 3)]
+    catalogue.validate(loaded)
+    with FaceDatabase(config.database) as state:
+        state.connection.execute("DELETE FROM body_members WHERE observation IN (SELECT b.id FROM body_observations b "
+                                 "JOIN scans s ON s.id=b.scan WHERE s.scene='3')")
+        state.connection.commit()
+    assert '3' not in catalogue.scenes()
+    catalogue.validate(loaded)  # A manually declared complete scan can have a cast ceiling of zero.
+    plan.set_cast_scenes('1-99999999999999')
+    with pytest.raises(ValueError, match='Complete cast scene 4'):
+        catalogue.validate(plan)
+    plan.set_cast_scenes('')
+    assert '--complete-cast-scenes' not in plan.arguments(catalogue.context)
+
+
+def test_scene_groups_follow_portrait_and_sample_eligibility(tmp_path):
+    config, faces, _, people = linked_fixture(tmp_path)
+    catalogue = Catalogue(config)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        db.execute("""INSERT INTO observations SELECT 'another-face',s.id,o.cue,o.seconds,o.source,o.rect,o.geometry,
+                      o.quality,o.rejected,o.dimensions,o.embedding,NULL FROM observations o,scans s
+                      WHERE o.id=? AND s.scene='2'""", (faces[0],))
+        db.execute('INSERT INTO members VALUES (?,?)', ('another-face', people[0]))
+        db.commit()
+    assert catalogue.scenes() == ['1','2','3']
+    assert catalogue.scenes(search='900') == catalogue.scenes(performer='900') == ['1','2']
+    assert catalogue.scenes(scene='2') == ['2']
+    assert {p[0] for p in catalogue.portraits(scene='2')[0]} == {'900','901'}
+    assert [s[0] for s in catalogue.samples('900', scene='2')[0]] == ['another-face']
+    with FaceDatabase(config.database) as state:
+        state.connection.execute("UPDATE scans SET status='partial' WHERE scene='2'")
+        state.connection.execute("UPDATE body_members SET status='withheld' WHERE person=?", (people[2],))
+        state.connection.commit()
+    assert catalogue.scenes() == catalogue.scenes(performer='900') == ['1']
+    assert catalogue.scenes(search='901') == []

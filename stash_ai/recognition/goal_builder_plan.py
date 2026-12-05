@@ -1,4 +1,5 @@
 """Editable solver goals and their portable, versioned draft representation."""
+from argparse import ArgumentTypeError
 from dataclasses import asdict, dataclass, field
 import json
 import os
@@ -7,7 +8,7 @@ import re
 import shlex
 import tempfile
 
-from .cli import RecognitionParser, parser
+from .cli import RecognitionParser, parser, scene_intervals
 
 
 class BuilderParser(RecognitionParser):
@@ -36,6 +37,48 @@ class Plan:
     options: dict[str, str] = field(default_factory=dict)
     goal_first: bool = False
     resume: bool = False
+    complete_cast_scenes: str = ''
+
+    @property
+    def cast_ranges(self):
+        return scene_intervals(self.complete_cast_scenes) if self.complete_cast_scenes else []
+
+    def set_cast_scenes(self, text):
+        if not isinstance(text, str):
+            raise ValueError('Complete cast scenes must be a list of IDs or ranges.')
+        text = text.strip()
+        try:
+            intervals = scene_intervals(text) if text else []
+        except (ArgumentTypeError, ValueError) as error:
+            raise ValueError(f'Invalid complete cast scenes: {error}') from error
+        self._store_cast_ranges(intervals)
+
+    def toggle_cast_scene(self, scene, enabled):
+        scene = int(scene)
+        intervals = self.cast_ranges
+        if enabled:
+            intervals.append((scene, scene))
+        else:
+            remaining = []
+            for start, end in intervals:
+                if not start <= scene <= end:
+                    remaining.append((start, end))
+                else:
+                    if start < scene:
+                        remaining.append((start, scene-1))
+                    if scene < end:
+                        remaining.append((scene+1, end))
+            intervals = remaining
+        self._store_cast_ranges(intervals)
+
+    def _store_cast_ranges(self, intervals):
+        merged = []
+        for start, end in sorted(intervals):
+            if merged and start <= merged[-1][1] + 1:
+                merged[-1] = merged[-1][0], max(end, merged[-1][1])
+            else:
+                merged.append((start, end))
+        self.complete_cast_scenes = ','.join(str(a) if a == b else f'{a}-{b}' for a, b in merged)
 
     def add_members(self, members, target=None, *, move=False):
         members = list(dict.fromkeys(members))
@@ -85,6 +128,8 @@ class Plan:
         for performer, examples in self.splits.items():
             value = performer + (':' + ','.join(examples) if examples else '')
             args.extend(('--split-performer', value))
+        if self.complete_cast_scenes:
+            args.extend(('--complete-cast-scenes', self.complete_cast_scenes))
         for key, value in self.options.items():
             if value:
                 args.extend(('--' + key, value))
@@ -135,6 +180,7 @@ class Plan:
             if not isinstance(options, dict) or any(k not in OPTIONS or not isinstance(v, str) for k,v in options.items()):
                 raise ValueError('Unknown or invalid solver option.')
             result.options = options
+            result.set_cast_scenes(data.get('complete_cast_scenes', ''))
             for key in ('goal_first', 'resume'):
                 if type(data[key]) is not bool:
                     raise ValueError('Invalid solver switch.')

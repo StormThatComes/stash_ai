@@ -5,7 +5,7 @@ import os
 import sqlite3
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, font, messagebox, ttk
+from tkinter import filedialog, font, messagebox, simpledialog, ttk
 
 from .config import load
 from .goal_builder_catalogue import Catalogue, context as catalogue_context
@@ -34,7 +34,7 @@ class GoalBuilder:
         self.source.pack(side='left', padx=8)
         panes = ttk.Panedwindow(window, orient='horizontal')
         panes.pack(fill='both', expand=True)
-        self.gallery = Gallery(panes, catalogue, self.message.set)
+        self.gallery = Gallery(panes, catalogue, self.message.set, self.toggle_cast_scene)
         panes.add(self.gallery, weight=3)
         right = ttk.Frame(panes, padding=5)
         panes.add(right, weight=2)
@@ -48,6 +48,11 @@ class GoalBuilder:
             frame.pack(fill='x', pady=2)
             for title, action in actions:
                 ttk.Button(frame, text=title, command=partial(self.edit, action)).pack(side='left')
+        cast = ttk.Frame(right)
+        cast.pack(fill='x', pady=2)
+        ttk.Button(cast, text='Complete cast scenes…', command=self.edit_cast_scenes).pack(side='left')
+        self.cast_summary = ttk.Label(cast)
+        self.cast_summary.pack(side='left', padx=4)
         ttk.Label(right, text='For split examples, select one sample per different person. Assigned examples must '
                              'resolve to different existing performers. Withheld samples are allowed.',
                   wraplength=410).pack(anchor='w', pady=5)
@@ -121,6 +126,17 @@ class GoalBuilder:
         self.gallery.selected_people.clear()
         self.gallery.load(self.gallery.offset)
         return reveal
+
+    def edit_cast_scenes(self):
+        value = simpledialog.askstring('Complete cast scenes',
+            'Use the current cast as the limit for these scenes. Enter IDs or ranges (e.g. 32,51-55).',
+            initialvalue=self.plan.complete_cast_scenes, parent=self.window)
+        if value is not None:
+            self.edit(partial(self.plan.set_cast_scenes, value))
+
+    def toggle_cast_scene(self, scene, enabled):
+        if scene is not None:
+            self.edit(partial(self.plan.toggle_cast_scene, scene, enabled))
 
     def selected_node(self):
         items = self.tree.selection()
@@ -201,6 +217,11 @@ class GoalBuilder:
 
     def refresh(self, *, reveal=None):
         self.worker.invalidate()
+        ranges = self.plan.cast_ranges
+        count = sum(end - start + 1 for start, end in ranges)
+        self.cast_summary.configure(text=f"{count} scene{'s' if count != 1 else ''}")
+        self.gallery.cast_ranges = ranges
+        self.gallery.sync_cast()
         self.source.configure(text=f'Scope {self.catalogue.scope} · {self.catalogue.config.database.name}')
         old = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
@@ -245,8 +266,8 @@ class GoalBuilder:
             self.check()
         except ValueError as error:
             self.copy_button.state(['disabled'])
-            self.message.set(str(error) if self.nodes else 'Select portraits to build a goal.')
-        self.command_text = command(args, self.shell.get()) if self.nodes else ''
+            self.message.set(str(error) if self.nodes else 'Add a merge or split goal to build a command.')
+        self.command_text = command(args, self.shell.get()) if self.nodes or self.plan.complete_cast_scenes else ''
         self.preview.configure(state='normal')
         self.preview.delete('1.0', 'end')
         self.preview.insert('1.0', self.command_text)
@@ -328,7 +349,7 @@ class GoalBuilder:
                     config = load(values['yaml'] or None, database=values['database'] or None, solver_profile=True)
                     catalogue = Catalogue(config, values['scope'])
                     # Keep existing goals bound to the same database, scope and recognition namespace.
-                    if self.nodes and (catalogue.scope, config.database, catalogue.ns) != (
+                    if (self.nodes or self.plan.complete_cast_scenes) and (catalogue.scope, config.database, catalogue.ns) != (
                             self.catalogue.scope, self.catalogue.config.database, self.catalogue.ns):
                         raise ValueError('Remove existing goals before switching catalogue or scope.')
                 plan = deepcopy(self.plan)

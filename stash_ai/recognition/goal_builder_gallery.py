@@ -9,9 +9,13 @@ from .inspection_runtime import Worker
 
 
 class Gallery(ttk.Frame):
-    def __init__(self, parent, catalogue, status):
+    def __init__(self, parent, catalogue, status, set_cast_scene):
         super().__init__(parent, padding=4)
         self.catalogue, self.status = catalogue, status
+        self.set_cast_scene = set_cast_scene
+        self.scene_worker = Worker('solver-scene-groups')
+        self.group_scene = None
+        self.cast_ranges = []
         self.worker = Worker('solver-portraits')
         self.zoom_worker = Worker('solver-sample-preview')
         self.performer = None
@@ -32,10 +36,26 @@ class Gallery(ttk.Frame):
             entry.pack(side='left')
             entry.bind('<Return>', self.apply_filters)
         ttk.Button(bar, text='Filter', command=self.apply_filters).pack(side='left')
+        self.grouped = tk.BooleanVar(self, False)
+        ttk.Checkbutton(bar, text='Group by scene', variable=self.grouped, command=self.reload_groups).pack(side='left')
         self.title = ttk.Label(self)
         self.title.pack(anchor='w', pady=4)
-        self.tiles = ttk.Frame(self)
-        self.tiles.pack(fill='both', expand=True)
+        body = ttk.Frame(self)
+        body.pack(fill='both', expand=True)
+        self.groups_box = ttk.LabelFrame(body, text='Scenes')
+        self.groups_list = tk.Listbox(self.groups_box, width=9, exportselection=False)
+        self.groups_list.grid(row=0, column=0, sticky='nsew')
+        self.groups_box.rowconfigure(0, weight=1)
+        scroll = ttk.Scrollbar(self.groups_box, command=self.groups_list.yview)
+        scroll.grid(row=0, column=1, sticky='ns')
+        self.groups_list.configure(yscrollcommand=scroll.set)
+        self.groups_list.bind('<<ListboxSelect>>', self.select_group)
+        self.cast_checked = tk.BooleanVar(self, False)
+        self.cast_button = ttk.Checkbutton(self.groups_box, text='Complete cast', variable=self.cast_checked,
+                                          command=lambda: self.set_cast_scene(self.group_scene, self.cast_checked.get()))
+        self.cast_button.grid(row=1, column=0, columnspan=2)
+        self.tiles = ttk.Frame(body)
+        self.tiles.pack(side='left', fill='both', expand=True)
         for col in range(3):
             self.tiles.columnconfigure(col, weight=1, uniform='gallery')
         for row in range(4):
@@ -67,7 +87,7 @@ class Gallery(ttk.Frame):
             self.status('Use numeric IDs.')
             return
         self.filters = search, scene
-        self.load(0)
+        self.reload_groups()
 
     def browse(self, performer, observations=(), *, scene=None):
         if scene is not None:
@@ -76,12 +96,53 @@ class Gallery(ttk.Frame):
             self.filters = '', scene
         self.performer = performer
         self.selected_samples = dict.fromkeys(observations)
-        self.zoom_worker.invalidate()
         self.back.state(['!disabled' if performer else 'disabled'])
         self.event_generate('<<SolverPerformerSelection>>')
-        self.load(0)
+        self.reload_groups()
+
+    def reload_groups(self):
+        previous = self.group_scene
+        self.scene_worker.invalidate()
+        self.group_scene = None
+        self.groups_list.delete(0, 'end')
+        self.sync_cast()
+        if self.grouped.get():
+            self.groups_box.pack(side='left', fill='y', before=self.tiles)
+            self.load(0)
+            self.range.configure(text='Loading scenes…')
+            search, scene = self.filters
+            self.scene_worker.request(partial(self.catalogue.scenes, search, scene, self.performer),
+                                      partial(self.show_groups, previous), self.failed)
+        else:
+            self.groups_box.pack_forget()
+            self.load(0)
+
+    def show_groups(self, previous, scenes):
+        if not scenes:
+            self.range.configure(text='No matching scenes')
+            return
+        self.groups_list.insert('end', *scenes)
+        index = scenes.index(previous) if previous in scenes else 0
+        self.groups_list.selection_set(index)
+        self.groups_list.see(index)
+        self.select_group()
+
+    def select_group(self, _event=None):
+        selection = self.groups_list.curselection()
+        if selection:
+            scene = self.groups_list.get(selection[0])
+            if scene != self.group_scene:
+                self.group_scene = scene
+                self.sync_cast()
+                self.load(0)
+
+    def sync_cast(self):
+        scene = int(self.group_scene) if self.group_scene else None
+        self.cast_checked.set(scene is not None and any(lo <= scene <= hi for lo, hi in self.cast_ranges))
+        self.cast_button.state(['disabled' if scene is None else '!disabled'])
 
     def load(self, offset):
+        self.zoom_worker.invalidate()
         self.offset = max(0, offset)
         self.next.state(['disabled'])
         self.prev.state(['disabled'])
@@ -92,6 +153,12 @@ class Gallery(ttk.Frame):
         self.tip()
         self.range.configure(text='Loading…')
         search, scene = self.filters
+        if self.grouped.get():
+            if self.group_scene is None:
+                self.worker.invalidate()
+                self.range.configure(text='No matching scenes')
+                return
+            scene = self.group_scene
         if self.performer:
             read = partial(self.catalogue.samples, self.performer, scene, self.offset)
         else:
@@ -105,6 +172,8 @@ class Gallery(ttk.Frame):
     def tip(self):
         text = (f'Performer {self.performer} · select samples · double-click to enlarge' if self.performer else
                 'Select performers · double-click a portrait to inspect samples')
+        if self.group_scene:
+            text = f'Scene {self.group_scene} · ' + text
         if not self.performer and self.selected_samples:
             text += f' · {len(self.selected_samples)} inspector observations for labelling'
         self.title.configure(text=f'{text} · {len(self.selected)} selected')
@@ -115,7 +184,7 @@ class Gallery(ttk.Frame):
         self.next.state(['!disabled' if more else 'disabled'])
         empty = 'No matches'
         if self.performer:
-            scene = self.filters[1]
+            scene = self.group_scene or self.filters[1]
             empty = 'No current solver samples' + (f' in scene {scene}' if scene else '')
         self.range.configure(text=f' {self.offset+1}–{self.offset+len(cards)}' if cards else empty)
         for index, (key, caption, image) in enumerate(cards):
@@ -177,9 +246,11 @@ class Gallery(ttk.Frame):
         label.pack()
 
     def poll(self):
+        self.scene_worker.poll()
         self.worker.poll()
         self.zoom_worker.poll()
 
     def close(self):
+        self.scene_worker.close()
         self.worker.close()
         self.zoom_worker.close()

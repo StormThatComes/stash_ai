@@ -5,6 +5,7 @@ from io import BytesIO
 from PIL import Image
 
 from .body_reports import observation_contract
+from .complete_cast import freeze as freeze_cast
 from .identity_inspection import _image
 from .identity_report import _select
 from .inspection_policy import selection
@@ -58,19 +59,44 @@ class Catalogue:
                     # A linked face accepted by this owner already represents this sample.
                     where.append('NOT EXISTS (SELECT 1 FROM observations f JOIN members fm ON fm.observation=f.id '
                                  'WHERE f.id=o.face AND f.scan=o.scan AND f.cue=o.cue AND fm.person=m.person)')
-            columns = f"m.person,o.id,s.scene,o.cue,o.seconds,'{kind}' AS kind,(o.crop IS NOT NULL) AS has_crop"
+            columns = f"m.person,o.id,o.scan,s.scene,o.cue,o.seconds,'{kind}' AS kind,(o.crop IS NOT NULL) AS has_crop"
             parts.append(f'SELECT {columns} FROM {table} o JOIN scans s ON s.id=o.scan '
                          f'JOIN {members} m ON m.observation=o.id WHERE ' + ' AND '.join(where))
         return ' UNION ALL '.join(parts), params
 
+    def _performers(self, search):
+        sql = ('SELECT p.id,p.performer FROM people p WHERE p.scope=? AND p.namespace=? '
+               "AND p.performer<>'' AND NOT EXISTS (SELECT 1 FROM identity_merges WHERE source=p.id)")
+        params = [self.scope, self.ns]
+        if search:
+            sql += ' AND p.performer LIKE ?'
+            params.append('%' + search + '%')
+        return sql, params
+
+    def scenes(self, search='', scene='', performer=None):
+        """Read only scene IDs. Load portraits/crops separately for the selected group."""
+        with closing(open_readonly(self.config.database)) as db:
+            if performer:
+                _, person = _select(db, self.ns, None, performer, self.scope)
+                members, args = self._members(db, scene=scene, person=person['id'], physical=True)
+                sql = 'SELECT DISTINCT scene FROM (' + members + ')'
+            else:
+                owners, owner_args = self._performers(search)
+                members, member_args = self._members(db, physical=True)
+                sql = 'SELECT s.scene FROM scans s WHERE s.scope=? AND s.namespace=?'
+                args = [self.scope, self.ns]
+                if scene:
+                    sql += ' AND s.scene=?'
+                    args.append(scene)
+                # Seek members of each scan and stop on the first visible owner.
+                sql += (' AND EXISTS (SELECT 1 FROM (' + members + ') sample JOIN (' + owners +
+                        ') owner ON owner.id=sample.person WHERE sample.scan=s.id)')
+                args.extend((*member_args, *owner_args))
+            return [r[0] for r in db.execute(sql + ' ORDER BY length(scene),scene', args)]
+
     def portraits(self, search='', scene='', offset=0):
         with closing(open_readonly(self.config.database)) as db:
-            sql = ('SELECT p.id,p.performer FROM people p WHERE p.scope=? AND p.namespace=? '
-                   "AND p.performer<>'' AND NOT EXISTS (SELECT 1 FROM identity_merges WHERE source=p.id)")
-            params = [self.scope, self.ns]
-            if search:
-                sql += ' AND p.performer LIKE ?'
-                params.append('%' + search + '%')
+            sql, params = self._performers(search)
             members, args = self._members(db, scene=scene, physical=True)
             if scene:
                 # Read owners once for the selected scene.
@@ -169,6 +195,8 @@ class Catalogue:
                     if person['id'] in owners:
                         raise ValueError(f'Performer {performer} is targeted for both merging and splitting.')
                 return
+            if plan.complete_cast_scenes:
+                freeze_cast(db, self.config, self.scope, plan.cast_ranges)
             if plan.splits:
                 freeze_splits(db, self.config, self.scope, plan.splits.items(), owners)
             claimed, forbidden = {}, set()
