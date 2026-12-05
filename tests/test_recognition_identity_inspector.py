@@ -58,7 +58,10 @@ def test_native_window_selects_observation_and_displays_recorded_reason(tmp_path
                 break
             time.sleep(.005)
         assert 'known_identity' in ui.notes.get('1.0','end')
-        assert 'If this assignment is incorrect' in ui.notes.get('1.0','end')
+        notes = ui.notes.get('1.0','end')
+        assert notes.startswith('Sharpness gates by stage')
+        assert 'If this assignment is incorrect' in notes
+        assert 'Fit residual' not in notes
         assert ui.images.panels['A'].image.size == (37,43)
         assert 'Selected face: yellow' in ui.images.panels['A'].caption.get()
         clean, annotated = ui.preview_images['A']
@@ -89,7 +92,7 @@ def test_native_window_selects_observation_and_displays_recorded_reason(tmp_path
         assert 'Focus sharpness (isotropic softness): unavailable' in text
         assert 'Motion sharpness (directional smear): unavailable' in text
         assert 'Split measurements were not retained; rerun recognition' in text
-        assert 'Sharpness gates by stage' in text and 'Legacy mode' in text
+        assert text.startswith('Sharpness gates by stage') and 'Legacy mode' in text
         assert diagnostics.worker.future is None  # Viewing sharpness never runs inference or matching.
         diagnostics.close()
         assert diagnostics not in ui.visual_windows

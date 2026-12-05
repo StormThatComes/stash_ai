@@ -22,6 +22,14 @@ def _value(value):
     return str(value)
 
 
+def boundary(row):
+    if 'sharpness_metric' in row:
+        from .sharpness_details import comparison
+        return comparison(row)
+    measured = row['measured'] if row['measured'] is not None else 'unknown'
+    return f"{measured} {row['operator']} {row['threshold']}"
+
+
 def export(image, admission, directory, name, *, observation, role, rejection):
     base = directory / name
     png = base.with_name(base.stem+'-thresholds.png')

@@ -8,7 +8,7 @@ import pytest
 
 from benchmarks.benchmark_split_sharpness import samples
 from stash_ai.recognition.blur_quality import measure
-from stash_ai.recognition.sharpness_details import describe, summary, gate_note, decision_text
+from stash_ai.recognition.sharpness_details import describe, summary, gate_note, decision_text, gate_summary
 from stash_ai.recognition.admission_report import sharpness_checks
 from tests.test_recognition_reblur_sharpness import scene
 
@@ -95,13 +95,67 @@ def test_split_components_remain_visible_when_a_stage_uses_legacy():
     quality = measure(scene())
     settings = dict(sharpness_mode='legacy', min_sharpness=10)
     rows = sharpness_checks(quality, settings, 'detection.')
-    from stash_ai.recognition.identity_window import describe_diagnostics
-    text = describe_diagnostics(dict(rejection=None, scan_status='complete', admission=dict(
-        sharpness=summary(quality), groups=[dict(stage='face_detection', status='pass',
-            configuration_source='current_configuration', checks=rows)])))
-    assert 'Focus sharpness (isotropic softness): unavailable' not in text
-    assert 'Motion sharpness (directional smear): unavailable' not in text
-    assert 'Legacy mode' in text and 'Legacy fallback' not in text
+    admission = dict(sharpness=summary(quality), groups=[dict(stage='face_detection',
+        configuration_source='current_configuration', checks=rows)])
+    text = decision_text(admission)
+    gates, diagnostics = text.split('Recorded measurements', 1)
+    assert 'Legacy mode' in gates and 'Legacy fallback' not in gates
+    assert '[PASS] Legacy' in gates and 'Motion' not in gates
+    for label, key in [('Focus sharpness (isotropic softness)', 'focus_sharpness'),
+                       ('Motion sharpness (directional smear)', 'motion_sharpness')]:
+        assert f'{label}: {quality[key]:.2f}' in diagnostics
+
+
+def test_profile_scan_and_face_roles_show_their_own_score_sources():
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.sharpness_recovery import METHOD
+    from tests.test_recognition_identity_inspector import advice_admission
+
+    config = SimpleNamespace(data=defaults(), document_version=2)
+    config.data['detection'].update(sharpness_mode='detail', min_sharpness=40., profile_min_sharpness=20.)
+    config.data['clustering'].update(anchor_sharpness_mode='split_with_retry', anchor_min_focus_sharpness=35.,
+                                     anchor_min_motion_sharpness=60., auxiliary_sharpness_mode='split',
+                                     min_auxiliary_sharpness=25.)
+    retry = dict(method=METHOD, reason='estimated', fit_residual=.1, focus_sharpness=18., motion_sharpness=80.,
+                 edge_counts=[10]*4, tile_counts=[3]*4)
+    quality = dict(face_profile=True, sharpness=33., detail_sharpness=20., sharpness_split_reason='insufficient_edge_support',
+                   sharpness_confidence=0., face_edge_retry=retry)
+    admission = advice_admission(config, **quality)
+    gates = gate_summary(admission)
+    assert 'profile face' in gates
+    assert 'Face scan · Settings verified against retained policy' in gates
+    assert 'Multiscale detail (profile floor) · [PASS] Detail 20 ≥ 20' in gates
+    assert 'Face anchor · Current YAML quality gates' in gates
+    assert 'Auxiliary requirement · Legacy fallback · [PASS] Legacy 33 ≥ 25' in gates
+    assert 'Anchor requirement · Four-direction face retry · [FAIL] Focus 18 < 35 · [PASS] Motion 80 ≥ 60' in gates
+    assert 'face.quality.profile_min_sharpness' in decision_text(admission)
+    quality.update(sharpness_confidence=.9, focus_sharpness=42., motion_sharpness=31.)
+    gates = gate_summary(advice_admission(config, **quality))
+    assert 'Primary split · [PASS] Focus 42 ≥ 35 · [FAIL] Motion 31 < 60' in gates
+    assert 'face retry' not in gates
+
+
+@pytest.mark.parametrize('measured,state,comparison', [
+    (None, 'UNKNOWN', 'Detail unavailable (minimum 20 requires a score)'),
+    (101., 'UNKNOWN', 'Detail unavailable (minimum 20 requires a score)'),
+    (0., 'FAIL', 'Detail 0 < 20'),
+    (19.999999, 'FAIL', 'Detail 19.999999 < 20'),
+])
+def test_body_summary_distinguishes_missing_scores_disabled_floors_and_close_failures(measured, state, comparison):
+    from stash_ai.recognition.config import defaults
+    from tests.test_recognition_identity_inspector import advice_admission
+
+    config = SimpleNamespace(data=defaults(), document_version=2)
+    config.data['sapiensid']['collection'].update(sharpness_mode='detail', min_sharpness=20.)
+    config.data['sapiensid']['identities'].update(anchor_sharpness_mode='legacy', anchor_min_sharpness=0.)
+    admission = advice_admission(config, 'body', detail_sharpness=measured, sharpness=0.)
+    group = next(group for group in admission['groups'] if group['stage'] == 'independent_person_collection')
+    group['configuration_source'] = 'current_configuration_only_historical_unavailable'
+    gates = gate_summary(admission)
+    assert 'Body collection · Current YAML only; historical settings unavailable' in gates
+    assert f'[{state}] {comparison}' in gates
+    assert 'Body anchor · Current YAML quality gates' in gates
+    assert '[DISABLED] Legacy 0 (threshold off)' in gates
 
 
 @pytest.mark.parametrize('kind', ['face', 'body'])

@@ -183,14 +183,13 @@ class DiagnosticWindow:
         except (ValueError, OSError, Image.DecompressionBombError):
             text.insert('end', '\nEdge map unavailable.')
             return
-        text.insert('1.0', '\n')
-        text.image_create('1.0', image=self.edge_image)
-        text.insert('1.0', '\n')
-        for angle, color in reversed(list(zip(ANGLES, EDGE_COLORS))):
+        text.insert('end', '\n\nRetry edge normals on the visible 112px face   ')
+        for angle, color in zip(ANGLES, EDGE_COLORS):
             tag = f'edge_{angle}'
             text.tag_configure(tag, background=color, foreground='black')
-            text.insert('1.0', f' {angle}° ', tag)
-        text.insert('1.0', 'Retry edge normals on the visible 112px face   ')
+            text.insert('end', f' {angle}° ', tag)
+        text.insert('end', '\n')
+        text.image_create('end', image=self.edge_image)
 
     def load(self):
         self.run.state(['disabled']);self.status.configure(text='Calculating… close or Cancel to stop.')

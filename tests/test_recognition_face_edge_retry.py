@@ -101,7 +101,9 @@ def test_inspector_displays_recorded_edge_map_without_inference():
         encoded = measure(gray, mask)['preview_png']
         window = SimpleNamespace(window=root)
         panel = tk.Text(root)
+        panel.insert('1.0', 'Sharpness gates by stage')
         DiagnosticWindow.show_edge_preview(window, panel, encoded)
+        assert panel.get('1.0', '1.end') == 'Sharpness gates by stage'
         assert window.edge_image.width() == 224
         assert len(panel.image_names()) == 1
         assert all(f'{angle}°' in panel.get('1.0', 'end') for angle in (0, 90, 45, 135))
