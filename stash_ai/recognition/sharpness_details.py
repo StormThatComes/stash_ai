@@ -1,4 +1,6 @@
 """Readable retained blur measurements, separate from admission/advice gates."""
+from itertools import groupby
+
 from .sharpness_gates import SPLIT_MODES, estimated, gate_quality, valid
 from .sharpness_recovery import MODE, usable
 from .split_blur import METHOD
@@ -73,7 +75,7 @@ def describe(quality):
              'Confidence measures fit consistency; it is not a calibrated probability or a diagnosis of the blur cause.',
              f"Split status: {'estimated' if estimated(quality) else 'unavailable'}; {reason(quality)}."]
     if usable(quality):
-        lines.append('The values above describe the primary fit. See the four-direction retry and the effective gates below.')
+        lines.append('The values above describe the primary fit. The retry scores are listed below.')
     method = quality.get('sharpness_split_method')
     lines.append(f'Estimation method: {method or "not retained"}')
     if method != METHOD:
@@ -129,18 +131,70 @@ def describe(quality):
     return lines
 
 
-def decision_text(admission):
+METRICS = {'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
+           'focus_sharpness': 'Focus', 'motion_sharpness': 'Motion'}
+METHOD_LABELS = {'legacy': 'Legacy mode', 'detail': 'Multiscale detail', 'split_primary': 'Primary split',
+           'split_retry': 'Four-direction face retry', 'legacy_fallback': 'Legacy fallback'}
+STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxiliary',
+          'face_anchor_quality': 'Face anchor', 'independent_person_collection': 'Body collection',
+          'person_anchor_quality': 'Body anchor'}
+
+
+def comparison(row):
+    metric = METRICS[row['sharpness_metric']]
+    score, floor = row['measured'], row['threshold']
+    if row['status'] == 'disabled':
+        measured = f'{score:.4g}' if score is not None else 'unavailable'
+        return f'{metric} {measured} (threshold off)'
+    if score is None:
+        return f'{metric} unavailable (minimum {floor:g} requires a score)'
+    measured, minimum = f'{score:.4g}', f'{floor:.4g}'
+    if score != floor and measured == minimum:
+        measured, minimum = str(score), str(floor)
+    operator = '≥' if row['status'] == 'pass' else '<'
+    return f'{metric} {measured} {operator} {minimum}'
+
+
+def gate_summary(admission, *, parameters=False):
     from .admission_panel import SOURCES
-    lines = describe(admission.get('sharpness') or {})
-    lines.extend(('', 'Sharpness gates by stage'))
-    for group in admission.get('groups', []):
-        checks = [row for row in group['checks'] if row['parameter'].endswith('_sharpness')]
-        if not checks:
+    lines = []
+    for group in admission.get('groups', ()):
+        stage = group['stage']
+        if stage == 'face_person_association':
+            lines.append('Body collection · Face-associated observation inherits face admission.')
+        rows = [r for r in group['checks'] if 'sharpness_metric' in r]
+        if not rows:
             continue
-        lines.extend(('', group['stage'], SOURCES[group['configuration_source']]))
-        for row in checks:
-            lines.append(f"[{row['status'].upper()}] {row.get('yaml_parameter', row['parameter'])}: "
-                         f"{value(row, 'measured')} {row['operator']} {row['threshold']}")
-            if row.get('note'):
-                lines.append(row['note'])
-    return '\n'.join(lines)
+        lines.append(f"{STAGES.get(stage, stage)} · {SOURCES[group['configuration_source']]}")
+        for (source, role), checks in groupby(rows, lambda r: (r['sharpness_source'], r.get('sharpness_role'))):
+            checks = list(checks)
+            label = METHOD_LABELS[source]
+            if stage == 'face_anchor_quality':
+                label = f"{role.capitalize()} requirement · {label}"
+            if checks[0]['parameter'].endswith('.profile_min_sharpness'):
+                label += ' (profile floor)'
+            scores = ' · '.join(f"[{r['status'].upper()}] {comparison(r)}" for r in checks)
+            lines.append(f'  {label} · {scores}')
+            if parameters:
+                lines.append('    ' + ' · '.join(r.get('yaml_parameter', r['parameter']) for r in checks))
+                if source in ('split_retry', 'legacy_fallback'):
+                    lines.append('    ' + checks[0]['note'])
+    if not lines:
+        return ''
+    kind = admission.get('evidence_kind')
+    header = 'Sharpness gates by stage'
+    if kind == 'face':
+        profile = (admission.get('sharpness') or {}).get('face_profile')
+        kind = {True: 'profile face', False: 'frontal face'}.get(profile, 'face')
+    if kind:
+        header += f' · {kind}'
+    if any(row.get('sharpness_metric') == 'motion_sharpness'
+           for group in admission['groups'] for row in group['checks']):
+        lines.append('Focus measures softness in all directions. A high Motion score means little estimated directional smear.')
+    return '\n'.join([header, *lines])
+
+
+def decision_text(admission):
+    gates = gate_summary(admission, parameters=True) or 'No sharpness thresholds available for this observation.'
+    return '\n'.join([gates, '', 'Recorded measurements (primary input unless labeled otherwise)',
+                      *describe(admission.get('sharpness') or {})])

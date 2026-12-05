@@ -109,16 +109,30 @@ class Policies:
 
 
 def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness'):
-    from .sharpness_gates import floors, gate_quality, policy
+    from .sharpness_gates import SPLIT_MODES, floors, gate_quality, policy
     selected = dict(settings) if not prefix else policy(settings, prefix, legacy)
     note = gate_note(quality, selected)
-    quality = gate_quality(quality, selected.get('sharpness_mode'))
+    mode = selected.get('sharpness_mode', 'legacy')
+    effective = gate_quality(quality, mode)
     rows = []
-    for key, metric, floor in floors(quality, selected):
+    for key, metric, floor in floors(effective, selected):
         parameter = legacy if key == 'min_sharpness' else prefix+key
         if key == 'min_sharpness' and quality.get('face_profile') and selected.get('profile_min_sharpness') is not None:
             parameter = 'profile_min_sharpness'
-        rows.append(check(path+parameter, quality.get(metric), floor, enabled=bool(floor), note=note))
+        source = mode
+        if mode in SPLIT_MODES:
+            if metric == 'sharpness':
+                source = 'legacy_fallback'
+            else:
+                source = 'split_primary' if effective is quality else 'split_retry'
+        measured = effective.get(metric)
+        if metric == 'detail_sharpness' and type(measured) in (float, int) and measured > 100:
+            measured = None
+        row = check(path+parameter, measured, floor, enabled=bool(floor), note=note)
+        row.update(sharpness_metric=metric, sharpness_source=source)
+        if prefix:
+            row['sharpness_role'] = prefix.rstrip('_')
+        rows.append(row)
     return rows
 
 

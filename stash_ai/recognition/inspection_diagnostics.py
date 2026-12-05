@@ -6,7 +6,7 @@ import json
 import math
 
 from .inspection_runtime import open_readonly, check_cancelled, stamp
-from .admission_panel import SOURCES
+from .admission_panel import SOURCES, boundary
 
 
 def number(value):
@@ -17,7 +17,7 @@ def stages(detail):
     """Provenance belongs to every stage: current gates are not historic decisions."""
     result=[]
     for group in detail.get('admission',{}).get('groups',[]):
-        checks=[dict(label=c.get('yaml_parameter',c['parameter']),status=c['status'],value=f"{c['measured'] if c['measured'] is not None else 'unknown'} {c['operator']} {c['threshold']}",
+        checks=[dict(label=c.get('yaml_parameter',c['parameter']),status=c['status'],value=boundary(c),
                      note=c.get('note','')) for c in group['checks']]
         result.append(dict(label=group['stage'],status=group['status'],source=SOURCES[group['configuration_source']],
                            note=group.get('note',''),children=checks))

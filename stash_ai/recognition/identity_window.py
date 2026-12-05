@@ -12,6 +12,7 @@ from .inspection_images import InspectorImages as ImagePair
 from .inspection_runtime import Worker, Cache, stamp, local, check_cancelled
 from .inspection_visual import Visual
 from .inspection_diagnostic_window import Diagnostics
+from .sharpness_details import gate_summary
 
 
 def describe(trace):
@@ -60,15 +61,12 @@ def describe(trace):
 def describe_diagnostics(result):
     if 'admission' not in result:
         return ''
-    from .admission_panel import SOURCES
+    from .admission_panel import SOURCES, boundary
     lines = ['', 'Retained rejection: ' + (result['rejection'] or 'none'),
              'Scan status: ' + result['scan_status'],
              'Individual quality gates do not establish identity membership.']
     if result.get('contract_current') is False:
         lines.append('Historical body collection contract differs from the current YAML.')
-    if result['admission'].get('sharpness'):
-        from .sharpness_details import describe
-        lines.extend(('', *describe(result['admission']['sharpness'])))
     for decision in result.get('recorded_decisions', []):
         lines.extend(('', 'Recorded ' + decision['status'] + ': ' + str(decision['recorded'].get('reason', 'unknown')),
                       'Policy: ' + decision['policy'] + (' (current)' if decision['current'] else ' (other policy)')))
@@ -78,8 +76,7 @@ def describe_diagnostics(result):
     for group in result['admission']['groups']:
         lines.extend(('', group['stage'] + ' · ' + group['status'].upper(), SOURCES[group['configuration_source']]))
         for check in group['checks']:
-            value = check['measured'] if check['measured'] is not None else 'unknown'
-            lines.append(f"[{check['status'].upper()}] {check.get('yaml_parameter', check['parameter'])}: {value} {check['operator']} {check['threshold']}")
+            lines.append(f"[{check['status'].upper()}] {check.get('yaml_parameter', check['parameter'])}: {boundary(check)}")
             if check.get('note'):
                 lines.append('    ' + check['note'])
         if group.get('note'):
@@ -329,7 +326,11 @@ class Inspector(Visual, Diagnostics):
             self.face_visibility_button.state(['!disabled'])
         self.request_selected()
         trace = result['trace']
-        self.text(describe_advice(result.get('suggestions')) + describe(trace) + describe_diagnostics(result))
+        sharpness = gate_summary(result.get('admission') or {})
+        if sharpness:
+            sharpness += '\nView the measured crop in Decision details → Sharpness inputs.'
+        evidence = describe_advice(result.get('suggestions')) + describe(trace) + describe_diagnostics(result)
+        self.text('\n\n'.join(filter(None, (sharpness, evidence))))
         self.proofs.extend(result.get('recorded_decisions', []))
         for decision in trace['decisions']:
             self.refs.extend(decision['references'])

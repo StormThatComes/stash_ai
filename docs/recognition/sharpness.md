@@ -132,7 +132,12 @@ encoder luminance at native size, and the projected support. Amber shows the
 filter margin and excluded pixels are dimmed. A face retry adds a view with
 accepted edge centers overlaid on the same luminance. Faces use 112×112 and
 bodies use 384×384 including the recorded padding and encoder masking. The
-Sharpness tab also contains measurements and the effective floors for each stage.
+Sharpness tab opens with the same per-stage comparisons shown under the selected
+observation. Each line names the measurement and compares it with that stage's
+minimum. For example, a face retry with Focus 18 and Motion 80 fails a focus
+minimum of 35 even if it passes a motion minimum of 60. The settings label
+identifies the policy used for the comparison. The YAML paths and recorded
+measurements, including the diagnostic portrait scores, appear in the Sharpness tab.
 
 For faces, recognition retains the projected support, transform, and an 8-bit display
 digest. A compressed correction preserves any difference when the recognizer's
