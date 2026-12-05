@@ -299,7 +299,7 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
             if not legacy_split_sharpness:
                 from .split_blur import METHOD, LEGACY_METHOD, EQUAL_SPAN_METHOD
                 evidence['split_sharpness'] = (LEGACY_METHOD if legacy_split_profiles else
-                    EQUAL_SPAN_METHOD if legacy_tile_fit or legacy_selective_pose or legacy_mask_precision else METHOD)
+                    EQUAL_SPAN_METHOD if legacy_tile_fit or legacy_selective_pose else METHOD)
                 if not legacy_selective_pose and not legacy_split_profiles:
                     masks = (evidence.get('pose_mask',{}),evidence.get('pose_refiner',{}).get('refinement',{}))
                     if any(mask.get('enabled') and mask.get('pose_second_pass') for mask in masks):

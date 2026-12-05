@@ -78,8 +78,10 @@ def _previous_contracts(config):
     recent = _contract(config, 'independent-person-v3-perspective', legacy_association='joint')
     previous = _contract(config, 'independent-person-v3-perspective', legacy_association='v3')
     pose = config.data['sapiensid']['pose']
-    old_precision = [contract(config, legacy_mask_precision=True)] if (
-        pose.get('backend') != 'pmpose' and pose.get('refinement', {}).get('enabled')) else []
+    old_precision = []
+    if pose.get('backend') != 'pmpose' and pose.get('refinement', {}).get('enabled'):
+        for old_fit in (False, True):
+            old_precision.append(contract(config, legacy_mask_precision=True, legacy_tile_fit=old_fit))
     return [contract(config, legacy_tile_fit=True), *old_precision, _contract(config,'independent-person-v12-equal-span-sharpness',legacy_split_sharpness=False,
                       legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,
                       legacy_mask_prompts=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False),

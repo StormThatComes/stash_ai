@@ -86,7 +86,7 @@ def test_masked_pose_disk_cache_separates_sam_precisions(tmp_path, backend):
 
 
 def test_generic_mask_provenance_refreshes_observations_and_recognizes_old_banks(monkeypatch):
-    from stash_ai.recognition import body_observations, pose_refinement_config
+    from stash_ai.recognition import body_observations, pose_refinement_config, split_blur
     from stash_ai.recognition.config import effective_data
     pose = {'detector': {'backend': 'rfdetr_xl'}, 'estimator': {'backend': 'vitpose_plus_large'},
             'mask': {'enabled': True, 'recover_prompt_points': False, 'apply_to': {'pose_refinement': False}}}
@@ -97,6 +97,9 @@ def test_generic_mask_provenance_refreshes_observations_and_recognizes_old_banks
         before.setattr(pose_refinement_config, 'generic_contract',
                        lambda cfg: pose_refinement_config.contract(cfg.data['sapiensid']['pose']['refinement'], generic=True))
         old = body_observations.contract(config)
-    assert old != body_observations.contract(config)
-    assert old in body_observations.compatible_contracts(config)
+        before.setattr(split_blur, 'METHOD', split_blur.EQUAL_SPAN_METHOD)
+        old_mask_and_fit = body_observations.contract(config)
+    current = body_observations.contract(config)
+    assert len({current, old, old_mask_and_fit}) == 3
+    assert {old, old_mask_and_fit} <= set(body_observations.compatible_contracts(config)[1:])
     assert identity_contract(config)['pose_mask']['sam_precision'] == 'fp16'
