@@ -9,7 +9,7 @@ import numpy as np
 from . import contact_mask_path
 from .mask_usage import uses, contact_disabled_settings
 
-from .contact_face_evidence import (LIMITS as FULL_LIMITS, PEER_MASK_CONTACT, _coverage,
+from .contact_face_evidence import (LIMITS as FULL_LIMITS, FACE_BASE_TORSO, PEER_MASK_CONTACT, _coverage,
                                     _face_landmarks, _head, _mask, _points, _torso, peer_masks)
 
 LIMITS = dict(ear_distance_min=.10, ear_distance_max=1.25, min_shoulder_pixels=6.,
@@ -103,9 +103,9 @@ def _single_shoulder(points, head, scale, landmarks):
     return result, 'confirmed'
 
 
-def _anatomy(points, head, scale, *, single_landmarks=None, allow_single=False):
+def _anatomy(points, head, scale, *, landmarks=None, allow_single=False):
     if head is not None and allow_single and sum(i in points for i in (5,6)) == 1:
-        return _single_shoulder(points, head, scale, single_landmarks)
+        return _single_shoulder(points, head, scale, landmarks)
     if head is None or not all(i in points for i in (5, 6)):
         return None, 'insufficient_shoulder_points'
     across = points[6]-points[5]
@@ -130,7 +130,19 @@ def _anatomy(points, head, scale, *, single_landmarks=None, allow_single=False):
     # are allowed, but a measured incompatible torso cannot be ignored.
     if any(i in points for i in (11, 12)):
         torso = _torso(points, head)
-        if torso is None or not torso['connected']:
+        if torso is None:
+            return result, 'head_torso_mismatch'
+        if not torso['connected']:
+            # A tilted face can straddle the lateral limit. Keep the nose/eyes'
+            # projection veto. Test the measured mouth midpoint on the same axis.
+            if (landmarks is not None
+                    and FULL_LIMITS['head_projection_min'] <= torso['head_projection'] <= FULL_LIMITS['head_projection_max']
+                    and math.dist(landmarks[3], landmarks[4]) >= 1):
+                base = _torso(points, np.mean(landmarks[3:5], axis=0))
+                result['face_base_torso'] = dict(
+                    hip_points=[i for i in (11, 12) if i in points],
+                    head_lateral=base['head_lateral'], head_lateral_limit=base['head_lateral_limit'],
+                    head_projection=base['head_projection'], connected=base['connected'])
             return result, 'head_torso_mismatch'
     return result, 'confirmed'
 
@@ -242,9 +254,9 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
     single = len(result['shoulder_points']) == 1
     landmarks = _face_landmarks(face)
     result['shoulder_mode'] = 'single' if single else 'paired'
-    anatomy, checks['shoulders'] = _anatomy(points, head, scale, allow_single=single, single_landmarks=landmarks)
+    anatomy, checks['shoulders'] = _anatomy(points, head, scale, allow_single=single, landmarks=landmarks)
     if anatomy is not None:
-        result.update({k:anatomy[k] for k in ('neck_distance', 'head_lateral', 'neck_normal', 'head_projection')
+        result.update({k:anatomy[k] for k in ('neck_distance', 'head_lateral', 'neck_normal', 'head_projection', 'face_base_torso')
                        if k in anatomy})
     own_mask = _mask(person, mask_cache)
     result['mask_available'] = own_mask is not None
@@ -292,8 +304,13 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
                   'same_frame_single_shoulder' if single else 'same_frame_upper_body')
     if not failures or own_mask is None or indices != [0, 1, 2] or not peers:
         return result
-    limit = min(head_error, contact_mask_path.HEAD_ERROR if single else contact_mask_path.PAIRED_HEAD_ERROR)
-    if (error > limit or checks['head'] != 'confirmed' or checks['shoulders'] != 'confirmed'
+    face_base = (checks['shoulders'] == 'head_torso_mismatch' and checks['mask'] == 'confirmed'
+                 and result.get('face_base_torso', {}).get('connected', False)
+                 and all(result['mask_probes']['inside']))
+    if checks['shoulders'] != 'confirmed' and not face_base:
+        return result
+    limit = min(head_error, contact_mask_path.HEAD_ERROR if single or face_base else contact_mask_path.PAIRED_HEAD_ERROR)
+    if (error > limit or checks['head'] != 'confirmed'
             or checks['faces'] != 'confirmed' or landmarks is None
             or not all(math.dist(a[1], b[1]) >= 1 and math.dist(a[2], b[2]) >= 1
                        for i, a in enumerate(aligned) for b in aligned[i+1:])):
@@ -301,7 +318,9 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
     path = contact_mask_path.connected_path(person, own_mask[0], region, scale, [points[i] for i in indices],
                                             shoulders, landmarks)
     result['connected_path'] = dict(path, head_error_limit=limit, scope='candidate_mask')
+    if face_base:
+        result['connected_path']['all_landmarks_required'] = True
     if path['reason'] == 'confirmed':
         reason = 'same_frame_single_shoulder_connected_mask' if single else 'same_frame_paired_shoulders_connected_mask'
-        result.update(confirmed=True, reason=reason)
+        result.update(confirmed=True, reason=FACE_BASE_TORSO if face_base else reason)
     return result

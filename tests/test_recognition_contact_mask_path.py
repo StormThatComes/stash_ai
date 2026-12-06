@@ -185,7 +185,7 @@ def test_new_collection_contract_keeps_previous_association_versions_recognizabl
     config = load(root=tmp_path)
     current = person_contract(config)
     compatible = compatible_contracts(config)
-    for version in ('contact-head-ownership-v11', 'contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
+    for version in ('contact-head-ownership-v13', 'contact-head-ownership-v12', 'contact-head-ownership-v11', 'contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
         with previous_version(version):
             assert person_contract(config) != current
             assert contract(config) != compatible[0] and contract(config) in compatible[1:]

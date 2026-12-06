@@ -267,7 +267,16 @@ head and shoulders. Two original nose/eye points can support it, or one original
 eye plus its same-side original ear. The ear is checked against face size and
 head/shoulder anatomy; it is not matched to a nonexistent face-detector ear
 landmark. This route normally uses both original shoulders. Missing hips are allowed, while
-a measured contradictory torso remains a veto. Geometry is independent of image
+a measured contradictory torso remains a veto. If only the lateral offset of the
+nose/eyes fails, the same torso limits can be checked at the midpoint of the two
+detected mouth corners. Both checks use the same torso axis from the hip midpoint
+(or the single measured hip) to the shoulder midpoint. This route requires both original shoulders,
+three distinct original nose/eye matches within 10% of the shorter face side
+(or the configured head limit if lower), passing shoulder and mask corridor
+checks, and all five landmarks on the same local foreground component as the
+head and both shoulders. A competing face or local peer foreground vetoes it.
+Details retains the original offset and the mouth measurement separately under
+`same_frame_face_base_torso`. Geometry is independent of image
 rotation and applies to profiles, lying people and upper-body crops.
 
 When exactly one original shoulder is available, an additional route retains the

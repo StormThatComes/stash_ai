@@ -91,6 +91,13 @@ def describe(check):
         elif 'neck_distance' in upper:
             lines.append(f"  Head/shoulder distance: {number(upper['neck_distance'])}; "
                          f"lateral: {number(upper['head_lateral'])}; normal: {number(upper['neck_normal'])}; hips optional")
+        if 'face_base_torso' in upper:
+            base = upper['face_base_torso']
+            if 'hip_points' in base:
+                hips = ', '.join('left hip' if i == 11 else 'right hip' for i in base['hip_points'])
+                lines.append('  Torso axis from measured hip points: '+hips+'.')
+            lines.append(f"  Mouth midpoint on torso axis: projection {number(base['head_projection'])}, "
+                         f"lateral {number(base['head_lateral'])} (limit {number(base['head_lateral_limit'])}).")
         if upper.get('mask'):
             mask = upper['mask']
             lines.append(f"  Own mask anatomy/corridor support: {number(mask['anatomy_support'])} / "
@@ -99,8 +106,10 @@ def describe(check):
                          f"gap <= {number(upper['thresholds']['mask_gap'])})")
         path = upper.get('connected_path')
         if path:
-            lines.append(f"  Local head-to-shoulder mask path: {path['reason']} · "
-                         f"one outside landmark allowed within {number(path['landmark_edge_pixels'])} px.")
+            landmark_rule = ('all five landmarks required on connected foreground'
+                             if path.get('all_landmarks_required') else
+                             f"one outside landmark allowed within {number(path['landmark_edge_pixels'])} px")
+            lines.append(f"  Local head-to-shoulder mask path: {path['reason']} · {landmark_rule}.")
             if path.get('scope') == 'own_mask_only':
                 lines.append('  Own-mask continuity only; a nearby peer could not be excluded.')
             if 'landmark_distance_pixels' in path:
