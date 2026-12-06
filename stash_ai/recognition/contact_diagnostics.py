@@ -118,6 +118,17 @@ def describe(check):
             if 'pose_distance_pixels' in path:
                 lines.append(f"  Corresponding original pose point: {number(path['pose_distance_pixels'])} px "
                              f"(direct entry limit {number(path['direct_entry_limit_pixels'])} px; {path['reason']}).")
+        recovery = upper.get('shoulder_hip_path')
+        if recovery:
+            lines.append(f"  Face to shoulder and same-side hip: {recovery['reason']} · "
+                         f"head error {number(upper['head_error'])} (limit {number(recovery['head_error_limit'])}).")
+            if 'shoulder_point' in recovery:
+                side = 'left' if recovery['shoulder_point'] == 5 else 'right'
+                lines.append(f"  Tested {side} shoulder and {side} hip "
+                             f"(pose points {recovery['shoulder_point']}, {recovery['hip_point']}).")
+            if 'rival_head_error' in recovery:
+                lines.append(f"  Competing pose {recovery['person_index']} head error: "
+                             f"{number(recovery['rival_head_error'])} (limit {number(recovery['rival_head_error_limit'])}).")
         probes = upper.get('mask_probes')
         if probes:
             if 'worst_segment' in probes:

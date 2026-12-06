@@ -9,7 +9,7 @@ import numpy as np
 from . import contact_mask_path
 from .mask_usage import uses, contact_disabled_settings
 
-from .contact_face_evidence import (LIMITS as FULL_LIMITS, FACE_BASE_TORSO, PEER_MASK_CONTACT, _coverage,
+from .contact_face_evidence import (LIMITS as FULL_LIMITS, FACE_BASE_TORSO, PEER_MASK_CONTACT, SHOULDER_HIP_MASK, _coverage,
                                     _face_landmarks, _head, _mask, _points, _torso, peer_masks)
 
 LIMITS = dict(ear_distance_min=.10, ear_distance_max=1.25, min_shoulder_pixels=6.,
@@ -219,7 +219,54 @@ def _support(person, mask, core, corridors, scale, *, probes=None, segments=()):
                 and gap <= LIMITS['mask_gap'])
 
 
-def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMITS['head_error']):
+def _shoulder_hip_path(face, person, people, points, landmarks, region, mask, mask_cache, rival_limit):
+    shoulders = [points[5], points[6]]
+    inside = _membership(person, mask, shoulders)
+    if sum(inside) != 1:
+        return dict(reason='need_one_shoulder_inside_mask')
+    index = 5 + inside.index(True)
+    hip_index = index + 6
+    result = dict(shoulder_point=index, hip_point=hip_index)
+    if hip_index not in points:
+        return dict(result, reason='same_side_hip_unavailable')
+
+    head_points = [points[i] for i in (0, 1, 2)]
+    torso_points = {i: points[i] for i in (5, 6, hip_index)}
+    anatomy = _torso(torso_points, np.mean(head_points, axis=0))
+    if anatomy is None or not anatomy['connected']:
+        return dict(result, reason='same_side_hip_mismatch')
+
+    # Verify the neck before extending the search into the torso. A detour
+    # through the lower body cannot bridge a break between the face and neck.
+    middle = np.mean(shoulders, axis=0)
+    head_part = region.component(person['bounds'], mask, points[index])
+    targets = [middle, *head_points, *landmarks]
+    if head_part is None or not all(head_part.contains(p) for p in targets):
+        return dict(result, reason='disconnected_face_neck_shoulder')
+
+    hip = points[hip_index]
+    torso = contact_mask_path.ContactRegion(face.box, [[middle, hip]])
+    excluded = []
+    for peer_index, peer in enumerate(people):
+        if peer is person:
+            continue
+        if region.intersects_box(peer['bounds']):
+            _, error, independent = _head(face, _original_points(peer), rival_limit)
+            if independent and error <= rival_limit:
+                return dict(result, reason='competing_pose_head', person_index=peer_index,
+                            rival_head_error=error, rival_head_error_limit=rival_limit)
+        if torso.intersects_box(peer['bounds']):
+            other = _mask(peer, mask_cache)
+            if other is not None:
+                excluded.append((peer['bounds'], other[0]))
+    part = torso.component(person['bounds'], mask, middle, excluded_masks=excluded)
+    if part is None or not part.contains(hip):
+        return dict(result, reason='disconnected_same_side_hip')
+    return dict(result, reason='confirmed')
+
+
+def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMITS['head_error'],
+            disconnected_torso=False):
     points = _original_points(person)
     aligned, error, independent = _head(face, points, head_error)
     indices = [i for i, _, _ in aligned]
@@ -323,4 +370,17 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
     if path['reason'] == 'confirmed':
         reason = 'same_frame_single_shoulder_connected_mask' if single else 'same_frame_paired_shoulders_connected_mask'
         result.update(confirmed=True, reason=FACE_BASE_TORSO if face_base else reason)
+    elif (disconnected_torso and not single and checks['shoulders'] == 'confirmed'
+          and path['reason'] == 'disconnected_head_shoulder'
+          and checks['mask'] == 'mask_upper_body_gap' and all(result['mask_probes']['inside'])):
+        limit = min(head_error, contact_mask_path.HEAD_ERROR)
+        if error > limit:
+            recovery = dict(reason='head_landmark_mismatch')
+        else:
+            rival_limit = min(head_error, error + FULL_LIMITS['rival_margin'])
+            recovery = _shoulder_hip_path(face, person, people, points, landmarks, region,
+                                          own_mask[0], mask_cache, rival_limit)
+        result['shoulder_hip_path'] = dict(recovery, head_error_limit=limit)
+        if recovery['reason'] == 'confirmed':
+            result.update(confirmed=True, reason=SHOULDER_HIP_MASK)
     return result

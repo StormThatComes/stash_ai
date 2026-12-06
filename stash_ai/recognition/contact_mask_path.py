@@ -99,13 +99,17 @@ class ContactRegion:
             pose_pixels = int(np.count_nonzero(foreign & _crop(self.band, self.pose, pose)))
         return face_pixels, pose_pixels
 
-    def component(self, bounds, mask, seed):
+    def component(self, bounds, mask, seed, *, excluded_masks=()):
         from scipy.ndimage import label
 
         area = _intersection(bounds, self.pose)
         if area is None:
             return None
         foreground = _crop(mask, bounds, area) & _crop(self.band, self.pose, area)
+        for peer_bounds, peer_mask in excluded_masks:
+            shared = _intersection(area, peer_bounds)
+            if shared:
+                _crop(foreground, area, shared)[:] &= ~_crop(peer_mask, peer_bounds, shared)
         # Default four-neighbour connectivity excludes diagonal-only bridges.
         labels, _ = label(foreground)
         left, top, right, bottom = area
