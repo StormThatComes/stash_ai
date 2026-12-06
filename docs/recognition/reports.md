@@ -486,6 +486,17 @@ The same local pixel check applies with one or two shoulders, including when a
 rival has incomplete anatomy. Details retains the result of the candidate's
 connectivity test separately from each peer's mask measurement.
 
+If a valid torso loses exactly one measured shoulder off the edge of its own mask,
+`same_frame_shoulder_hip_mask` can confirm that cue. It requires three distinct
+original nose/eye matches within 10% of the shorter face side (or a stricter
+configured limit). All five face landmarks, the three head points, the midpoint
+of the shoulders and the supported shoulder must share local foreground. A
+second band must connect that midpoint to the measured same-side hip after
+removing competing foreground pixels. A competing face, a comparable pair of
+head points on another pose or foreign foreground on the head/shoulder region
+prevents recovery. Details retains the failed two-shoulder path and the
+separate shoulder/hip result. A crowded row recovered this way cannot serve as a clean temporal witness.
+
 In **Geometry layers → Contact mask probes** for one or two shoulders, cyan dots mark face landmarks inside
 the mask and red dots mark those outside it. Amber marks the lowest-coverage
 sample line and its anatomical segment. Pink marks the longest consecutive run of missed samples, which

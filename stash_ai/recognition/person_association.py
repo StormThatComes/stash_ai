@@ -5,7 +5,7 @@ import math
 
 DEFAULT_HEAD_ERROR = .20
 
-_version = ContextVar("face_pose_association_version",default="contact-head-ownership-v14")
+_version = ContextVar("face_pose_association_version",default="contact-head-ownership-v15")
 
 
 @contextmanager
