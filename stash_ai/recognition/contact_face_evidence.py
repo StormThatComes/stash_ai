@@ -9,10 +9,11 @@ from .contact_mask_path import ContactRegion, anatomical_paths
 from .person_association import DEFAULT_HEAD_ERROR
 from .mask_usage import uses, contact_disabled_settings
 
-VERSION = 'same-cue-head-torso-v7-peer-foreground'
+VERSION = 'same-cue-head-torso-v9-face-base-measured-hips'
+FACE_BASE_TORSO = 'same_frame_face_base_torso'
 PEER_MASK_CONTACT = 'peer_mask_contact'
 # Historical proofs retain the decision originally measured on their masks.
-READABLE_VERSIONS = (VERSION, 'same-cue-head-torso-v6-local-peer-mask',
+READABLE_VERSIONS = (VERSION, 'same-cue-head-torso-v8-face-base', 'same-cue-head-torso-v7-peer-foreground', 'same-cue-head-torso-v6-local-peer-mask',
                      'same-cue-head-torso-v5-connected-contact-mask', 'same-cue-head-torso-v4-contact-mask-policy')
 LIMITS = dict(head_error=DEFAULT_HEAD_ERROR, rival_margin=.12, min_torso_pixels=6.,
               head_projection_min=-.25, head_projection_max=1.25, head_lateral_ratio=.75,
@@ -230,8 +231,17 @@ def measure(face, person, people, *, face_id, faces=(), mask_cache=None, head_er
     result['upper_body'] = upper
     if upper['reason'] == PEER_MASK_CONTACT:
         result['reason'] = PEER_MASK_CONTACT
-    elif upper['confirmed'] and result['reason'] not in (
-            'head_landmark_mismatch', 'head_torso_mismatch', 'competing_face_claim', 'mask_conflict', PEER_MASK_CONTACT):
+    elif upper['confirmed']:
+        if result['reason'] in ('head_landmark_mismatch', 'competing_face_claim', 'mask_conflict', PEER_MASK_CONTACT):
+            return result
+        if upper['reason'] == FACE_BASE_TORSO:
+            # Only replace a lateral failure on the same measured torso. A hip
+            # excluded by the upper-body ownership check can change that axis.
+            hips = [i for i in result.get('torso_points', ()) if i in (11, 12)]
+            if result['reason'] != 'head_torso_mismatch' or hips != upper['face_base_torso']['hip_points']:
+                return result
+        elif result['reason'] == 'head_torso_mismatch':
+            return result
         result.update(confirmed=True, reason=upper['reason'])
     return result
 
