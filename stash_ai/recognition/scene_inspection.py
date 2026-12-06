@@ -214,15 +214,24 @@ class UnassignedReader:
 
 
 def _decision(row, proof, policy):
+    explanation = 'This retained attempt does not establish a current accepted membership.'
+    if row['status'] == 'withheld' and proof.get('reason') == 'body_copresence_conflict':
+        explanation = 'body_copresence_conflict: A conflict between body claims in the same cue blocked this assignment.'
+        attempts = proof.get('previous_attempts') or []
+        if attempts:
+            previous = attempts[-1]
+            if previous.get('status') == 'accepted' and previous.get('person') and previous.get('reason'):
+                explanation += f" The earlier {previous['reason']} assignment to {previous['person']} was superseded."
     return dict(status=row['status'], policy=row['policy'], current=row['policy']==policy,
-                person=row['person'], recorded=proof,
-                explanation='This retained attempt does not establish a current accepted membership.')
+                person=row['person'], recorded=proof, explanation=explanation)
 
 
 def _variant(item, metrics, refs):
     if metrics.get('runner') == -1 and metrics.get('rival') is None:
         metrics.pop('runner')
-    return dict(reason=item['recorded'].get('reason', 'unknown'), summary='Recorded attempt: '+item['status'],
+    reason = item['recorded'].get('reason', 'unknown')
+    summary = item['explanation'] if reason == 'body_copresence_conflict' else 'Recorded attempt: '+item['status']
+    return dict(reason=reason, summary=summary,
                 policy=item['policy'], metrics=metrics, references=refs, merges=[], merge_source=None,
                 previous_attempts=item['recorded'].get('previous_attempts', []),
                 contact_confirmation=item['recorded'].get('contact_confirmation'))
