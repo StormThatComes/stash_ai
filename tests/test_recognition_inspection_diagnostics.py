@@ -16,6 +16,35 @@ from stash_ai.recognition.inspection_candidates import calculate
 from stash_ai.recognition.inspection_search import SearchReader
 
 
+@pytest.mark.parametrize('has_previous', [True, False], ids=['superseded-fragment', 'no-history'])
+def test_withheld_copresence_explains_the_terminal_decision(tmp_path, has_previous):
+    from stash_ai.recognition.scene_inspection import UnassignedReader
+
+    config, owner = scene_fixture(tmp_path)
+    previous = dict(reason='fragment_body_attachment', status='accepted', person=owner,
+                    score=.47, threshold=.05, runner=-1.)
+    proof = dict(reason='body_copresence_conflict', status='withheld', person=None,
+                 fragment_support=4, scene_roster=[owner])
+    if has_previous:
+        proof['previous_attempts'] = [previous]
+    with FaceDatabase(config.database) as state:
+        state.connection.execute("UPDATE body_members SET proof=? WHERE observation='withheld-body'",
+                                 (json.dumps(proof),))
+        state.connection.commit()
+
+    reader = UnassignedReader(config, SceneReader(config, '2').catalogue()['scan'])
+    detail = reader.detail('body', 'withheld-body', pixels=False)
+    record, = detail['recorded_decisions']
+    decision, = detail['trace']['decisions']
+    assert record['status'] == 'withheld' and record['person'] is None
+    assert 'body_copresence_conflict' in record['explanation'] and 'same cue' in record['explanation']
+    assert (owner in record['explanation']) == has_previous
+    assert ('fragment_body_attachment' in record['explanation']) == has_previous
+    assert decision['summary'] == record['explanation']
+    assert decision['previous_attempts'] == ([previous] if has_previous else [])
+    assert 'score' not in decision['metrics']
+
+
 def test_scene_details_show_recorded_bank_thresholds_and_signed_differences(tmp_path):
     from stash_ai.recognition.identity_window import describe
     from stash_ai.recognition.scene_inspection import UnassignedReader
