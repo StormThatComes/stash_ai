@@ -54,6 +54,8 @@ face:
     min_focus_sharpness: 0.0
     # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.
     # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
+    min_directional_sharpness: 8.0
+    # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
     min_motion_sharpness: 0.0
     # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
     # components can fail together. 0 disables this component.
@@ -388,6 +390,8 @@ body:
     min_focus_sharpness: 0.0
     # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.
     # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
+    min_directional_sharpness: 0.0
+    # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
     min_motion_sharpness: 0.0
     # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
     # components can fail together. 0 disables this component.
@@ -434,6 +438,8 @@ matching:
         min_focus_sharpness: 0.0
         # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.
         # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
+        min_directional_sharpness: 0.0
+        # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
         min_motion_sharpness: 0.0
         # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
         # components can fail together. 0 disables this component.
@@ -471,6 +477,8 @@ matching:
         min_focus_sharpness: 0.0
         # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.
         # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
+        min_directional_sharpness: 0.0
+        # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
         min_motion_sharpness: 0.0
         # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
         # components can fail together. 0 disables this component.
@@ -613,6 +621,8 @@ matching:
       min_focus_sharpness: 0.0
       # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.
       # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
+      min_directional_sharpness: 0.0
+      # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
       min_motion_sharpness: 0.0
       # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
       # components can fail together. 0 disables this component.

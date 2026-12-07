@@ -197,7 +197,7 @@ def validate(settings, *, detection_preview=False):
 def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_mask_quality=False,
              legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,legacy_mask_prompts=False,
              legacy_pair_fallback=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
-             legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False,legacy_mask_precision=False, legacy_tile_fit=False):
+             legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False,legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False):
     """Version collected evidence; omit paths, identity thresholds and budgets."""
     s=config.data['sapiensid']
     variant=s['model']['variant'];model=MODELS[variant]
@@ -309,6 +309,9 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
                 from .split_blur import METHOD, LEGACY_METHOD, EQUAL_SPAN_METHOD
                 evidence['split_sharpness'] = (LEGACY_METHOD if legacy_split_profiles else
                     EQUAL_SPAN_METHOD if legacy_tile_fit or legacy_selective_pose else METHOD)
+                if (not any((legacy_selective_pose, legacy_split_profiles, legacy_tile_fit, legacy_mask_precision, legacy_directional))
+                        and 'min_directional_sharpness' in s['collection']):
+                    evidence['directional_detail'] = 'multiscale-gradient-detail-v2-directional'
                 if not legacy_selective_pose and not legacy_split_profiles:
                     masks = (evidence.get('pose_mask',{}),evidence.get('pose_refiner',{}).get('refinement',{}))
                     if any(mask.get('enabled') and mask.get('pose_second_pass') for mask in masks):

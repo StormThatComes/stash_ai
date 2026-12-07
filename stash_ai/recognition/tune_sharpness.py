@@ -33,7 +33,8 @@ def caption(rows):
     def value(q, key):
         v = q.get(key)
         return 'unavailable' if v is None else f'{v:.1f}'
-    return '\n'.join(f"{row['label']} detail {value(row['quality'], 'detail_sharpness')} | focus {value(row['quality'], 'focus_sharpness')} | "
+    return '\n'.join(f"{row['label']} detail {value(row['quality'], 'detail_sharpness')} | "
+                     f"directional {value(row['quality'], 'directional_sharpness')} | focus {value(row['quality'], 'focus_sharpness')} | "
                      f"motion {value(row['quality'], 'motion_sharpness')} | "
                      f"confidence {value(row['quality'], 'sharpness_confidence')} | "
                      f"{row['region']} | {row['failed'] or 'blur gates pass'} | "

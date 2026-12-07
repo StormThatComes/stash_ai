@@ -145,6 +145,10 @@ class DiagnosticWindow:
             scores = ' · '.join(f"{label} {value(quality, key)}" for label, key in
                                 [('Detail', 'detail_sharpness'), ('Legacy', 'sharpness'),
                                  ('Focus', 'focus_sharpness'), ('Motion', 'motion_sharpness')])
+            from .sharpness_gates import directional_score
+            if directional_score(quality) is not None:
+                scores += (f" · Directional {value(quality, 'directional_sharpness')} at "
+                           f"{quality['directional_sharpness_angle']}° ({quality['directional_sharpness_tiles']} tiles)")
             retry = quality.get('face_edge_retry')
             if isinstance(retry, dict):
                 scores += f" · Retry focus {value(retry, 'focus_sharpness')} / motion {value(retry, 'motion_sharpness')}"

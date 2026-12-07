@@ -19,7 +19,8 @@ def metrics(pixels, mask):
     interior = cv2.erode(mask.astype(np.uint8), np.ones((3, 3), np.uint8),
                          borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
     laplacian = cv2.Laplacian(pixels.astype(np.float32), cv2.CV_32F)
-    return dict(detail=quality['detail_sharpness'], legacy=quality['sharpness'],
+    return dict(detail=quality['detail_sharpness'], directional=quality['directional_sharpness'],
+                legacy=quality['sharpness'],
                 laplacian=float(np.var(laplacian[interior])) if interior.any() else None)
 
 
@@ -35,12 +36,14 @@ def run():
     result = {}
     for (kind, blur), rows in groups.items():
         scores = {}
+        reference_metrics = ('detail', 'legacy', 'laplacian')
         eligible = [(src, a, b) for src, a, b in rows
-                    if all(v is not None for v in (*a.values(), *b.values()))]
-        for key in ('detail', 'legacy', 'laplacian'):
+                    if all(a[k] is not None and b[k] is not None for k in reference_metrics)]
+        for key in (*reference_metrics, 'directional'):
             paired = [a[key] > b[key] for _, a, b in rows if a[key] is not None and b[key] is not None]
             cross = [(float(a[key] > b[key]) + float(a[key] == b[key])*.5)
-                     for s, a, _ in eligible for t, _, b in eligible if s != t]
+                     for s, a, _ in eligible for t, _, b in eligible
+                     if s != t and a[key] is not None and b[key] is not None]
             scores[key] = dict(paired_correct=sum(paired), paired_available=len(paired),
                                cross_photo_pairs=len(cross), cross_photo_auc=sum(cross)/len(cross) if cross else None)
         result.setdefault(kind, {})[blur] = dict(total=len(rows), metrics=scores)

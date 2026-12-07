@@ -139,6 +139,31 @@ minimum of 35 even if it passes a motion minimum of 60. The settings label
 identifies the policy used for the comparison. The YAML paths and recorded
 measurements, including the diagnostic portrait scores, appear in the Sharpness tab.
 
+### Directional detail floor
+
+Set `min_directional_sharpness` alongside `sharpness_mode` at any of the five
+stages above. It adds a 0–100 minimum in `detail` and face `split_with_retry`
+modes. The latter compares the primary directional measurement even when the
+focus/motion scores come from retry or the stage falls back to legacy.
+The shipped face scan template sets the floor to 8 as a starting point for
+calibration. A missing setting or a floor of 0 disables the extra check.
+
+Within the existing foreground footprint, the estimator measures the fine
+gradient along 0°, 45°, 90° and 135° and smooths each gradient along the same
+axis. Each tile score is the relative loss in noise-corrected energy. A
+direction requires two separate informative 32×32 tiles with at least 32
+eligible centers each. The directional score is the median across those tiles.
+With exactly two tiles it uses the higher score so a single soft tile cannot
+trigger rejection. The lowest supported directional score is compared with the
+floor. For example, 0° means brightness changes measured along the horizontal
+axis. The reported count is the number of informative tiles on that axis.
+
+Inspect Scene and Inspect Performer show the score, angle and tile count. When
+every direction has insufficient support or an older observation lacks this
+measurement, this extra check is skipped. Rescan the scene to record directional
+evidence for older observations. Calibrate on several scenes including clear
+small faces and profiles as well as examples of motion blur.
+
 For faces, recognition retains the projected support, transform, and an 8-bit display
 digest. A compressed correction preserves any difference when the recognizer's
 alignment differs from the standard warp. For bodies the inspector reconstructs

@@ -118,7 +118,7 @@ def batch(values, masks, xp=np, *, score_only=False):
             return zeros
         from .split_blur import unavailable
         return xp.concatenate((xp.stack((zeros, zeros, contrast, zeros), axis=1),
-                               unavailable(zeros, 1, xp), xp.stack((zeros-1, zeros), axis=1)), axis=1)
+                               unavailable(zeros, 1, xp), xp.stack((zeros-1, zeros, zeros-1, zeros, zeros), axis=1)), axis=1)
     support = _interior(weights)
     weight = xp.where(support, values[:, RADIUS:-RADIUS, RADIUS:-RADIUS]*0+1, 0.)
     count = _pool(weight)
@@ -169,7 +169,10 @@ def records(summaries, *, diagnostics):
     # Both legacy selectors now expose the same units for every quality gate.
     from .split_blur import METHOD, REASONS
     from .detail_sharpness import METHOD as DETAIL_METHOD
-    return [dict(detail_sharpness=float(support[12]) if support[12] >= 0 else None,
+    return [dict(directional_sharpness=float(support[14]) if support[14] >= 0 else None,
+                 directional_sharpness_angle=int(support[15]) if support[14] >= 0 else None,
+                 directional_sharpness_tiles=int(support[16]),
+                 detail_sharpness=float(support[12]) if support[12] >= 0 else None,
                  detail_sharpness_tiles=int(support[13]), detail_sharpness_method=DETAIL_METHOD,
                  sharpness=float(score), sharpness_normalized=float(score),
                  sharpness_pixels=int(count), sharpness_contrast=float(contrast),

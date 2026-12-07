@@ -10,7 +10,7 @@ import sqlite3
 import numpy as np
 
 from stash_ai.recognition.config import load
-from stash_ai.recognition.sharpness_gates import active, estimated, failure, gate_quality, valid
+from stash_ai.recognition.sharpness_gates import estimated, failure, gate_quality, requires_pixels, valid
 from stash_ai.recognition.sharpness_policy import INPUT_SPACE
 from stash_ai.recognition.sharpness_recovery import COMPONENTS, MODE
 
@@ -99,7 +99,7 @@ def score(rows, settings, kind):
     counts, sources = defaultdict(Counter), Counter()
     for label, quality in rows:
         counts[label]['total'] += 1
-        missing_body_interior = kind == 'body' and quality['sharpness_pixels'] == 0 and active(settings)
+        missing_body_interior = kind == 'body' and quality['sharpness_pixels'] == 0 and requires_pixels(settings)
         counts[label]['rejected'] += int(missing_body_interior or failure(quality, settings) is not None)
         source, _ = measurements(quality, settings['sharpness_mode'])
         sources[source] += 1
@@ -114,6 +114,7 @@ def calibrate(groups, data, max_sharp_reject_rate):
         settings = data['detection'] if kind == 'face' else data['sapiensid']['collection']
         baseline = {key: settings[key] for key in ('sharpness_mode', 'min_sharpness',
                     'min_focus_sharpness', 'min_motion_sharpness')}
+        baseline['min_directional_sharpness'] = settings.get('min_directional_sharpness', 0.)
         if kind == 'face':
             baseline['profile_min_sharpness'] = settings['profile_min_sharpness']
         result = {'configured': dict(settings=baseline, holdout=score(partitions['holdout'], baseline, kind))}

@@ -1,5 +1,5 @@
 """Admission, mask and portrait rules for the offline recognition policy check."""
-from .sharpness_gates import SPLIT_MODES
+from .sharpness_gates import DIRECTIONAL_MODES, SPLIT_MODES
 
 FACE_FIELDS = ('min_face_pixels', 'min_sharpness', 'min_visible_face_fraction')
 QUERY = 'matching.face.samples.minimum.'
@@ -34,6 +34,12 @@ def _face(c):
                       if c.value(scope+'sharpness_mode') in SPLIT_MODES]
             has_band |= c.value(ANCHOR+key) > max([0, *floors])
             all_paths.append(ANCHOR+key)
+    if c.value(ANCHOR+'sharpness_mode') in DIRECTIONAL_MODES:
+        key = 'min_directional_sharpness'
+        lower = [c.value(scope+key) for scope in ('face.quality.', QUERY)
+                 if c.value(scope+'sharpness_mode') in DIRECTIONAL_MODES]
+        has_band |= c.value(ANCHOR+key) > max([0, *lower])
+        all_paths.append(ANCHOR+key)
     scan, anchor = 'face.quality.max_pose_deviation', ANCHOR + 'max_pose_deviation'
     all_paths.extend((scan, anchor))
     limit = 1. if c.value(scan) is None else c.value(scan)
