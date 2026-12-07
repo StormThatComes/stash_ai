@@ -5,6 +5,7 @@ see [mask applications](mask-applications.md). Legacy `pose.refinement` settings
 
 [Documentation index](../README.md) · [Recognition workflow](../facial-recognition.md)
 
+- [First-pass pose crops](#first-pass-pose-crops)
 - [ViTPose++ Large keypoints](#vitpose-large-keypoints)
 - [PMPose-B keypoints, presence and visibility](#pmpose-b-keypoints-presence-and-visibility)
 - [SAM-pose2seg masks, second PMPose pass and tight-box recovery](#sam-pose2seg-masks-second-pmpose-pass-and-tight-box-recovery)
@@ -18,6 +19,44 @@ See [SapiensID setup](../sapiensid-hybrid.md) for installation and body matching
 Recipes below use **v2** configuration. Merge the shown fields into the
 corresponding sections of your existing YAML; unshown fields keep that file's values.
 For an older file, use [configuration migration](../facial-recognition.md#recognition-yaml-v2) first.
+
+## First-pass pose crops
+
+Sapiens, ViTPose++ and PMPose take the initial keypoints for each person from
+pixels inside that person's detector box. The adapter clips the box to the
+frame, centers its pixels on a fixed-size canvas and fills the remaining space.
+The canvas size belongs to the **pose estimator**. It is 768×1024 for Sapiens
+and 192×256 for ViTPose++ and PMPose (width × height).
+
+```yaml
+pose:
+  estimator:
+    first_pass:
+      resize: fit
+      padding: white
+```
+
+| Setting | Effect on the first pass |
+| --- | --- |
+| `resize: fit` (default) | Scale the whole box up or down, preserving its aspect ratio, until one side fills the canvas. |
+| `resize: native` | Copy pixels at 1:1. If a dimension exceeds the canvas, keep its central portion. |
+| `padding: white` (default) | Fill unused pixels with RGB (255, 255, 255). |
+| `padding: model_mean` | Fill with the model's rounded RGB training mean, about (124, 116, 104). This gives values close to zero after normalization. |
+
+For example, a 281×109 box in Sapiens occupies 768×298 pixels in `fit`
+mode, with 363 rows of padding above and below. In `native` mode it occupies
+281×109, leaving about 96% of the canvas as padding. The first pass excludes
+padding when selecting heatmap peaks and maps valid landmarks back to the
+original frame. Overlapping people can still contribute real pixels inside
+the same box.
+
+An enabled masked second pass or collision retry can sample the usual wider
+scene crop, with the conditioning configured for that retry. You can compare
+the two fills by rerunning the same cue in Tune Detection and inspecting the
+initial keypoints before the output filters. Changing either setting invalidates
+initial top-down pose and derived body evidence. Re-run recognition on the
+affected scenes to regenerate it. Single-stage YOLO and RTMO use their own
+full-frame inference.
 
 ## ViTPose++ Large keypoints
 
@@ -153,8 +192,9 @@ MMCV, MMEngine and MMPose are not runtime requirements. Install the usual
 CPU/GPU profile for your selected detector and identity backend.
 
 Inference follows the pinned upstream architecture in FP32, on `execution.gpu.device`,
-with 192x256 RGB crops, padding 1.25, horizontal flip averaging and DARK/UDP
-decoding of the first 17 of the checkpoint's 23 outputs. At most
+with 192×256 RGB inputs, horizontal flip averaging and DARK/UDP decoding of the
+first 17 of the checkpoint's 23 outputs. Contextual retries use the upstream
+1.25 crop padding. At most
 `pmpose_batch_size` people are processed per forward pass (1..16), including
 batches spanning several frames; the flipped pass runs separately. This limit
 is independent of the detector's `batch_size` and embedding batches.
@@ -523,8 +563,8 @@ landmarks are not retained. SapiensID still receives these 17 points plus the
 five landmarks from the face detector; existing association, missing-point
 filtering and audit overlays apply.
 
-Crops use 1.25 padding, the 768×1024 target aspect ratio, RGB training
-normalization, and UDP affine sampling/DARK subpixel heatmap decoding. Inference
+Both passes use the 768×1024 input, RGB training normalization and DARK/UDP
+heatmap decoding. Contextual retries use the upstream 1.25 padded affine crop. Inference
 uses FP32 on `execution.gpu.device`, without flip augmentation or compilation.
 `sapiens_batch_size` bounds people per Sapiens inference, including across cues;
 `pose.detector.frame_batch_size` continues to bound person-detector frame batches. Start with one person

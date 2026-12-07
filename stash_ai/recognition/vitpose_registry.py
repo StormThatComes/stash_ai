@@ -12,6 +12,7 @@ ASSETS = {
 }
 
 
-def contract():
-    return dict(repository=REPOSITORY, revision=REVISION, inference=INFERENCE,
-                dataset_index=0, assets={name: checksum for name, (_, checksum) in ASSETS.items()})
+def contract(pose=None):
+    from .pose_crop_policy import contract_fields
+    return dict(repository=REPOSITORY, revision=REVISION, inference=INFERENCE, dataset_index=0,
+                assets={name: checksum for name, (_, checksum) in ASSETS.items()}, **contract_fields(pose or {}))

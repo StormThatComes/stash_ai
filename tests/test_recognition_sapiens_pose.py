@@ -207,7 +207,10 @@ def test_verified_torchscript_load_and_real_inference(tmp_path, monkeypatch):
     torch = pytest.importorskip('torch')
     class Tiny(torch.nn.Module):
         def forward(self, images):
-            return images.square().mean(dim=(1, 2, 3))[:, None, None, None].expand(-1, 308, 256, 192)
+            strength = images.square().mean(dim=(1, 2, 3))[:, None, None, None]
+            heatmap = images.new_zeros((256, 192))
+            heatmap[128, 96] = 1.
+            return (strength * heatmap).expand(-1, 308, -1, -1)
     config = configuration(tmp_path, sapiens_directory='local')
     model = copy.deepcopy(registry.MODELS['0.3b'])
     path = tmp_path / 'local' / model['filename']
@@ -221,6 +224,7 @@ def test_verified_torchscript_load_and_real_inference(tmp_path, monkeypatch):
     with Image.new('RGB', (100, 200), 'white') as image:
         points, scores = refiner.predict(image, [[0, 0, 100, 200]])
     assert points.shape == (1, 17, 2) and np.isfinite(points).all()
+    np.testing.assert_allclose(points[0, 0], [50., 100.], atol=1.)
     assert scores.shape == (1, 17) and (scores > 0).all()
 
 

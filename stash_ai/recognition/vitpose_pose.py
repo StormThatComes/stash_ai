@@ -58,17 +58,19 @@ def load(config, device):
                          'install requirements-cpu.txt or requirements-gpu.txt in the CPU/GPU environment.')
     model = model.float().to(device).eval()
     settings = config.data['sapiensid']['pose']
-    return ViTPoseLarge(model, processor, device=device,
+    from .pose_crop_policy import CropPolicy
+    return ViTPoseLarge(model, processor, device=device, first_pass=CropPolicy.from_settings(settings),
                         batch_size=batch_size(settings),precision=precision,device_decode=device_decode)
 
 
 class ViTPoseLarge:
     """Preserve box order and image coordinates; bound work by people per batch."""
 
-    def __init__(self, model, processor, *, device, batch_size,precision='fp32',device_decode=False):
+    def __init__(self, model, processor, *, device, batch_size,precision='fp32',device_decode=False,first_pass=None):
         self.device_decode = device_decode and str(device).split(':')[0] == 'cuda'
         from .inference_precision import validate
         validate(device,precision)
+        self.first_pass = first_pass
         self.precision=precision
         self.model, self.processor = model, processor
         self.device, self.batch_size = device, batch_size
@@ -86,6 +88,12 @@ class ViTPoseLarge:
         import numpy as np
         import torch
         if self.closed:raise RuntimeError('ViTPose adapter is closed.')
+        from .pose_crop_policy import active_policy
+        from .pose_box_crop import BoxCrop, mask_padding, padding_rgb
+        from .sapiens_pose_geometry import rgb_pixels
+        from .vitpose_decode import decode_letterboxes
+        policy = active_policy(self.first_pass)
+        layouts = {}
         result, jobs = [], []
         for frame, (image, bounds) in enumerate(frames):
             count = len(bounds)
@@ -94,6 +102,10 @@ class ViTPoseLarge:
             boxes = np.asarray(bounds,dtype=np.float32).copy()
             if boxes.shape != (count,4) or not np.isfinite(boxes).all() or np.any(boxes[:,2:]<=boxes[:,:2]):
                 raise ValueError('ViTPose requires finite, non-empty person boxes.')
+            if policy is not None:
+                size = self.processor.size['width'], self.processor.size['height']
+                for i, box in enumerate(boxes):
+                    layouts[frame, i] = BoxCrop.build(box, image.size, size, policy.resize)
             boxes[:,2:] -= boxes[:,:2]
             jobs.extend((frame, index, box) for index,box in enumerate(boxes))
         from concurrent.futures import ThreadPoolExecutor
@@ -105,6 +117,8 @@ class ViTPoseLarge:
                 order=np.argsort(labels[offset])
                 result[frame][0][index]=xy[offset,order]
                 result[frame][1][index]=np.clip(confidence[offset,order],0.,1.)
+                if policy is not None:
+                    layouts[frame, index].retain(result[frame][0][index], result[frame][1][index])
         # At most one decode runs alongside the next inference. Only CPU-owned
         # heatmaps cross threads; the model and all device transfers stay here.
         pending=preparing=None
@@ -113,13 +127,31 @@ class ViTPoseLarge:
             self._preparer=ThreadPoolExecutor(max_workers=1,thread_name_prefix='recognition-pose-prepare')
         decoder=self._decoder if overlap else None
         def prepare(batch):
+            if policy is not None:
+                fill = padding_rgb(policy, np.asarray(self.processor.image_mean) * 255.)
+                images, crops = [], []
+                last = None
+                for frame, index, _ in batch:
+                    if frame != last:
+                        pixels = rgb_pixels(frames[frame][0])
+                        last = frame
+                    layout = layouts[frame, index]
+                    images.append(layout.pixels(pixels, fill))
+                    crops.append(layout)
+                inputs = self.processor(images=images, boxes=None, do_affine_transform=False, return_tensors='pt')
+                return inputs, crops
             owners=list(dict.fromkeys(frame for frame,_,_ in batch))
             images=[frames[frame][0] for frame in owners]
             boxes=[np.asarray([box for frame,_,box in batch if frame==owner]) for owner in owners]
             return self.processor(images=images[0] if len(images)==1 else images,boxes=boxes,return_tensors='pt'),boxes
+        def decode_output(outputs, geometry, count):
+            if policy is not None:
+                return decode_letterboxes(outputs.heatmaps, geometry, self.processor)
+            return self._decode(outputs, geometry, count)
+
         def infer(batch,prepared=None):
             from .gpu_transfers import to_device
-            inputs,boxes=prepared if prepared is not None else prepare(batch)
+            inputs, geometry = prepared if prepared is not None else prepare(batch)
             # Transfer fields separately so pinned CPU storage is used by both
             # BatchFeature and ordinary mapping processors.
             inputs={key:to_device(value,self.device) for key,value in inputs.items()}
@@ -127,14 +159,17 @@ class ViTPoseLarge:
             from .inference_precision import autocast
             with autocast(self.device,self.precision):outputs=self.model(**inputs,dataset_index=dataset_index)
             if self.precision!='fp32':outputs=SimpleNamespace(heatmaps=outputs.heatmaps.float())
+            if policy is not None:
+                outputs = SimpleNamespace(heatmaps=mask_padding(outputs.heatmaps, geometry))
             if self.device_decode:
                 from .vitpose_decode import compact
-                return [(batch,compact(outputs.heatmaps,boxes,self.processor,
-                                       lambda:self._decode(outputs,boxes,len(batch))),boxes)]
-            if decoder is None:return [(batch,outputs,boxes)]
-            return [(batch,self.transfers.read(outputs.heatmaps),boxes)]
+                decoded = compact(outputs.heatmaps, geometry, self.processor,
+                                  lambda: decode_output(outputs, geometry, len(batch)), letterboxed=policy is not None)
+                return [(batch, decoded, geometry)]
+            if decoder is None:return [(batch, outputs, geometry)]
+            return [(batch, self.transfers.read(outputs.heatmaps), geometry)]
         def decode(readback,boxes,count):
-            return self._decode(SimpleNamespace(heatmaps=readback.wait()),boxes,count)
+            return decode_output(SimpleNamespace(heatmaps=readback.wait()),boxes,count)
         try:
             with torch.inference_mode():
                 for start in range(0,len(jobs),self.batch_size):
@@ -147,7 +182,7 @@ class ViTPoseLarge:
                     records=self.batches.run(batch,lambda chunk:infer(chunk,prepared if len(chunk)==len(batch) else None),self.device)
                     for chunk,outputs,boxes in records:
                         if self.device_decode:apply(chunk,outputs)
-                        elif decoder is None:apply(chunk,self._decode(outputs,boxes,len(chunk)))
+                        elif decoder is None:apply(chunk,decode_output(outputs,boxes,len(chunk)))
                         else:
                             if pending is not None:
                                 previous,future=pending;apply(previous,future.result())

@@ -63,10 +63,13 @@ def _load_model(config, device):
     with torch.serialization.safe_globals(allowed):
         load_verified_weights(model, path, expected_size=registry.SIZE, expected_sha256=registry.SHA256)
     model = model.float().to(device).eval()
-    pose = PMPose(model, device=device, batch_size=config.data['sapiensid']['pose']['pmpose_batch_size'],
+    from .pose_crop_policy import CropPolicy
+    settings = config.data['sapiensid']['pose']
+    pose = PMPose(model, device=device, first_pass=CropPolicy.from_settings(settings),
+                  batch_size=settings['pmpose_batch_size'],
                   fused_flip=config.data['execution']['pmpose_fused_flip'],
                   precision=config.data['execution']['pmpose_precision'],
-                  check_flip=config.data['sapiensid']['pose']['refinement']['enabled'])
+                  check_flip=settings['refinement']['enabled'])
     return pose
 
 
@@ -76,7 +79,9 @@ def _pipeline(pose, config, device):
     settings = config.data['sapiensid']['pose'].get('refinement', {})
     from .inference_cache import current
     if current() is not None:
-        pose=RawPMPose(pose,device,precision=config.data['execution']['pmpose_precision'], check_flip=settings.get('enabled', False))
+        from .pose_crop_policy import CropPolicy
+        pose = RawPMPose(pose, device, first_pass=CropPolicy.from_settings(config.data['sapiensid']['pose']),
+                         precision=config.data['execution']['pmpose_precision'], check_flip=settings.get('enabled', False))
     refined = None
     if settings.get('enabled', False):
         from .sam_pose2seg import load as load_segmenter
@@ -100,12 +105,13 @@ def _pipeline(pose, config, device):
 class PMPose:
     supports_masked_batches = True
     supports_rival_mask = True
-    def __init__(self, model, *, device, batch_size, fused_flip=True, precision='fp32', check_flip=False):
+    def __init__(self, model, *, device, batch_size, fused_flip=True, precision='fp32', check_flip=False, first_pass=None):
         from .adaptive_gpu import Batches
         self.model, self.device, self.batch_size = model, device, batch_size
         self.batches=Batches(batch_size,'PMPose')
         from .inference_precision import validate
         validate(device,precision)
+        self.first_pass = first_pass
         self.fused_flip=fused_flip
         self.check_flip = check_flip
         self.precision=precision
@@ -118,7 +124,7 @@ class PMPose:
     def predict_many(self, frames):
         import numpy as np
         import torch
-        from .pmpose_geometry import prepare, decode
+        from .pmpose_geometry import prepare, decode, normalize
         frames = list(frames)
         result, jobs = [], []
         for frame, item in enumerate(frames):
@@ -143,13 +149,31 @@ class PMPose:
         from .gpu_transfers import to_device
         cuda=str(self.device).split(':')[0]=='cuda'
 
+        from .pose_crop_policy import active_policy
+        from .pose_box_crop import BoxCrop, mask_padding, padding_rgb
+        policy = active_policy(self.first_pass)
+
         @pipeline_stage('pmpose_prepare')
         def prepare_batch(batch):
-            return [(job,prepare(frames[job[0]][0],job[2],job[3])) for job in batch]
+            prepared = []
+            for job in batch:
+                frame, _, box, mask = job
+                image = frames[frame][0]
+                layout = None
+                if policy is None or mask is not None:
+                    crop, center, scale = prepare(image, box, mask)
+                else:
+                    layout = BoxCrop.build(box, image.size, registry.INPUT_SIZE, policy.resize)
+                    with image.convert('RGB') as rgb:
+                        pixels = layout.pixels(np.asarray(rgb), padding_rgb(policy, registry.MEAN))
+                    crop = normalize(pixels)
+                    center, scale = layout.geometry()
+                prepared.append((job, (crop, center, scale, layout)))
+            return prepared
 
         @pipeline_stage('pmpose_inference')
         def infer(prepared):
-            inputs=to_device(torch.from_numpy(np.stack([crop for _,(crop,_,_) in prepared])),self.device)
+            inputs=to_device(torch.from_numpy(np.stack([crop for _,(crop,_,_,_) in prepared])),self.device)
             if self.fused_flip:
                 doubled=self._forward(torch.cat((inputs,inputs.flip(-1))))
                 output=[v[:len(inputs)] for v in doubled]
@@ -158,7 +182,9 @@ class PMPose:
                 output=self._forward(inputs);flipped=self._forward(inputs.flip(-1))
             values=[(a+(b[:,registry.FLIP].flip(-1) if i==0 else b[:,registry.FLIP]))*.5
                     for i,(a,b) in enumerate(zip(output,flipped))]
-            centers=np.stack([c for _,(_,c,_) in prepared]);scales=np.stack([s for _,(_,_,s) in prepared])
+            _, centers, scales, layouts = zip(*(geometry for _, geometry in prepared))
+            centers, scales = np.stack(centers), np.stack(scales)
+            values[0] = mask_padding(values[0], layouts)
             if cuda:
                 from .pmpose_decode_batch import decode_batch
                 points=decode_batch(values[0],centers,scales)
@@ -169,8 +195,8 @@ class PMPose:
             extras = []
             if self.check_flip:
                 # Compare peak locations after restoring anatomical labels and image orientation.
-                maps = output[0]
-                mirrored = flipped[0][:, registry.FLIP].flip(-1)
+                maps = mask_padding(output[0], layouts)
+                mirrored = mask_padding(flipped[0][:, registry.FLIP].flip(-1), layouts)
                 width, height = maps.shape[-1], maps.shape[-2]
                 a, b = maps.flatten(2).argmax(-1), mirrored.flatten(2).argmax(-1)
                 dx, dy = ((a % width)-(b % width))/width, ((a // width)-(b // width))/height
@@ -187,11 +213,19 @@ class PMPose:
                 indices = index.cpu().numpy()
                 source = np.stack((indices%width/(width-1),indices//width/(height-1)),axis=-1)
                 source = (source-.5)*scales[:,None,:]+centers[:,None,:]
+                for i, layout in enumerate(layouts):
+                    if layout is not None:
+                        layout.retain(source[i], ratio[i])
                 sizes = np.array([frames[job[0]][0].size for job,_ in prepared])[:,None,:]
                 normalized = source / sizes
                 ratio *= ((normalized>=0)&(normalized<1)).all(axis=-1)
                 normalized = normalized.clip(0,1)
                 extras.extend((normalized[:,:,0],normalized[:,:,1],ratio))
+            for i, layout in enumerate(layouts):
+                if layout is not None:
+                    layout.retain(points[i], scores[i])
+                    missing = scores[i] <= 0
+                    presence[i, missing] = visibility[i, missing] = 0
             return list(zip(points,scores,presence,visibility,*extras))
 
         # A single future owns at most one additional batch of CPU crops.

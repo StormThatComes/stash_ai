@@ -36,7 +36,10 @@ def contract(variant):
 
 def configured_contract(config):
     settings = config.data['execution']
-    model = contract(config.data['sapiensid']['pose']['sapiens_variant'])
+    from .pose_crop_policy import contract_fields
+    pose = config.data['sapiensid']['pose']
+    model = contract(pose['sapiens_variant'])
+    model.update(contract_fields(pose))
     precision = settings.get('sapiens_precision', 'fp32')
     if settings.get('sapiens_coco17_head', False):
         model['output_projection'] = 'coco17-terminal-filters-v1'

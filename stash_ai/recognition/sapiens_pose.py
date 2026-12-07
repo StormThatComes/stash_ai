@@ -38,15 +38,17 @@ def load(config, device):
         from .sapiens_pose_head import compact
         model = compact(model)
     model = model.to(device)
-    return SapiensPose(model, device=device,
+    from .pose_crop_policy import CropPolicy
+    return SapiensPose(model, device=device, first_pass=CropPolicy.from_settings(config.data['sapiensid']['pose']),
         batch_size=config.data['sapiensid']['pose']['sapiens_batch_size'], precision=precision, compact_head=compact_head,
         device_decode=config.data['execution'].get('sapiens_device_decode', False))
 
 
 class SapiensPose:
-    def __init__(self, model, *, device, batch_size, precision='fp32', device_decode=False, compact_head=False):
+    def __init__(self, model, *, device, batch_size, precision='fp32', device_decode=False, compact_head=False, first_pass=None):
         from .adaptive_gpu import Batches
         self.batches = Batches(batch_size, 'Sapiens Pose')
+        self.first_pass = first_pass
         self.compact_head = compact_head
         self.precision = precision
         self.device_decode = device_decode and str(device).split(':')[0] == 'cuda'
@@ -76,7 +78,8 @@ class SapiensPose:
             jobs.extend((frame, index, box) for index, box in enumerate(boxes))
         from .sapiens_pose_geometry import prepared_batches
         from contextlib import closing
-        prepared = prepared_batches(frames, jobs, self.batches.maximum,
+        from .pose_crop_policy import active_policy
+        prepared = prepared_batches(frames, jobs, self.batches.maximum, first_pass=active_policy(self.first_pass),
                                     prefetch=str(self.device).split(':')[0] == 'cuda')
         with torch.inference_mode(), closing(prepared):
             for batch, host, geometry in prepared:
@@ -107,7 +110,12 @@ class SapiensPose:
             raise ValueError('Sapiens Pose returned an invalid Goliath heatmap shape.')
         maps = (output if self.compact_head else output[:, registry.COCO17_INDICES]).detach().float()
         del inputs, output
+        from .pose_box_crop import mask_padding
+        maps = mask_padding(maps, [layout for layout, _, _ in crops])
         result = decode_batch(maps, crops, self.device_decode)
+        for (layout, _, _), (points, scores) in zip(crops, result):
+            if layout is not None:
+                layout.retain(points, scores)
         count('sapiens_pose_batches')
         count('sapiens_pose_people', len(crops))
         return result

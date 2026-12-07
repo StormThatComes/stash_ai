@@ -6,6 +6,8 @@ candidate, never evidence that either detection is a duplicate person.
 import numpy as np
 from PIL import Image, ImageDraw
 
+from .pose_crop_policy import wider_context
+
 CORE = np.array([0, 1, 2, 3, 4, 5, 6, 11, 12])
 CHAINS = ((5, 7, 9), (6, 8, 10), (11, 13, 15), (12, 14, 16))
 TORSO = (5, 6, 11, 12)
@@ -129,6 +131,7 @@ def acceptable(candidate, prediction, bounds, owner, peer, contested, own, toler
     return None
 
 
+@wider_context()
 def recover(pose, image, bounds, prediction, settings):
     """Return updated predictions, audit attempts and charged model jobs."""
     if len(bounds) < 2 or not (settings.get('box_context_retry') or settings.get('partial_pose_recovery')):

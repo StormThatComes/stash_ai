@@ -37,13 +37,17 @@ def prepare_into(rgb, box, target, scratch=None):
                        [0, factors[1], -origin[1] * factors[1]]], dtype=np.float32)
     crop = cv2.warpAffine(rgb, matrix, (width, height), dst=scratch, flags=cv2.INTER_LINEAR,
                           borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-    np.copyto(target, crop.transpose(2, 0, 1))
-    target -= np.asarray(registry.MEAN, dtype=np.float32)[:, None, None]
-    target /= np.asarray(registry.STD, dtype=np.float32)[:, None, None]
+    normalize_into(crop, target)
     return center, scale
 
 
-def prepared_batches(frames, jobs, size, *, prefetch):
+def normalize_into(crop, target):
+    np.copyto(target, crop.transpose(2, 0, 1))
+    target -= np.asarray(registry.MEAN, dtype=np.float32)[:, None, None]
+    target /= np.asarray(registry.STD, dtype=np.float32)[:, None, None]
+
+
+def prepared_batches(frames, jobs, size, *, prefetch, first_pass=None):
     """Own at most two host batches. A slot becomes writable after inference returns."""
     from concurrent.futures import ThreadPoolExecutor
     from contextvars import copy_context
@@ -68,8 +72,16 @@ def prepared_batches(frames, jobs, size, *, prefetch):
                 if frame != last_frame:
                     last_rgb = rgb_pixels(frames[frame][0])
                     last_frame = frame
-                center, scale = prepare_into(last_rgb, box, dest, scratch)
-                geometry.append((None, center, scale))
+                layout = None
+                if first_pass is None:
+                    center, scale = prepare_into(last_rgb, box, dest, scratch)
+                else:
+                    from .pose_box_crop import BoxCrop, padding_rgb
+                    layout = BoxCrop.build(box, frames[frame][0].size, (width, height), first_pass.resize)
+                    pixels = layout.pixels(last_rgb, padding_rgb(first_pass, registry.MEAN), scratch)
+                    normalize_into(pixels, dest)
+                    center, scale = layout.geometry()
+                geometry.append((layout, center, scale))
             return batch, buffer[:len(batch)], geometry
 
     buffer = allocate()
