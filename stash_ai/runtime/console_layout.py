@@ -59,6 +59,8 @@ def status_lines(row, fields, width, *, max_rows=12):
         if key in fields:
             timing += f' | {key}={fields.pop(key)}'
     sections.append(('Time', timing))
+    if fields.get('vram'):
+        sections.extend(('VRAM', line) for line in fields.pop('vram').splitlines())
     take('Progress', lambda key: key in ('scenes', 'frames', 'people', 'work', 'detail', 'progress', 'frame_cache', 'checkpoint'))
     take('Rates', lambda key: key.endswith(('_eta', '_rate')))
     take('CPU', lambda key: key.startswith('cpu_'))

@@ -14,20 +14,20 @@ class CounterItem(ctypes.Structure):
     _fields_ = [('name', wintypes.LPWSTR), ('value', CounterValue)]
 
 
-def dedicated_usage(items, pids):
-    total = 0
+def dedicated_usage(items, pids, *, empty=0):
+    total = None
     for item in items:
         parts = (item.name or '').split('_', 2)
         if len(parts) < 3 or parts[0] != 'pid' or not parts[1].isdigit() or int(parts[1]) not in pids:
             continue
         if item.value.status not in (0, 1) or item.value.large < 0:
             return None
-        total += item.value.large
-    return total
+        total = (total or 0) + item.value.large
+    return empty if total is None else total
 
 
 @contextmanager
-def process_memory():
+def process_memory(*, empty=0):
     if sys.platform != 'win32':
         yield None
         return
@@ -66,7 +66,7 @@ def process_memory():
             if query_array(*args, data):
                 return None  # The instance set may have changed; retry on the next sample.
             items = ctypes.cast(data, ctypes.POINTER(CounterItem))
-            return dedicated_usage((items[i] for i in range(count.value)), pids)
+            return dedicated_usage((items[i] for i in range(count.value)), pids, empty=empty)
         yield read
     finally:
         pdh.PdhCloseQuery(query)

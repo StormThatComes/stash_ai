@@ -69,10 +69,10 @@ class RunDisplay:
             details.append(f'face references={usage_line(r)} samples={r["samples"]} stage={r["stage"]}')
         if self.gpu is not None and self.gpu.batch_line():
             details.append('CUDA OOM ' + self.gpu.batch_line())
-        if self.gpu is not None and self.gpu.peaks:
-            from .live_resources import gib
-            details.append('VRAM sampled peak ' + gib(self.gpu.peaks.get('process_bytes'))
-                           + ' · torch reserved ' + gib(self.gpu.peaks.get('reserved_bytes')))
+        if self.gpu is not None:
+            peak = self.gpu.peak_line()
+            if peak:
+                details.append(peak)
         if details:
             lines.append('  ' + ' | '.join(details))
         self.report.optional('recognition_summary', self.report.write, '\n'.join(lines))

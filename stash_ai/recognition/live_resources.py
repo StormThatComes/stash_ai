@@ -151,8 +151,9 @@ class ConsoleResources:
         row = self.meter.sample()
         values = dict(process=process_line(row, self.cpus), disk=self.disk(time.monotonic()))
         if self.gpu:
-            if self.gpu.display:
-                values['vram'] = self.gpu.live_display()
+            vram = self.gpu.live_display()
+            if vram:
+                values['vram'] = vram
             batch = self.gpu.batch_line()
             if batch:
                 values['gpu_batch'] = batch

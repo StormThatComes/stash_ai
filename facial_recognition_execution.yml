@@ -24,7 +24,8 @@ execution:
     # additionally run faces then bodies per scene, unloading between them. retain: keep face models until run
     # exit (legacy throughput policy).
     log_vram: true
-    # Phase memory snapshots in console/history; PyTorch and optional nvidia-smi process totals.
+    # Show live GPU used/total VRAM, process and PyTorch memory. Save sampled peaks and phase snapshots in run
+    # history.
     cpu_residency_mb: 65536
     # Maximum CPU MB for parked model weights between sequential scene windows. Zero disables parking. Range:
     # 0..65536 MB; fractions allowed.

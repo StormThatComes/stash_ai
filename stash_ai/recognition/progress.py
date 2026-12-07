@@ -120,7 +120,9 @@ def status_lines(row, fields, width, *, verbose=False):
         info = ' · '.join(f'{key}={fields[key]}' for key in reasons if fields.get(key))
         if info:
             lines.append(info)
-        lines.extend(f'{key.upper()}: {fields[key]}' for key in ('process', 'vram', 'gpu_batch', 'prefetch', 'disk', 'scratch') if fields.get(key))
+        for key in ('process', 'vram', 'gpu_batch', 'prefetch', 'disk', 'scratch'):
+            if fields.get(key):
+                lines.extend(f'{key.upper()}: {line}' for line in str(fields[key]).splitlines())
         return compact(lines, width)
     return layout(row, fields, width)
 
