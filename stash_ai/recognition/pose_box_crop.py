@@ -10,9 +10,10 @@ class BoxCrop:
     size: tuple
     offset: tuple
     extent: tuple
+    interpolation: str = 'bilinear'
 
     @classmethod
-    def build(cls, box, image_size, size, mode):
+    def build(cls, box, image_size, size, mode, *, upscale='bilinear', downscale='bilinear'):
         # Detector boxes are half-open in source coordinates. Sample only pixels
         # whose integer source coordinates lie inside the box and the image.
         left, top = np.maximum(0, np.ceil(box[:2]).astype(int))
@@ -21,14 +22,13 @@ class BoxCrop:
         if width <= 0 or height <= 0:
             raise ValueError('Pose box must contain a source pixel inside the image.')
         ratio = min(size[0] / width, size[1] / height)
-        if mode == 'native':
+        if mode == 'native' or upscale == 'no_upscale':
             ratio = min(1., ratio)
         w, h = max(1, round(width * ratio)), max(1, round(height * ratio))
         return cls((left, top, right, bottom), tuple(size),
-                   ((size[0] - w) // 2, (size[1] - h) // 2), (w, h))
+                   ((size[0] - w) // 2, (size[1] - h) // 2), (w, h), upscale if ratio > 1. else downscale)
 
     def pixels(self, rgb, padding, destination=None):
-        import cv2
         left, top, right, bottom = self.bounds
         source = rgb[top:bottom, left:right]
         if destination is None:
@@ -39,8 +39,14 @@ class BoxCrop:
         target = destination[y:y + h, x:x + w]
         if source.shape[:2] == (h, w):
             target[:] = source
-        else:
+        elif self.interpolation == 'bilinear':
+            import cv2
             cv2.resize(source, (w, h), dst=target, interpolation=cv2.INTER_LINEAR)
+        else:
+            from .encoder_resize import filtered_pixels
+            filtered = filtered_pixels(source, (w, h), self.interpolation)
+            np.rint(filtered, out=filtered)
+            target[:] = filtered.clip(0, 255, out=filtered)
         return destination
 
     def geometry(self):

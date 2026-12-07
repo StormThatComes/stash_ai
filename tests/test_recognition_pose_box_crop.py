@@ -53,6 +53,70 @@ def test_box_with_empty_intersection():
         BoxCrop.build([340, 0, 341, 8], (281, 109), (192, 256), 'fit')
 
 
+@pytest.mark.parametrize('mode, size', [('fit', (93, 85)), ('native', (29, 33))])
+def test_filters_resample_rectangular_detector_pixels_before_padding(mode, size):
+    import cv2
+    from stash_ai.recognition.encoder_resize import DOWNSCALE, UPSCALE
+
+    left, top, right, bottom = bounds = (3, 5, 65, 36)
+    rng = np.random.default_rng(451)
+    source = rng.integers(256, size=(45, 80, 3), dtype=np.uint8)
+    rival = 255 - source
+    crop = source[top:bottom, left:right]
+    rival[top:bottom, left:right] = crop
+    enlarging = mode == 'fit'
+    methods = [m for m in UPSCALE if m != 'no_upscale'] if enlarging else DOWNSCALE
+    outputs = set()
+    for method in methods:
+        policy = CropPolicy(mode, 'white', method if enlarging else 'spline36', 'area' if enlarging else method)
+        layout = policy.box_crop(bounds, (80, 45), size)
+        canvas = layout.pixels(source, 255)
+        np.testing.assert_array_equal(canvas, layout.pixels(rival, 255))
+        x, y = layout.offset
+        w, h = layout.extent
+        assert y > 0 and np.all(canvas[:y] == 255) and np.all(canvas[y+h:] == 255)
+        content = canvas[y:y+h, x:x+w]
+        outputs.add(content.tobytes())
+        if method == 'bilinear':
+            np.testing.assert_array_equal(content, cv2.resize(crop, (w, h), interpolation=cv2.INTER_LINEAR))
+        if method == 'area':
+            ref = cv2.resize(crop, (w, h), interpolation=cv2.INTER_AREA)
+            np.testing.assert_allclose(content, ref, rtol=0, atol=1)
+    assert len(outputs) == len(methods)
+
+
+@pytest.mark.parametrize('width, method', [(49, 'spline36'), (435, 'lanczos3')])
+def test_pose_and_body_resampling_agree_on_the_same_scanline(width, method):
+    import torch
+    from stash_ai.recognition.encoder_resize import BodyResize
+    from stash_ai.recognition.sapiensid_v1 import square_resize
+
+    stripe = np.random.default_rng(42).integers(256, size=width, dtype=np.uint8)
+    source = np.broadcast_to(stripe[None, :, None], (17, width, 3))
+    layout = CropPolicy('fit', 'white', method, method).box_crop((0, 0, width, 17), (width, 17), (384, 256))
+    pose = layout.pixels(source, 255)[128, :, 0]
+    square = torch.from_numpy(stripe.astype(np.float32)/255).expand(1, width, width)
+    body = square_resize(square, fill=1, resize=BodyResize(method, method))
+    np.testing.assert_allclose(pose, body[0, 192].numpy()*255., rtol=0, atol=.501)
+
+
+def test_no_upscale_and_native_use_the_same_pixels_for_small_and_oversized_boxes():
+    rng = np.random.default_rng(15)
+    source = rng.integers(256, size=(103, 210, 3), dtype=np.uint8)
+    bounds = (4, 2, 205, 99)
+    for size in ((192, 256), (768, 1024)):
+        native = CropPolicy('native', 'white', 'spline36', 'area').box_crop(bounds, (210, 103), size)
+        equivalent = CropPolicy('fit', 'white', 'no_upscale', 'area').box_crop(bounds, (210, 103), size)
+        canvas = native.pixels(source, 255)
+        np.testing.assert_array_equal(equivalent.pixels(source, 255), canvas)
+        x, y = native.offset
+        w, h = native.extent
+        if size == (768, 1024):
+            np.testing.assert_array_equal(canvas[y:y+h, x:x+w], source[2:99, 4:205])
+        else:
+            assert w == 192 and native.bounds == bounds
+
+
 def test_heatmaps_exclude_padding_per_person_even_for_a_substride_box():
     torch = pytest.importorskip('torch')
     wide = BoxCrop.build([10, 10, 38, 17], (40, 40), (32, 32), 'fit')
@@ -101,6 +165,26 @@ def adapter(backend, model, policy):
         return ViTPoseLarge(model, VitPoseImageProcessor(), device='cpu', batch_size=2, first_pass=policy)
     from stash_ai.recognition.pmpose_pose import PMPose
     return PMPose(model, device='cpu', batch_size=2, check_flip=True, first_pass=policy)
+
+
+@pytest.mark.parametrize('backend', ['sapiens', 'vitpose', 'pmpose'])
+@pytest.mark.parametrize('mode, width', [('fit', 95), ('native', 901)])
+def test_filtered_model_input_changes_only_on_the_first_pass(backend, mode, width):
+    torch = pytest.importorskip('torch')
+    rng = np.random.default_rng(17)
+    box = [5, 7, 5 + width, 54]
+    pixels = rng.integers(256, size=(63, width + 10, 3), dtype=np.uint8)
+    inputs = []
+    with Image.fromarray(pixels) as img:
+        for policy in (CropPolicy(mode, 'white'), CropPolicy(mode, 'white', 'spline36', 'area')):
+            model = Heatmaps(backend)
+            pose = adapter(backend, model, policy)
+            pose.predict(img, [box])
+            with wider_context():
+                pose.predict(img, [box])
+            inputs.append(model.inputs)
+    assert not torch.equal(inputs[0][0], inputs[1][0])
+    torch.testing.assert_close(inputs[0][1], inputs[1][1], rtol=0, atol=0)
 
 
 @pytest.mark.parametrize('backend', ['sapiens', 'vitpose', 'pmpose'])
@@ -213,17 +297,38 @@ def test_top_down_cache_and_evidence_depend_on_crop_but_single_stage_does_not():
         return pose(config), evidence(config), identity_contract(config)
     for backend in ('yolo', 'rtmo', 'sapiens', 'vitpose_plus_large', 'pmpose'):
         settings.update(backend=backend, detector='rtmo' if backend=='rtmo' else 'yolo',
-                        first_pass_resize='fit', first_pass_padding='white')
+                        first_pass_resize='fit', first_pass_padding='white',
+                        first_pass_upscale='bilinear', first_pass_downscale='bilinear')
         initial, boxes = contracts(), detector(config)
+        del settings['first_pass_upscale'], settings['first_pass_downscale']
+        assert contracts() == initial
+        settings['first_pass_upscale'] = 'spline36'
+        enlarged = contracts()
+        settings['first_pass_downscale'] = 'area'
+        reduced = contracts()
         settings['first_pass_padding'] = 'model_mean'
         padded = contracts()
         settings['first_pass_resize'] = 'native'
         native = contracts()
-        if backend in ('yolo','rtmo'):
-            assert initial == padded == native
-        else:
-            assert all(i != p and p != n for i,p,n in zip(initial,padded,native))
+        settings['first_pass_upscale'] = 'bicubic'
+        assert contracts() == native
+        settings.update(first_pass_resize='fit', first_pass_upscale='no_upscale')
+        assert contracts() == native
+        for before, after in zip((initial, enlarged, reduced, padded), (enlarged, reduced, padded, native)):
+            if backend in ('yolo', 'rtmo'):
+                assert before == after
+            else:
+                assert all(a != b for a, b in zip(before, after))
         assert detector(config) == boxes
     settings['first_pass_resize'] = 'stretch'
     with pytest.raises(ValueError, match='first_pass.resize'):
+        validate(data)
+
+
+@pytest.mark.parametrize('key, invalid', [('upscale', 'area'), ('downscale', 'no_upscale')])
+def test_first_pass_rejects_an_invalid_filter_for_each_direction(key, invalid):
+    from stash_ai.recognition.config import defaults, validate
+    data = defaults()
+    data['sapiensid']['pose'][f'first_pass_{key}'] = invalid
+    with pytest.raises(ValueError, match=rf'pose\.estimator\.first_pass\.{key}'):
         validate(data)

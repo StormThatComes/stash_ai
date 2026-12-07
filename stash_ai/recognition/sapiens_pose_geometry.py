@@ -76,8 +76,8 @@ def prepared_batches(frames, jobs, size, *, prefetch, first_pass=None):
                 if first_pass is None:
                     center, scale = prepare_into(last_rgb, box, dest, scratch)
                 else:
-                    from .pose_box_crop import BoxCrop, padding_rgb
-                    layout = BoxCrop.build(box, frames[frame][0].size, (width, height), first_pass.resize)
+                    from .pose_box_crop import padding_rgb
+                    layout = first_pass.box_crop(box, frames[frame][0].size, (width, height))
                     pixels = layout.pixels(last_rgb, padding_rgb(first_pass, registry.MEAN), scratch)
                     normalize_into(pixels, dest)
                     center, scale = layout.geometry()

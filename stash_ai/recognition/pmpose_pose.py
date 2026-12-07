@@ -150,7 +150,7 @@ class PMPose:
         cuda=str(self.device).split(':')[0]=='cuda'
 
         from .pose_crop_policy import active_policy
-        from .pose_box_crop import BoxCrop, mask_padding, padding_rgb
+        from .pose_box_crop import mask_padding, padding_rgb
         policy = active_policy(self.first_pass)
 
         @pipeline_stage('pmpose_prepare')
@@ -163,7 +163,7 @@ class PMPose:
                 if policy is None or mask is not None:
                     crop, center, scale = prepare(image, box, mask)
                 else:
-                    layout = BoxCrop.build(box, image.size, registry.INPUT_SIZE, policy.resize)
+                    layout = policy.box_crop(box, image.size, registry.INPUT_SIZE)
                     with image.convert('RGB') as rgb:
                         pixels = layout.pixels(np.asarray(rgb), padding_rgb(policy, registry.MEAN))
                     crop = normalize(pixels)

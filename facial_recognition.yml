@@ -135,6 +135,12 @@ pose:
       padding: white
       # Centered first-pass letterbox fill: white (RGB 255) or model_mean (near zero after normalization).
       # Padding is excluded from keypoint decoding.
+      upscale: bilinear
+      # First-pass enlargement filter for fit: bilinear, bicubic, lanczos3 or spline36. no_upscale keeps smaller
+      # boxes at 1:1, like native.
+      downscale: bilinear
+      # First-pass reduction filter for oversized boxes in fit and native: bilinear, bilinear_aa, area, bicubic,
+      # lanczos3 or spline36.
     rtmo:
       # Experimental pinned RTMO-S body7 ONNX one-stage COCO17 backend.
       directory: ''

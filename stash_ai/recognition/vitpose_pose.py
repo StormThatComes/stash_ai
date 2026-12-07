@@ -89,7 +89,7 @@ class ViTPoseLarge:
         import torch
         if self.closed:raise RuntimeError('ViTPose adapter is closed.')
         from .pose_crop_policy import active_policy
-        from .pose_box_crop import BoxCrop, mask_padding, padding_rgb
+        from .pose_box_crop import mask_padding, padding_rgb
         from .sapiens_pose_geometry import rgb_pixels
         from .vitpose_decode import decode_letterboxes
         policy = active_policy(self.first_pass)
@@ -105,7 +105,7 @@ class ViTPoseLarge:
             if policy is not None:
                 size = self.processor.size['width'], self.processor.size['height']
                 for i, box in enumerate(boxes):
-                    layouts[frame, i] = BoxCrop.build(box, image.size, size, policy.resize)
+                    layouts[frame, i] = policy.box_crop(box, image.size, size)
             boxes[:,2:] -= boxes[:,:2]
             jobs.extend((frame, index, box) for index,box in enumerate(boxes))
         from concurrent.futures import ThreadPoolExecutor
