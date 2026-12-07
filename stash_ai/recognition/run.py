@@ -250,7 +250,7 @@ def _execute(args, config, *, services, display):
             person_collector = None
             inputs = None
             from .gpu_memory import GpuMemory
-            gpu = GpuMemory(config, report, database, run)
+            gpu = resources_stack.enter_context(GpuMemory(config, report, database, run).sampling())
             from .adaptive_gpu import observe_batches
             resources_stack.enter_context(observe_batches(gpu.batch_change))
             display.gpu = gpu

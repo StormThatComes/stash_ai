@@ -130,18 +130,26 @@ keeps face/visibility models through rebuild for the legacy scan/portrait reuse
 behavior; person models still close after VTT. All modes reclaim unused cache at
 run exit, including failures, after workers relinquish their resources.
 
-`log_vram` shows the latest phase measurement and sampled maximum on one terminal row. A missing measurement is reported once in compact output. Verbose output includes boundary samples. The option writes phase snapshots and bounded `gpu_memory` run history. PyTorch
-`allocated` measures live tensors; `reserved` includes its reusable cache. If
-`nvidia-smi` is available, `process` sums this PID's compute-process usage across
-NVIDIA GPUs, including ONNX allocations. Missing/unsupported values (including
-WDDM `N/A`) are reported as unavailable, not zero. PyTorch queries cover its
-current CUDA device and never initialize CUDA or import PyTorch for monitoring.
-Sampled peaks are boundary observations, not the true intra-inference peak.
-Scene-level release lines are verbose-only. At most one new scene is sampled
-every ten seconds (keeping its before/after pair), and history retains the latest
-scene per boundary rather than an unbounded event list. Set `log_vram: false` to disable
-queries and logs without disabling cleanup. VRAM is separate from
-`execution.rebuild.memory_mb`, which budgets CPU working allocations.
+`execution.gpu.log_vram` defaults to `true`. During a GPU run the console shows
+a VRAM row, for example `VRAM: GPU 0 12.50/16.00 GiB (78%) · process 10.00 GiB`.
+The first figure includes all users of that GPU. Each NVIDIA GPU has its own
+used/total pair. The process figure covers this recognition PID across devices,
+including ONNX allocations. PyTorch also reports reserved memory on its current
+CUDA device. Its reserved blocks include live tensors and reusable cache.
+
+A background reader samples about every two seconds, including inside long
+inference stages. It uses NVML when available, Windows dedicated memory counters
+when the driver withholds per-process usage, and `nvidia-smi` as a fallback.
+Missing readings appear as `n/a`. PyTorch counters are read only after the
+application initializes CUDA. Redirected progress includes VRAM in the regular heartbeat. The final
+summary reports the highest observed values. Transient peaks between samples
+can be higher.
+
+Verbose output and the `gpu_memory` run history include phase snapshots. History
+retains a sampled peak per GPU and the latest scene per boundary. Scene-level
+release snapshots are limited to one new scene per ten seconds, keeping its
+before/after pair. Set `log_vram: false` to disable these readings. The separate
+`execution.rebuild.memory_mb` budget controls CPU working allocations.
 
 The VTT scan shares its pixel worker pool between face and person preparation.
 When CPU workers and face microbatches are enabled, preparation from one

@@ -310,7 +310,7 @@ HELP = {
     'execution.gpu.pmpose_precision': 'PMPose forward precision: fp32 (default), fp16 or bf16 (CUDA only). Decode/averaging use float32. Changes dependent cache and evidence contracts.',
     'execution.gpu.sam_precision': 'SAM encoder/decoder precision: fp32 (default), fp16 or bf16 (CUDA only, requires PMPose refinement). Validate masks against fp32 before enabling.',
     'execution.gpu.profile_every_n_batches': 'Sample PMPose/SAM/Sapiens CUDA events every N forwards, per stage; 0 disables, range: 0..10000. Requires rebuild.profile. Bounded event queue, no forced synchronization; reports completed samples and allocated/reserved VRAM.',
-    'execution.gpu.log_vram': 'Phase memory snapshots in console/history; PyTorch and optional nvidia-smi process totals.',
+    'execution.gpu.log_vram': 'Show live GPU used/total VRAM, process and PyTorch memory. Save sampled peaks and phase snapshots in run history.',
     'execution.scan': 'VTT input, scan workers, queues, caches and checkpoints.',
     'execution.scan.max_cues': 'Maximum VTT cues scanned per selected scene; 0 scans all cues. Range: 0..10000.',
     'execution.scan.checkpoint_cues': 'Persist scan progress every N cues; memory pressure or body collection may save sooner. Range: 1..1000.',

@@ -1,4 +1,5 @@
 """Model lifetime, low-memory passes and diagnostics without GPU hardware."""
+from contextlib import nullcontext
 from dataclasses import replace
 import json
 import os
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from stash_ai.recognition import gpu_memory
+from stash_ai.recognition import gpu_memory, nvidia_memory
 from stash_ai.recognition.backend import LazyBackend
 from stash_ai.recognition.config import plain, defaults, validate
 from stash_ai.recognition.database import FaceDatabase
@@ -123,10 +124,11 @@ def test_sequential_passes_never_overlap_and_resume_body_evidence(tmp_path, monk
             assert not any(key.startswith(('scene:', 'faces:')) for key in summary['gpu_memory']['latest'])
 
 
-def monitor(monkeypatch, *, enabled=True):
+def monitor(monkeypatch, *, enabled=True, device='cuda'):
     monkeypatch.setattr(gpu_memory.shutil, 'which', lambda _: None)
     data = defaults()
     data['execution']['log_vram'] = enabled
+    data['models']['device'] = device
     saved, messages = [], []
     report = RunReport(write=messages.append)
     db = SimpleNamespace(progress=lambda *args: saved.append(args))
@@ -191,7 +193,7 @@ def test_snapshots_are_bounded_and_unknown_process_usage_is_not_zero(monkeypatch
     assert summary['sampled_peak_bytes'] == dict(allocated_bytes=100, reserved_bytes=200)
     assert saved[-1][2] == summary
     gpu.record('rebuild', 'before')
-    assert 'process n/a' in gpu.display and 'torch reserved' in gpu.display
+    assert 'process n/a' in gpu.peak_line() and 'torch reserved' in gpu.peak_line()
     assert not messages
 
 
@@ -213,8 +215,76 @@ def test_process_totals_include_only_our_pid_on_all_devices(monkeypatch, output,
     def query(args, **kwargs):
         assert kwargs['timeout'] == 2 and kwargs['check']
         return SimpleNamespace(stdout=output.format(pid=os.getpid()))
-    monkeypatch.setattr(gpu_memory.subprocess, 'run', query)
-    assert gpu_memory.process_memory('nvidia-smi') == expected
+    monkeypatch.setattr(nvidia_memory.subprocess, 'run', query)
+    assert nvidia_memory.smi_process_bytes('nvidia-smi', os.getpid()) == expected
+
+
+def test_driver_reader_separates_each_gpu_from_wddm_process_usage(monkeypatch):
+    from stash_ai.recognition.windows_gpu_memory import dedicated_usage
+    reader = nvidia_memory.NvidiaMemory(SimpleNamespace(
+        nvmlDeviceGetCount=lambda: 2, nvmlDeviceGetHandleByIndex=lambda i: i,
+        nvmlDeviceGetMemoryInfo=lambda i: SimpleNamespace(used=(6+i) << 30, total=16 << 30),
+        nvmlDeviceGetComputeRunningProcesses=lambda _: [SimpleNamespace(pid=os.getpid(), usedGpuMemory=None)],
+        NVMLError=OSError))
+    items = [SimpleNamespace(name=f'pid_{os.getpid()}_luid_a', value=SimpleNamespace(status=0, large=4 << 30))]
+    monkeypatch.setattr(nvidia_memory, 'nvidia_memory', lambda: nullcontext(reader))
+    monkeypatch.setattr(nvidia_memory, 'windows_process_memory', lambda *, empty: nullcontext(
+        lambda pids: dedicated_usage(items, pids, empty=empty)))
+    monkeypatch.setattr(nvidia_memory.subprocess, 'run', lambda *a, **k: pytest.fail('unnecessary nvidia-smi'))
+    with nvidia_memory.driver_reader(None) as sample:
+        devices, process = sample()
+        assert devices == {'0': dict(used_bytes=6 << 30, total_bytes=16 << 30),
+                           '1': dict(used_bytes=7 << 30, total_bytes=16 << 30)}
+        assert process == 4 << 30
+        items.clear()
+        assert sample() == (devices, None)
+
+
+def test_driver_reader_keeps_smi_device_when_pid_is_unavailable(monkeypatch):
+    monkeypatch.setattr(nvidia_memory, 'nvidia_memory', lambda: nullcontext(None))
+    monkeypatch.setattr(nvidia_memory, 'windows_process_memory', lambda **_: nullcontext(None))
+    def run(args, **kwargs):
+        assert kwargs['timeout'] == 2 and kwargs['check']
+        if args[1].startswith('--query-gpu='):
+            return SimpleNamespace(stdout='0, 12800, 16384\n1, N/A, 4096\n2, 0, 0\n')
+        return SimpleNamespace(stdout=f'{os.getpid()}, N/A\n')
+    monkeypatch.setattr(nvidia_memory.subprocess, 'run', run)
+    with nvidia_memory.driver_reader('nvidia-smi') as sample:
+        assert sample() == ({'0': dict(used_bytes=12800 << 20, total_bytes=16 << 30)}, None)
+
+
+def test_smi_fills_only_missing_nvml_readings(monkeypatch):
+    def info(index):
+        if index == 1:
+            raise OSError()
+        return SimpleNamespace(used=3 << 30, total=16 << 30)
+    def unavailable(_):
+        raise OSError()
+    nvml = nvidia_memory.NvidiaMemory(SimpleNamespace(
+        nvmlDeviceGetCount=lambda: 2, nvmlDeviceGetHandleByIndex=lambda i: i,
+        nvmlDeviceGetMemoryInfo=info, nvmlDeviceGetComputeRunningProcesses=unavailable, NVMLError=OSError))
+    monkeypatch.setattr(nvidia_memory, 'nvidia_memory', lambda: nullcontext(nvml))
+    monkeypatch.setattr(nvidia_memory, 'windows_process_memory', lambda **_: nullcontext(None))
+    monkeypatch.setattr(nvidia_memory, 'smi_devices', lambda _: {
+        '0': dict(used_bytes=1, total_bytes=2), '1': dict(used_bytes=2 << 30, total_bytes=8 << 30)})
+    monkeypatch.setattr(nvidia_memory, 'smi_process_bytes', lambda exe, pid: 1 << 30)
+    with nvidia_memory.driver_reader('nvidia-smi') as sample:
+        devices, process = sample()
+        assert devices == {'0': dict(used_bytes=3 << 30, total_bytes=16 << 30),
+                           '1': dict(used_bytes=2 << 30, total_bytes=8 << 30)}
+        assert process == 1 << 30
+
+
+@pytest.mark.parametrize('device,enabled', [('cpu', True), ('cuda', False)])
+def test_cpu_and_disabled_runs_skip_live_vram(monkeypatch, device, enabled):
+    gpu, _, _ = monitor(monkeypatch, enabled=enabled, device=device)
+    monkeypatch.setattr(gpu_memory, 'driver_reader', lambda _: pytest.fail('unexpected driver query'))
+    monkeypatch.setattr(gpu_memory, 'torch_memory', lambda: pytest.fail('unexpected CUDA query'))
+    with gpu.sampling():
+        assert gpu.sample_thread is None
+        gpu.record('vtt', 'before')
+        assert gpu.live_display() == ''
+    assert not gpu.peak_line()
 
 
 def test_diagnostic_failure_cannot_break_recognition_and_disable_skips_queries(monkeypatch):

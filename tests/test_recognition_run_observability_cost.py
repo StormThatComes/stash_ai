@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from contextlib import nullcontext
 from types import SimpleNamespace
 from threading import Event
 
@@ -43,24 +44,23 @@ def test_slow_device_probe_does_not_block_or_repeat_per_batch(monkeypatch):
     gpu, saved, _ = monitor(monkeypatch)
     started, release = Event(), Event()
     calls = []
-    def query(_):
+    def query():
         calls.append(1)
         started.set()
         assert release.wait(3)
-        return 2**30
-    monkeypatch.setattr(gpu_memory, 'process_memory', query)
+        return {}, 2**30
+    monkeypatch.setattr(gpu_memory, 'driver_reader', lambda _: nullcontext(query))
     monkeypatch.setattr(gpu_memory, 'torch_memory', lambda: None)
-    gpu.executable = 'nvidia-smi'
-    try:
-        for _ in range(10):
-            gpu.record('faces','before_release')
-            gpu.record('faces','after_release')
-        assert started.wait(1) and len(calls) == 1 and len(saved) == 2
-    finally:
-        release.set()
-        if gpu.process_thread:
-            gpu.process_thread.join(3)
-    gpu.record('final','after_release')
+    with gpu.sampling():
+        try:
+            for _ in range(10):
+                gpu.record('faces', 'before_release')
+                gpu.record('faces', 'after_release')
+                assert gpu.live_display() == 'waiting for first sample'
+            assert started.wait(1) and len(calls) == 1 and len(saved) == 2
+        finally:
+            release.set()
+        gpu.record('final', 'after_release')
     assert gpu.summary()['sampled_peak_bytes']['process_bytes'] == 2**30
 
 

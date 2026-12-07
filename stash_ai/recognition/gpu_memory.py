@@ -1,16 +1,19 @@
 """Phase-owned GPU cleanup and bounded, best-effort memory diagnostics."""
-from .profiling import pipeline_stage
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import gc
-import os
 import shutil
-import subprocess
 import sys
 from time import monotonic
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 
 from stash_ai.runtime.cleanup import cleanup
 from stash_ai.runtime import shutdown
+from .live_resources import gib
+from .nvidia_memory import driver_reader
+from .profiling import pipeline_stage
+
+
+LIVE_SAMPLE_SECONDS = 2.
 
 
 def torch_memory():
@@ -24,26 +27,12 @@ def torch_memory():
                 reserved_bytes=cuda.memory_reserved(device))
 
 
-def process_memory(executable):
-    """All NVIDIA devices for this PID, including ONNX; unknown is never zero."""
-    if executable is None:
-        return None
-    result = subprocess.run([executable, '--query-compute-apps=pid,used_gpu_memory',
-                             '--format=csv,noheader,nounits'], capture_output=True,
-                            text=True, timeout=2, check=True)
-    values = []
-    for line in result.stdout.splitlines():
-        fields = [part.strip() for part in line.split(',')]
-        if len(fields) != 2 or fields[0] != str(os.getpid()):
-            continue
-        try:
-            value = int(fields[1])
-        except ValueError:
-            return None  # e.g. Windows WDDM reports N/A
-        if value < 0:
-            return None
-        values.append(value * 1024 * 1024)
-    return sum(values) if values else None
+def device_lines(devices):
+    parts = []
+    for index, device in devices.items():
+        used, total = device['used_bytes'], device['total_bytes']
+        parts.append(f'GPU {index} {used / 2**30:.2f}/{gib(total)} ({used / total:.0%})')
+    return parts
 
 
 def reclaim():
@@ -61,7 +50,8 @@ class GpuMemory:
         self.enabled = config.data['execution']['log_vram']
         self.report, self.database, self.run = report, database, run
         self.executable = None
-        if self.enabled and config.data['models']['device'] != 'cpu':
+        self.gpu_run = config.data['models']['device'] != 'cpu'
+        if self.enabled and self.gpu_run:
             try:
                 self.executable = shutil.which('nvidia-smi')
             except OSError:
@@ -69,13 +59,16 @@ class GpuMemory:
         self.samples = 0
         self.latest = {}
         self.peaks = {}
-        self.display = ''
+        self.device_peaks = {}
         self.reported_unavailable = False
         self.batch_sizes = {}
         self.batch_lock = Lock()
-        self.process_thread = None
-        self.process_latest = (None, None)
-        self.process_requested = float('-inf')
+        self.sample_lock = Lock()
+        self.sample_thread = None
+        self.stop_requested = Event()
+        self.sampled_at = None
+        self.current = dict(devices={}, process_bytes=None, torch=None)
+        self.closed = False
         self.sampled_batches = {}
         self.sampled_scene = None
         self.scene_sample_at = float('-inf')
@@ -92,34 +85,95 @@ class GpuMemory:
             return ', '.join(f"{kind} {v['previous']}→{v['reduced_to']} · effective {v['maximum']} · {v['retries']} retries"
                              for kind, v in sorted(self.batch_sizes.items()) if v['retries'])
 
-    def poll_process(self):
-        if self.executable is None:
-            return None
-        now = monotonic()
-        if now-self.process_requested >= 10 and not (self.process_thread and self.process_thread.is_alive()):
-            self.process_requested = now
-            def probe():
+    def _torch_sample(self):
+        if self.gpu_run:
+            try:
+                return torch_memory()
+            except Exception:
+                pass
+        return None
+
+    def _remember_peaks(self, values):
+        measured = {'process_bytes': values['process_bytes']}
+        tensor = values['torch']
+        if tensor is not None:
+            measured.update(allocated_bytes=tensor['allocated_bytes'], reserved_bytes=tensor['reserved_bytes'])
+        for name, value in measured.items():
+            if value is not None:
+                self.peaks[name] = max(self.peaks.get(name, 0), value)
+        for index, device in values.get('devices', {}).items():
+            self.device_peaks[index] = max(self.device_peaks.get(index, 0), device['used_bytes'])
+
+    def _sample_loop(self):
+        with ExitStack() as stack:
+            try:
+                read = stack.enter_context(driver_reader(self.executable))
+            except Exception:
+                # The allocator can still be sampled when the driver cannot be opened.
+                read = lambda: ({}, None)
+            while not self.closed:
                 try:
-                    value = process_memory(self.executable)
-                except (OSError, subprocess.SubprocessError, ValueError):
-                    value = None
-                self.process_latest = (monotonic(), value)
-            self.process_thread = Thread(target=probe, name='recognition-vram', daemon=True)
-            self.process_thread.start()
-        return self.process_latest[1]
+                    devices, process = read()
+                except Exception:
+                    devices, process = {}, None
+                values = dict(devices=devices, process_bytes=process, torch=self._torch_sample())
+                with self.sample_lock:
+                    if self.closed:
+                        return
+                    self.current = values
+                    self.sampled_at = monotonic()
+                    self._remember_peaks(values)
+                if self.stop_requested.wait(LIVE_SAMPLE_SECONDS):
+                    return
+
+    @contextmanager
+    def sampling(self):
+        if self.enabled and self.gpu_run:
+            self.sample_thread = Thread(target=self._sample_loop, name='recognition-vram', daemon=True)
+            try:
+                self.sample_thread.start()
+            except (OSError, RuntimeError):
+                self.sample_thread = None
+        try:
+            yield self
+        finally:
+            self.stop_sampling()
+
+    def stop_sampling(self):
+        if self.stop_requested.is_set():
+            return
+        self.stop_requested.set()
+        if self.sample_thread:
+            self.sample_thread.join(timeout=2.25)
+        with self.sample_lock:
+            self.closed = True
 
     def live_display(self):
-        sampled, _ = self.process_latest
-        return self.display + (f' · process sample {monotonic()-sampled:.0f}s ago' if sampled is not None else '')
+        if not self.enabled or not self.gpu_run:
+            return ''
+        with self.sample_lock:
+            if self.sampled_at is None:
+                if self.sample_thread and self.sample_thread.is_alive():
+                    return 'waiting for first sample'
+                return 'measurement unavailable'
+            values, sampled = self.current, self.sampled_at
+            peak = self.peaks.get('process_bytes')
+        devices = device_lines(values['devices']) or ['GPU n/a']
+        parts = [f"process {gib(values['process_bytes'])}",
+                 f"torch reserved {gib((values['torch'] or {}).get('reserved_bytes'))}"]
+        if peak is not None:
+            parts.append(f'process peak {gib(peak)}')
+        parts.append(f'sample {max(0., monotonic()-sampled):.0f}s ago')
+        details = ' · '.join(parts)
+        return ('\n' if len(devices) > 1 else ' · ').join([*devices, details])
 
     def snapshot(self):
-        values = {}
-        for name, query in (('torch', torch_memory),
-                            ('process_bytes', self.poll_process)):
-            try:
-                values[name] = query()
-            except Exception:
-                values[name] = None
+        with self.sample_lock:
+            values = dict(self.current)
+            if self.sampled_at is not None:
+                values['process_sample_age_seconds'] = max(0., monotonic()-self.sampled_at)
+        # Capture allocator changes immediately before/after model release.
+        values['torch'] = self._torch_sample()
         return values
 
     def record(self, stage, point, *, scene=None):
@@ -140,22 +194,15 @@ class GpuMemory:
             if now - self.scene_sample_at < 10:
                 return
             self.sampled_scene, self.scene_sample_at = scene, now
-        if stage == 'final' and point == 'after_release' and self.process_thread:
-            self.process_thread.join(timeout=2.25)
+        if stage == 'final' and point in ('after_release', 'release_deferred'):
+            self.stop_sampling()
         values = self.snapshot()
-        if self.process_latest[0] is not None:
-            values['process_sample_age_seconds'] = max(0., monotonic()-self.process_latest[0])
         self.samples += 1
         key = stage + ':' + point
-        # Stage names are fixed by orchestration. Retain only the last scene
-        # per boundary, never one event per scene in a 10,000-scene run.
+        # Keep only the last scene for each boundary in long runs.
         self.latest[key] = dict(values, scene=scene)
-        measured = {'process_bytes': values['process_bytes']}
-        if values['torch'] is not None:
-            measured.update({name: values['torch'][name] for name in ('allocated_bytes', 'reserved_bytes')})
-        for name, value in measured.items():
-            if value is not None:
-                self.peaks[name] = max(self.peaks.get(name, 0), value)
+        with self.sample_lock:
+            self._remember_peaks(values)
         # Observability must never commit a caller's tentative evidence writes.
         # The next boundary/final summary will persist the latest measurements.
         connection = getattr(self.database, 'connection', None)
@@ -168,21 +215,27 @@ class GpuMemory:
                 f": process={size(values['process_bytes'])}"
                 f" torch_allocated={size(tensor.get('allocated_bytes'))}"
                 f" torch_reserved={size(tensor.get('reserved_bytes'))}")
-        from .live_resources import gib
-        current = values['process_bytes']
-        self.display = (f'{stage} {point} · process {gib(current)} · sampled max {gib(self.peaks.get("process_bytes"))}'
-                        f' · torch reserved {gib(tensor.get("reserved_bytes"))}')
-        unavailable = current is None and not any(v is not None for v in tensor.values())
+        devices = values.get('devices', {})
         if self.report.verbose:
-            self.report.detail(line)
-        elif unavailable and not self.reported_unavailable and not (self.process_thread and self.process_thread.is_alive()):
+            self.report.detail(' · '.join([line, *device_lines(devices)]))
+        elif (not devices and values['process_bytes'] is None and not tensor and not self.reported_unavailable
+              and ('process_sample_age_seconds' in values or not self.sample_thread or not self.sample_thread.is_alive())):
             self.reported_unavailable = True
             self.report.write('VRAM measurement unavailable for this process.')
 
-
     def summary(self):
-        return dict(samples=self.samples, sampled_peak_bytes=dict(self.peaks),
-                    latest=dict(self.latest))
+        with self.sample_lock:
+            return dict(samples=self.samples, sampled_peak_bytes=dict(self.peaks),
+                        sampled_device_peak_bytes=dict(self.device_peaks), latest=dict(self.latest))
+
+    def peak_line(self):
+        with self.sample_lock:
+            if not (self.peaks or self.device_peaks):
+                return ''
+            parts = [f'GPU {index} {gib(used)}' for index, used in self.device_peaks.items()]
+            parts += [f"process {gib(self.peaks.get('process_bytes'))}",
+                      f"torch reserved {gib(self.peaks.get('reserved_bytes'))}"]
+        return 'VRAM sampled peak ' + ' · '.join(parts)
 
     @contextmanager
     def phase(self, stage):

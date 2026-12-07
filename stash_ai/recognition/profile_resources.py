@@ -8,63 +8,7 @@ from time import monotonic
 
 from .gpu_memory import torch_memory
 from .live_resources import file_size
-
-
-class NvidiaMemory:
-    """NVML includes CUDA clients such as ONNX Runtime as well as PyTorch."""
-    def __init__(self, nvml):
-        self.nvml = nvml
-        self.devices = [nvml.nvmlDeviceGetHandleByIndex(i) for i in range(nvml.nvmlDeviceGetCount())]
-
-    def read(self, pids):
-        device_used, process_used = 0, 0
-        device_known = process_known = bool(self.devices)
-        for device in self.devices:
-            try:
-                device_used += self.nvml.nvmlDeviceGetMemoryInfo(device).used
-            except self.nvml.NVMLError:
-                device_known = False
-            try:
-                for process in self.nvml.nvmlDeviceGetComputeRunningProcesses(device):
-                    if process.pid in pids:
-                        used = process.usedGpuMemory
-                        if used is None or not 0 <= used < 2**64 - 1:
-                            process_known = False  # For example, WDDM may withhold per-PID usage.
-                        else:
-                            process_used += used
-            except self.nvml.NVMLError:
-                process_known = False
-        values = {}
-        if device_known:
-            values['nvml_device_used_bytes'] = device_used
-        if process_known:
-            values['nvml_compute_process_bytes'] = process_used
-        return values
-
-
-@contextmanager
-def nvidia_memory():
-    try:
-        import pynvml
-    except ImportError:
-        yield None
-        return
-    try:
-        pynvml.nvmlInit()
-    except pynvml.NVMLError:
-        yield None
-        return
-    try:
-        try:
-            gpu = NvidiaMemory(pynvml)
-        except pynvml.NVMLError:
-            gpu = None
-        yield gpu
-    finally:
-        try:
-            pynvml.nvmlShutdown()
-        except pynvml.NVMLError:
-            pass
+from .nvidia_memory import NvidiaMemory, nvidia_memory
 
 
 def scratch_file_bytes(root):

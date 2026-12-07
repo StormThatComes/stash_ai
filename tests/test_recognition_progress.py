@@ -148,6 +148,22 @@ def test_terminal_has_scene_frame_publication_and_performer_bars_with_one_owner(
     assert stream.getvalue().count('Phase: Recognition metadata') == 2
 
 
+def test_run_reports_card_occupancy_when_process_vram_is_unknown(tmp_path, monkeypatch, capsys):
+    from contextlib import nullcontext
+    from stash_ai.recognition import gpu_memory
+    config, _, services, _ = setup(tmp_path, monkeypatch)
+    devices = {'0': dict(used_bytes=12800 << 20, total_bytes=16 << 30)}
+    monkeypatch.setattr(gpu_memory, 'driver_reader', lambda _: nullcontext(lambda: (devices, None)))
+    monkeypatch.setattr(gpu_memory, 'torch_memory', lambda: None)
+    assert execute(args('1'), config, services=services) == 0
+    output = capsys.readouterr().out
+    assert 'VRAM sampled peak GPU 0 12.50 GiB · process n/a' in output
+    assert 'VRAM measurement unavailable' not in output
+    with FaceDatabase(config.database) as state:
+        summary = json.loads(state.connection.execute('SELECT summary FROM runs').fetchone()[0])
+        assert summary['gpu_memory']['latest']['final:after_release']['devices'] == devices
+
+
 def test_frame_updates_precede_checkpoint_and_resume_excludes_failed_frame(tmp_path, monkeypatch):
     config, _, _, _ = setup(tmp_path, monkeypatch)
     data = plain(config.data)
