@@ -139,6 +139,22 @@ def select(bounds, prediction, settings, *, audit=False, reserves=None, confirme
     return report
 
 
+def surviving_poses(bounds, prediction, report, settings):
+    """Keep the original detector order and resolve joints on frame-local copies."""
+    from .pose_fragment_ownership import copied_fragments, withhold_copied_points
+    kept = np.asarray(report['kept_indices'], dtype=np.intp)
+    points, scores, probabilities = prediction
+    boxes = [bounds[i] for i in kept]
+    selected = points[kept], scores[kept], {k: v[kept] for k, v in probabilities.items()}
+    fragments = copied_fragments(boxes, selected, settings)
+    if fragments:
+        withhold_copied_points(selected, fragments, boxes, settings)
+        report['copied_fragments'] = fragments
+        if 'audit' in report:
+            report['audit']['copied_fragments'] = fragments
+    return boxes, selected
+
+
 class DeduplicatedPMPose:
     def __init__(self, pose, settings, refined=None):
         self.pose, self.settings, self.refined = pose, settings, refined
@@ -199,13 +215,15 @@ class DeduplicatedPMPose:
                 report['collision_recovery'] = recovery
                 if 'audit' in report:
                     report['audit']['collision_recovery'] = recovery
-            keep = np.asarray(report['kept_indices'], dtype=np.int64)
-            points, scores, probabilities = prediction
-            selected = points[keep], scores[keep], {k: v[keep] for k, v in probabilities.items()}
-            selected_bounds = [bounds[i] for i in keep]
+            selected_bounds, selected = surviving_poses(bounds, prediction, report, self.settings)
             if phases.active(image) is not None:
+                from .pose_fragment_ownership import describe
+                notes = [{} for _ in selected_bounds]
+                for fragment in report.get('copied_fragments', ()):
+                    notes[fragment['person_index']]['status'] = describe(fragment)
                 phases.pose(image, 'After pose deduplication', selected_bounds, selected,
-                            labels=[f'P{i} (D{source})' for i, source in enumerate(keep)], reset=True)
+                            labels=[f'P{i} (D{source})' for i, source in enumerate(report['kept_indices'])],
+                            records=notes, reset=True)
             selected_frames.append((image, selected_bounds))
             selected_predictions.append(selected)
             reports.append(report)
@@ -256,7 +274,16 @@ class DeduplicatedPMPose:
             record['withheld_rival_joints'] = sorted(set(record.get('withheld_rival_joints', ())) | set(removed))
             record['contact_pose_recovered'] = True
             phases.refined_pose(image, 'After contact pose fallback', final, final[3])
-        for final, report in zip(finals, reports):
+        for final, report, (_, selected_bounds) in zip(finals, reports, selected_frames):
+            if fragments := report.get('copied_fragments'):
+                from .pose_fragment_ownership import withhold_copied_points
+                withhold_copied_points(final, fragments, selected_bounds, self.settings)
+                for fragment in fragments:
+                    joints = fragment['withheld_indices']
+                    if final[3] is not None and joints:
+                        record = final[3][fragment['person_index']]
+                        withheld = set(record.get('joint_ownership_withheld', ()))
+                        record['joint_ownership_withheld'] = sorted(withheld.union(joints))
             if final[3] is not None:
                 for slot, original in enumerate(report['kept_indices']):
                     attempts = [r for r in report.get('collision_recovery', ()) if r['owner'] == original]

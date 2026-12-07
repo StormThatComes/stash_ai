@@ -75,6 +75,8 @@ def append_explanations(image, report):
     for attempt in report.get('collision_recovery', ()):
         status = 'accepted' if attempt.get('accepted') else attempt.get('reason', 'rejected')
         lines.append(f"D{attempt['owner']}/D{attempt['peer']}: {attempt['mode']} retry {status}")
+    from .pose_fragment_ownership import describe
+    lines.extend(describe(fragment) for fragment in report.get('copied_fragments', ()))
     for pair in report['comparisons']:
         a, b = pair['detector_indices']
         text = (f"D{a}/D{b}: {pair['decision']} ({pair['reason']}) | IoU={pair['box_iou']:.3f} | "

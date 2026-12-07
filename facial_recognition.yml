@@ -298,8 +298,8 @@ pose:
     # Fraction of outside-box RGB contrast retained around neutral training-mean background during context
     # retries. 0 replaces it, 1 preserves it. Range: 0..1.
     partial_pose_recovery: true
-    # Retry copied limb chains or torso fragments even at low box IoU, protecting independent target core
-    # points. Requires deduplication.enabled. Opt-in.
+    # Retry copied limb chains or torso fragments. In three-point mode, also withhold copied endpoints and a
+    # disputed lone hip before mask generation. Requires deduplication.enabled.
     partial_min_overlap: 0.1
     # Minimum intersection / smaller-box area for context and partial-pose retries. Independent of
     # contact_min_iou. Range: 0..1.
