@@ -48,10 +48,8 @@ def contexts(owner, frames, predictions):
                     raw = owner.pose.predict_many([(neighbour,boxes)])[0]
                     settings = model.config.data['sapiensid']['pose']['deduplication']
                     if settings['enabled']:
-                        from .pose_deduplication import select
-                        keep = select(boxes, raw, settings)['kept_indices']
-                        boxes = [boxes[i] for i in keep]
-                        raw = raw[0][keep], raw[1][keep], {k:v[keep] for k,v in raw[2].items()}
+                        from .pose_deduplication import select, surviving_poses
+                        boxes, raw = surviving_poses(boxes, raw, select(boxes, raw, settings), settings)
                     valid, _ = eligible(*raw, boxes, owner.settings)
                     result[scan,cue] = capture(neighbour,boxes,raw[0],valid)
                 if cue >= max(wanted):

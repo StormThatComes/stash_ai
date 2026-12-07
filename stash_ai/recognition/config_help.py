@@ -107,7 +107,7 @@ HELP = {
     'pose.deduplication': 'Optional suppression of duplicate PMPose predictions.',
     'pose.deduplication.box_context_retry': 'Retry suspected copied poses with neutralized context outside the original detector box. Requires deduplication.enabled. Opt-in; supported by PMPose, ViTPose and Sapiens.',
     'pose.deduplication.box_context_retention': 'Fraction of outside-box RGB contrast retained around neutral training-mean background during context retries. 0 replaces it, 1 preserves it. Range: 0..1.',
-    'pose.deduplication.partial_pose_recovery': 'Retry copied limb chains or torso fragments even at low box IoU, protecting independent target core points. Requires deduplication.enabled. Opt-in.',
+    'pose.deduplication.partial_pose_recovery': 'Retry copied limb chains or torso fragments. In three-point mode, also withhold copied endpoints and a disputed lone hip before mask generation. Requires deduplication.enabled.',
     'pose.deduplication.partial_min_overlap': 'Minimum intersection / smaller-box area for context and partial-pose retries. Independent of contact_min_iou. Range: 0..1.',
     'pose.deduplication.partial_point_distance': 'Coincident anatomical point tolerance as a fraction of the smaller box diagonal, with a 2px floor. Used by both new recovery options. Range: 0.001..0.1.',
     'pose.deduplication.partial_min_shared_points': 'Required agreeing points on one limb chain or torso, and independently recovered points for accepting a retry. 3 includes three-joint limbs; 4 restricts partial detection to the torso. Range: 3..4.',

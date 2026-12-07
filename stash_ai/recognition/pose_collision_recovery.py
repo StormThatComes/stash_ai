@@ -27,11 +27,7 @@ def reliable(prediction, bounds, settings):
     return valid
 
 
-def collisions(bounds, prediction, settings):
-    """Require anatomical chain/torso agreement, not one touching joint."""
-    xy = prediction[0]
-    boxes = np.asarray(bounds, dtype=float)
-    valid = reliable(prediction, boxes, settings)
+def overlapping_pairs(boxes, settings):
     for a in range(len(boxes)):
         for b in range(a + 1, len(boxes)):
             lo, hi = np.maximum(boxes[a, :2], boxes[b, :2]), np.minimum(boxes[a, 2:], boxes[b, 2:])
@@ -45,20 +41,29 @@ def collisions(bounds, prediction, settings):
                 continue
             tolerance = max(2., settings['partial_point_distance'] *
                             np.linalg.norm(boxes[[a, b], 2:]-boxes[[a, b], :2], axis=1).min())
-            shared = valid[a] & valid[b] & (np.linalg.norm(xy[a]-xy[b], axis=1) <= tolerance)
-            chains = [chain for chain in (*CHAINS, TORSO)
-                      if shared[list(chain)].sum() >= settings['partial_min_shared_points']]
-            full = shared[CORE].sum() >= 4
-            if not full and not chains:
-                continue
-            contested = np.flatnonzero(shared)
-            # Stronger independent core coverage gets to remain the reference.
-            owners = sorted((a, b), key=lambda i: int((valid[i] & ~shared)[CORE].sum()))
-            for owner in owners:
-                peer = b if owner == a else a
-                own = CORE[valid[owner, CORE] & ~shared[CORE] &
-                           (np.linalg.norm(xy[owner, CORE]-xy[peer, CORE], axis=1) > 2*tolerance)]
-                yield owner, peer, contested, own, tolerance, valid, bool(chains)
+            yield a, b, tolerance
+
+
+def collisions(bounds, prediction, settings):
+    """Require anatomical chain/torso agreement, not one touching joint."""
+    xy = prediction[0]
+    boxes = np.asarray(bounds, dtype=float)
+    valid = reliable(prediction, boxes, settings)
+    for a, b, tolerance in overlapping_pairs(boxes, settings):
+        shared = valid[a] & valid[b] & (np.linalg.norm(xy[a]-xy[b], axis=1) <= tolerance)
+        chains = [chain for chain in (*CHAINS, TORSO)
+                  if shared[list(chain)].sum() >= settings['partial_min_shared_points']]
+        full = shared[CORE].sum() >= 4
+        if not full and not chains:
+            continue
+        contested = np.flatnonzero(shared)
+        # Stronger independent core coverage gets to remain the reference.
+        owners = sorted((a, b), key=lambda i: int((valid[i] & ~shared)[CORE].sum()))
+        for owner in owners:
+            peer = b if owner == a else a
+            own = CORE[valid[owner, CORE] & ~shared[CORE] &
+                       (np.linalg.norm(xy[owner, CORE]-xy[peer, CORE], axis=1) > 2*tolerance)]
+            yield owner, peer, contested, own, tolerance, valid, bool(chains)
 
 
 def conditioned(image, box, retention, *, prediction=None, peer=None, own=(), owner=None, valid=None):

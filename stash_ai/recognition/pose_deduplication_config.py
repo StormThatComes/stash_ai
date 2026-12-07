@@ -34,4 +34,6 @@ def contract(settings):
         for key in ('box_context_retry', 'box_context_retention', 'partial_pose_recovery',
                     'partial_min_overlap', 'partial_point_distance', 'partial_min_shared_points'):
             values.pop(key, None)
-    return dict(version='coco17-core-deduplication-v2', **values)
+    version = ('coco17-core-deduplication-v3' if values.get('partial_pose_recovery')
+               and values.get('partial_min_shared_points') == 3 else 'coco17-core-deduplication-v2')
+    return dict(version=version, **values)

@@ -295,6 +295,11 @@ class SapiensIDFaces(YuNetDetector):
                 details['pose_deduplication'] = dict(detector_index=original,
                     suppressed_detector_indices=[i for i, representative in enumerate(suppressed)
                                                  if representative == original])
+                for fragment in deduplication.get('copied_fragments', ()):
+                    if fragment['person_index'] == index:
+                        details['pose_deduplication']['copied_fragment'] = fragment
+                        for joint in fragment['withheld_indices']:
+                            details['keypoint_states'][joint] = 'conflicted'
             people.append(dict(bounds=box,keypoints=kps.tolist(),score=float(score),**details))
         return people
 

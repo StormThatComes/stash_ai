@@ -423,8 +423,8 @@ visible inside the shared part of the box. This option alone cannot separate
 that shared foreground and can lose useful context from an inaccurate box.
 
 `partial_pose_recovery` detects coincident anatomical chains (shoulder–elbow–
-wrist or hip–knee–ankle) and torso fragments. It requires at least three agreeing
-points on one chain/torso; a single touching wrist does not trigger recovery.
+wrist or hip–knee–ankle) and torso fragments. A new pose-model attempt requires
+at least three agreeing points on one chain or torso.
 The overlap gate uses intersection divided by the smaller box area, independently
 of `contact_min_iou`. The existing `contact_max_iou` upper gate still excludes
 nearly identical boxes. Point distances use the smaller box diagonal, with a
@@ -445,6 +445,23 @@ ownership. Candidates that copy any measured rival, drift from their own core,
 or lose reliable points are rejected. Exhaustion/rejection preserves the input
 prediction; these options do not invent missing joints or directly suppress a
 person. Normal duplicate selection still follows, using accepted repairs.
+
+With `partial_min_shared_points: 3`, the surviving poses also undergo a joint
+ownership check before mask prompts are chosen. If two poses share a distinct
+elbow and wrist (or knee and ankle), one may have a missing or out-of-box root.
+The complete chain needs a unique owner with reliable head, shoulder and hip
+measurements. Both detections remain available. On the weaker pose the copied
+endpoints are withheld from prompt recovery, negative prompts and mask validation.
+A lone hip near the owner's corresponding hip is also disputed when its score
+is lower than the owner's hip and the copied endpoints, and it has no reliable
+same-side knee. Other reliable core points protect the hip.
+
+Tune Detection shows this decision in **After pose deduplication**. The detection
+audit records `pose_deduplication.copied_fragments` with the surviving P indices,
+original coordinates, scores, matching distance tolerance and any disputed hip.
+An independent joint measured in a later pass can still be used. The existing
+box overlap and point-distance settings apply. Updating from an earlier version
+requires a fresh recognition run on the affected scenes to refresh these decisions.
 
 Both options share `max_contact_attempts` with existing contact recovery and
 consume the shared cue/scene refinement job budget. Accepted repairs reach SAM
