@@ -39,13 +39,15 @@ pose:
 | Setting | Effect on the first pass |
 | --- | --- |
 | `resize: fit` (default) | Scale the whole box up or down, preserving its aspect ratio, until one side fills the canvas. |
-| `resize: native` | Copy pixels at 1:1. If a dimension exceeds the canvas, keep its central portion. |
+| `resize: native` | Copy pixels at 1:1 when the box fits. If either dimension exceeds the canvas, proportionally shrink the whole box until it fits. |
 | `padding: white` (default) | Fill unused pixels with RGB (255, 255, 255). |
 | `padding: model_mean` | Fill with the model's rounded RGB training mean, about (124, 116, 104). This gives values close to zero after normalization. |
 
 For example, a 281×109 box in Sapiens occupies 768×298 pixels in `fit`
 mode, with 363 rows of padding above and below. In `native` mode it occupies
-281×109, leaving about 96% of the canvas as padding. The first pass excludes
+281×109, leaving about 96% of the canvas as padding. For ViTPose++ the same
+box exceeds the 192-pixel input width, so both modes preserve the entire box
+at 192×74. The first pass excludes
 padding when selecting heatmap peaks and maps valid landmarks back to the
 original frame. Overlapping people can still contribute real pixels inside
 the same box.

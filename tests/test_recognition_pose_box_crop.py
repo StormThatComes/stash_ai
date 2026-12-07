@@ -31,12 +31,24 @@ def test_public_crop_reads_only_detector_pixels_and_maps_resize_centres(mode):
         np.testing.assert_array_equal(scale, [1, 1])
 
 
-def test_oversize_native_box_and_empty_intersection():
-    box = BoxCrop.build([-10, 0, 301, 101], (281, 109), (192, 256), 'native')
-    assert box.bounds == (44, 0, 236, 101) and box.extent == (192, 101)
-    pixels = np.random.default_rng(42).integers(256, size=(109, 281, 3), dtype=np.uint8)
+@pytest.mark.parametrize('size, extent', [((192, 256), (192, 74)), ((768, 64), (165, 64))])
+def test_oversize_native_box_fits_both_edges(size, extent):
+    box = BoxCrop.build([-10, 0, 301, 119], (281, 109), size, 'native')
+    assert box.bounds == (0, 0, 281, 109) and box.extent == extent
+    pixels = np.zeros((109, 281, 3), dtype=np.uint8)
+    pixels[:, :2], pixels[:, -2:] = [255, 0, 0], [0, 0, 255]
+    pixels[:2, 2:-2], pixels[-2:, 2:-2] = [0, 255, 0], [255, 255, 0]
     canvas = box.pixels(pixels, (255, 255, 255))
-    np.testing.assert_array_equal(canvas[77:178], pixels[:101, 44:236])
+    x, y = box.offset
+    w, h = extent
+    content = canvas[y:y + h, x:x + w]
+    np.testing.assert_array_equal(content[h//2, 0], [255, 0, 0])
+    np.testing.assert_array_equal(content[h//2, -1], [0, 0, 255])
+    np.testing.assert_array_equal(content[0, w//2], [0, 255, 0])
+    np.testing.assert_array_equal(content[-1, w//2], [255, 255, 0])
+
+
+def test_box_with_empty_intersection():
     with pytest.raises(ValueError, match='source pixel'):
         BoxCrop.build([340, 0, 341, 8], (281, 109), (192, 256), 'fit')
 

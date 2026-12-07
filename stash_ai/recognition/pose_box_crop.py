@@ -20,14 +20,10 @@ class BoxCrop:
         width, height = right - left, bottom - top
         if width <= 0 or height <= 0:
             raise ValueError('Pose box must contain a source pixel inside the image.')
+        ratio = min(size[0] / width, size[1] / height)
         if mode == 'native':
-            w, h = min(width, size[0]), min(height, size[1])
-            left += (width - w) // 2
-            top += (height - h) // 2
-            right, bottom = left + w, top + h
-        else:
-            ratio = min(size[0] / width, size[1] / height)
-            w, h = max(1, round(width * ratio)), max(1, round(height * ratio))
+            ratio = min(1., ratio)
+        w, h = max(1, round(width * ratio)), max(1, round(height * ratio))
         return cls((left, top, right, bottom), tuple(size),
                    ((size[0] - w) // 2, (size[1] - h) // 2), (w, h))
 
