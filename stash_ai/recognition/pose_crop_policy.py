@@ -29,13 +29,27 @@ def raw_contract(first, contextual):
 class CropPolicy:
     resize: str
     padding: str
+    upscale: str = 'bilinear'
+    downscale: str = 'bilinear'
 
     @classmethod
     def from_settings(cls, pose):
-        return cls(pose['first_pass_resize'], pose['first_pass_padding'])
+        return cls(pose['first_pass_resize'], pose['first_pass_padding'],
+                   pose.get('first_pass_upscale', 'bilinear'), pose.get('first_pass_downscale', 'bilinear'))
+
+    def box_crop(self, box, image_size, size):
+        from .pose_box_crop import BoxCrop
+        return BoxCrop.build(box, image_size, size, self.resize, upscale=self.upscale, downscale=self.downscale)
 
     def contract(self):
-        return dict(version='detector-box-udp-v1', resize=self.resize, padding=self.padding)
+        mode = 'native' if self.upscale == 'no_upscale' else self.resize
+        contract = dict(version='detector-box-udp-v1', resize=mode, padding=self.padding)
+        # Preserve evidence from the original bilinear implementation.
+        if mode == 'fit' and self.upscale != 'bilinear':
+            contract['upscale'] = self.upscale
+        if self.downscale != 'bilinear':
+            contract['downscale'] = self.downscale
+        return contract
 
 
 def contract_fields(pose):

@@ -83,12 +83,12 @@ def warp_face(image, matrix, method='bilinear', *, cv=None):
 
 
 @lru_cache(maxsize=32)
-def _axis_filters(side, method):
+def _axis_filters(source_size, target_size, method):
     """Sparse separable filter and its exact footprint; widen taps for decimation."""
     import numpy as np
     from scipy.sparse import csr_matrix
-    scale = side / 384
-    centers = (np.arange(384) + .5)*scale - .5
+    scale = source_size / target_size
+    centers = (np.arange(target_size) + .5)*scale - .5
     stretch = max(1., scale)
     radius = {'bilinear_aa': 1, 'area': 1, 'bicubic': 2, 'lanczos3': 3, 'spline36': 3}[method]
     reach = int(np.ceil(radius * stretch))
@@ -107,13 +107,31 @@ def _axis_filters(side, method):
         weights = np.maximum(1-x, 0.)
     weights[np.abs(weights) < 1e-12] = 0.
     weights /= weights.sum(axis=1, keepdims=True)
-    rows = np.broadcast_to(np.arange(384)[:, None], indices.shape)
+    rows = np.broadcast_to(np.arange(target_size)[:, None], indices.shape)
     active = weights != 0
     filters = csr_matrix((weights[active].astype(np.float32),
-                          (rows[active], indices[active].clip(0, side-1))), shape=(384, side))
+                          (rows[active], indices[active].clip(0, source_size-1))), shape=(target_size, source_size))
     footprint = filters.copy()
     footprint.data.fill(1.)
     return filters, footprint
+
+
+def filtered_pixels(source, size, method, *, support=False):
+    """Apply the separable kernels to an HWC array, replicating edges within the supplied crop."""
+    import numpy as np
+    height, width, channels = source.shape
+    out_width, out_height = size
+    y_filter, y_footprint = _axis_filters(height, out_height, method)
+    x_filter, x_footprint = _axis_filters(width, out_width, method)
+    if support:
+        source = 1. - source
+        y_filter, x_filter = y_footprint, x_footprint
+    vertical = (y_filter @ source.reshape(height, -1)).reshape(out_height, width, channels)
+    horizontal = x_filter @ vertical.transpose(1, 0, 2).reshape(width, -1)
+    output = horizontal.reshape(out_width, out_height, channels).transpose(1, 0, 2)
+    if support:
+        return (output == 0).astype(np.float32)
+    return output
 
 
 def filtered_square(pixels, method, *, support):
@@ -121,14 +139,5 @@ def filtered_square(pixels, method, *, support):
     import numpy as np
     import torch
     source = pixels.numpy().transpose(1, 2, 0)
-    side, _, channels = source.shape
-    filters, footprint = _axis_filters(side, method)
-    if support:
-        source = 1. - source
-        filters = footprint
-    vertical = (filters @ source.reshape(side, -1)).reshape(384, side, channels)
-    horizontal = filters @ vertical.transpose(1, 0, 2).reshape(side, -1)
-    output = horizontal.reshape(384, 384, channels).transpose(2, 1, 0)
-    if support:
-        output = (output == 0).astype(np.float32)
-    return torch.from_numpy(np.ascontiguousarray(output.clip(0., 1.)))
+    output = filtered_pixels(source, (384, 384), method, support=support)
+    return torch.from_numpy(np.ascontiguousarray(output.transpose(2, 0, 1).clip(0., 1.)))

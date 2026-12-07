@@ -6,6 +6,7 @@ from tkinter import ttk
 
 from .config import defaults
 from .config_help import HELP
+from .encoder_resize import DOWNSCALE, UPSCALE
 from .parameter_domains import DETECTION_FIELDS
 from .config_layout import POINT_FIELDS, canonical_path, get, put, leaf_items, v2_document
 from .detection_parameters import apply_edits
@@ -23,6 +24,8 @@ CHOICES = {
     'pose.estimator.backend': ('vitpose_plus_large', 'pmpose', 'sapiens', 'yolo', 'rtmo'),
     'pose.estimator.first_pass.resize': ('fit', 'native'),
     'pose.estimator.first_pass.padding': ('white', 'model_mean'),
+    'pose.estimator.first_pass.upscale': UPSCALE,
+    'pose.estimator.first_pass.downscale': DOWNSCALE,
     'pose.estimator.sapiens.variant': ('0.3b', '0.6b', '1b'),
     'pose.mask.backend': ('sam_pose2seg', 'sam3', 'hq_sam2_large', 'rfdetr_seg_large'),
     'pose.mask.mode': ('all', 'overlap'),

@@ -22,7 +22,8 @@ _GROUPS = (
     ('pose.detector.dfine', 'sapiensid.pose', 'directory=dfine_directory'),
     ('pose.detector.rfdetr_xl', 'sapiensid.pose', 'directory=rfdetr_directory'),
     ('pose.estimator', 'sapiensid.pose', 'backend keypoint_score_threshold'),
-    ('pose.estimator.first_pass', 'sapiensid.pose', 'resize=first_pass_resize padding=first_pass_padding'),
+    ('pose.estimator.first_pass', 'sapiensid.pose', 'resize=first_pass_resize padding=first_pass_padding '
+     'upscale=first_pass_upscale downscale=first_pass_downscale'),
     ('pose.estimator.rtmo', 'sapiensid.pose', 'directory=rtmo_directory torso_nms=rtmo_torso_nms'),
     ('pose.estimator.vitpose_plus_large', 'sapiensid.pose', 'directory=vitpose_directory batch_size=vitpose_batch_size'),
     ('pose.estimator.sapiens', 'sapiensid.pose',

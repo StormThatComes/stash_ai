@@ -34,6 +34,8 @@ pose:
     first_pass:
       resize: fit
       padding: white
+      upscale: bilinear
+      downscale: bilinear
 ```
 
 | Setting | Effect on the first pass |
@@ -42,6 +44,12 @@ pose:
 | `resize: native` | Copy pixels at 1:1 when the box fits. If either dimension exceeds the canvas, proportionally shrink the whole box until it fits. |
 | `padding: white` (default) | Fill unused pixels with RGB (255, 255, 255). |
 | `padding: model_mean` | Fill with the model's rounded RGB training mean, about (124, 116, 104). This gives values close to zero after normalization. |
+| `upscale` | In `fit`, enlarge smaller boxes using `bilinear` (default), `bicubic`, `lanczos3` or `spline36`. Selecting `no_upscale` keeps smaller boxes at 1:1, as in `native`. |
+| `downscale` | In both modes, reduce oversized boxes using `bilinear` (default), `bilinear_aa`, `area`, `bicubic`, `lanczos3` or `spline36`. |
+
+At 1:1 the crop is copied pixel for pixel. When a filter runs, it samples the
+detector box before padding is added. The SapiensID embedding stage has its own
+`body.encoder` settings.
 
 For example, a 281×109 box in Sapiens occupies 768×298 pixels in `fit`
 mode, with 363 rows of padding above and below. In `native` mode it occupies
@@ -53,11 +61,12 @@ original frame. Overlapping people can still contribute real pixels inside
 the same box.
 
 An enabled masked second pass or collision retry can sample the usual wider
-scene crop, with the conditioning configured for that retry. You can compare
-the two fills by rerunning the same cue in Tune Detection and inspecting the
-initial keypoints before the output filters. Changing either setting invalidates
-initial top-down pose and derived body evidence. Re-run recognition on the
-affected scenes to regenerate it. Single-stage YOLO and RTMO use their own
+scene crop, with the conditioning configured for that retry. To compare filters
+or fills, edit `pose.estimator.first_pass` in Tune Detection, rerun the same cue
+and inspect the initial keypoints before the output filters. Changing the
+effective first-pass settings invalidates initial top-down pose and derived body
+evidence. Re-run recognition on the affected scenes to regenerate it.
+Single-stage YOLO and RTMO use their own
 full-frame inference.
 
 ## ViTPose++ Large keypoints

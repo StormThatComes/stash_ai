@@ -38,6 +38,7 @@ def defaults():
             checkpoint_directory='', model_yaml_sha256=MODEL_YAML_SHA256),
         pose=dict(path='recognition_models/sapiensid_v1/'+POSE_NAME,sha256=POSE_SHA256,score_threshold=.5,keypoint_score_threshold=.5,
                   first_pass_resize='fit',first_pass_padding='white',
+                  first_pass_upscale='bilinear',first_pass_downscale='bilinear',
                   nms_threshold=.7,max_people_per_frame=100,backend='yolo',detector='yolo',dfine_directory='',rfdetr_directory='',
                   vitpose_directory='',batch_size=4,rtmo_directory='',rtmo_torso_nms=False,
                   sapiens_variant='0.3b',sapiens_directory='',sapiens_batch_size=1,
@@ -147,6 +148,8 @@ def validate(settings, *, detection_preview=False):
     for key, choices in (('upscale', UPSCALE), ('downscale', DOWNSCALE)):
         if settings['model'][key] not in choices:
             raise ValueError(f'body.encoder.{key} must be one of {choices}.')
+        if pose.get(f'first_pass_{key}', 'bilinear') not in choices:
+            raise ValueError(f'pose.estimator.first_pass.{key} must be one of {choices}.')
     variant=settings['model']['variant']
     if not isinstance(variant,str) or variant not in MODELS:
         raise ValueError('sapiensid.model.variant must be wb12m or wb4m.')
@@ -200,7 +203,8 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     variant=s['model']['variant'];model=MODELS[variant]
     evidence=dict(format='sapiensid-person-v3' if legacy_boundaries else CONTRACT,model_yaml=s['model']['model_yaml_sha256'],
         pose={k:(v or POSE_SHA256) if k=='sha256' else v for k,v in s['pose'].items()
-              if k not in ('first_pass_resize','first_pass_padding','refinement','deduplication','path','backend','vitpose_directory','batch_size','vitpose_batch_size',
+              if k not in ('first_pass_resize','first_pass_padding','first_pass_upscale','first_pass_downscale',
+                           'refinement','deduplication','path','backend','vitpose_directory','batch_size','vitpose_batch_size',
                            'sapiens_variant','sapiens_directory','sapiens_batch_size','detector','dfine_directory','rfdetr_directory','rtmo_directory','rtmo_torso_nms',
                            'pmpose_directory','pmpose_batch_size','pmpose_presence_threshold','pmpose_visibility_threshold')})
     from .encoder_resize import BodyResize

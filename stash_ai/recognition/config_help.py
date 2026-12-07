@@ -44,6 +44,8 @@ HELP = {
     'pose.estimator.first_pass': 'Restrict initial top-down pose estimation to the original detector box.',
     'pose.estimator.first_pass.resize': 'fit scales the whole box to fit the model input with its aspect ratio preserved. native keeps pixels 1:1 when the box fits and proportionally shrinks the entire box when it is too large.',
     'pose.estimator.first_pass.padding': 'Centered first-pass letterbox fill: white (RGB 255) or model_mean (near zero after normalization). Padding is excluded from keypoint decoding.',
+    'pose.estimator.first_pass.upscale': 'First-pass enlargement filter for fit: bilinear, bicubic, lanczos3 or spline36. no_upscale keeps smaller boxes at 1:1, like native.',
+    'pose.estimator.first_pass.downscale': 'First-pass reduction filter for oversized boxes in fit and native: bilinear, bilinear_aa, area, bicubic, lanczos3 or spline36.',
     'pose.estimator.backend': 'Keypoints: yolo, vitpose_plus_large, sapiens, pmpose or experimental rtmo. RTMO supplies both boxes and keypoints; set both backend selectors to rtmo.',
     'pose.estimator.keypoint_score_threshold': 'Minimum pose score: expected OKS for PMPose, heatmap score for ViTPose/Sapiens. Calibrate per model. Range: 0..1.',
     'pose.estimator.vitpose_plus_large': 'ViTPose++ Large weights and crop batch.',
