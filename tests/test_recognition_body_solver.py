@@ -4,7 +4,7 @@ import uuid
 import numpy as np
 import pytest
 
-from stash_ai.recognition.body_parameters import LOCAL,GLOBAL,PARAMETERS,QUALITY,SPLIT
+from stash_ai.recognition.body_parameters import LOCAL,GLOBAL,PARAMETERS,QUALITY,SPLIT,DIRECTIONAL
 from stash_ai.recognition.person_anchor import PIXEL_PARAMETER
 from stash_ai.recognition.body_solver import analyse
 from stash_ai.recognition.database import FaceDatabase,encoded
@@ -17,12 +17,12 @@ from stash_ai.recognition.models import namespace
 from tests.test_recognition_body_integration import seeded
 
 
-@pytest.mark.parametrize('mode', ['legacy', 'split'])
-def test_all_retained_body_parameters_reach_search_and_tpe_dimensions(tmp_path, mode):
+@pytest.mark.parametrize('mode,extra', [('legacy', ()), ('split', SPLIT), ('detail', DIRECTIONAL)])
+def test_all_retained_body_parameters_reach_search_and_tpe_dimensions(tmp_path, mode, extra):
     c,_,_,_=seeded(tmp_path)
     c.data['sapiensid']['identities'].update(anchor_sharpness_mode=mode,
-        anchor_min_focus_sharpness=23.,anchor_min_motion_sharpness=31.)
-    expected = PARAMETERS if mode == 'split' else PARAMETERS.difference(SPLIT)
+        anchor_min_focus_sharpness=23.,anchor_min_motion_sharpness=31.,anchor_min_directional_sharpness=8.)
+    expected = set(LOCAL + GLOBAL + extra)
     c.data['sapiensid']['identities']['min_appearance_distance']=4
     c.data['sapiensid']['identities']['anchor_min_person_pixels']=96
     with _open_readonly(c.database) as db:
