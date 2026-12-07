@@ -72,17 +72,22 @@ class Pose:
 
 class RawPMPose(Pose):
     """Cache raw first and masked passes by their exact pixels, boxes and masks."""
-    def __init__(self,model,device,*,precision='fp32', check_flip=False):
+    def __init__(self,model,device,*,precision='fp32', check_flip=False, first_pass=None):
         from .pmpose_registry import SHA256,INFERENCE
         self.model=model;self.contract=[SHA256,INFERENCE,str(device)]
         if check_flip:self.contract.append('flip-alternate-peak-v3-max-views')
         if precision!='fp32':self.contract.append({'precision':precision})
+        self.context_contract = self.contract
+        if first_pass is not None:
+            self.contract = [*self.contract, first_pass.contract()]
 
     def predict(self,image,bounds,masks=None):
         return self.predict_many([(image,bounds,masks)])[0]
 
     def predict_many(self,frames):
-        return many('raw_pmpose',self.contract,list(frames),self.model.predict_many)
+        from .pose_crop_policy import raw_contract
+        key = raw_contract(self.contract, self.context_contract)
+        return many('raw_pmpose',key,list(frames),self.model.predict_many)
 
 
 class RawSapiens(Pose):
@@ -90,8 +95,12 @@ class RawSapiens(Pose):
     def __init__(self, model, config, device):
         from .sapiens_pose_registry import configured_contract
         self.model = model
-        self.contract = [configured_contract(config), str(device)]
+        model_contract = configured_contract(config)
+        self.contract = [model_contract, str(device)]
+        self.context_contract = [{k: v for k, v in model_contract.items() if k != 'first_pass'}, str(device)]
 
     def predict_many(self, frames):
         from .sapiens_pose_cache import predict
-        return predict(list(frames), self.contract, self._calculate)
+        from .pose_crop_policy import raw_contract
+        key = raw_contract(self.contract, self.context_contract)
+        return predict(list(frames), key, self._calculate)

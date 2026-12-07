@@ -37,6 +37,7 @@ def defaults():
         model=dict(variant='wb12m', upscale='bilinear', downscale='bilinear',source_directory='recognition_models/sapiensid_v1/source',
             checkpoint_directory='', model_yaml_sha256=MODEL_YAML_SHA256),
         pose=dict(path='recognition_models/sapiensid_v1/'+POSE_NAME,sha256=POSE_SHA256,score_threshold=.5,keypoint_score_threshold=.5,
+                  first_pass_resize='fit',first_pass_padding='white',
                   nms_threshold=.7,max_people_per_frame=100,backend='yolo',detector='yolo',dfine_directory='',rfdetr_directory='',
                   vitpose_directory='',batch_size=4,rtmo_directory='',rtmo_torso_nms=False,
                   sapiens_variant='0.3b',sapiens_directory='',sapiens_batch_size=1,
@@ -59,6 +60,10 @@ def validate(settings, *, detection_preview=False):
         raise ValueError('sapiensid.pose.detector must be yolo, dfine_l, dfine_x, rfdetr_xl or rtmo.')
     if (pose['detector']=='rtmo') != (pose['backend']=='rtmo'):
         raise ValueError('RTMO requires both pose.detector.backend and pose.estimator.backend to be rtmo; it supplies both outputs.')
+    if pose['first_pass_resize'] not in ('fit', 'native'):
+        raise ValueError('pose.estimator.first_pass.resize must be fit or native.')
+    if pose['first_pass_padding'] not in ('white', 'model_mean'):
+        raise ValueError('pose.estimator.first_pass.padding must be white or model_mean.')
     if type(pose['rtmo_torso_nms']) is not bool:raise ValueError('RTMO torso_nms must be boolean.')
     if pose['detector'] != 'yolo' and pose['backend'] == 'yolo':
         raise ValueError('sapiensid.pose.detector '+str(pose['detector'])+
@@ -195,7 +200,7 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     variant=s['model']['variant'];model=MODELS[variant]
     evidence=dict(format='sapiensid-person-v3' if legacy_boundaries else CONTRACT,model_yaml=s['model']['model_yaml_sha256'],
         pose={k:(v or POSE_SHA256) if k=='sha256' else v for k,v in s['pose'].items()
-              if k not in ('refinement','deduplication','path','backend','vitpose_directory','batch_size','vitpose_batch_size',
+              if k not in ('first_pass_resize','first_pass_padding','refinement','deduplication','path','backend','vitpose_directory','batch_size','vitpose_batch_size',
                            'sapiens_variant','sapiens_directory','sapiens_batch_size','detector','dfine_directory','rfdetr_directory','rtmo_directory','rtmo_torso_nms',
                            'pmpose_directory','pmpose_batch_size','pmpose_presence_threshold','pmpose_visibility_threshold')})
     from .encoder_resize import BodyResize
@@ -213,7 +218,7 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     # Historical run snapshots predate this selector and always used YOLO.
     if s['pose'].get('backend', 'yolo') == 'vitpose_plus_large':
         from .vitpose_registry import contract as vitpose_contract
-        evidence['pose_refiner'] = vitpose_contract()
+        evidence['pose_refiner'] = vitpose_contract(s['pose'])
     elif s['pose'].get('backend', 'yolo') == 'sapiens':
         from .sapiens_pose_registry import configured_contract as sapiens_contract
         evidence['pose_refiner'] = sapiens_contract(config)

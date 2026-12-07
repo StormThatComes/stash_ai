@@ -21,6 +21,8 @@ CHOICES = {
     'face.detector.backend': ('scrfd_10g', 'scrfd_2_5g', 'yunet', 'retinaface_r50'),
     'pose.detector.backend': ('rfdetr_xl', 'dfine_x', 'dfine_l', 'yolo', 'rtmo'),
     'pose.estimator.backend': ('vitpose_plus_large', 'pmpose', 'sapiens', 'yolo', 'rtmo'),
+    'pose.estimator.first_pass.resize': ('fit', 'native'),
+    'pose.estimator.first_pass.padding': ('white', 'model_mean'),
     'pose.estimator.sapiens.variant': ('0.3b', '0.6b', '1b'),
     'pose.mask.backend': ('sam_pose2seg', 'sam3', 'hq_sam2_large', 'rfdetr_seg_large'),
     'pose.mask.mode': ('all', 'overlap'),
@@ -93,6 +95,8 @@ class Settings:
         allowed = ['face.detector', 'face.quality', 'body.collection', 'pose.detector',
                    'pose.detector.' + ('dfine' if box.startswith('dfine') else box),
                    'pose.estimator', 'pose.estimator.' + estimator]
+        if estimator in ('sapiens', 'vitpose_plus_large', 'pmpose'):
+            allowed.append('pose.estimator.first_pass')
         if estimator=='rtmo':allowed.extend(('pose.point_quality','pose.mask'))
         if estimator in ('sapiens','vitpose_plus_large'):
             allowed.extend(('pose.point_quality','pose.mask','pose.deduplication'))

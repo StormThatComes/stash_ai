@@ -38,9 +38,13 @@ def prepare(image, box, mask=None):
             if rival is not None:
                 pixels[rival & ~mask] //= 3
         crop = cv2.warpAffine(pixels, matrix, (width, height), flags=cv2.INTER_LINEAR)
+    return normalize(crop), center, scale
+
+
+def normalize(crop):
     crop = (crop.astype(np.float32) - np.asarray(registry.MEAN, dtype=np.float32))
     crop /= np.asarray(registry.STD, dtype=np.float32)
-    return np.ascontiguousarray(crop.transpose(2, 0, 1)), center, scale
+    return np.ascontiguousarray(crop.transpose(2, 0, 1))
 
 
 def decode(heatmaps, center, scale):

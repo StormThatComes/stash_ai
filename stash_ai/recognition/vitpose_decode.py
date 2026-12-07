@@ -2,11 +2,29 @@
 import numpy as np
 
 
-def compact(maps, boxes, processor, fallback):
+def letterbox_geometry(layouts):
+    # Transformers expresses its UDP spans in units of 200 source pixels.
+    centers, spans = zip(*(layout.geometry() for layout in layouts))
+    return np.asarray(centers), np.asarray(spans) / 200.
+
+
+def decode_letterboxes(maps, layouts, processor):
+    maps = maps.detach().cpu().numpy()
+    count = len(layouts)
+    if maps.ndim != 4 or maps.shape[:2] != (count, 17) or not np.isfinite(maps).all():
+        raise ValueError('ViTPose returned malformed/non-finite COCO17 heatmaps.')
+    xy, scores = processor.keypoints_from_heatmaps(maps, *letterbox_geometry(layouts))
+    if not np.isfinite(xy).all() or not np.isfinite(scores).all():
+        raise ValueError('ViTPose returned non-finite decoded keypoints.')
+    return xy, scores[..., 0], np.broadcast_to(np.arange(17), (count, 17))
+
+
+def compact(maps, boxes, processor, fallback, *, letterboxed=False):
     import torch
     from transformers.models.vitpose.image_processing_vitpose import box_to_center_and_scale, transform_preds
     n, joints, height, width = maps.shape
-    if joints != 17 or min(height,width) < 2 or n != sum(map(len,boxes)):
+    count = len(boxes) if letterboxed else sum(map(len,boxes))
+    if joints != 17 or min(height,width) < 2 or n != count:
         raise ValueError('Invalid ViTPose heatmap dimensions.')
     maps = maps.float().reshape(n*joints,height*width)
     peaks, indices = maps.max(dim=1)
@@ -44,10 +62,13 @@ def compact(maps, boxes, processor, fallback):
     coords = torch.stack((x-(yy*gx-cross*gy)/det,y-(xx*gy-cross*gx)/det),dim=-1).float()
     packed = torch.cat((coords,peaks[:,None]),dim=1).reshape(n,joints,3).cpu().numpy()
     points = np.empty((n,joints,2),dtype=np.float32)
-    for i,box in enumerate(box for group in boxes for box in group):
-        center,scale = box_to_center_and_scale(box,image_width=processor.size['width'],
-                                                image_height=processor.size['height'])
-        points[i] = transform_preds(packed[i,:,:2],center,scale,[height,width])
+    if letterboxed:
+        geometry = zip(*letterbox_geometry(boxes))
+    else:
+        geometry = (box_to_center_and_scale(box, image_width=processor.size['width'],
+                    image_height=processor.size['height']) for group in boxes for box in group)
+    for i, (center, scale) in enumerate(geometry):
+        points[i] = transform_preds(packed[i,:,:2], center, scale, [height,width])
     if not np.isfinite(points).all():
         return fallback()
     return points, packed[:,:,2], np.broadcast_to(np.arange(joints),(n,joints))

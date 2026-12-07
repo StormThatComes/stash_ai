@@ -38,11 +38,12 @@ def test_generic_copied_skeleton_is_suppressed_without_measured_visibility():
 
 def test_generic_sam_and_optional_second_pass_keep_cross_frame_batches():
     from stash_ai.recognition.pose_masks import ConfidencePose
+    from stash_ai.recognition.pose_crop_policy import active_policy
     class Raw:
         batch_size=4
         def __init__(self):self.calls=[]
         def predict_many(self,frames):
-            self.calls.append(len(frames))
+            self.calls.append((len(frames), active_policy('detector_box')))
             return [(np.tile([[[20.,20.]]],(len(boxes),17,1)),np.full((len(boxes),17),.9))
                     for image,boxes in frames]
     class SAM:
@@ -54,7 +55,8 @@ def test_generic_sam_and_optional_second_pass_keep_cross_frame_batches():
         raw=Raw();sam=SAM();model=PoseMasks(ConfidencePose(raw),sam,dict(defaults(),generic_second_pass=second))
         with Image.new('RGB',(50,50)) as a,Image.new('RGB',(50,50)) as b:
             results=model.predict_many([(a,[[0,0,50,50]]),(b,[[0,0,50,50]])])
-        assert sam.calls==[2] and raw.calls==([2,2] if second else [2])
+        assert sam.calls == [2]
+        assert raw.calls == ([(2, 'detector_box'), (2, None)] if second else [(2, 'detector_box')])
         assert all(not result[3][0]['visibility_measured'] for result in results)
 
 

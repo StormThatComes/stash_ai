@@ -50,8 +50,12 @@ def test_switching_bundled_pmpose_to_vitpose_and_back_keeps_panel_settings():
     first, second = Settings(config), Settings(config)
     second.edit('pose.refinement.min_prompt_points', '3')
     second.edit('pose.estimator.backend', 'vitpose_plus_large')
+    second.edit('pose.estimator.first_pass.resize', 'native')
+    second.edit('pose.estimator.first_pass.padding', 'model_mean')
     preview = second.effective().data['sapiensid']
     assert preview['pose']['backend'] == 'vitpose_plus_large'
+    assert 'pose.estimator.first_pass' in second.groups()
+    assert (preview['pose']['first_pass_resize'], preview['pose']['first_pass_padding']) == ('native', 'model_mean')
     assert preview['pose']['refinement']['enabled'] and preview['pose']['deduplication']['enabled']
     assert 'pose.mask' in second.groups()
     assert 'pose.mask.apply_to' in second.groups()

@@ -52,7 +52,7 @@ def identity_contract(config):
         result['person_detector']=rtmo_contract(settings['pose'])
     if settings['pose'].get('backend', 'yolo') == 'vitpose_plus_large':
         from .vitpose_registry import contract as vitpose_contract
-        result['pose_refiner'] = vitpose_contract()
+        result['pose_refiner'] = vitpose_contract(settings['pose'])
     elif settings['pose'].get('backend', 'yolo') == 'sapiens':
         from .sapiens_pose_registry import configured_contract as sapiens_contract
         result['pose_refiner'] = sapiens_contract(config)

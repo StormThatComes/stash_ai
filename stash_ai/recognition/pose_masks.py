@@ -12,29 +12,41 @@ class ConfidencePose:
         from .resident_models import release
         release(self.pose)
     def predict_many(self,frames):
-        from contextlib import ExitStack
+        from contextlib import ExitStack, nullcontext
         from PIL import Image
-        frames=list(frames)
+        from .pose_crop_policy import wider_context
+        frames = list(frames)
+        result = [(np.empty((len(f[1]), 17, 2), np.float32), np.empty((len(f[1]), 17), np.float32))
+                  for f in frames]
         with ExitStack() as stack:
-            jobs=[];positions=[]
-            for frame,(image,boxes,*extra) in enumerate(frames):
-                masks=extra[0] if extra else None
+            first, second = [], []
+            for frame, (image, boxes, *extra) in enumerate(frames):
+                masks = extra[0] if extra else None
                 if masks is None:
-                    jobs.append((image,boxes));positions.append((frame,None))
-                else:
-                    if len(masks)!=len(boxes):raise ValueError('Masked pose requires one mask per person.')
-                    with image.convert('RGB') as converted:rgb=np.asarray(converted).copy()
-                    for index,(box,mask) in enumerate(zip(boxes,masks)):
-                        if mask.shape!=(image.height,image.width):raise ValueError('Invalid pose conditioning mask.')
-                        pixels=np.where(mask[:,:,None],rgb,(rgb*.25).astype(np.uint8))
-                        conditioned=stack.enter_context(Image.fromarray(pixels))
-                        jobs.append((conditioned,[box]));positions.append((frame,index))
-            values=self.pose.predict_many(jobs)
-            if len(values)!=len(jobs):raise ValueError('Invalid generic pose batch count.')
-            result=[(np.empty((len(f[1]),17,2),np.float32),np.empty((len(f[1]),17),np.float32)) for f in frames]
-            for (frame,index),(xy,score) in zip(positions,values):
-                if index is None:result[frame]=(xy,score)
-                else:result[frame][0][index],result[frame][1][index]=xy[0],score[0]
+                    first.append(((image, boxes), frame, None))
+                    continue
+                if len(masks) != len(boxes):
+                    raise ValueError('Masked pose requires one mask per person.')
+                with image.convert('RGB') as converted:
+                    rgb = np.asarray(converted).copy()
+                for index, (box, mask) in enumerate(zip(boxes, masks)):
+                    if mask.shape != (image.height, image.width):
+                        raise ValueError('Invalid pose conditioning mask.')
+                    pixels = np.where(mask[:, :, None], rgb, (rgb * .25).astype(np.uint8))
+                    conditioned = stack.enter_context(Image.fromarray(pixels))
+                    second.append(((conditioned, [box]), frame, index))
+            for jobs, scope in ((first, nullcontext()), (second, wider_context())):
+                if not jobs:
+                    continue
+                with scope:
+                    values = self.pose.predict_many([job for job, _, _ in jobs])
+                if len(values) != len(jobs):
+                    raise ValueError('Invalid generic pose batch count.')
+                for (_, frame, index), (xy, score) in zip(jobs, values):
+                    if index is None:
+                        result[frame] = xy, score
+                    else:
+                        result[frame][0][index], result[frame][1][index] = xy[0], score[0]
         return [(xy,score,dict(presence=score.copy(),visibility=score.copy())) for xy,score in result]
     def predict(self,image,bounds,masks=None):return self.predict_many([(image,bounds,masks)])[0]
 

@@ -37,7 +37,7 @@ def pose(config):
         model=[contract(p),detector(config)]
     elif backend=='vitpose_plus_large':
         from .vitpose_registry import contract
-        model=contract()
+        model=contract(p)
         if config.data['execution'].get('vitpose_device_decode'):
             model = [model,'compact-dark-v1']
     elif backend=='sapiens':

@@ -2,6 +2,7 @@
 import numpy as np
 
 from .limb_ownership import PARENT
+from .pose_crop_policy import wider_context
 
 
 def _recover_one(pose,image,bounds,prediction,reserves,settings):
@@ -68,6 +69,7 @@ def _recover_one(pose,image,bounds,prediction,reserves,settings):
     return prediction, None
 
 
+@wider_context()
 def recover_pair(pose,image,bounds,prediction,reserves,settings):
     """Try both owners, prioritizing the most overlapping physical pair."""
     pairs = [(parent,i) for i,parent in reserves.items()] or [
