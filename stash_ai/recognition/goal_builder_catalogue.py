@@ -6,10 +6,12 @@ from PIL import Image
 
 from .body_reports import observation_contract
 from .complete_cast import freeze as freeze_cast
+from .goal_builder_plan import command_parser
 from .identity_inspection import _image
 from .identity_report import _select
 from .inspection_policy import selection
 from .inspection_runtime import open_readonly, check_cancelled
+from .merge_goals import resolve as resolve_goals
 from .merge_observation_exclusions import resolve as resolve_labels
 from .models import namespace
 from .performer_splits import freeze as freeze_splits
@@ -183,6 +185,16 @@ class Catalogue:
         """Use the solver's alias, sample ownership and physical label rules before copying."""
         owners = {}
         with closing(open_readonly(self.config.database)) as db:
+            if full and any(group.excluded_scenes for group in plan.groups):
+                # Removing an entire scene can leave the set without a positive target.
+                # Freeze goals as the CLI would, without starting a replay or solver trial.
+                args = command_parser().parse_args(plan.arguments(self.context))
+                resolve_goals(db, self.config, args.performer_set, scope=self.scope,
+                              scene_exclusions=args.exclude_performer_scene,
+                              observation_inclusions=args.include_performer_observation or (),
+                              observation_exclusions=args.exclude_performer_observation or (),
+                              split_performers=args.split_performer, complete_cast_scenes=args.complete_cast_scenes)
+                return
             for index, group in enumerate(plan.groups):
                 for performer in group.members:
                     _, person = _select(db, self.ns, None, performer, self.scope)

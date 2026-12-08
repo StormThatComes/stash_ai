@@ -34,7 +34,8 @@ class GoalBuilder:
         self.source.pack(side='left', padx=8)
         panes = ttk.Panedwindow(window, orient='horizontal')
         panes.pack(fill='both', expand=True)
-        self.gallery = Gallery(panes, catalogue, self.message.set, self.toggle_cast_scene)
+        self.gallery = Gallery(panes, catalogue, self.message.set, self.toggle_cast_scene,
+                               partial(self.edit, self.exclude_portrait_scene))
         panes.add(self.gallery, weight=3)
         right = ttk.Frame(panes, padding=5)
         panes.add(right, weight=2)
@@ -68,7 +69,12 @@ class GoalBuilder:
         self.tree.pack(fill='both', expand=True)
         self.tree.bind('<Double-Button-1>', self.inspect_goal)
         self.gallery.bind('<<SolverPerformerSelection>>', self.highlight_selection)
-        ttk.Button(right, text='Remove selected item', command=lambda: self.edit(self.remove)).pack(anchor='w')
+        plan_actions = ttk.Frame(right)
+        plan_actions.pack(fill='x')
+        self.exclude_scene_button = ttk.Button(plan_actions, text='Exclude group from scene…',
+                                               command=lambda: self.edit(self.exclude_group_scene))
+        self.exclude_scene_button.pack(side='left')
+        ttk.Button(plan_actions, text='Remove selected item', command=lambda: self.edit(self.remove)).pack(side='left')
         bottom = ttk.Frame(window, padding=5)
         bottom.pack(fill='x')
         self.preview = tk.Text(bottom, height=3, width=70, wrap='word', state='disabled')
@@ -138,6 +144,27 @@ class GoalBuilder:
         if scene is not None:
             self.edit(partial(self.plan.toggle_cast_scene, scene, enabled))
 
+    def exclude_portrait_scene(self):
+        people = self.portraits()
+        if len(people) != 1:
+            raise ValueError('Select or open one performer portrait to exclude from a scene.')
+        return self.ask_excluded_scene(people[0])
+
+    def exclude_group_scene(self):
+        return self.ask_excluded_scene(self.group().members[0])
+
+    def ask_excluded_scene(self, performer):
+        if performer in self.plan.splits:
+            raise ValueError('Scene exclusions require a performer outside the split goals.')
+        group = self.plan.group_for(performer)
+        target = 'merge group '+', '.join(group.members) if group else 'performer '+performer
+        scene = simpledialog.askstring('Exclude from scene', f'Scene ID where {target} must be absent',
+                                       initialvalue=self.gallery.group_scene or self.gallery.filters[1],
+                                       parent=self.window)
+        if scene is not None:
+            self.plan.exclude_scene(performer, scene)
+            return performer
+
     def selected_node(self):
         items = self.tree.selection()
         if not items:
@@ -153,9 +180,6 @@ class GoalBuilder:
     def move(self):
         target = self.group()
         people = self.portraits()
-        for group in self.plan.groups:
-            if group is not target and (group.include or group.exclude) and set(group.members) <= set(people):
-                raise ValueError('Remove or reassign this group’s observation labels before moving its last member.')
         self.plan.add_members(people, target, move=True)
         self.gallery.selected_people.clear()
         self.gallery.load(self.gallery.offset)
@@ -185,8 +209,8 @@ class GoalBuilder:
                 self.plan.splits[goal].remove(value)
             else:
                 del self.plan.splits[goal]
-        elif kind == 'members' and len(goal.members) == 1 and (goal.include or goal.exclude):
-            raise ValueError('Select the group itself to remove its last member and observation labels.')
+        elif kind == 'members' and len(goal.members) == 1 and goal.has_labels:
+            raise ValueError('Select the group itself to remove its last member and labels.')
         elif not kind or kind == 'members' and len(goal.members) == 1:
             self.plan.groups.remove(goal)
         else:
@@ -241,7 +265,8 @@ class GoalBuilder:
         for index, group in enumerate(self.plan.groups):
             key = f'g{index}'
             node('', key, f'Merge {index+1} · '+', '.join(group.members), (group, None, None))
-            for kind, prefix in [('members','Performer'), ('include','Include'), ('exclude','Exclude')]:
+            for kind, prefix in [('members','Performer'), ('include','Include'), ('exclude','Exclude'),
+                                 ('excluded_scenes', 'Excluded from scene')]:
                 for item in getattr(group, kind):
                     node(key, f'{key}-{kind}-{item}', f'{prefix} {item}', (group, kind, item),
                          member=item if kind == 'members' else None, group=f'Merge {index+1}')

@@ -227,7 +227,7 @@ def test_solver_builder_shares_inspector_goals_and_copies_validated_command(tmp_
         gc.collect()
 
 
-def test_builder_groups_scenes_and_copies_explicit_cast_only(tmp_path, monkeypatch):
+def test_builder_groups_scenes_and_copies_cast_and_performer_exclusions(tmp_path, monkeypatch):
     import os
     import shlex
     import time
@@ -270,6 +270,12 @@ def test_builder_groups_scenes_and_copies_explicit_cast_only(tmp_path, monkeypat
         gallery.portrait_tiles['901'][0].invoke()
         builder.edit(builder.merge)
         assert builder.plan.groups[0].members == ['900','901']
+        def accept_current_scene(title, prompt, *, initialvalue, parent):
+            assert '900, 901' in prompt and initialvalue == '2'
+            return initialvalue
+        monkeypatch.setattr(simpledialog, 'askstring', accept_current_scene)
+        builder.exclude_scene_button.invoke()
+        assert builder.tree.item('g0-excluded_scenes-2', 'text') == 'Excluded from scene 2'
         monkeypatch.setattr(simpledialog, 'askstring', lambda *args, **kwargs: '1-3')
         builder.edit_cast_scenes()
         assert gallery.cast_checked.get()
@@ -283,6 +289,18 @@ def test_builder_groups_scenes_and_copies_explicit_cast_only(tmp_path, monkeypat
         gallery.reload_groups()
         wait(lambda: len(gallery.portrait_tiles) == 3)
         assert builder.plan.complete_cast_scenes == '1,3'
+        gallery.portrait_tiles['902'][0].invoke()
+        monkeypatch.setattr(simpledialog, 'askstring', lambda *args, **kwargs: None)
+        gallery.exclude_scene_button.invoke()
+        assert len(builder.plan.groups) == 1
+        monkeypatch.setattr(simpledialog, 'askstring', lambda *args, **kwargs: '1')
+        gallery.exclude_scene_button.invoke()
+        assert builder.plan.groups[1].members == ['902']
+        builder.tree.selection_set('g1-excluded_scenes-1')
+        builder.edit(builder.remove)
+        assert builder.plan.groups[1].excluded_scenes == []
+        assert '--exclude-performer-scene 902:1' not in builder.command_text
+        gallery.exclude_scene_button.invoke()
         builder.shell.set('Bash')
         builder.refresh()
         wait(lambda: builder.copy_button.instate(['!disabled']))
@@ -290,5 +308,6 @@ def test_builder_groups_scenes_and_copies_explicit_cast_only(tmp_path, monkeypat
         wait(lambda: builder.message.get().startswith('Copied'))
         parsed = parser().parse_args(shlex.split(root.clipboard_get())[3:])
         assert parsed.complete_cast_scenes == [(1,1),(3,3)]
+        assert parsed.exclude_performer_scene == [('900', '2'), ('902', '1')]
     finally:
         root.destroy()

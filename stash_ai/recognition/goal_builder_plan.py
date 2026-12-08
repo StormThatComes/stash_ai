@@ -8,7 +8,7 @@ import re
 import shlex
 import tempfile
 
-from .cli import RecognitionParser, parser, scene_intervals
+from .cli import RecognitionParser, parser, scene_intervals, stash_id
 
 
 class BuilderParser(RecognitionParser):
@@ -28,6 +28,11 @@ class Group:
     members: list[str]
     include: list[str] = field(default_factory=list)
     exclude: list[str] = field(default_factory=list)
+    excluded_scenes: list[str] = field(default_factory=list)
+
+    @property
+    def has_labels(self):
+        return bool(self.include or self.exclude or self.excluded_scenes)
 
 
 @dataclass
@@ -89,6 +94,8 @@ class Plan:
                 raise ValueError(f'Performer {performer} already has a split goal.')
             if not move and any(performer in g.members for g in self.groups if g is not target):
                 raise ValueError(f'Performer {performer} already belongs to a merge group. Use Move to group.')
+        if move and any(g is not target and g.has_labels and set(g.members) <= set(members) for g in self.groups):
+            raise ValueError('Remove this group’s labels before moving its last member.')
         if target is None:
             target = Group([])
             self.groups.append(target)
@@ -99,6 +106,19 @@ class Plan:
                     if not group.members:
                         self.groups.remove(group)
         target.members.extend(p for p in members if p not in target.members)
+        return target
+
+    def group_for(self, performer):
+        return next((g for g in self.groups if performer in g.members), None)
+
+    def exclude_scene(self, performer, scene):
+        try:
+            scene = stash_id(scene.strip())
+        except (ArgumentTypeError, ValueError) as error:
+            raise ValueError('Enter a positive Stash scene ID.') from error
+        group = self.group_for(performer) or self.add_members([performer])
+        if scene not in group.excluded_scenes:
+            group.excluded_scenes.append(scene)
 
     def add_split(self, performer, examples):
         if any(performer in group.members for group in self.groups):
@@ -122,6 +142,8 @@ class Plan:
             args.extend(('--face-config', context['yaml']))
         for group in self.groups:
             args.extend(('--performer-set', ','.join(group.members)))
+            for scene in group.excluded_scenes:
+                args.extend(('--exclude-performer-scene', f'{group.members[0]}:{scene}'))
             for kind in ('include', 'exclude'):
                 for oid in getattr(group, kind):
                     args.extend((f'--{kind}-performer-observation', f'{group.members[0]}:{oid}'))
@@ -174,6 +196,8 @@ class Plan:
                 for kind in ('include', 'exclude'):
                     if values := strings(item[kind]):
                         result.label(result.groups[-1], kind, values)
+                for scene in strings(item.get('excluded_scenes', [])):
+                    result.exclude_scene(result.groups[-1].members[0], scene)
             for key, values in data['splits'].items():
                 result.add_split(performer(key), strings(values))
             options = data['options']
