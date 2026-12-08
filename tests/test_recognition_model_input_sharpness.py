@@ -108,8 +108,9 @@ def test_face_encoder_mask_projection_cpu_device_parity_and_scalar_transfers(mon
     monkeypatch.setattr(torch.Tensor,'cpu',cpu)
     actual = device_measurements(torch.from_numpy(logits),[region],'cpu',inputs=torch.from_numpy(blob),
         face_pixels=[count],sharpness_inputs=[prepared.sharpness_input])[0]
-    for name in ('sharpness','detail_sharpness','directional_sharpness','directional_sharpness_angle','directional_sharpness_tiles','portrait_sharpness','sharpness_pixels','sharpness_noise','visible_face_fraction'):
+    for name in ('sharpness','detail_sharpness','regional_sharpness','regional_sharpness_regions','directional_sharpness','directional_sharpness_angle','directional_sharpness_tiles','portrait_sharpness','sharpness_pixels','sharpness_noise','visible_face_fraction'):
         assert actual[name] == pytest.approx(expected[name],abs=1e-4)
+    assert actual['regional_detail'] == expected['regional_detail']
     assert copied == [1,26,26]
     for result in (expected, actual):
         portrait = result['face_sharpness_256']
@@ -207,6 +208,6 @@ def test_prior_sharpness_space_is_a_frozen_contract_even_without_masks():
     data=defaults();data['sapiensid']['pose']['refinement']['enabled']=False
     config=SimpleNamespace(data=data)
     collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness'):collection.pop(key)
+    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness'):collection.pop(key)
     previous=digest(['independent-person-v9-directional-sharpness',person_contract(config,legacy_input_sharpness=True),collection])
     assert contract(config)!=previous and previous in compatible_contracts(config)[1:]

@@ -56,6 +56,9 @@ face:
     # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
     min_directional_sharpness: 8.0
     # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
+    min_regional_sharpness: 15.0
+    # Median fine detail from at least two supported regions. Used in detail mode and face split_with_retry.
+    # Profiles and insufficient support skip this check. 0 disables the floor.
     min_motion_sharpness: 0.0
     # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
     # components can fail together. 0 disables this component.
@@ -392,6 +395,8 @@ body:
     # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
     min_directional_sharpness: 0.0
     # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
+    min_regional_sharpness: 10.0
+    # Minimum regional fine detail in detail mode (0..100). Requires at least two supported body regions. 0 disables.
     min_motion_sharpness: 0.0
     # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
     # components can fail together. 0 disables this component.
@@ -440,6 +445,8 @@ matching:
         # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
         min_directional_sharpness: 0.0
         # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
+        min_regional_sharpness: 0.0
+        # Minimum regional fine detail in detail or split_with_retry mode. Applies to supported frontal faces. 0 disables.
         min_motion_sharpness: 0.0
         # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
         # components can fail together. 0 disables this component.
@@ -479,6 +486,8 @@ matching:
         # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
         min_directional_sharpness: 0.0
         # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
+        min_regional_sharpness: 0.0
+        # Minimum regional fine detail in detail or split_with_retry mode. Applies to supported frontal faces. 0 disables.
         min_motion_sharpness: 0.0
         # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
         # components can fail together. 0 disables this component.
@@ -623,6 +632,8 @@ matching:
       # Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.
       min_directional_sharpness: 0.0
       # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
+      min_regional_sharpness: 0.0
+      # Minimum regional fine detail in detail mode (0..100). Requires at least two supported body regions. 0 disables.
       min_motion_sharpness: 0.0
       # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
       # components can fail together. 0 disables this component.

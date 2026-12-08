@@ -96,6 +96,7 @@ def test_generic_mask_provenance_refreshes_observations_and_recognizes_old_banks
     with monkeypatch.context() as before:
         # The saved collection settings for these versions predate directional detail.
         before.delitem(data['sapiensid']['collection'], 'min_directional_sharpness')
+        before.delitem(data['sapiensid']['collection'], 'min_regional_sharpness')
         old_sharpness = body_observations.contract(config)
         before.setattr(pose_refinement_config, 'generic_contract',
                        lambda cfg: pose_refinement_config.contract(cfg.data['sapiensid']['pose']['refinement'], generic=True))

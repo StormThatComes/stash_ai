@@ -5,12 +5,12 @@ from . import sharpness_recovery as recovery
 
 SPLIT_MODES = ('split', recovery.MODE)
 
-DIRECTIONAL_MODES = ('detail', recovery.MODE)
-FIELDS = ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness')
+DETAIL_MODES = ('detail', recovery.MODE)
+FIELDS = ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness')
 
 
 def defaults(prefix=''):
-    return {prefix+k: v for k, v in zip(FIELDS, ('legacy', 0., 0., 0.))}
+    return {prefix+k: v for k, v in zip(FIELDS, ('legacy', 0., 0., 0., 0.), strict=True)}
 
 
 def policy(settings, prefix='', legacy='min_sharpness'):
@@ -35,10 +35,6 @@ def gate_quality(quality, mode):
                 sharpness_confidence=1-retry['fit_residual'])
 
 
-def directional_floor(settings):
-    return settings.get('min_directional_sharpness', 0) if settings.get('sharpness_mode') in DIRECTIONAL_MODES else 0
-
-
 def directional_score(quality):
     score = quality.get('directional_sharpness')
     tiles = quality.get('directional_sharpness_tiles')
@@ -49,11 +45,26 @@ def directional_score(quality):
     return None
 
 
+def regional_score(quality):
+    score, count = quality.get('regional_sharpness'), quality.get('regional_sharpness_regions')
+    if (quality.get('face_profile') is not True and valid(score) and score <= 100
+            and type(count) is int and 2 <= count <= 4):
+        return score
+    return None
+
+
+SUPPORTED_SCORES = {'directional_sharpness': directional_score, 'regional_sharpness': regional_score}
+
+
+def supported_floors(settings):
+    if settings.get('sharpness_mode') not in DETAIL_MODES:
+        return []
+    return [('min_'+metric, metric, floor) for metric in SUPPORTED_SCORES
+            if (floor := settings.get('min_'+metric))]
+
+
 def floors(quality, settings):
-    rows = _base_floors(quality, settings)
-    if floor := directional_floor(settings):
-        rows.append(('min_directional_sharpness', 'directional_sharpness', floor))
-    return rows
+    return _base_floors(quality, settings) + supported_floors(settings)
 
 
 def _base_floors(quality, settings):
@@ -68,7 +79,7 @@ def _base_floors(quality, settings):
 def failure(quality, settings):
     quality = gate_quality(quality, settings.get('sharpness_mode'))
     for key, metric, floor in floors(quality, settings):
-        if metric == 'directional_sharpness' and directional_score(quality) is None:
+        if metric in SUPPORTED_SCORES and SUPPORTED_SCORES[metric](quality) is None:
             continue
         if floor and (not valid(quality.get(metric)) or quality[metric] < floor or
                       metric == 'detail_sharpness' and quality[metric] > 100):
@@ -82,22 +93,26 @@ def requires_pixels(settings):
 
 
 def active(settings):
-    return bool(directional_floor(settings) or requires_pixels(settings))
+    return bool(requires_pixels(settings) or supported_floors(settings))
 
 
 def sql(alias, settings):
     base = _base_sql(alias, settings)
-    floor = directional_floor(settings)
-    if not floor:
-        return base
-    score = f"json_extract({alias}.quality,'$.directional_sharpness')"
-    reliable = (f"json_type({alias}.quality,'$.directional_sharpness') IN ('real','integer') "
-                f"AND {score} BETWEEN 0 AND 100 "
-                f"AND json_type({alias}.quality,'$.directional_sharpness_tiles')='integer' "
-                f"AND json_extract({alias}.quality,'$.directional_sharpness_tiles') >= 2 "
-                f"AND json_type({alias}.quality,'$.directional_sharpness_angle')='integer' "
-                f"AND json_extract({alias}.quality,'$.directional_sharpness_angle') IN (0,45,90,135)")
-    return f'(({base}) AND NOT COALESCE(({reliable}) AND {score} < {floor!r}, 0))'
+    for _, metric, floor in supported_floors(settings):
+        score = f"json_extract({alias}.quality,'$.{metric}')"
+        if metric == 'regional_sharpness':
+            support = (f"json_type({alias}.quality,'$.regional_sharpness_regions')='integer' "
+                       f"AND json_extract({alias}.quality,'$.regional_sharpness_regions') BETWEEN 2 AND 4 "
+                       f"AND json_type({alias}.quality,'$.face_profile') IS NOT 'true'")
+        else:
+            support = (f"json_type({alias}.quality,'$.directional_sharpness_tiles')='integer' "
+                       f"AND json_extract({alias}.quality,'$.directional_sharpness_tiles') >= 2 "
+                       f"AND json_type({alias}.quality,'$.directional_sharpness_angle')='integer' "
+                       f"AND json_extract({alias}.quality,'$.directional_sharpness_angle') IN (0,45,90,135)")
+        reject = (f"json_type({alias}.quality,'$.{metric}') IN ('real','integer') "
+                  f"AND {score} BETWEEN 0 AND 100 AND {support} AND {score} < {floor!r}")
+        base = f'(({base}) AND NOT COALESCE(({reject}), 0))'
+    return base
 
 
 def _base_sql(alias, settings):

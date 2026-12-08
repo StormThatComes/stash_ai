@@ -64,7 +64,7 @@ def body_recipe(gray, valid, masked_region, masked_input, resize):
                 resize=[resize.upscale, resize.downscale])
 
 
-def _layers(pixels, mask, retry):
+def _layers(pixels, mask, retry, regional=None):
     from .blur_quality import _interior, RADIUS
     from .face_edge_retry import EDGE_COLORS
     inner = np.zeros_like(mask)
@@ -89,6 +89,18 @@ def _layers(pixels, mask, retry):
         for index, color in enumerate(EDGE_COLORS, 2):
             overlay[indices == index] = list(bytes.fromhex(color[1:]))
         result.append(('Retry · accepted edge centers at 0°, 90°, 45°, 135° in red, blue, yellow, green', Image.fromarray(overlay)))
+    if regional and regional.get('kind') in ('frontal', 'pose', 'silhouette'):
+        from .regional_sharpness import interior, region_labels
+        names, labels = region_labels(regional, mask)
+        supported = interior(mask)
+        colors = ((0, 190, 255), (255, 170, 0), (110, 230, 120), (255, 110, 180))
+        overlay = np.repeat((pixels//4)[:, :, None], 3, axis=2)
+        for index, color in enumerate(colors, 1):
+            selected = supported & (labels == index)
+            overlay[selected] = (pixels[selected, None].astype(np.uint16) + color) // 2
+        legend = ', '.join(f"{name.replace('_', ' ')} ({color})"
+                           for name, color in zip(names, ('cyan', 'amber', 'green', 'pink'), strict=True))
+        result.append((f'Regional · eligible 5×5 centers · {legend}', Image.fromarray(overlay)))
     return result
 
 
@@ -127,7 +139,7 @@ def reconstruct(source, kind, record, retry=None, *, body_mask=None):
                 raise ValueError('Replayed body mask differs from the measured support.')
     if hashlib.sha256(pixels).hexdigest() != record['digest']:
         raise ValueError('Replayed luminance differs from the measured input.')
-    return _layers(pixels, support, retry)
+    return _layers(pixels, support, retry, record.get('regional_layout'))
 
 
 def load(previews, row, scope, quality):

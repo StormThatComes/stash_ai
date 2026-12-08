@@ -188,6 +188,8 @@ def test_scan_applies_face_threshold_after_semantic_mask(tmp_path,monkeypatch,ba
             assert (row['embedding'] is None)==(reason is not None)
             quality=json.loads(row['quality'])
             assert quality['sharpness']==foreground and quality['sharpness_method']=='faceocc_mask'
+            assert quality['regional_sharpness'] is None and quality['regional_sharpness_regions'] == 0
+            assert 'regional_layout' not in (quality.get('sharpness_preview') or {})
 
 
 def test_body_sharpness_contract_refresh_preserves_previous_mask_overlap_banks():
@@ -200,7 +202,7 @@ def test_body_sharpness_contract_refresh_preserves_previous_mask_overlap_banks()
     previous=person_contract(config,legacy_foreground_sharpness=True)
     assert previous!=person_contract(config)
     collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness'):collection.pop(key)
+    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness'):collection.pop(key)
     old=digest(['independent-person-v4-independent-torso',previous,collection])
     assert old in compatible_contracts(config)[1:] and old!=contract(config)
 

@@ -114,7 +114,8 @@ def calibrate(groups, data, max_sharp_reject_rate):
         settings = data['detection'] if kind == 'face' else data['sapiensid']['collection']
         baseline = {key: settings[key] for key in ('sharpness_mode', 'min_sharpness',
                     'min_focus_sharpness', 'min_motion_sharpness')}
-        baseline['min_directional_sharpness'] = settings.get('min_directional_sharpness', 0.)
+        for key in ('min_directional_sharpness', 'min_regional_sharpness'):
+            baseline[key] = settings.get(key, 0.)
         if kind == 'face':
             baseline['profile_min_sharpness'] = settings['profile_min_sharpness']
         result = {'configured': dict(settings=baseline, holdout=score(partitions['holdout'], baseline, kind))}

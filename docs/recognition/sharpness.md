@@ -139,6 +139,46 @@ minimum of 35 even if it passes a motion minimum of 60. The settings label
 identifies the policy used for the comparison. The YAML paths and recorded
 measurements, including the diagnostic portrait scores, appear in the Sharpness tab.
 
+### Regional fine-detail floor
+
+`min_regional_sharpness` checks how much fine detail survives in separate parts
+of a frontal face or a body. Use it alongside `min_sharpness` in `detail` mode.
+Faces also support this floor in `split_with_retry`, including when the primary
+split, four-direction retry, or overall fallback supplies the other score.
+Each enabled minimum must pass. The shipped template suggests **15 for face
+scan admission** and **10 for body collection** when using these modes. A zero
+or omitted setting disables the check at that stage. The template's initial
+mode is `legacy`. The two matching face stages and matching body anchors have
+their own floors, initially zero.
+
+- **Frontal faces** use four ellipses on the aligned 112×112 input, one at each
+  eye, one at the nose and one at the mouth. The visibility support is the same
+  one used for that observation's encoder measurement. Profiles skip this check.
+- **Bodies** use disjoint neighborhoods of the surviving head, torso, arm and
+  leg keypoints on the 384×384 SapiensID input. With mask-based measurement,
+  if fewer than two pose regions have enough covered pixels, the estimator
+  splits the tight foreground mask into quadrants. With crop-based measurement,
+  insufficient pose geometry leaves the regional score unavailable. Padding,
+  mask holes and artificial encoder-mask outlines are excluded.
+- **Measurement** compares central-gradient energy before and after a 3-tap
+  binomial blur, with local noise correction on both energies. The full 5×5
+  pixel footprint must have encoder support. A region needs at least 32
+  eligible centers covering at least 25% of its area and signal above the
+  noise floor. The score is the median across at least two informative regions
+  (0–100, higher is sharper). Sparse or old evidence skips this extra check.
+
+After updating, rerun recognition for existing scenes. In **Inspect Scene** or
+**Inspect Performer**, open **Decision details → Sharpness inputs** for the
+colored eligible centers, scores and coverage of individual regions. The
+**Sharpness** tab also shows the stage, threshold and pass/fail comparison.
+Directional sharpness remains useful for motion smear along one axis.
+
+Run `python -m benchmarks.benchmark_regional_sharpness` for paired original
+and synthetically blurred body inputs from the repository's annotated photos.
+The output includes availability, score changes and threshold crossings for
+whole person crops and partial limb masks. Calibrate on held-out VTT scenes
+before choosing production floors.
+
 ### Directional detail floor
 
 Set `min_directional_sharpness` alongside `sharpness_mode` at any of the five

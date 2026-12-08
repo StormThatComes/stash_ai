@@ -16,7 +16,7 @@ def compact_quality(raw):
             if type(record.get(key)) is bool:selected[key]=record[key]
         if record.get('_inspection_auxiliary_only'):
             selected['_inspection_auxiliary_only'] = True
-        for key in ('detail_sharpness','directional_sharpness','directional_sharpness_angle','directional_sharpness_tiles','focus_sharpness','motion_sharpness','sharpness_confidence','pixels','sharpness','pose_deviation','roll_deviation',
+        for key in ('regional_sharpness','regional_sharpness_regions','detail_sharpness','directional_sharpness','directional_sharpness_angle','directional_sharpness_tiles','focus_sharpness','motion_sharpness','sharpness_confidence','pixels','sharpness','pose_deviation','roll_deviation',
                     'alignment_error','alignment_scale','alignment_coverage','alignment_face_coverage'):
             number=record.get(key)
             if type(number) in (int,float) and math.isfinite(number) and number>=0:

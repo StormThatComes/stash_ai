@@ -296,7 +296,7 @@ def quality_feedback(db, config, goals, *, priorities=None):
     """Retained admission boundaries for target observations, never new measurements."""
     import json
     from .visibility import cached
-    from .sharpness_gates import DIRECTIONAL_MODES, SPLIT_MODES, directional_score, estimated, gate_quality
+    from .sharpness_gates import DETAIL_MODES, SPLIT_MODES, SUPPORTED_SCORES, estimated, gate_quality
     ids = [r['id'] for g in goals['groups'] for m in g['members'] for r in m['observations']
            if priorities is None or priorities.get(r['id'], 0) > 0]
     entries, joint = [], {}
@@ -316,8 +316,9 @@ def quality_feedback(db, config, goals, *, priorities=None):
                 fields.extend(('clustering.'+role+'_min_'+field,field) for field in ('focus_sharpness','motion_sharpness'))
             else:
                 fields.append(('clustering.min_'+role+'_sharpness','detail_sharpness' if mode == 'detail' else 'sharpness'))
-            if mode in DIRECTIONAL_MODES and directional_score(quality) is not None:
-                fields.append(('clustering.'+role+'_min_directional_sharpness', 'directional_sharpness'))
+            if mode in DETAIL_MODES:
+                fields.extend(('clustering.'+role+'_min_'+metric, metric)
+                              for metric, read in SUPPORTED_SCORES.items() if read(quality) is not None)
             for key,field in fields:
                 current = parameter(config.data, key)
                 if not current:
