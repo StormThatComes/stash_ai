@@ -199,6 +199,7 @@ class CpuStage:
 # A partial/custom visibility result still inherits any absent ellipse measurements.
 _ELLIPSE_FIELDS = frozenset("""
     sharpness sharpness_normalized sharpness_pixels sharpness_contrast sharpness_noise
+    regional_sharpness regional_sharpness_regions regional_detail
     directional_sharpness directional_sharpness_angle directional_sharpness_tiles
     detail_sharpness detail_sharpness_method detail_sharpness_tiles sharpness_preview
     sharpness_algorithm focus_sharpness motion_sharpness sharpness_confidence sharpness_split_method
@@ -412,6 +413,13 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                             if entry['ellipse_pending'] and not _ELLIPSE_FIELDS.issubset(measurement):
                                 finish_ellipse(image, entry, config)
                             entry['quality'].update(measurement)
+                            if measurement.get('sharpness_method') == 'faceocc_mask' and 'regional_detail' not in measurement:
+                                # Older/custom providers can supply a semantic score without its regional evidence.
+                                # The ellipse replay cannot supply regions for that different input.
+                                entry['quality'].update(regional_sharpness=None, regional_sharpness_regions=0, regional_detail=None)
+                                preview = entry['quality'].get('sharpness_preview')
+                                if preview and 'regional_layout' in preview:
+                                    entry['quality']['sharpness_preview'] = {k:v for k,v in preview.items() if k != 'regional_layout'}
                             if measurement['visible_face_fraction'] < config.data['detection']['min_visible_face_fraction']:
                                 entry['reason'] = 'face_occluded'
                             elif sharpness_failed(entry['quality'],config.data['detection']):

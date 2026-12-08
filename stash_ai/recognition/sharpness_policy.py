@@ -1,5 +1,5 @@
 """Reject blur thresholds whose active pipeline cannot produce semantic masks."""
-from .sharpness_gates import SPLIT_MODES, directional_floor
+from .sharpness_gates import SPLIT_MODES, supported_floors
 
 ALGORITHM = 'foreground-directional-reblur-v1'
 INPUT_SPACE = 'encoder-input-sharpness-v1'
@@ -18,12 +18,11 @@ def validate(data):
     active = [path for path, value in face_floors.items() if value and value > 0]
     def split_active(settings):
         return settings.get('sharpness_mode') in SPLIT_MODES and any(settings.get(k) for k in ('min_focus_sharpness','min_motion_sharpness'))
-    if directional_floor(detection):
-        active.append('detection.min_directional_sharpness')
+    active.extend('detection.'+key for key, _, _ in supported_floors(detection))
     if split_active(detection):active.append('detection.min_focus_sharpness')
     for role in ('anchor', 'auxiliary'):
-        if directional_floor(policy(grouping, role+'_', 'min_'+role+'_sharpness')):
-            active.append('clustering.'+role+'_min_directional_sharpness')
+        active.extend('clustering.'+role+'_'+key for key, _, _ in
+                      supported_floors(policy(grouping, role+'_', 'min_'+role+'_sharpness')))
         if split_active(policy(grouping, role+'_', 'min_'+role+'_sharpness')):
             active.append('clustering.'+role+'_min_focus_sharpness')
     role_visibility = anchor_visibility(grouping)
@@ -49,10 +48,9 @@ def validate(data):
         ('sapiensid.collection.min_sharpness', body['collection']['min_sharpness']),
         ('sapiensid.identities.anchor_min_sharpness', body['identities']['anchor_min_sharpness']),
     ) if value > 0]
-    if directional_floor(body['collection']):
-        active.append('sapiensid.collection.min_directional_sharpness')
-    if directional_floor(policy(body['identities'], 'anchor_', 'anchor_min_sharpness')):
-        active.append('sapiensid.identities.anchor_min_directional_sharpness')
+    active.extend('sapiensid.collection.'+key for key, _, _ in supported_floors(body['collection']))
+    active.extend('sapiensid.identities.anchor_'+key for key, _, _ in
+                  supported_floors(policy(body['identities'], 'anchor_', 'anchor_min_sharpness')))
     if split_active(body['collection']):active.append('sapiensid.collection.min_focus_sharpness')
     if split_active(policy(body['identities'], 'anchor_', 'anchor_min_sharpness')):
         active.append('sapiensid.identities.anchor_min_focus_sharpness')

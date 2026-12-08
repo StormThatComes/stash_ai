@@ -14,7 +14,8 @@ REASONS = {
     'inconsistent_edge_widths': 'Directional edge widths disagree with the blur model',
     'mask_unavailable': 'The required foreground mask is unavailable',
 }
-FIELDS = ('directional_sharpness', 'directional_sharpness_angle', 'directional_sharpness_tiles', 'face_profile', 'detail_sharpness', 'detail_sharpness_tiles', 'sharpness_preview', 'sharpness_preview_status', 'sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
+FIELDS = ('regional_sharpness', 'regional_sharpness_regions', 'regional_detail',
+          'directional_sharpness', 'directional_sharpness_angle', 'directional_sharpness_tiles', 'face_profile', 'detail_sharpness', 'detail_sharpness_tiles', 'sharpness_preview', 'sharpness_preview_status', 'sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
           'sharpness_split_method', 'sharpness_split_status', 'sharpness_split_reason',
           'sharpness_split_diagnostics', 'sharpness_space', 'sharpness_input_size',
           'sharpness_method', 'sharpness_pixels', 'face_sharpness_256', 'face_edge_retry')
@@ -64,6 +65,27 @@ def gate_note(quality, settings):
     return note
 
 
+def regional_lines(quality):
+    if quality.get('sharpness_split_reason') == 'mask_unavailable':
+        return ['Regional detail unavailable. The required foreground mask is missing.']
+    info = quality.get('regional_detail')
+    if not isinstance(info, dict):
+        return ['Regional detail unavailable. Rescan to collect regional evidence.']
+    if info.get('layout') == 'profile' or quality.get('face_profile') is True:
+        return ['Regional detail skipped for a profile face.']
+    if info.get('layout') == 'unavailable':
+        return ['Regional detail unavailable. The input has insufficient region geometry.']
+    count = quality.get('regional_sharpness_regions') or 0
+    layout = {'pose': 'pose regions', 'silhouette': 'silhouette quadrants', 'frontal': 'frontal face regions'}.get(info.get('layout'), 'regions')
+    lines = [f"Regional detail {value(quality, 'regional_sharpness')} · {count} supported {layout} (requires 2)"]
+    for name, region in (info.get('regions') or {}).items():
+        area = region.get('area') or 0
+        pixels = region.get('pixels') or 0
+        coverage = f'{pixels}/{area} centers ({pixels/area:.0%})' if area else 'no defined area'
+        lines.append(f"  {name.replace('_', ' ').capitalize()} · {value(region, 'score')} · {coverage}")
+    return lines
+
+
 def describe(quality):
     lines = ['Sharpness measurements (0-100; higher means sharper)',
              f"Multiscale detail: {value(quality, 'detail_sharpness')} · informative tiles: {value(quality, 'detail_sharpness_tiles', 0)} (requires 2)",
@@ -74,6 +96,7 @@ def describe(quality):
              'Confidence 0 means the split estimate is unavailable, not zero sharpness.',
              'Confidence measures fit consistency; it is not a calibrated probability or a diagnosis of the blur cause.',
              f"Split status: {'estimated' if estimated(quality) else 'unavailable'}; {reason(quality)}."]
+    lines.extend(regional_lines(quality))
     if directional_score(quality) is not None:
         lines.append(f"Weakest supported direction: {value(quality, 'directional_sharpness')} at "
                      f"{quality.get('directional_sharpness_angle')}° across {quality.get('directional_sharpness_tiles')} tiles.")
@@ -136,9 +159,9 @@ def describe(quality):
     return lines
 
 
-METRICS = {'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
+METRICS = {'regional_sharpness': 'Regional detail', 'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
            'focus_sharpness': 'Focus', 'motion_sharpness': 'Motion'}
-METHOD_LABELS = {'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Multiscale detail', 'split_primary': 'Primary split',
+METHOD_LABELS = {'regional_detail': 'Primary regional measurement', 'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Multiscale detail', 'split_primary': 'Primary split',
            'split_retry': 'Four-direction face retry', 'legacy_fallback': 'Legacy fallback'}
 STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxiliary',
           'face_anchor_quality': 'Face anchor', 'independent_person_collection': 'Body collection',
@@ -148,10 +171,13 @@ STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxilia
 def comparison(row):
     metric = METRICS[row['sharpness_metric']]
     score, floor = row['measured'], row['threshold']
-    if row['sharpness_metric'] == 'directional_sharpness':
+    if row['sharpness_metric'] in ('directional_sharpness', 'regional_sharpness'):
         if score is None:
             return f'{metric} unavailable (comparison skipped, minimum {floor:g})'
-        metric += f" ({row['angle']}°, {row['tiles']} informative tiles)"
+        if row['sharpness_metric'] == 'regional_sharpness':
+            metric += f" ({row['regions']} supported regions)"
+        else:
+            metric += f" ({row['angle']}°, {row['tiles']} informative tiles)"
     if row['status'] == 'disabled':
         measured = f'{score:.4g}' if score is not None else 'unavailable'
         return f'{metric} {measured} (threshold off)'

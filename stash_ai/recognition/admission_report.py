@@ -109,7 +109,7 @@ class Policies:
 
 
 def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness'):
-    from .sharpness_gates import SPLIT_MODES, directional_score, floors, gate_quality, policy
+    from .sharpness_gates import SPLIT_MODES, SUPPORTED_SCORES, floors, gate_quality, policy
     selected = dict(settings) if not prefix else policy(settings, prefix, legacy)
     note = gate_note(quality, selected)
     mode = selected.get('sharpness_mode', 'legacy')
@@ -120,18 +120,21 @@ def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness')
         if key == 'min_sharpness' and quality.get('face_profile') and selected.get('profile_min_sharpness') is not None:
             parameter = 'profile_min_sharpness'
         source = mode
-        if metric == 'directional_sharpness':
-            source = 'directional_detail'
+        if metric in SUPPORTED_SCORES:
+            source = 'regional_detail' if metric == 'regional_sharpness' else 'directional_detail'
         elif mode in SPLIT_MODES:
             if metric == 'sharpness':
                 source = 'legacy_fallback'
             else:
                 source = 'split_primary' if effective is quality else 'split_retry'
-        if metric == 'directional_sharpness':
-            measured = directional_score(quality)
+        if metric in SUPPORTED_SCORES:
+            measured = SUPPORTED_SCORES[metric](quality)
             row = check(path+parameter, measured, floor, enabled=measured is not None)
-            row['angle'] = quality.get('directional_sharpness_angle')
-            row['tiles'] = quality.get('directional_sharpness_tiles')
+            if metric == 'regional_sharpness':
+                row['regions'] = quality.get('regional_sharpness_regions')
+            else:
+                row['angle'] = quality.get('directional_sharpness_angle')
+                row['tiles'] = quality.get('directional_sharpness_tiles')
         else:
             measured = effective.get(metric)
             if metric == 'detail_sharpness' and type(measured) in (float, int) and measured > 100:

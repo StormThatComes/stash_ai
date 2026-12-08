@@ -405,6 +405,9 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
     HELP[_scope+'.sharpness_mode'] = ('legacy uses min_sharpness. detail applies min_sharpness to multiscale detail (0..100). split replaces that floor with both component floors '
         'when the local blur fit is reliable; otherwise min_sharpness remains the fallback. '
         'Modes apply independently at each admission stage. Default legacy; calibrate on real VTT crops.')
+    HELP[_scope+'.min_regional_sharpness'] = ('Minimum median fine detail across at least two supported frontal face or body regions (0..100). '
+        'Applies in detail and face split_with_retry modes. Profiles and insufficient or older evidence skip this check. '
+        '0 disables it. Calibrate face and body separately.')
     HELP[_scope+'.min_directional_sharpness'] = ('Minimum weakest supported directional detail (0..100) in detail or split_with_retry mode. '
         'Uses the primary input even after a face retry. A direction needs two informative 32px tiles. '
         'Missing evidence skips this extra comparison. 0 disables it.')

@@ -167,7 +167,7 @@ def test_contract_refreshes_old_overlap_but_keeps_legacy_banks_recognizable(mask
     previous=person_contract(config,legacy_mask_overlap=True)
     assert pose_contract(config)[1]['quality_mask'] == 'owned-crop-bits-v2'
     collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness'):collection.pop(key)
+    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness'):collection.pop(key)
     old_body=digest(['independent-person-v4-independent-torso',previous,collection])
     assert person_contract(config) != previous
     assert contract(config) != old_body
