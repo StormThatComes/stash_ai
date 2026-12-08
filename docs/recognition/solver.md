@@ -58,6 +58,10 @@ The gallery lists performers with at least one current solver sample in the acti
 
 Enable **Group by scene** to browse the left gallery one scene at a time. Select a scene to see its performers, then open a portrait to see that performer's samples in the selected scene. Selections carry across scenes. Turning grouping off returns to the flat gallery.
 
+Select or open one portrait and choose **Exclude performer from scene…**. Accept the scene ID from the gallery or enter another ID. The builder creates a single-performer set when needed. If the performer already belongs to a merge group, the dialog names the whole group that will be excluded. You can also select a group in the plan and choose **Exclude group from scene…**.
+
+Each excluded scene appears under its group and adds one `--exclude-performer-scene` flag. For example, excluding group `900,901` from scene `3` produces `--performer-set 900,901 --exclude-performer-scene 900:3`. The scene stays in the replay for other performers. The group needs positive evidence in another scene. To undo an exclusion, select its **Excluded from scene** row and click **Remove selected item**.
+
 To tell the solver that the current cast of a scene is complete, tick **Complete cast** for that scene or use **Complete cast scenes…** in the plan to enter IDs and inclusive ranges such as `32,51-55,65`. Browsing a group alone does not declare its cast complete. The builder keeps the declaration in the draft and exports it as `--complete-cast-scenes` alongside your merge or split goals. Copying validates the declared scenes against the current compatible scans, including complete scans with an empty cast. [Complete cast evaluation](solver-report.md)
 
 Choose **Split performer** for a mixed identity. Double-click its portrait to browse samples in scene and cue order. Select one sample per different person and click **Add split examples**, or leave the split without examples. A face and its linked, accepted body are one sample. Double-click a sample to enlarge its retained image. See the [split criteria](#split-a-performer-containing-different-people) below.

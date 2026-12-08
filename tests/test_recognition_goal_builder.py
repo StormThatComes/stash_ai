@@ -212,3 +212,67 @@ def test_scene_groups_follow_portrait_and_sample_eligibility(tmp_path):
         state.connection.commit()
     assert catalogue.scenes() == catalogue.scenes(performer='900') == ['1']
     assert catalogue.scenes(search='901') == []
+
+
+def test_excluded_scenes_belong_to_groups_across_edits_and_drafts(tmp_path):
+    context = dict(scope='scope', database='faces.db', yaml='')
+    plan = Plan()
+    plan.add_members(['900', '901'])
+    plan.exclude_scene('901', ' 002 ')
+    plan.exclude_scene('900', '2')
+    plan.exclude_scene('901', '3')
+    plan.exclude_scene('902', '2')
+    path = tmp_path / 'draft.json'
+    plan.save(path, context)
+    assert Plan.read(path, context) == plan
+    legacy = json.loads(path.read_text())
+    del legacy['groups'][0]['excluded_scenes']
+    path.write_text(json.dumps(legacy))
+    assert Plan.read(path, context).groups[0].excluded_scenes == []
+    legacy['groups'][0]['excluded_scenes'] = ['1-4']
+    path.write_text(json.dumps(legacy))
+    with pytest.raises(ValueError, match='scene ID'):
+        Plan.read(path, context)
+
+    original, destination = plan.groups
+    plan.add_members(['900'], destination, move=True)
+    parsed = parser().parse_args(plan.arguments(context))
+    assert parsed.performer_set == [['901'], ['902', '900']]
+    assert parsed.exclude_performer_scene == [('901', '2'), ('901', '3'), ('902', '2')]
+    with pytest.raises(ValueError, match='last member'):
+        plan.add_members(['901'], destination, move=True)
+    assert original.members == ['901']
+    with pytest.raises(ValueError, match='scene ID'):
+        plan.exclude_scene('903', '0')
+    plan.add_split('903', [])
+    with pytest.raises(ValueError, match='split goal'):
+        plan.exclude_scene('903', '3')
+    assert plan.groups == [original, destination]
+
+
+def test_copy_validates_remaining_positive_evidence_and_scene_labels(tmp_path):
+    config, faces, _, _ = linked_fixture(tmp_path)
+    catalogue = Catalogue(config)
+    plan = Plan(groups=[Group(['900', '901']), Group(['902'])])
+    plan.exclude_scene('901', '1')
+    # Historical memberships in scene 1 can be corrected; scene 2 still identifies the group.
+    catalogue.validate(plan)
+    plan.label(plan.groups[1], 'include', [faces[0]])
+    catalogue.validate(plan)  # Other groups can still include samples from scene 1.
+    plan.label(plan.groups[0], 'include', [faces[1]])
+    with pytest.raises(ValueError, match='Contradictory'):
+        catalogue.validate(plan)
+    plan.groups[0].include.clear()
+    plan.exclude_scene('900', '2')
+    with pytest.raises(ValueError, match='without positive evidence'):
+        catalogue.validate(plan)
+    plan.groups[0].excluded_scenes.remove('2')
+    plan.exclude_scene('900', '999')
+    with pytest.raises(ValueError, match='scenes are missing'):
+        catalogue.validate(plan)
+    plan.groups[0].excluded_scenes.remove('999')
+    with FaceDatabase(config.database) as state:
+        state.connection.execute("UPDATE scans SET status='partial' WHERE scene='1'")
+        state.connection.commit()
+    with pytest.raises(ValueError):
+        catalogue.validate(plan)

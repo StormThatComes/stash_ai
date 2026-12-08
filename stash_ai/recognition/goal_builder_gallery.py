@@ -9,7 +9,7 @@ from .inspection_runtime import Worker
 
 
 class Gallery(ttk.Frame):
-    def __init__(self, parent, catalogue, status, set_cast_scene):
+    def __init__(self, parent, catalogue, status, set_cast_scene, exclude_performer_scene):
         super().__init__(parent, padding=4)
         self.catalogue, self.status = catalogue, status
         self.set_cast_scene = set_cast_scene
@@ -69,6 +69,8 @@ class Gallery(ttk.Frame):
         self.range = ttk.Label(nav)
         self.range.pack(side='left')
         ttk.Button(nav, text='Clear selection', command=self.clear).pack(side='right')
+        self.exclude_scene_button = ttk.Button(nav, text='Exclude performer from scene…', command=exclude_performer_scene)
+        self.exclude_scene_button.pack(side='right')
         self.browse(None)
 
     @property
