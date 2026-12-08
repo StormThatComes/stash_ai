@@ -94,12 +94,15 @@ def test_generic_mask_provenance_refreshes_observations_and_recognizes_old_banks
                              device='cuda')
     config = SimpleNamespace(data=data)
     with monkeypatch.context() as before:
+        # The saved collection settings for these versions predate directional detail.
+        before.delitem(data['sapiensid']['collection'], 'min_directional_sharpness')
+        old_sharpness = body_observations.contract(config)
         before.setattr(pose_refinement_config, 'generic_contract',
                        lambda cfg: pose_refinement_config.contract(cfg.data['sapiensid']['pose']['refinement'], generic=True))
         old = body_observations.contract(config)
         before.setattr(split_blur, 'METHOD', split_blur.EQUAL_SPAN_METHOD)
         old_mask_and_fit = body_observations.contract(config)
     current = body_observations.contract(config)
-    assert len({current, old, old_mask_and_fit}) == 3
-    assert {old, old_mask_and_fit} <= set(body_observations.compatible_contracts(config)[1:])
+    assert len({current, old_sharpness, old, old_mask_and_fit}) == 4
+    assert {old_sharpness, old, old_mask_and_fit} <= set(body_observations.compatible_contracts(config)[1:])
     assert identity_contract(config)['pose_mask']['sam_precision'] == 'fp16'
