@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 import math
 
 from .merge_report_policy import parameter
-from .sharpness_gates import SPLIT_MODES
+from .sharpness_gates import SPLIT_MODES, DIRECTIONAL_MODES
 from .solver_sharpness import MINIMUM
 
 
@@ -51,6 +51,10 @@ def registry(config, changes=None):
     pose = detection['max_pose_deviation']
     result['clustering.max_anchor_pose_deviation'] = Domain(high=1. if pose is None else pose, relax=1)
     for role in ('anchor', 'auxiliary'):
+        directional = role+'_min_directional_sharpness'
+        if (config.data['clustering'].get(role+'_sharpness_mode') in DIRECTIONAL_MODES
+                and config.data['clustering'].get(directional)):
+            result['clustering.'+directional] = Domain(high=100.)
         if config.data['clustering'].get(role+'_sharpness_mode') in SPLIT_MODES:
             for kind in ('focus','motion'):
                 key = 'clustering.'+role+'_min_'+kind+'_sharpness'
@@ -81,7 +85,7 @@ def registry(config, changes=None):
             int, MIN_SUPPORT, min(MAX_SUPPORT, config.data['sapiensid']['global_matching']['max_references'])),
     }
     for key in active(config):
-        result[key] = Domain(high=100.) if key.endswith(('focus_sharpness','motion_sharpness')) else special.get(key,Domain())
+        result[key] = Domain(high=100.) if key.endswith(('focus_sharpness','motion_sharpness','directional_sharpness')) else special.get(key,Domain())
     if (changes or {}).get('sapiensid.global_matching.enabled') and config.data['sapiensid']['enabled']:
         from .body_parameters import GLOBAL
         result.update((key,special.get(key,Domain())) for key in GLOBAL)

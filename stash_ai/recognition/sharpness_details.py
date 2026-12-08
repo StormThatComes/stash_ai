@@ -1,7 +1,7 @@
 """Readable retained blur measurements, separate from admission/advice gates."""
 from itertools import groupby
 
-from .sharpness_gates import SPLIT_MODES, estimated, gate_quality, valid
+from .sharpness_gates import SPLIT_MODES, directional_score, estimated, gate_quality, valid
 from .sharpness_recovery import MODE, usable
 from .split_blur import METHOD
 
@@ -14,7 +14,7 @@ REASONS = {
     'inconsistent_edge_widths': 'Directional edge widths disagree with the blur model',
     'mask_unavailable': 'The required foreground mask is unavailable',
 }
-FIELDS = ('face_profile', 'detail_sharpness', 'detail_sharpness_tiles', 'sharpness_preview', 'sharpness_preview_status', 'sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
+FIELDS = ('directional_sharpness', 'directional_sharpness_angle', 'directional_sharpness_tiles', 'face_profile', 'detail_sharpness', 'detail_sharpness_tiles', 'sharpness_preview', 'sharpness_preview_status', 'sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
           'sharpness_split_method', 'sharpness_split_status', 'sharpness_split_reason',
           'sharpness_split_diagnostics', 'sharpness_space', 'sharpness_input_size',
           'sharpness_method', 'sharpness_pixels', 'face_sharpness_256', 'face_edge_retry')
@@ -74,6 +74,11 @@ def describe(quality):
              'Confidence 0 means the split estimate is unavailable, not zero sharpness.',
              'Confidence measures fit consistency; it is not a calibrated probability or a diagnosis of the blur cause.',
              f"Split status: {'estimated' if estimated(quality) else 'unavailable'}; {reason(quality)}."]
+    if directional_score(quality) is not None:
+        lines.append(f"Weakest supported direction: {value(quality, 'directional_sharpness')} at "
+                     f"{quality.get('directional_sharpness_angle')}° across {quality.get('directional_sharpness_tiles')} tiles.")
+    else:
+        lines.append('Directional detail unavailable (requires two informative tiles in a direction and a scan recording this measurement).')
     if usable(quality):
         lines.append('The values above describe the primary fit. The retry scores are listed below.')
     method = quality.get('sharpness_split_method')
@@ -131,9 +136,9 @@ def describe(quality):
     return lines
 
 
-METRICS = {'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
+METRICS = {'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
            'focus_sharpness': 'Focus', 'motion_sharpness': 'Motion'}
-METHOD_LABELS = {'legacy': 'Legacy mode', 'detail': 'Multiscale detail', 'split_primary': 'Primary split',
+METHOD_LABELS = {'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Multiscale detail', 'split_primary': 'Primary split',
            'split_retry': 'Four-direction face retry', 'legacy_fallback': 'Legacy fallback'}
 STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxiliary',
           'face_anchor_quality': 'Face anchor', 'independent_person_collection': 'Body collection',
@@ -143,6 +148,10 @@ STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxilia
 def comparison(row):
     metric = METRICS[row['sharpness_metric']]
     score, floor = row['measured'], row['threshold']
+    if row['sharpness_metric'] == 'directional_sharpness':
+        if score is None:
+            return f'{metric} unavailable (comparison skipped, minimum {floor:g})'
+        metric += f" ({row['angle']}°, {row['tiles']} informative tiles)"
     if row['status'] == 'disabled':
         measured = f'{score:.4g}' if score is not None else 'unavailable'
         return f'{metric} {measured} (threshold off)'

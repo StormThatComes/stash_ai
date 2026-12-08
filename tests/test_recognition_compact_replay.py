@@ -10,6 +10,12 @@ from stash_ai.recognition.sharpness_gates import failure
 from tests.test_recognition_clustering import setup, scan
 
 
+DIRECTIONAL_FIELDS = {'directional_sharpness', 'directional_sharpness_angle', 'directional_sharpness_tiles'}
+BASE_FIELDS = {'pose_deviation', 'pixels', 'sharpness', 'roll_deviation', 'alignment_valid', 'alignment_error',
+               'alignment_scale', 'alignment_coverage', 'alignment_face_coverage', 'view_shot',
+               'transition_verified', 'face_profile'}
+
+
 @pytest.mark.parametrize('sharpness,split,reason', [
     (80., {}, None),
     (80., dict(focus_sharpness=None, motion_sharpness=None, sharpness_confidence=0.), None),
@@ -29,7 +35,9 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
                 quality.pop(key, None)
             quality.update(sharpness=sharpness, **split)
             if not split:
-                quality.pop('detail_sharpness', None)  # Legacy observations predate both newer estimators.
+                # Recreate an observation recorded before either detail estimator.
+                for key in DIRECTIONAL_FIELDS | {'detail_sharpness', 'detail_sharpness_tiles', 'detail_sharpness_method'}:
+                    quality.pop(key, None)
             database.connection.execute('UPDATE observations SET quality=? WHERE id=?',
                                         (json.dumps(quality), row['id']))
         database.connection.commit()
@@ -43,11 +51,20 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
                 source = next(item for item in original if item['id'] == row['id'])
                 compact = json.loads(row['quality'])
                 original_quality = json.loads(source['quality'])
-                detail_fields = {'detail_sharpness'} if 'detail_sharpness' in original_quality else set()
+                detail_fields = DIRECTIONAL_FIELDS | {'detail_sharpness'} if split else set()
                 retained_split = {key: value for key, value in split.items() if value is not None}
-                assert set(compact) == {'pose_deviation','pixels','sharpness','roll_deviation','alignment_valid','alignment_error','alignment_scale','alignment_coverage','alignment_face_coverage','view_shot','transition_verified','face_profile'} | set(retained_split) | detail_fields
+                assert set(compact) == BASE_FIELDS | set(retained_split) | detail_fields
+                for key in detail_fields:
+                    assert compact[key] == original_quality[key]
+                if split:
+                    score = original_quality['directional_sharpness']
+                    for floor, expected in ((score, None), (score + .01, 'directional_sharpness')):
+                        gate = dict(sharpness_mode='detail', min_directional_sharpness=floor)
+                        assert failure(original_quality, gate) == failure(compact, gate) == expected
+                else:
+                    gate = dict(sharpness_mode='detail', min_directional_sharpness=100.)
+                    assert failure(original_quality, gate) == failure(compact, gate) is None
                 detail_score = original_quality.get('detail_sharpness')
-                assert compact.get('detail_sharpness') == detail_score
                 for threshold in ((detail_score, detail_score + .01) if detail_score is not None else (1.,)):
                     detail_gate = dict(sharpness_mode='detail', min_sharpness=threshold)
                     assert failure(original_quality, detail_gate) == failure(compact, detail_gate)
@@ -79,7 +96,7 @@ def test_pose_aware_replay_retains_only_pose_not_full_quality(tmp_path):
             rows = replay.execute('SELECT quality,crop FROM observations').fetchall()
             assert rows
             assert all(json.loads(row['quality'])['pose_deviation'] == 0.0
-                       and set(json.loads(row['quality'])) == {'pose_deviation','pixels','sharpness','detail_sharpness','sharpness_confidence','roll_deviation','alignment_valid','alignment_error','alignment_scale','alignment_coverage','alignment_face_coverage','view_shot','transition_verified','face_profile'}
+                       and set(json.loads(row['quality'])) == BASE_FIELDS | DIRECTIONAL_FIELDS | {'detail_sharpness', 'sharpness_confidence'}
                        and row['crop'] is None for row in rows)
 
 

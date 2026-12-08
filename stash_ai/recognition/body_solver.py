@@ -47,12 +47,13 @@ def options_and_quality(db,config,goals,*,frozen_goals=None):
                 (('keypoints','sapiensid.identities.anchor_min_keypoints'),
                  ('sharpness','sapiensid.identities.anchor_min_sharpness'),('pixels',PIXEL_PARAMETER))]
         import json
-        from .sharpness_gates import estimated
+        from .sharpness_gates import directional_score, estimated
         raw = json.loads(row['quality']) if isinstance(row['quality'],str) else row['quality']
         quality = (raw or {}).get('quality') or {}
         if config.data['sapiensid']['identities'].get('anchor_sharpness_mode')=='split' and estimated(quality):
             values = [(v,k) for v,k in values if not k.endswith('anchor_min_sharpness')]
             values.extend((quality[field],'sapiensid.identities.anchor_min_'+field) for field in ('focus_sharpness','motion_sharpness'))
+        values.append((directional_score(quality), 'sapiensid.identities.anchor_min_directional_sharpness'))
         regional=measured['keypoint_rules']
         for value,key in values:
             if key not in options:continue

@@ -71,7 +71,8 @@ def test_unusable_body_mask_cannot_satisfy_collection_or_anchor_sharpness(kind):
         policy=dict(min_person_pixels=1,min_keypoints=1,min_sharpness=10,max_overlap=1)
         measured,reason=quality(image,selected,[selected],policy)
         assert reason=='person_sharpness_mask_unavailable'
-        measured,reason=quality(image,selected,[selected],dict(policy,min_sharpness=0))
+        measured,reason=quality(image,selected,[selected],dict(policy,min_sharpness=0,
+                              sharpness_mode='detail',min_directional_sharpness=8.))
     assert reason is None and measured['sharpness']==0
     anchor=defaults();anchor.update(anchor_min_keypoints=1,anchor_min_sharpness=1)
     assert anchor_gate({'quality':measured},anchor)['reason']=='body_anchor_sharpness'
@@ -157,7 +158,7 @@ def test_device_mask_sharpness_matches_cpu_without_transferring_images(monkeypat
         assert a['visible_face_fraction']==b['visible_face_fraction']
         for key in ('sharpness_normalized','sharpness_contrast','sharpness_noise'):
             assert a[key]==pytest.approx(b[key],rel=1e-4,abs=1e-4)
-    assert copied==[2,46]  # Only scalar statistics/fit diagnostics cross the device boundary.
+    assert copied==[2,52]  # Only scalar statistics/fit diagnostics cross the device boundary.
 
 
 @pytest.mark.parametrize('batch_size',[1,2])
@@ -199,7 +200,7 @@ def test_body_sharpness_contract_refresh_preserves_previous_mask_overlap_banks()
     previous=person_contract(config,legacy_foreground_sharpness=True)
     assert previous!=person_contract(config)
     collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness'):collection.pop(key)
+    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness'):collection.pop(key)
     old=digest(['independent-person-v4-independent-torso',previous,collection])
     assert old in compatible_contracts(config)[1:] and old!=contract(config)
 

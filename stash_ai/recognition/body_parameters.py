@@ -8,7 +8,8 @@ GLOBAL = tuple('sapiensid.global_matching.'+key for key in (
     'match_threshold','cohesion_threshold','ambiguity_margin','min_support'))
 QUALITY=tuple('sapiensid.identities.'+key for key in ('anchor_min_keypoints','anchor_min_sharpness'))
 SPLIT = tuple('sapiensid.identities.anchor_min_'+k+'_sharpness' for k in ('focus','motion'))
-PARAMETERS = frozenset(LOCAL+GLOBAL+SPLIT)
+DIRECTIONAL = ('sapiensid.identities.anchor_min_directional_sharpness',)
+PARAMETERS = frozenset(LOCAL+GLOBAL+SPLIT+DIRECTIONAL)
 
 
 def active(config):
@@ -18,5 +19,7 @@ def active(config):
     pixel=(PIXEL_PARAMETER,) if settings['enabled'] and settings['identities']['anchor_min_person_pixels'] is not None else ()
     if not settings['enabled']:return ()
     split = SPLIT if settings['identities'].get('anchor_sharpness_mode')=='split' else ()
+    if settings['identities'].get('anchor_sharpness_mode') == 'detail' and settings['identities'].get('anchor_min_directional_sharpness'):
+        split += DIRECTIONAL
     if not enabled(config):return QUALITY+pixel+split
     return tuple(k for k in LOCAL if k!=PIXEL_PARAMETER)+pixel+split+(GLOBAL if settings['global_matching']['enabled'] else ())

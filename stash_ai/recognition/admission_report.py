@@ -109,7 +109,7 @@ class Policies:
 
 
 def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness'):
-    from .sharpness_gates import SPLIT_MODES, floors, gate_quality, policy
+    from .sharpness_gates import SPLIT_MODES, directional_score, floors, gate_quality, policy
     selected = dict(settings) if not prefix else policy(settings, prefix, legacy)
     note = gate_note(quality, selected)
     mode = selected.get('sharpness_mode', 'legacy')
@@ -120,15 +120,23 @@ def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness')
         if key == 'min_sharpness' and quality.get('face_profile') and selected.get('profile_min_sharpness') is not None:
             parameter = 'profile_min_sharpness'
         source = mode
-        if mode in SPLIT_MODES:
+        if metric == 'directional_sharpness':
+            source = 'directional_detail'
+        elif mode in SPLIT_MODES:
             if metric == 'sharpness':
                 source = 'legacy_fallback'
             else:
                 source = 'split_primary' if effective is quality else 'split_retry'
-        measured = effective.get(metric)
-        if metric == 'detail_sharpness' and type(measured) in (float, int) and measured > 100:
-            measured = None
-        row = check(path+parameter, measured, floor, enabled=bool(floor), note=note)
+        if metric == 'directional_sharpness':
+            measured = directional_score(quality)
+            row = check(path+parameter, measured, floor, enabled=measured is not None)
+            row['angle'] = quality.get('directional_sharpness_angle')
+            row['tiles'] = quality.get('directional_sharpness_tiles')
+        else:
+            measured = effective.get(metric)
+            if metric == 'detail_sharpness' and type(measured) in (float, int) and measured > 100:
+                measured = None
+            row = check(path+parameter, measured, floor, enabled=bool(floor), note=note)
         row.update(sharpness_metric=metric, sharpness_source=source)
         if prefix:
             row['sharpness_role'] = prefix.rstrip('_')

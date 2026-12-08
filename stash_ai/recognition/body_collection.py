@@ -40,7 +40,7 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         encoder_mask = unpack_mask(packed,right-left,bottom-top) if packed else None
         sharp,pixel_digest,appearance_hash = _pixels(image,bounds,mask,encoder_mask=encoder_mask,resize=resize)
     else:
-        key = 'body-pixels-v8-retained-mask-preview'
+        key = 'body-pixels-v9-directional-detail'
         if resize.contract():
             key = [key, resize.contract()]
         sharp,pixel_digest,appearance_hash=many('body_quality',key,[(image,bounds)],
@@ -53,6 +53,7 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
     if masked_sharpness and mask is None:
         sharp=dict(sharp,crop_sharpness=sharp['sharpness'],sharpness=0.,sharpness_normalized=0.,
                    portrait_sharpness=0.,sharpness_pixels=0, focus_sharpness=None, motion_sharpness=None,
+                   directional_sharpness=None, directional_sharpness_angle=None, directional_sharpness_tiles=0,
                    detail_sharpness=None, detail_sharpness_tiles=0, sharpness_preview=None,
                    sharpness_confidence=0., sharpness_split_status='unavailable',
                    sharpness_split_reason='mask_unavailable', sharpness_split_diagnostics=None)
@@ -75,10 +76,10 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         measured['foreground_hash'] = appearance_hash
         # Matching uses the masked input digest. VTT inspection verifies the original pixels.
         measured['source_pixel_digest'] = source_pixel_digest
-    from .sharpness_gates import failure, active
+    from .sharpness_gates import failure, requires_pixels
     blur_failure = failure(sharp, settings)
     reason=('person_pixels' if min(right-left,bottom-top)<settings['min_person_pixels'] else
-            'person_sharpness_mask_unavailable' if active(settings) and not sharp['sharpness_pixels'] else
+            'person_sharpness_mask_unavailable' if requires_pixels(settings) and not sharp['sharpness_pixels'] else
             'person_'+blur_failure if blur_failure else
             'person_keypoints' if points<settings['min_keypoints'] else
             'person_overlap' if overlap is not None and overlap>settings['max_overlap'] else None)

@@ -82,7 +82,7 @@ DETECTION_FIELDS = {
     'body.collection.max_head_landmark_error': PROBABILITY,
     'body.collection.min_sharpness': BODY_SHARPNESS,
     **{f'{group}.{field}': SHARPNESS for group in ('face.quality', 'body.collection')
-       for field in ('min_focus_sharpness', 'min_motion_sharpness')},
+       for field in ('min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness')},
     **{f'pose.point_quality.{name}': domain for name, domain in POINTS.items()},
     **{f'pose.mask.{name}': domain for name, domain in MASK.items()},
     **{f'pose.deduplication.{name}': domain for name, domain in DEDUPLICATION.items()},

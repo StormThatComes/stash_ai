@@ -60,6 +60,8 @@ def fingerprint_fields(config):
     modes = (config.data['detection'].get('sharpness_mode'), grouping.get('anchor_sharpness_mode'),
              grouping.get('auxiliary_sharpness_mode'))
     fields = ",'$.detail_sharpness'" if 'detail' in modes else ''
+    if 'detail' in modes or MODE in modes:
+        fields += ", '$.directional_sharpness', '$.directional_sharpness_tiles', '$.directional_sharpness_angle'"
     if MODE not in modes:
         return fields
     return fields + ",'$.sharpness_split_reason'" + ''.join(f",'$.face_edge_retry.{field}'" for field in FIELDS)
