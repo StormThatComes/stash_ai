@@ -1,18 +1,18 @@
-"""All-scene withheld observations with the scene inspector's evidence panel."""
+"""All-scene unassigned observations with the scene inspector's evidence panel."""
 from tkinter import ttk
 
 from .identity_window import Inspector
-from .withheld_inspection import WithheldReader
+from .unassigned_inspection import ScopeUnassignedReader
 
 
-class WithheldInspector(Inspector):
+class UnassignedInspector(Inspector):
     def build_browser(self, panel, observation):
         self.active_scope = self.reader.scope
-        self.root.title('Withheld observations · All scenes')
+        self.root.title('Unassigned observations · All scenes')
         self.root.geometry('1440x850')
         bar = ttk.Frame(panel)
         bar.grid(row=0, column=0, columnspan=2, sticky='ew', pady=(0, 8))
-        ttk.Label(bar, text='Kind / reason').pack(side='left')
+        ttk.Label(bar, text='Kind / state / reason').pack(side='left')
         self.group = ttk.Combobox(bar, width=52, state='disabled')
         self.group.pack(side='left', padx=6)
         self.group.bind('<<ComboboxSelected>>', self.select_group)
@@ -22,7 +22,8 @@ class WithheldInspector(Inspector):
         self.scope_label = ttk.Label(bar)
         self.scope_label.pack(side='left', padx=6)
 
-        self.build_list(panel, extra_columns=(('reason', 'Withheld reason', 235), ('id', 'Observation ID', 255)))
+        self.build_list(panel, extra_columns=(('state', 'State', 135), ('reason', 'Decision reason', 235),
+                                              ('id', 'Observation ID', 255)))
 
     def search(self):
         try:
@@ -30,35 +31,44 @@ class WithheldInspector(Inspector):
         except (ValueError, OSError) as error:
             self.error(error)
             return
-        self.reader = WithheldReader(config, scope=self.reader.scope)
+        self.reader = ScopeUnassignedReader(config, scope=self.reader.scope)
         self.clear_page()
         self.group.configure(state='disabled', values=())
         self.group.set('')
         self.scope_label.configure(text='')
-        self.status.set('Loading withheld observations across all scenes…')
+        self.status.set('Loading unassigned observations across all scenes…')
         self.worker.request(self.reader.groups, self.show_groups, self.error)
 
     def show_groups(self, result):
         self.active_scope, groups = result
         self.scope_label.configure(text=f'Scope {self.active_scope}' if self.active_scope else '')
         total = sum(g['count'] for g in groups)
-        labels = [f'All withheld ({total})']
+        labels = [f'All unassigned ({total})']
         self.group_filters = [{}]
+        withheld = sum(g['count'] for g in groups if g['state'] == 'withheld')
+        if withheld:
+            labels.append(f'All withheld ({withheld})')
+            self.group_filters.append(dict(state='withheld'))
         for kind in ('face', 'body'):
-            reasons = [g for g in groups if g['kind'] == kind]
-            if reasons:
-                labels.append(f"{kind.capitalize()} · all reasons ({sum(g['count'] for g in reasons)})")
+            states = [g for g in groups if g['kind'] == kind]
+            if states:
+                labels.append(f"{kind.capitalize()} · all states ({sum(g['count'] for g in states)})")
                 self.group_filters.append(dict(kind=kind))
-            for group in reasons:
-                labels.append(f"{kind.capitalize()} · {group['reason']} ({group['count']})")
-                self.group_filters.append(dict(kind=kind, reason=group['reason']))
+            for group in states:
+                label = f"{kind.capitalize()} · {group['state']}"
+                filters = dict(kind=kind, state=group['state'])
+                labels.append(f"{label} ({group['count']})")
+                self.group_filters.append(filters)
+                for reason in group.get('reasons', ()):
+                    labels.append(f"{label} · {reason['reason']} ({reason['count']})")
+                    self.group_filters.append(dict(filters, reason=reason['reason']))
         self.group.configure(values=labels, state='readonly' if groups else 'disabled')
         previous = self.filters if self.filters in self.group_filters else {}
         self.group.current(self.group_filters.index(previous))
         if groups:
             self.select_group()
         else:
-            self.status.set('No withheld observations in the current scans for this scope and YAML.')
+            self.status.set('No unassigned observations in the current scans for this scope and YAML.')
 
     def select_group(self, _event=None):
         self.filters = self.group_filters[self.group.current()]
@@ -66,7 +76,10 @@ class WithheldInspector(Inspector):
         self.page(0)
 
     def row_values(self, row):
-        return row['scene'], row['cue'], row['kind'], row['reason'], row['id']
+        reason = row['reason']
+        if reason == 'unknown_reason' and row['state'] != 'withheld':
+            reason = ''
+        return row['scene'], row['cue'], row['kind'], row['state'], reason, row['id']
 
     def clear_detail(self):
         super().clear_detail()
@@ -96,9 +109,9 @@ class WithheldInspector(Inspector):
 
     def open_row(self, row):
         # References and other people in the cue can have any state. Inspect
-        # those in their source scene without inserting them in the withheld list.
+        # those in their source scene if they aren't on the current page.
         for item, entry in self.rows.items():
-            if row['state'] == 'withheld' and (entry['kind'], entry['id']) == (row['kind'], row['id']):
+            if (entry['kind'], entry['id'], entry['state']) == (row['kind'], row['id'], row['state']):
                 self.listing.selection_set(item)
                 self.listing.see(item)
                 return

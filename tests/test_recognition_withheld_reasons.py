@@ -133,50 +133,64 @@ def across_scenes_fixture(tmp_path):
     return config
 
 
-def test_withheld_across_scenes_matches_scene_state_before_paging(tmp_path, monkeypatch):
-    from stash_ai.recognition import identity_inspection, withheld_inspection
-    from stash_ai.recognition.withheld_inspection import WithheldReader
+def test_unassigned_across_scenes_matches_scene_tree_before_paging(tmp_path, monkeypatch):
+    from stash_ai.recognition import identity_inspection, unassigned_inspection
+    from stash_ai.recognition.unassigned_inspection import ScopeUnassignedReader
 
     config = across_scenes_fixture(tmp_path)
     before = config.database.read_bytes()
-    reader = WithheldReader(config)
+    reader = ScopeUnassignedReader(config)
     with monkeypatch.context() as context:
-        context.setattr(withheld_inspection, 'PAGE_SIZE', 2)
+        context.setattr(unassigned_inspection, 'PAGE_SIZE', 2)
         context.setattr(identity_inspection, 'cold_crop', lambda *_: pytest.fail('List loaded pixels'))
         scope, groups = reader.groups()
         assert scope == 'scope'
-        assert {(g['kind'], g['reason']): g['count'] for g in groups} == {
-            ('face', 'insufficient_match_or_cohesion'): 1, ('body', 'body_anchor_keypoint_rules'): 2,
-            ('body', 'unconfirmed_contact_face'): 1, ('body', 'unknown_reason'): 4}
+        assert {(g['kind'], g['state']): g['count'] for g in groups} == {
+            ('face', 'blurred'): 3, ('face', 'unassigned'): 1, ('face', 'withheld'): 1,
+            ('body', 'person_blurred'): 2, ('body', 'provisional'): 1, ('body', 'unassigned'): 1,
+            ('body', 'withheld'): 7}
+        assert {(g['kind'], r['reason']): r['count'] for g in groups for r in g.get('reasons', ())} == {
+            ('face', 'insufficient_match_or_cohesion'): 1, ('body', 'unknown_reason'): 4,
+            ('body', 'body_anchor_keypoint_rules'): 2, ('body', 'unconfirmed_contact_face'): 1}
         expected = []
         for scene in ('2', '10'):
             scan = SceneReader(config, scene).catalogue()['scan']
-            expected.extend(r['id'] for r in UnassignedReader(config, scan).page(state='withheld')[0])
-        pages = [reader.page(offset=n) for n in range(0, len(expected), 2)]
-        assert [more for _, more in pages] == [True, True, True, False]
-        assert [r['id'] for page, _ in pages for r in page] == expected
+            expected.extend(UnassignedReader(config, scan).page()[0])
+        filters = [{}, dict(state='withheld'), dict(kind='face'), dict(kind='body', state='person_blurred'),
+                   dict(kind='body', state='withheld', reason='unknown_reason')]
+        for selected in filters:
+            ids = [r['id'] for r in expected if all(r[key] == value for key, value in selected.items())]
+            for offset in range(0, len(ids) + 1, 2):
+                page, more = reader.page(offset=offset, **selected)
+                assert [r['id'] for r in page] == ids[offset:offset + 2]
+                assert more == (offset + 2 < len(ids))
+        assert {'accepted-body', 'internal-face'}.isdisjoint(r['id'] for r in expected)
         assert reader.page(kind='body', reason="missing' OR 1=1 --") == ([], False)
-        assert reader.page(kind='body', reason='unknown_reason', offset=2)[1] is False
-        faces, more = reader.page(kind='face')
+        assert reader.page(kind='body', state='provisional', reason='unknown_reason') == ([], False)
+        faces, more = reader.page(kind='face', state='withheld')
         assert not more and [r['scene'] for r in faces] == ['10']
     face = faces[0]
     owner = reader.owner(face)
     detail = owner.detail('face', face['id'])
     assert detail['scene'] == '10' and detail['image'][0].size == (37, 43)
     assert detail['recorded_decisions'][0]['recorded']['reason'] == 'insufficient_match_or_cohesion'
+    body, = reader.page(kind='body', state='provisional')[0]
+    detail = reader.owner(body).detail('body', body['id'], pixels=False)
+    assert detail['recorded_decisions'][0]['status'] == 'provisional'
     assert config.database.read_bytes() == before
     with FaceDatabase(config.database) as state:
         state.connection.execute("DELETE FROM candidates WHERE id='face-withheld'")
         state.connection.commit()
-    assert reader.page(kind='face') == ([], False)
-    assert not any(g['kind'] == 'face' for g in reader.groups()[1])
-    with pytest.raises(ValueError, match='no longer withheld'):
+    assert reader.page(kind='face', state='withheld') == ([], False)
+    assert {r['id'] for r in reader.page(kind='face', state='unassigned')[0]} == {'outside-rejected', 'unmatched-face'}
+    assert not any((g['kind'], g['state']) == ('face', 'withheld') for g in reader.groups()[1])
+    with pytest.raises(ValueError, match='state changed from withheld to unassigned'):
         owner.detail('face', face['id'])
 
 
-def test_withheld_scope_current_head_and_body_contract(tmp_path):
+def test_unassigned_scope_current_head_and_body_contract(tmp_path):
     from stash_ai.recognition.scan_heads import activate
-    from stash_ai.recognition.withheld_inspection import WithheldReader
+    from stash_ai.recognition.unassigned_inspection import ScopeUnassignedReader
 
     config = across_scenes_fixture(tmp_path)
     with FaceDatabase(config.database) as state:
@@ -196,34 +210,38 @@ def test_withheld_scope_current_head_and_body_contract(tmp_path):
         db.execute("UPDATE body_observations SET contract='old-contract' WHERE id='withheld-body'")
         db.commit()
     with pytest.raises(ValueError, match='--scope'):
-        WithheldReader(config).groups()
-    other = WithheldReader(config, 'other')
-    assert other.groups() == ('other', [dict(kind='body', reason='body_anchor_keypoint_rules', count=1)])
+        ScopeUnassignedReader(config).groups()
+    other = ScopeUnassignedReader(config, 'other')
+    assert other.groups() == ('other', [dict(kind='body', state='withheld', count=1,
+        reasons=[dict(reason='body_anchor_keypoint_rules', count=1)])])
     assert [r['id'] for r in other.page()[0]] == ['other-scope-body']
-    reader = WithheldReader(config, 'scope')
+    reader = ScopeUnassignedReader(config, 'scope')
     assert [r['id'] for r in reader.page()[0]] == ['outside-rejected']
     with FaceDatabase(config.database) as state:
         activate(state.connection, original)
         state.connection.commit()
     rows, _ = reader.page(kind='body')
-    assert len(rows) == 6 and all(r['scan'] == original['id'] for r in rows)
-    assert 'withheld-body' not in {r['id'] for r in rows}
+    assert len(rows) == 10 and all(r['scan'] == original['id'] for r in rows)
+    assert {'withheld-body', 'accepted-body'}.isdisjoint(r['id'] for r in rows)
 
 
-def test_face_only_database_can_open_withheld_view(tmp_path):
+def test_face_only_database_can_open_unassigned_view(tmp_path):
     import sqlite3
     from contextlib import closing
-    from stash_ai.recognition.withheld_inspection import WithheldReader
+    from stash_ai.recognition.unassigned_inspection import ScopeUnassignedReader
     from tests.test_recognition_identity_report import seed
 
     config, _, _ = seed(tmp_path, version=5)
-    reader = WithheldReader(config)
+    reader = ScopeUnassignedReader(config)
     assert reader.groups() == ('scope', [])
     assert reader.page() == reader.page(kind='body') == ([], False)
     with closing(sqlite3.connect(config.database)) as db:
         db.execute('DELETE FROM members')
         db.execute("UPDATE candidates SET person=NULL,status='withheld'")
+        db.execute('DELETE FROM candidates WHERE rowid=(SELECT MIN(rowid) FROM candidates)')
         db.commit()
     faces, more = reader.page()
     assert not more and len(faces) == 5 and {r['kind'] for r in faces} == {'face'}
+    assert sorted(r['state'] for r in faces) == ['unassigned'] + ['withheld'] * 4
+    assert reader.page(kind='body') == ([], False)
 

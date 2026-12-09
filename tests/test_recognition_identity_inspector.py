@@ -1418,7 +1418,21 @@ def test_native_reason_branches_page_independently_and_restore_ancestors(tmp_pat
         gc.collect()
 
 
-def test_native_withheld_view_filters_across_scenes_and_opens_source(tmp_path):
+@pytest.mark.parametrize('command', ['inspect-unassigned', 'inspect-withheld'])
+def test_unassigned_inspector_cli(command, tmp_path, monkeypatch):
+    from stash_ai.recognition import cli, identity_window
+
+    def run(args, config):
+        assert args.command == 'inspect-unassigned'
+        assert args.offline and args.scope == 'scope'
+        assert config.database == tmp_path / 'faces.sqlite3'
+        return 0
+
+    monkeypatch.setattr(identity_window, 'execute', run)
+    assert cli.main([command, '--offline', '--scope', 'scope', '--faces-db', str(tmp_path / 'faces.sqlite3')]) == 0
+
+
+def test_native_unassigned_view_filters_across_scenes_and_opens_source(tmp_path):
     import os
     from stash_ai.recognition.inspection_context import locate
     from stash_ai.recognition.scene_inspection import SceneReader
@@ -1433,8 +1447,6 @@ def test_native_withheld_view_filters_across_scenes_and_opens_source(tmp_path):
         pytest.skip(f'No graphical desktop: {error}')
     from stash_ai.recognition.scene_window import SceneInspector
 
-    args = parser().parse_args(['inspect-withheld', '--offline', '--scope', 'scope'])
-    assert args.offline and args.scope == 'scope'
     config = across_scenes_fixture(tmp_path)
     scene = SceneInspector(root, SceneReader(config, '2'), '')
 
@@ -1447,20 +1459,32 @@ def test_native_withheld_view_filters_across_scenes_and_opens_source(tmp_path):
 
     try:
         wait_for(lambda: hasattr(scene, 'scan'))
-        ui = scene.open_withheld()
+        ui = scene.open_unassigned()
         wait_for(lambda: ui.detail_data)
         assert [ui.listing.heading(col, 'text') for col in ui.listing['columns']] == [
-            'Scene', 'Cue', 'Kind', 'Withheld reason', 'Observation ID']
+            'Scene', 'Cue', 'Kind', 'State', 'Decision reason', 'Observation ID']
         assert {r['scene'] for r in ui.rows.values()} == {'2', '10'}
-        assert {r['state'] for r in ui.rows.values()} == {'withheld'}
-        ui.group.current(ui.group_filters.index(dict(kind='face', reason='insufficient_match_or_cohesion')))
+        assert {r['state'] for r in ui.rows.values()} == {
+            'unassigned', 'withheld', 'provisional', 'blurred', 'person_blurred'}
+        assert ui.group.get() == 'All unassigned (16)'
+        ui.group.current(ui.group_filters.index(dict(state='withheld')))
+        ui.select_group()
+        wait_for(lambda: ui.detail_data)
+        assert len(ui.rows) == 8 and {r['kind'] for r in ui.rows.values()} == {'face', 'body'}
+        ui.group.current(ui.group_filters.index(dict(kind='body', state='provisional')))
+        ui.select_group()
+        wait_for(lambda: ui.detail_data)
+        assert ui.current_row['id'] == 'provisional-body'
+        assert ui.open_row(locate(config, 'body', 'provisional-body', 'scope')) is None
+        withheld_filter = dict(kind='face', state='withheld', reason='insufficient_match_or_cohesion')
+        ui.group.current(ui.group_filters.index(withheld_filter))
         ui.select_group()
         wait_for(lambda: ui.current_row and ui.current_row['scene'] == '10' and ui.images.panels['A'].image)
         assert [r['id'] for r in ui.rows.values()] == ['outside-rejected']
         assert 'insufficient_match_or_cohesion' in ui.notes.get('1.0', 'end')
         ui.search()
         wait_for(lambda: ui.detail_data)
-        assert ui.filters == dict(kind='face', reason='insufficient_match_or_cohesion')
+        assert ui.filters == withheld_filter
         source = ui.open_scene()
         wait_for(lambda: source.detail_data)
         assert source.reader.scene == '10' and source.current_row['id'] == 'outside-rejected'
