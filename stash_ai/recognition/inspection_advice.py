@@ -49,8 +49,13 @@ def _quality(config, title, groups, *, next_action=REBUILD):
                 notes.append('Body anchor keypoint rules do not pass. Keep the configured all/any rules; inspect pose geometry or use the auxiliary route.')
             continue  # A failed ANY alternative is not a failed gate if another alternative passed.
         for row in group['checks']:
+            if row.get('sharpness_metric') == 'detail_evidence':
+                if row['status'] == 'fail':
+                    failures += 1
+                    notes.append(row['note'])
+                continue
             if row.get('sharpness_metric') in ('directional_sharpness', 'regional_sharpness', 'edge_width_px') and row['measured'] is None:
-                continue  # Missing optional detail evidence allows the observation.
+                continue  # A missing score has no numeric boundary to suggest.
             path, measured, operator = row['parameter'], row['measured'], row['operator']
             try:
                 current = parameter(config.data, path)

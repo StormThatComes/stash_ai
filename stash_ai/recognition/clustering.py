@@ -285,6 +285,9 @@ def matching_policy(config):
     from .pose_anchor_rules import policy_rules
     from .face_landmark_fallback import policy as fallback_policy
     return policy_digest(config, f'matching-v{MATCHING_FORMAT}-assignment-guards-v1', lambda: {
+        **({'detail_admission': 2} if any(config.data['clustering'].get(r+'_sharpness_mode') == 'detail'
+              for r in ('auxiliary', 'anchor')) or (config.data['sapiensid']['enabled'] and
+              config.data['sapiensid']['identities'].get('anchor_sharpness_mode') == 'detail') else {}),
         **({'assignment_guards': 4} if config.data['sapiensid']['enabled'] else {}),
         **({'hybrid': {'contract': contract(config),
                       'collection_quality':config.data['sapiensid']['collection'],

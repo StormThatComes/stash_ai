@@ -197,7 +197,7 @@ def validate(settings, *, detection_preview=False):
 def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_mask_quality=False,
              legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,legacy_mask_prompts=False,
              legacy_pair_fallback=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
-             legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False,legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False, legacy_edge_width=False):
+             legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False,legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False, legacy_edge_width=False, legacy_detail_gate=False):
     """Version collected evidence; omit paths, identity thresholds and budgets."""
     s=config.data['sapiensid']
     variant=s['model']['variant'];model=MODELS[variant]
@@ -315,6 +315,8 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
                     if not legacy_regional and not legacy_edge_width and 'max_edge_width_px' in s['collection']:
                         from .sharpness_gates import BODY_EDGE_METHOD
                         evidence['body_edge_width'] = BODY_EDGE_METHOD
+                        if not legacy_detail_gate and s['collection'].get('sharpness_mode') == 'detail':
+                            evidence['detail_admission'] = 2
                     elif not legacy_regional and 'min_regional_sharpness' in s['collection']:
                         evidence['regional_detail'] = 'regional-gradient-reblur-v1'
                 if not legacy_selective_pose and not legacy_split_profiles:

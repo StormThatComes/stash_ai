@@ -52,7 +52,7 @@ def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
         record=json.loads(metadata) if isinstance(metadata,str) else metadata
         quality=record.get('quality') or {}
         points=quality.get('keypoints')
-        sharpness=quality.get('detail_sharpness' if mode == 'detail' else 'sharpness')
+        sharpness = None if mode == 'detail' else quality.get('sharpness')
         if mode == 'edge_width':
             gate['edge_width_px'] = interior_width(quality)
             sharpness = None

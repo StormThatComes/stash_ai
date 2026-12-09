@@ -124,11 +124,12 @@ def test_profile_scan_and_face_roles_show_their_own_score_sources():
     gates = gate_summary(admission)
     assert 'profile face' in gates
     assert 'Face scan · Settings verified against retained policy' in gates
-    assert 'Multiscale detail (profile floor) · [PASS] Detail 20 ≥ 20' in gates
+    assert 'Detail evidence · [FAIL] Directional: 0 supported (requires at least 1)' in gates
     assert 'Face anchor · Current YAML quality gates' in gates
     assert 'Auxiliary requirement · Legacy fallback · [PASS] Legacy 33 ≥ 25' in gates
     assert 'Anchor requirement · Four-direction face retry · [FAIL] Focus 18 < 35 · [PASS] Motion 80 ≥ 60' in gates
-    assert 'face.quality.profile_min_sharpness' in decision_text(admission)
+    assert 'face.quality.sharpness_mode' in decision_text(admission)
+    assert 'face.quality.profile_min_sharpness' not in decision_text(admission)
     quality.update(sharpness_confidence=.9, focus_sharpness=42., motion_sharpness=31.)
     gates = gate_summary(advice_admission(config, **quality))
     assert 'Primary split · [PASS] Focus 42 ≥ 35 · [FAIL] Motion 31 < 60' in gates
@@ -136,19 +137,20 @@ def test_profile_scan_and_face_roles_show_their_own_score_sources():
 
 
 @pytest.mark.parametrize('measured,state,comparison', [
-    (None, 'UNKNOWN', 'Detail unavailable (minimum 20 requires a score)'),
-    (101., 'UNKNOWN', 'Detail unavailable (minimum 20 requires a score)'),
-    (0., 'FAIL', 'Detail 0 < 20'),
-    (19.999999, 'FAIL', 'Detail 19.999999 < 20'),
+    (None, 'FAIL', 'Directional: 0 supported (requires at least 1)'),
+    (101., 'FAIL', 'Directional: 0 supported (requires at least 1)'),
+    (0., 'FAIL', 'Directional detail (0°, 3 informative tiles) 0 < 20'),
+    (19.999999, 'FAIL', 'Directional detail (0°, 3 informative tiles) 19.999999 < 20'),
 ])
 def test_body_summary_distinguishes_missing_scores_disabled_floors_and_close_failures(measured, state, comparison):
     from stash_ai.recognition.config import defaults
     from tests.test_recognition_identity_inspector import advice_admission
 
     config = SimpleNamespace(data=defaults(), document_version=2)
-    config.data['sapiensid']['collection'].update(sharpness_mode='detail', min_sharpness=20.)
+    config.data['sapiensid']['collection'].update(sharpness_mode='detail', min_directional_sharpness=20.)
     config.data['sapiensid']['identities'].update(anchor_sharpness_mode='legacy', anchor_min_sharpness=0.)
-    admission = advice_admission(config, 'body', detail_sharpness=measured, sharpness=0.)
+    admission = advice_admission(config, 'body', directional_sharpness=measured, directional_sharpness_angle=0,
+                                 directional_sharpness_tiles=3, sharpness=0.)
     group = next(group for group in admission['groups'] if group['stage'] == 'independent_person_collection')
     group['configuration_source'] = 'current_configuration_only_historical_unavailable'
     gates = gate_summary(admission)

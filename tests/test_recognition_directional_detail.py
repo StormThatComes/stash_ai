@@ -11,7 +11,7 @@ from stash_ai.recognition.admission_report import sharpness_checks
 from stash_ai.recognition.blur_quality import batch, measure, records
 from stash_ai.recognition.pose_policy import compact_quality
 from stash_ai.recognition.sharpness_details import comparison
-from stash_ai.recognition.sharpness_gates import failure, sql
+from stash_ai.recognition.sharpness_gates import directional_score, failure, sql
 from stash_ai.recognition.sharpness_recovery import METHOD as RETRY_METHOD
 
 
@@ -72,7 +72,8 @@ def test_directional_floor_matches_inspect_sql_and_compact_replay(mode):
                       {'directional_sharpness': 2., 'directional_sharpness_tiles': 1},
                       {'directional_sharpness': 5., 'directional_sharpness_angle': True}):
             sample = dict(q, **patch)
-            blocked = patch == {'directional_sharpness': 7.99} and mode in ('detail', 'split_with_retry')
+            below_floor = patch == {'directional_sharpness': 7.99} and mode in ('detail', 'split_with_retry')
+            blocked = below_floor or (mode == 'detail' and directional_score(sample) is None)
             raw = json.dumps(sample)
             for record in (raw, compact_quality(raw)):
                 assert (failure(json.loads(record), settings) is not None) is blocked
@@ -80,7 +81,7 @@ def test_directional_floor_matches_inspect_sql_and_compact_replay(mode):
                 assert bool(passed) is not blocked
             checks = sharpness_checks(sample, settings, 'detection.')
             assert any(r['status']=='fail' for r in checks) is blocked
-            if blocked:
+            if below_floor:
                 assert '0°' in comparison(checks[-1]) and '7.99 < 8' in comparison(checks[-1])
                 assert failure(sample, dict(settings, min_directional_sharpness=0.)) is None
             if mode == 'split_with_retry':

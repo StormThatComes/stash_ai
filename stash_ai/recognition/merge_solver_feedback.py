@@ -314,8 +314,13 @@ def quality_feedback(db, config, goals, *, priorities=None):
                       ('clustering.min_'+role+'_visible_face_fraction','visible_face_fraction')]
             if mode in SPLIT_MODES and estimated(selected):
                 fields.extend(('clustering.'+role+'_min_'+field,field) for field in ('focus_sharpness','motion_sharpness'))
+            elif mode != 'detail':
+                fields.append(('clustering.min_'+role+'_sharpness','sharpness'))
             else:
-                fields.append(('clustering.min_'+role+'_sharpness','detail_sharpness' if mode == 'detail' else 'sharpness'))
+                from .sharpness_gates import detail_evidence, policy
+                settings = policy(config.data['clustering'], role+'_', 'min_'+role+'_sharpness')
+                if not detail_evidence(quality, settings):
+                    missing.append('detail_evidence_missing')
             if mode in DETAIL_MODES:
                 fields.extend(('clustering.'+role+'_min_'+metric, metric)
                               for metric, read in SUPPORTED_SCORES.items() if read(quality) is not None)

@@ -184,7 +184,7 @@ HELP = {
     'pose.mask.max_retry_jobs_per_cue': 'Shared maximum person jobs for contact recovery, SAM decoder retries and masked second passes (1-1024).',
     'pose.mask.max_retry_jobs_per_scene': 'Scene retry envelope (1-1000000), divided deterministically by cue index so batching and resume preserve decisions.',
     'face.quality.sharpness_metric': 'Compatibility selector: raw and normalized both use the same contrast/noise-corrected reblur score (0..100). Recalibrate old thresholds; changing this selector no longer changes units.',
-    'face.quality.profile_min_sharpness': 'Optional separate sharpness floor for geometrically identified profiles; null inherits min_sharpness. Uses sharpness_metric units.',
+    'face.quality.profile_min_sharpness': 'Optional separate sharpness floor for geometrically identified profiles; null inherits min_sharpness. Ignored in detail mode. Uses sharpness_metric units.',
     'face.quality.quality_diagnostics': 'Retain the estimated noise level in quality metadata. Noise correction always runs; disabling diagnostics never changes sharpness gates.',
     'matching.face.views.context_view_enrichment': 'Add views after 2+ contextual cues pass strict-core checks; needs anchor_view_matching.',
     'matching.face.views.corroborated_view_enrichment': 'Recover alternate views corroborated by independent scenes and rooted views; one generation only.',
@@ -402,15 +402,21 @@ HELP.update({
 
 for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum',
                'matching.face.anchors.quality', 'matching.body.anchors'):
-    HELP[_scope+'.sharpness_mode'] = ('legacy uses min_sharpness. detail applies min_sharpness to multiscale detail (0..100). split replaces that floor with both component floors '
+    HELP[_scope+'.min_sharpness'] += ' Ignored in detail mode.'
+    detail_help = ('Detail requires a supported Directional measurement, including at a zero floor. '
+                   if _scope in ('body.collection', 'matching.body.anchors') else
+                   'Detail requires a supported Directional or frontal Regional measurement, even with zero floors. '
+                   'With positive applicable floors, at least one must be measured and every measured floor must pass. ')
+    HELP[_scope+'.sharpness_mode'] = ('Legacy uses min_sharpness. '+detail_help+
+        'Split replaces the legacy floor with both component floors '
         'when the local blur fit is reliable; otherwise min_sharpness remains the fallback. '
         'Modes apply independently at each admission stage. Default legacy; calibrate on real VTT crops.')
     HELP[_scope+'.min_regional_sharpness'] = ('Minimum median fine detail across at least two supported frontal face regions (0..100). '
-        'Applies in detail and face split_with_retry modes. Profiles and insufficient or older evidence skip this check. '
+        'Applies in detail and face split_with_retry modes. Profiles use Directional. Missing Regional evidence cannot satisfy detail admission. '
         '0 disables it.')
     HELP[_scope+'.min_directional_sharpness'] = ('Minimum weakest supported directional detail (0..100) in detail or split_with_retry mode. '
         'Uses the primary input even after a face retry. A direction needs two informative 32px tiles. '
-        'Missing evidence skips this extra comparison. 0 disables it.')
+        'Missing Directional evidence cannot satisfy detail admission. 0 disables it.')
     HELP[_scope+'.min_focus_sharpness'] = ('Minimum estimated isotropic-detail score (0..100, higher is sharper). '
         'Used only in split mode. Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.')
     HELP[_scope+'.min_motion_sharpness'] = ('Minimum estimated directional-detail score (0..100, higher is sharper). '

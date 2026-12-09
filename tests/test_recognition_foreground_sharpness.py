@@ -73,9 +73,11 @@ def test_unusable_body_mask_cannot_satisfy_collection_or_anchor_sharpness(kind):
         assert reason=='person_sharpness_mask_unavailable'
         measured,reason=quality(image,selected,[selected],dict(policy,min_sharpness=0,
                               sharpness_mode='detail',min_directional_sharpness=8.))
-    assert reason is None and measured['sharpness']==0
+    assert reason=='person_detail_evidence_missing' and measured['sharpness']==0
     anchor=defaults();anchor.update(anchor_min_keypoints=1,anchor_min_sharpness=1)
     assert anchor_gate({'quality':measured},anchor)['reason']=='body_anchor_sharpness'
+    anchor.update(anchor_sharpness_mode='detail',anchor_min_sharpness=0)
+    assert anchor_gate({'quality':measured},anchor)['reason']=='body_anchor_detail_evidence_missing'
 
 
 def test_missing_body_mask_keeps_an_independently_accepted_face(tmp_path):

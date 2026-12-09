@@ -90,9 +90,23 @@ def supported_floors(settings):
             and (floor := settings.get('min_'+metric))]
 
 
+def detail_metrics(settings, profile=False):
+    """Use enabled applicable floors, or require evidence without a numeric floor."""
+    applicable = ('directional_sharpness',) if profile or 'max_edge_width_px' in settings else tuple(SUPPORTED_SCORES)
+    return tuple(metric for metric in applicable if settings.get('min_'+metric)) or applicable
+
+
+def detail_evidence(quality, settings):
+    metrics = detail_metrics(settings, quality.get('face_profile') is True)
+    return sum(SUPPORTED_SCORES[metric](quality) is not None for metric in metrics)
+
+
 def floors(quality, settings):
     if settings.get('sharpness_mode') == 'edge_width':
         return [('max_edge_width_px', 'edge_width_px', settings.get('max_edge_width_px', 0))]
+    if settings.get('sharpness_mode') == 'detail':
+        metrics = detail_metrics(settings, quality.get('face_profile') is True)
+        return [(key, metric, floor) for key, metric, floor in supported_floors(settings) if metric in metrics]
     return _base_floors(quality, settings) + supported_floors(settings)
 
 
@@ -102,7 +116,7 @@ def _base_floors(quality, settings):
         return [('min_'+kind+'_sharpness', kind+'_sharpness', settings.get('min_'+kind+'_sharpness', 0))
                 for kind in ('focus', 'motion')]
     threshold = settings.get('profile_min_sharpness') if quality.get('face_profile') else None
-    return [('min_sharpness', 'detail_sharpness' if mode == 'detail' else 'sharpness', settings.get('min_sharpness', 0) if threshold is None else threshold)]
+    return [('min_sharpness', 'sharpness', settings.get('min_sharpness', 0) if threshold is None else threshold)]
 
 
 def failure(quality, settings):
@@ -110,18 +124,19 @@ def failure(quality, settings):
         cap = settings.get('max_edge_width_px', 0)
         width = interior_width(quality)
         return 'edge_width_px' if cap and width is not None and width > cap else None
+    if settings.get('sharpness_mode') == 'detail' and not detail_evidence(quality, settings):
+        return 'detail_evidence_missing'
     quality = gate_quality(quality, settings.get('sharpness_mode'))
     for key, metric, floor in floors(quality, settings):
         if metric in SUPPORTED_SCORES and SUPPORTED_SCORES[metric](quality) is None:
             continue
-        if floor and (not valid(quality.get(metric)) or quality[metric] < floor or
-                      metric == 'detail_sharpness' and quality[metric] > 100):
+        if floor and (not valid(quality.get(metric)) or quality[metric] < floor):
             return metric
     return None
 
 
 def requires_pixels(settings):
-    if settings.get('sharpness_mode') == 'edge_width':
+    if settings.get('sharpness_mode') in ('detail', 'edge_width'):
         return False
     return bool(settings.get('min_sharpness') or settings.get('sharpness_mode') in SPLIT_MODES
                 and (settings.get('min_focus_sharpness') or settings.get('min_motion_sharpness')))
@@ -130,7 +145,7 @@ def requires_pixels(settings):
 def active(settings):
     if settings.get('sharpness_mode') == 'edge_width':
         return bool(settings.get('max_edge_width_px'))
-    return bool(requires_pixels(settings) or supported_floors(settings))
+    return settings.get('sharpness_mode') == 'detail' or bool(requires_pixels(settings) or supported_floors(settings))
 
 
 def sql(alias, settings):
@@ -159,32 +174,42 @@ def sql(alias, settings):
                     f"AND {count} BETWEEN 2 AND 4 AND {support} "
                     f"AND {field('interior.width_px','json_type')} IN ('integer','real')")
         return f'NOT COALESCE(({measured} AND {width}>{cap!r} AND {width}<=16),0)'
-    base = _base_sql(alias, settings)
+    if settings.get('sharpness_mode') == 'detail':
+        def any_supported(profile):
+            return ' OR '.join(_supported_sql(alias, metric) for metric in detail_metrics(settings, profile))
+        frontal, profile = any_supported(False), any_supported(True)
+        base = frontal if profile == frontal else (f"CASE WHEN json_type({alias}.quality,'$.face_profile')='true' "
+                                                   f"THEN ({profile}) ELSE ({frontal}) END")
+    else:
+        base = _base_sql(alias, settings)
     for _, metric, floor in supported_floors(settings):
         score = f"json_extract({alias}.quality,'$.{metric}')"
-        if metric == 'regional_sharpness':
-            support = (f"json_type({alias}.quality,'$.regional_sharpness_regions')='integer' "
-                       f"AND json_extract({alias}.quality,'$.regional_sharpness_regions') BETWEEN 2 AND 4 "
-                       f"AND json_type({alias}.quality,'$.face_profile') IS NOT 'true'")
-        else:
-            support = (f"json_type({alias}.quality,'$.directional_sharpness_tiles')='integer' "
-                       f"AND json_extract({alias}.quality,'$.directional_sharpness_tiles') >= 2 "
-                       f"AND json_type({alias}.quality,'$.directional_sharpness_angle')='integer' "
-                       f"AND json_extract({alias}.quality,'$.directional_sharpness_angle') IN (0,45,90,135)")
-        reject = (f"json_type({alias}.quality,'$.{metric}') IN ('real','integer') "
-                  f"AND {score} BETWEEN 0 AND 100 AND {support} AND {score} < {floor!r}")
-        base = f'(({base}) AND NOT COALESCE(({reject}), 0))'
+        base = f"(({base}) AND NOT ({_supported_sql(alias, metric)} AND {score} < {floor!r}))"
     return base
+
+
+def _supported_sql(alias, metric):
+    score = f"json_extract({alias}.quality,'$.{metric}')"
+    if metric == 'regional_sharpness':
+        support = (f"json_type({alias}.quality,'$.regional_sharpness_regions')='integer' "
+                   f"AND json_extract({alias}.quality,'$.regional_sharpness_regions') BETWEEN 2 AND 4 "
+                   f"AND json_type({alias}.quality,'$.face_profile') IS NOT 'true'")
+    else:
+        support = (f"json_type({alias}.quality,'$.directional_sharpness_tiles')='integer' "
+                   f"AND json_extract({alias}.quality,'$.directional_sharpness_tiles') >= 2 "
+                   f"AND json_type({alias}.quality,'$.directional_sharpness_angle')='integer' "
+                   f"AND json_extract({alias}.quality,'$.directional_sharpness_angle') IN (0,45,90,135)")
+    return (f"COALESCE((json_type({alias}.quality,'$.{metric}') IN ('real','integer') "
+            f"AND {score} BETWEEN 0 AND 100 AND {support}),0)")
 
 
 def _base_sql(alias, settings):
     def minimum(metric, floor):
         if not floor:
             return '1=1'
-        maximum = '100' if metric == 'detail_sharpness' else '1.7976931348623157e308'
         return (f"COALESCE(json_type({alias}.quality,'$.{metric}') IN ('integer','real') AND "
-                f"json_extract({alias}.quality,'$.{metric}') BETWEEN {floor!r} AND {maximum},0)")
-    legacy = minimum('detail_sharpness' if settings.get('sharpness_mode') == 'detail' else 'sharpness', settings.get('min_sharpness') or 0)
+                f"json_extract({alias}.quality,'$.{metric}') BETWEEN {floor!r} AND 1.7976931348623157e308,0)")
+    legacy = minimum('sharpness', settings.get('min_sharpness') or 0)
     if settings.get('sharpness_mode') not in SPLIT_MODES:
         return legacy
     ready = ' AND '.join(f"COALESCE(json_type({alias}.quality,'$.{key}') IN ('integer','real') AND "
@@ -205,12 +230,6 @@ def validate(settings, name, prefix="", *, face=False):
     modes = ('legacy', 'detail', *SPLIT_MODES) if face else ('legacy', 'detail', 'split', 'edge_width')
     if settings.get(prefix+'sharpness_mode', 'legacy') not in modes:
         raise ValueError(name+'.'+prefix+'sharpness_mode must be one of '+', '.join(modes)+'.')
-    if settings.get(prefix+'sharpness_mode') == 'detail':
-        keys = (('min_'+prefix+'sharpness',) if name == 'clustering' else
-                (prefix+'min_sharpness', 'profile_min_sharpness'))
-        for key in keys:
-            if settings.get(key) is not None:
-                SHARPNESS.validate(settings[key], name+'.'+key)
     if not face:
         from .parameter_domains import EDGE_WIDTH
         EDGE_WIDTH.validate(settings.get(prefix+'max_edge_width_px', 0), name+'.'+prefix+'max_edge_width_px')

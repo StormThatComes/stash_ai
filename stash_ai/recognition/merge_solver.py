@@ -76,6 +76,8 @@ def measured_options(db, config, goals, proofs=None, *, hybrid=None, frozen_goal
     for key in ('max_anchor_pose_deviation','min_anchor_visible_face_fraction',
                 'min_auxiliary_visible_face_fraction','min_anchor_face_pixels','min_anchor_sharpness',
                 'min_auxiliary_face_pixels','min_auxiliary_sharpness'):
+        if key.endswith('_sharpness') and config.data['clustering'].get(key.split('_')[1]+'_sharpness_mode') == 'detail':
+            continue
         current = config.data['clustering'][key]
         if current is not None:
             options['clustering.'+key] = [current/2, current] if 'pose' not in key else [current, min(1.,current+.1)]

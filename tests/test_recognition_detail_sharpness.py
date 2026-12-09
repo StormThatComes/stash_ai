@@ -36,19 +36,64 @@ def test_one_textured_tile_gives_no_multiscale_estimate():
     assert q['detail_sharpness_tiles'] == 1 and q['detail_sharpness'] is None
 
 
-@pytest.mark.parametrize('value', [None, False, 0., 19.9, 20., 80., 101.])
-def test_detail_gate_retains_and_uses_the_same_score_in_sql_and_replay(value):
+@pytest.mark.parametrize('scope,profile,d_floor,r_floor,d,r,reason', [
+    ('face', False, 8, 15, None, None, 'detail_evidence_missing'),
+    ('face', False, 8, 15, None, 15, None),
+    ('face', False, 8, 15, 8, None, None),
+    ('face', False, 8, 15, 7, 100, 'directional_sharpness'),
+    ('face', False, 8, 15, 100, 14, 'regional_sharpness'),
+    ('face', False, 8, 0, None, 100, 'detail_evidence_missing'),
+    ('face', False, 0, 15, 100, None, 'detail_evidence_missing'),
+    ('face', False, 0, 0, None, 0, None),
+    ('face', False, 0, 0, 0, None, None),
+    ('face', False, 0, 0, None, None, 'detail_evidence_missing'),
+    ('face', True, 0, 15, None, 100, 'detail_evidence_missing'),
+    ('face', True, 0, 15, 0, 0, None),
+    ('body', False, 8, 15, 7, 100, 'directional_sharpness'),
+    ('body', False, 8, 15, 8, 0, None),
+    ('body', False, 0, 0, None, 100, 'detail_evidence_missing'),
+    ('body', False, 0, 15, 0, None, None),
+])
+def test_detail_requires_supported_evidence_in_scan_compact_replay_and_sql(scope, profile, d_floor, r_floor, d, r, reason):
     from stash_ai.recognition.pose_policy import compact_quality
-    q = dict(sharpness=89, focus_sharpness=100, motion_sharpness=100, sharpness_confidence=.95,
-             detail_sharpness=value)
-    settings = dict(sharpness_mode='detail', min_sharpness=20, min_motion_sharpness=100)
-    expected = type(value) is float and 20 <= value <= 100
+    q = dict(face_profile=profile, directional_sharpness=d, directional_sharpness_angle=0,
+             directional_sharpness_tiles=2, regional_sharpness=r, regional_sharpness_regions=2,
+             focus_sharpness=100, motion_sharpness=100, sharpness_confidence=1.)
+    settings = dict(sharpness_mode='detail', min_directional_sharpness=d_floor, min_regional_sharpness=r_floor)
+    if scope == 'body':
+        settings['max_edge_width_px'] = 0
     with sqlite3.connect(':memory:') as db:
-        db.execute('CREATE TABLE o(quality TEXT)')
-        db.execute('INSERT INTO o VALUES (?)', (compact_quality(json.dumps(q)),))
-        assert bool(db.execute('SELECT '+sql('o', settings)+' FROM o').fetchone()[0]) == expected
-    assert (failure(q, settings) is None) == expected
-    assert failure(q, dict(settings, min_sharpness=0)) is None
+        for scalar, cutoff in ((100, 0), (0, 100)):
+            settings.update(min_sharpness=cutoff, profile_min_sharpness=cutoff)
+            raw = json.dumps(dict(q, sharpness=scalar, detail_sharpness=scalar))
+            for record in (raw, compact_quality(raw)):
+                assert failure(json.loads(record), settings) == reason
+                result, = db.execute('SELECT '+sql('o', settings)+' FROM (SELECT ? AS quality) o', (record,)).fetchone()
+                assert bool(result) is (reason is None)
+
+
+def test_face_scan_query_and_anchor_use_their_own_detail_floors():
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.pose_policy import quality_allows, quality_sql
+    from stash_ai.recognition.quality import blur_rejection
+    config = defaults()
+    config['detection'].update(sharpness_mode='detail', min_sharpness=100, min_directional_sharpness=8)
+    grouping = config['clustering']
+    grouping.update(auxiliary_sharpness_mode='detail', auxiliary_min_directional_sharpness=8,
+                    anchor_sharpness_mode='detail', anchor_min_directional_sharpness=15,
+                    min_anchor_sharpness=99, min_auxiliary_sharpness=98, min_anchor_face_pixels=None,
+                    min_auxiliary_face_pixels=None, min_anchor_visible_face_fraction=0, min_auxiliary_visible_face_fraction=0)
+    with sqlite3.connect(':memory:') as db:
+        for score, scan_reason, query_passes, anchor_passes in (
+                (None, 'face_detail_evidence_missing', False, False),
+                (7, 'face_directional_sharpness', False, False), (8, None, True, False), (15, None, True, True)):
+            q = dict(sharpness=0, directional_sharpness=score, directional_sharpness_tiles=2, directional_sharpness_angle=0)
+            assert blur_rejection(q, config['detection']) == scan_reason
+            for anchor, passed in ((False, query_passes), (True, anchor_passes)):
+                assert quality_allows(q, grouping, anchor=anchor) is passed
+                result, = db.execute('SELECT '+quality_sql('o', grouping, anchor=anchor)+' FROM (SELECT ? AS quality) o',
+                                     (json.dumps(q),)).fetchone()
+                assert bool(result) is passed
 
 
 @pytest.mark.parametrize('method', ['bilinear', 'bicubic', 'lanczos4', 'spline36'])
@@ -122,7 +167,7 @@ def test_inspector_loads_rejected_face_from_its_verified_vtt_without_a_stored_cr
     assert images[1][1].size == (112,112) and images[2][1].size == (112,112)
 
 
-def test_detail_mode_uses_stage_floor_and_profile_override_and_versions_old_body_contract():
+def test_detail_mode_ignores_scalar_stage_and_profile_floors_and_versions_old_body_contract():
     from types import SimpleNamespace
     from stash_ai.recognition.config import defaults, effective_data
     from stash_ai.recognition.config_layout import v2_document
@@ -134,15 +179,19 @@ def test_detail_mode_uses_stage_floor_and_profile_override_and_versions_old_body
     settings['sapiensid']['collection'].update(sharpness_mode='detail', min_sharpness=20.)
     _, loaded = effective_data(v2_document(settings))
     q = dict(detail_sharpness=20., sharpness=98., face_profile=True)
+    assert failure(q, loaded['detection']) == 'detail_evidence_missing'
+    q.update(directional_sharpness=0, directional_sharpness_tiles=2, directional_sharpness_angle=90)
     assert failure(q, loaded['detection']) is None
-    assert failure(dict(q,face_profile=False), loaded['detection']) == 'detail_sharpness'
+    assert failure(dict(q, face_profile=False), loaded['detection']) is None
     rows = sharpness_checks(q, loaded['detection'], 'detection.')
-    assert (rows[0]['parameter'], rows[0]['measured'], rows[0]['threshold']) == ('detection.profile_min_sharpness',20.,18.)
+    assert (rows[0]['parameter'], rows[0]['measured'], rows[0]['threshold']) == ('detection.sharpness_mode',1,1)
     c = SimpleNamespace(data=settings)
     assert contract(c, legacy_tile_fit=True) in compatible_contracts(c)[1:]
     settings['detection']['profile_min_sharpness'] = 101.
-    with pytest.raises(ValueError, match='profile_min_sharpness'):
-        effective_data(v2_document(settings))
+    _, loaded = effective_data(v2_document(settings))
+    assert loaded['detection']['profile_min_sharpness'] == 101.
+    previous = contract(c, legacy_detail_gate=True)
+    assert previous != contract(c) and previous in compatible_contracts(c)[1:]
 
 
 def test_excluding_body_masks_from_storage_preserves_scores_and_hides_mask_recipe():
