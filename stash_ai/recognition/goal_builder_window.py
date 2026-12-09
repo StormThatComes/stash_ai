@@ -244,8 +244,7 @@ class GoalBuilder:
         ranges = self.plan.cast_ranges
         count = sum(end - start + 1 for start, end in ranges)
         self.cast_summary.configure(text=f"{count} scene{'s' if count != 1 else ''}")
-        self.gallery.cast_ranges = ranges
-        self.gallery.sync_cast()
+        self.gallery.set_cast_ranges(ranges)
         self.source.configure(text=f'Scope {self.catalogue.scope} · {self.catalogue.config.database.name}')
         old = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
