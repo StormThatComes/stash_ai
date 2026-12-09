@@ -405,18 +405,22 @@ Only states and reasons present in the entry scene are listed; empty kinds show 
 explicit message. Counts and pages share the same filters. The reasons describe
 retained decisions, and Details still identifies historical body decision policies.
 
-Choose **Withheld across all scenes…** to review these same observations across
-the entire Stash scope. The same view is available from the command line.
+Choose **Unassigned across all scenes…** to review the contents of
+**Unassigned in this scene** for every current scene in the selected Stash scope.
+The same view is available from the command line.
 
 ```sh
-python stash_ai.py recognition inspect-withheld
-python stash_ai.py recognition inspect-withheld --scope SCOPE --face-config facial_recognition.yml --faces-db faces_state.sqlite3 --offline
+python stash_ai.py recognition inspect-unassigned
+python stash_ai.py recognition inspect-unassigned --scope SCOPE --face-config facial_recognition.yml --faces-db faces_state.sqlite3 --offline
 ```
 
-The list shows the scene, VTT cue, kind, recorded reason and observation ID.
-**Kind / reason** shows counts across all matching scenes and filters before
-paging. Select a row for its crop, geometry, decision details and recorded
-evidence. **Inspect scene** opens that observation in its source scene.
+The previous command `inspect-withheld` also opens this view. The list shows
+the scene, VTT cue, kind, displayed state, decision reason and observation ID.
+**Kind / state / reason** shows counts and filters across scenes before paging.
+Choose **All withheld** to see withheld faces and bodies together, or select a
+specific withheld reason under either kind. Select a row for its crop,
+geometry, decision details and recorded evidence. **Inspect scene** opens that
+observation in its source scene.
 **Refresh** rereads the YAML and current results. Provide `--scope` when the
 database contains multiple Stash scopes in the selected model namespace.
 

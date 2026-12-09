@@ -161,10 +161,10 @@ class UnassignedReader:
             row = db.execute(f'SELECT u.state,o.scan,o.cue,o.seconds,o.quality,o.geometry,o.rejected{body_fields} '
                              f'FROM ({query}) u JOIN {observations} o ON o.id=u.id WHERE u.id=?',
                              (*args, address)).fetchone()
-            if self.expected_state is not None and (row is None or row['state'] != self.expected_state):
-                raise ValueError(f'This observation is no longer {self.expected_state}. Refresh the list.')
             if row is None:
-                raise ValueError('This observation is no longer unassigned in the current results for this YAML. Refresh the tree.')
+                raise ValueError('This observation is no longer unassigned in the current results for this YAML. Refresh the view.')
+            if self.expected_state is not None and row['state'] != self.expected_state:
+                raise ValueError(f"The displayed state changed from {self.expected_state} to {row['state']}. Refresh the list.")
             policies = admission_report.Policies(db, self.config, self.scan['scope'], self.scan['namespace'])
             quality = json.loads(row['quality'])
             decisions, variants, associations = [], [], []

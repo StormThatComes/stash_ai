@@ -422,11 +422,11 @@ class Inspector(Visual, Diagnostics):
 
 def execute(args, config):
     title = ''
-    if args.command == 'inspect-withheld':
-        from .withheld_inspection import WithheldReader
-        from .withheld_window import WithheldInspector
-        reader = WithheldReader(config, scope=args.scope)
-        inspector = WithheldInspector
+    if args.command == 'inspect-unassigned':
+        from .unassigned_inspection import ScopeUnassignedReader
+        from .unassigned_window import UnassignedInspector
+        reader = ScopeUnassignedReader(config, scope=args.scope)
+        inspector = UnassignedInspector
     elif args.command == 'inspect-scene':
         from .scene_inspection import SceneReader
         from .scene_window import SceneInspector
