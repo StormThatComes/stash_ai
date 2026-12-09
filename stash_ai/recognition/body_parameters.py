@@ -24,9 +24,9 @@ def active(config):
     extra = SPLIT if identity['sharpness_mode'] == 'split' else ()
     extra += tuple('sapiensid.identities.anchor_'+key for key, _, _ in supported_floors(identity))
     local = tuple(k for k in LOCAL if k != PIXEL_PARAMETER) if enabled(config) else QUALITY
-    if identity['sharpness_mode'] == 'edge_width':
+    if identity['sharpness_mode'] in ('detail', 'edge_width'):
         local = tuple(k for k in local if not k.endswith('anchor_min_sharpness'))
-        if identity.get('max_edge_width_px'):
+        if identity['sharpness_mode'] == 'edge_width' and identity.get('max_edge_width_px'):
             extra += (EDGE_WIDTH,)
     global_keys = GLOBAL if enabled(config) and settings['global_matching']['enabled'] else ()
     return local+pixel+extra+global_keys

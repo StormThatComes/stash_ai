@@ -109,12 +109,19 @@ class Policies:
 
 
 def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness'):
-    from .sharpness_gates import SPLIT_MODES, SUPPORTED_SCORES, floors, gate_quality, interior_width, policy
+    from .sharpness_gates import SPLIT_MODES, SUPPORTED_SCORES, detail_evidence, detail_metrics, floors, gate_quality, interior_width, policy
     selected = dict(settings) if not prefix else policy(settings, prefix, legacy)
     note = gate_note(quality, selected)
     mode = selected.get('sharpness_mode', 'legacy')
     effective = gate_quality(quality, mode)
     rows = []
+    if mode == 'detail':
+        count = detail_evidence(quality, selected)
+        metrics = detail_metrics(selected, quality.get('face_profile') is True)
+        row = check(path+prefix+'sharpness_mode', count, 1, note='Requires a measured score from '+', '.join(metrics)+'.')
+        row.update(sharpness_metric='detail_evidence', sharpness_source='detail', sharpness_role=prefix.rstrip('_'),
+                   parameter_requirement=None, metrics=list(metrics))
+        rows.append(row)
     for key, metric, floor in floors(effective, selected):
         parameter = legacy if key == 'min_sharpness' else prefix+key
         if key == 'min_sharpness' and quality.get('face_profile') and selected.get('profile_min_sharpness') is not None:
@@ -140,8 +147,6 @@ def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness')
                 row['tiles'] = quality.get('directional_sharpness_tiles')
         else:
             measured = effective.get(metric)
-            if metric == 'detail_sharpness' and type(measured) in (float, int) and measured > 100:
-                measured = None
             row = check(path+parameter, measured, floor, enabled=bool(floor), note=note)
         row.update(sharpness_metric=metric, sharpness_source=source)
         if prefix:

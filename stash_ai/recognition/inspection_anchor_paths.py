@@ -89,6 +89,9 @@ def alternatives(db, config, scan, ids, labels):
     routes = []
     by_source = {}
     for kind, gates in (('face', FACE_GATES), ('body', BODY_GATES)):
+        settings = config.data['clustering'] if kind == 'face' else config.data['sapiensid']['identities']
+        if settings.get('anchor_sharpness_mode') == 'detail':
+            gates = {field: key for field, key in gates.items() if field != 'sharpness'}
         profiles = _profiles(db, config, scan['id'], ids, kind, gates)
         if kind == 'face':
             for person, count in _face_birth_support(db, config, scan['id'], ids).items():

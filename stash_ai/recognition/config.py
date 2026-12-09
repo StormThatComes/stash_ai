@@ -239,10 +239,10 @@ def validate(data, *, detection_preview=False):
         for role,value in (('anchor',anchor),('auxiliary',auxiliary)):
             if value is not None:
                 low = data['detection'][hard]
-                if suffix == 'sharpness' and (data['detection']['sharpness_mode'] != data['clustering'][role+'_sharpness_mode'] or data['detection']['sharpness_mode'] in SPLIT_MODES):
+                if suffix == 'sharpness' and (data['detection']['sharpness_mode'] != data['clustering'][role+'_sharpness_mode'] or data['detection']['sharpness_mode'] in (*SPLIT_MODES, 'detail')):
                     low = 0
                 _number(value,'clustering.min_'+role+'_'+suffix,low,upper)
-        comparable = suffix != 'sharpness' or data['clustering']['anchor_sharpness_mode'] == data['clustering']['auxiliary_sharpness_mode']
+        comparable = suffix != 'sharpness' or (data['clustering']['anchor_sharpness_mode'] == data['clustering']['auxiliary_sharpness_mode'] != 'detail')
         if comparable and anchor is not None and auxiliary is not None and anchor<auxiliary:
             raise ValueError('Anchor quality floors must not be lower than auxiliary floors.')
     if type(data['recognition']['cross_scene_provisional']) is not bool:

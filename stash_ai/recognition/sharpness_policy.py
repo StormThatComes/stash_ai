@@ -10,9 +10,9 @@ def validate(data):
 
     detection, grouping, portrait = (data[k] for k in ('detection', 'clustering', 'portraits'))
     face_floors = {
-        'detection.min_sharpness': detection['min_sharpness'],
-        'clustering.min_auxiliary_sharpness': grouping['min_auxiliary_sharpness'],
-        'clustering.min_anchor_sharpness': grouping['min_anchor_sharpness'],
+        'detection.min_sharpness': detection.get('sharpness_mode') != 'detail' and detection['min_sharpness'],
+        'clustering.min_auxiliary_sharpness': grouping.get('auxiliary_sharpness_mode') != 'detail' and grouping['min_auxiliary_sharpness'],
+        'clustering.min_anchor_sharpness': grouping.get('anchor_sharpness_mode') != 'detail' and grouping['min_anchor_sharpness'],
     }
     from .sharpness_gates import policy
     active = [path for path, value in face_floors.items() if value and value > 0]
@@ -32,8 +32,8 @@ def validate(data):
                          'or clustering.min_anchor_visible_face_fraction > 0, or disable these sharpness floors.')
 
     portrait_floor = (portrait['weights']['sharpness'] > 0 and portrait['min_sharpness'] > 0)
-    anchor_floor = portrait['anchor_only'] and any(grouping[k] and grouping[k] > 0
-        for k in ('min_auxiliary_sharpness', 'min_anchor_sharpness'))
+    anchor_floor = portrait['anchor_only'] and any(
+        face_floors['clustering.min_'+role+'_sharpness'] for role in ('auxiliary', 'anchor'))
     if (portrait['enabled'] and portrait['kind'] != 'person' and (portrait_floor or anchor_floor)
             and not (portrait['weights']['visibility'] > 0 or portrait['anchor_only'] and role_visibility > 0)):
         raise ValueError('Portrait sharpness requires FaceOcc masks: set portraits.weights.visibility > 0 '
@@ -47,7 +47,7 @@ def validate(data):
     active = []
     for path, settings in (('sapiensid.collection.min_sharpness', body['collection']),
                            ('sapiensid.identities.anchor_min_sharpness', policy(body['identities'], 'anchor_', 'anchor_min_sharpness'))):
-        if settings.get('sharpness_mode') != 'edge_width' and settings['min_sharpness'] > 0:
+        if settings.get('sharpness_mode') not in ('edge_width', 'detail') and settings['min_sharpness'] > 0:
             active.append(path)
     active.extend('sapiensid.collection.'+key for key, _, _ in supported_floors(body['collection']))
     active.extend('sapiensid.identities.anchor_'+key for key, _, _ in

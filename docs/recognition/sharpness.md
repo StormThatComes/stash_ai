@@ -111,13 +111,21 @@ it is not the paper's original metric or a call to scikit-image.
 
 Set `sharpness_mode: detail` independently in `face.quality`,
 `matching.face.samples.minimum`, `matching.face.anchors.quality`,
-`body.collection` and `matching.body.anchors`. The stage's `min_sharpness`
-uses `detail_sharpness` (0–100, higher means more resolved detail).
-At the face scan gate a configured `profile_min_sharpness` overrides that
-floor for profiles. Focus and motion remain available as diagnostics.
-The default mode is `legacy`. Calibrate each new floor on encoder crops.
-A positive detail floor requires an available score. A zero floor disables it.
+`body.collection` and `matching.body.anchors`. Detail admission uses Directional for profiles and bodies.
+Frontal faces can also use Regional. If applicable floors are positive,
+at least one of those metrics must have a supported measurement and every
+measured metric with a positive floor must meet it. Equality passes. For
+example, with Directional 8 and Regional 15, a frontal face with Regional 15
+and no Directional measurement passes. Directional 7 rejects the same face.
 
+When all applicable floors are zero, at least one supported measurement is
+still required. An observation with none fails with `detail_evidence_missing`.
+The scalar `min_sharpness` and face scan override `profile_min_sharpness` have
+no effect in this mode. Inspect shows which measurements could qualify, their
+count, and the comparisons made. Rescan to apply new face or body collection
+rules. Rebuilding can apply matching gates to measurements already retained.
+
+The global multiscale Detail score remains available in Inspect as a diagnostic.
 At the encoder resolution, two isotropic binomial smoothing scales (sigma
 approximately 0.71 and 1.58 px) measure how much local gradient energy is
 lost under additional blur. Each 32×32 tile needs at least 32 supported
@@ -181,8 +189,8 @@ and reports availability alongside widths.
 ### Frontal face regional fine-detail floor
 
 `min_regional_sharpness` checks how much fine detail survives in separate parts
-of a frontal face. It applies alongside `min_sharpness` in `detail` mode and
-alongside the active primary, retry or fallback score in `split_with_retry`.
+of a frontal face. It is an applicable floor in `detail` mode. In
+`split_with_retry` it supplements the active primary, retry or fallback score.
 The shipped face scan template suggests **15**. The matching face floors default
 to zero. Older configurations may specify a body Regional floor. Current body
 admission ignores it and Inspect can still display historical region evidence.
@@ -193,7 +201,7 @@ and after a 3-tap binomial blur with local noise correction on both energies.
 The full 5×5 footprint must have encoder support. A region needs at least 32
 eligible centers covering at least 25% of its area and signal above the noise
 floor. The score is the median across at least two informative regions (0–100,
-higher is sharper). Sparse or old evidence skips this extra check. In Inspect,
+higher is sharper). Sparse or old evidence cannot supply a Regional measurement. In Inspect,
 **Decision details → Sharpness inputs** shows eligible centers and coverage.
 
 ### Directional detail floor
@@ -203,7 +211,7 @@ stages above. It adds a 0–100 minimum in `detail` and face `split_with_retry`
 modes. The latter compares the primary directional measurement even when the
 focus/motion scores come from retry or the stage falls back to legacy.
 The shipped face scan template sets the floor to 8 as a starting point for
-calibration. A missing setting or a floor of 0 disables the extra check.
+calibration. A missing setting or a floor of 0 disables the numeric cutoff.
 
 Within the existing foreground footprint, the estimator measures the fine
 gradient along 0°, 45°, 90° and 135° and smooths each gradient along the same
@@ -217,7 +225,8 @@ axis. The reported count is the number of informative tiles on that axis.
 
 Inspect Scene and Inspect Performer show the score, angle and tile count. When
 every direction has insufficient support or an older observation lacks this
-measurement, this extra check is skipped. Rescan the scene to record directional
+measurement, Directional cannot supply evidence for detail admission. Profiles
+and bodies therefore fail in detail mode. In split_with_retry the extra check is skipped. Rescan the scene to record directional
 evidence for older observations. Calibrate on several scenes including clear
 small faces and profiles as well as examples of motion blur.
 
@@ -389,8 +398,9 @@ python -m benchmarks.calibrate_sharpness recognition.sqlite labels.csv --config 
 
 The command opens the specified recognition database read-only. It requires masked
 encoder measurements and both sharp and blurred examples in each partition per
-kind. It compares current scan/collection settings with fitted overall and split
-floors. It searches integer floors from 0 to 100. Within each training branch
+kind. It compares current scan/collection settings with fitted overall, split and detail
+floors and the body edge-width limit. For detail it fits the applicable Directional
+and Regional floors jointly and counts missing evidence as a rejection. It searches integer floors from 0 to 100. Within each training branch
 (overall fallback or joint focus/motion), it maximizes rejected blurred examples
 under the sharp-rejection budget. Ties favour fewer rejected sharp examples and
 then lower cutoffs. The tool preserves the configured floors in branches missing

@@ -23,7 +23,7 @@ def test_all_retained_body_parameters_reach_search_and_tpe_dimensions(tmp_path, 
     c.data['sapiensid']['identities'].update(anchor_sharpness_mode=mode,
         anchor_min_focus_sharpness=23.,anchor_min_motion_sharpness=31.,anchor_min_directional_sharpness=8.,anchor_min_regional_sharpness=10.,anchor_max_edge_width_px=4.)
     expected = set(LOCAL + GLOBAL + extra)
-    if mode == 'edge_width':
+    if mode in ('edge_width', 'detail'):
         expected.remove('sapiensid.identities.anchor_min_sharpness')
     c.data['sapiensid']['identities']['min_appearance_distance']=4
     c.data['sapiensid']['identities']['anchor_min_person_pixels']=96

@@ -78,3 +78,26 @@ def test_body_edge_width_calibration_uses_an_upper_limit_and_counts_abstentions(
     assert result['labels']['defocus']['rejected'] == 1
     assert result['labels']['motion']['rejected'] == result['labels']['sharp']['rejected'] == 0
     assert result['measurements'] == {'edge_width':2, 'edge_width_unavailable':1}
+
+
+@pytest.mark.parametrize('kind', ['face', 'body'])
+def test_detail_calibration_uses_supported_metrics_and_budgets_for_missing_evidence(kind):
+    from benchmarks.calibrate_sharpness import fit_detail, score
+    def quality(d, r):
+        return dict(sharpness=99, detail_sharpness=99, directional_sharpness=d, directional_sharpness_tiles=2,
+                    directional_sharpness_angle=90, regional_sharpness=r, regional_sharpness_regions=2, sharpness_pixels=0)
+    rows = [('sharp', quality(20, 20)), ('motion', quality(4, 90)), ('defocus', quality(90, 8))]
+    missing = ('sharp', quality(None, None))
+    fitted = fit_detail(rows, kind, 0)
+    if kind == 'face':
+        assert fitted == {'min_directional_sharpness':5, 'min_regional_sharpness':9}
+    else:
+        assert fitted == {'min_directional_sharpness':5}
+    assert fit_detail([*rows, missing], kind, 0) == {}
+    settings = dict(sharpness_mode='detail', min_sharpness=100, **fitted)
+    if kind == 'body':
+        settings['max_edge_width_px'] = 0
+    result = score([*rows, missing], settings, kind)
+    assert result['labels']['sharp']['rejected'] == result['labels']['motion']['rejected'] == 1
+    assert result['labels']['defocus']['rejected'] == int(kind == 'face')
+    assert result['measurements'] == {'detail':3, 'detail_unavailable':1}

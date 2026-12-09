@@ -39,8 +39,6 @@ def with_measured_floors(config, db, goals, scans):
             mode = config.data['clustering'].get(role+'_sharpness_mode')
         else:
             mode = config.data['sapiensid']['identities'].get('anchor_sharpness_mode')
-        if field == 'sharpness' and mode == 'detail':
-            field = 'detail_sharpness'
         parameters[kind].append((key, field, mode))
 
     def record(kind, rows):

@@ -53,7 +53,7 @@ def gate_note(quality, settings):
     if mode == 'edge_width':
         return 'Interior 10–90% edge width in encoder pixels. Smaller is sharper. Missing support skips this check. Outline is diagnostic only.'
     if mode == 'detail':
-        return 'Detail mode uses min_sharpness on the multiscale detail score. A positive floor requires a measured score.'
+        return 'Detail mode requires at least one supported directional or regional measurement at this stage.'
     if mode not in SPLIT_MODES:
         return 'Legacy mode: uses min_sharpness; split measurements are informational.'
     confidence = value(quality, 'sharpness_confidence', 3)
@@ -188,9 +188,9 @@ def describe(quality, *, kind=None):
     return lines
 
 
-METRICS = {'edge_width_px': 'Interior edge width', 'regional_sharpness': 'Regional detail', 'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
+METRICS = {'detail_evidence': 'Detail evidence', 'edge_width_px': 'Interior edge width', 'regional_sharpness': 'Regional detail', 'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
            'focus_sharpness': 'Focus', 'motion_sharpness': 'Motion'}
-METHOD_LABELS = {'edge_width': 'Body edge width', 'regional_detail': 'Primary regional measurement', 'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Multiscale detail', 'split_primary': 'Primary split',
+METHOD_LABELS = {'edge_width': 'Body edge width', 'regional_detail': 'Primary regional measurement', 'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Detail evidence', 'split_primary': 'Primary split',
            'split_retry': 'Four-direction face retry', 'legacy_fallback': 'Legacy fallback'}
 STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxiliary',
           'face_anchor_quality': 'Face anchor', 'independent_person_collection': 'Body collection',
@@ -200,6 +200,9 @@ STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxilia
 def comparison(row):
     metric = METRICS[row['sharpness_metric']]
     score, floor = row['measured'], row['threshold']
+    if row['sharpness_metric'] == 'detail_evidence':
+        metrics = ' or '.join(key.split('_')[0].capitalize() for key in row['metrics'])
+        return f'{metrics}: {int(score)} supported (requires at least 1)'
     if row['sharpness_metric'] == 'edge_width_px':
         if not floor:
             return f'{metric} · maximum off'

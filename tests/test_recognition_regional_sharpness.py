@@ -165,14 +165,16 @@ def test_floors_on_full_compact_sql_and_inspect_evidence(mode):
                           {'regional_sharpness_regions':1}, {'regional_sharpness_regions':True},
                           {'regional_sharpness_regions':2.5}, {'regional_sharpness_regions':5}):
                 sample = dict(q, **branch, **patch)
-                reject = not patch and mode in ('detail','split_with_retry')
+                below_floor = not patch and mode in ('detail','split_with_retry')
+                missing = mode == 'detail' and patch and patch != {'regional_sharpness':15.}
+                reason = 'regional_sharpness' if below_floor else 'detail_evidence_missing' if missing else None
                 for raw in (json.dumps(sample), compact_quality(json.dumps(sample))):
-                    assert failure(json.loads(raw), settings) == ('regional_sharpness' if reject else None)
+                    assert failure(json.loads(raw), settings) == reason
                     result, = db.execute('SELECT '+sql('o', settings)+' FROM (SELECT ? AS quality) o', (raw,)).fetchone()
-                    assert bool(result) is not reject
+                    assert bool(result) is (reason is None)
                 checks = sharpness_checks(sample, settings, 'detection.')
-                assert any(row['status']=='fail' for row in checks) is reject
-                if reject:
+                assert any(row['status']=='fail' for row in checks) is (reason is not None)
+                if below_floor:
                     assert '2 supported regions' in comparison(checks[-1]) and '14.9 < 15' in comparison(checks[-1])
 
 
