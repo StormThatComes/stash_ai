@@ -1,5 +1,7 @@
 """Paged portrait and sample picker. Tk holds images only for the visible page."""
+from bisect import bisect_left
 from functools import partial
+from operator import itemgetter
 import tkinter as tk
 from tkinter import ttk
 from PIL import ImageTk
@@ -15,6 +17,7 @@ class Gallery(ttk.Frame):
         self.set_cast_scene = set_cast_scene
         self.scene_worker = Worker('solver-scene-groups')
         self.group_scene = None
+        self.scene_ids = []
         self.cast_ranges = []
         self.worker = Worker('solver-portraits')
         self.zoom_worker = Worker('solver-sample-preview')
@@ -43,7 +46,8 @@ class Gallery(ttk.Frame):
         body = ttk.Frame(self)
         body.pack(fill='both', expand=True)
         self.groups_box = ttk.LabelFrame(body, text='Scenes')
-        self.groups_list = tk.Listbox(self.groups_box, width=9, exportselection=False)
+        self.scene_labels = tk.Variable(self, value=())
+        self.groups_list = tk.Listbox(self.groups_box, width=11, exportselection=False, listvariable=self.scene_labels)
         self.groups_list.grid(row=0, column=0, sticky='nsew')
         self.groups_box.rowconfigure(0, weight=1)
         scroll = ttk.Scrollbar(self.groups_box, command=self.groups_list.yview)
@@ -106,7 +110,8 @@ class Gallery(ttk.Frame):
         previous = self.group_scene
         self.scene_worker.invalidate()
         self.group_scene = None
-        self.groups_list.delete(0, 'end')
+        self.scene_ids = []
+        self.scene_labels.set(())
         self.sync_cast()
         if self.grouped.get():
             self.groups_box.pack(side='left', fill='y', before=self.tiles)
@@ -123,7 +128,8 @@ class Gallery(ttk.Frame):
         if not scenes:
             self.range.configure(text='No matching scenes')
             return
-        self.groups_list.insert('end', *scenes)
+        self.scene_ids = scenes
+        self.update_scene_labels()
         index = scenes.index(previous) if previous in scenes else 0
         self.groups_list.selection_set(index)
         self.groups_list.see(index)
@@ -132,16 +138,30 @@ class Gallery(ttk.Frame):
     def select_group(self, _event=None):
         selection = self.groups_list.curselection()
         if selection:
-            scene = self.groups_list.get(selection[0])
+            scene = self.scene_ids[selection[0]]
             if scene != self.group_scene:
                 self.group_scene = scene
                 self.sync_cast()
                 self.load(0)
 
+    def set_cast_ranges(self, ranges):
+        if ranges != self.cast_ranges:
+            self.cast_ranges = ranges
+            self.update_scene_labels()
+            self.sync_cast()
+
+    def cast_complete(self, scene):
+        scene_id = int(scene)
+        # The plan stores sorted, disjoint inclusive ranges.
+        index = bisect_left(self.cast_ranges, scene_id, key=itemgetter(1))
+        return index < len(self.cast_ranges) and self.cast_ranges[index][0] <= scene_id
+
+    def update_scene_labels(self):
+        self.scene_labels.set(tuple(f'✓ {scene}' if self.cast_complete(scene) else scene for scene in self.scene_ids))
+
     def sync_cast(self):
-        scene = int(self.group_scene) if self.group_scene else None
-        self.cast_checked.set(scene is not None and any(lo <= scene <= hi for lo, hi in self.cast_ranges))
-        self.cast_button.state(['disabled' if scene is None else '!disabled'])
+        self.cast_checked.set(self.group_scene is not None and self.cast_complete(self.group_scene))
+        self.cast_button.state(['disabled' if self.group_scene is None else '!disabled'])
 
     def load(self, offset):
         self.zoom_worker.invalidate()
