@@ -1416,3 +1416,59 @@ def test_native_reason_branches_page_independently_and_restore_ancestors(tmp_pat
         root.destroy()
         del ui, root
         gc.collect()
+
+
+def test_native_withheld_view_filters_across_scenes_and_opens_source(tmp_path):
+    import os
+    from stash_ai.recognition.inspection_context import locate
+    from stash_ai.recognition.scene_inspection import SceneReader
+    from tests.test_recognition_withheld_reasons import across_scenes_fixture
+
+    tk = pytest.importorskip('tkinter')
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        if os.environ.get('STASH_AI_DESKTOP_TEST'):
+            raise
+        pytest.skip(f'No graphical desktop: {error}')
+    from stash_ai.recognition.scene_window import SceneInspector
+
+    args = parser().parse_args(['inspect-withheld', '--offline', '--scope', 'scope'])
+    assert args.offline and args.scope == 'scope'
+    config = across_scenes_fixture(tmp_path)
+    scene = SceneInspector(root, SceneReader(config, '2'), '')
+
+    def wait_for(condition):
+        deadline = time.monotonic() + 8
+        while not condition() and time.monotonic() < deadline:
+            root.update()
+            time.sleep(.005)
+        assert condition()
+
+    try:
+        wait_for(lambda: hasattr(scene, 'scan'))
+        ui = scene.open_withheld()
+        wait_for(lambda: ui.detail_data)
+        assert [ui.listing.heading(col, 'text') for col in ui.listing['columns']] == [
+            'Scene', 'Cue', 'Kind', 'Withheld reason', 'Observation ID']
+        assert {r['scene'] for r in ui.rows.values()} == {'2', '10'}
+        assert {r['state'] for r in ui.rows.values()} == {'withheld'}
+        ui.group.current(ui.group_filters.index(dict(kind='face', reason='insufficient_match_or_cohesion')))
+        ui.select_group()
+        wait_for(lambda: ui.current_row and ui.current_row['scene'] == '10' and ui.images.panels['A'].image)
+        assert [r['id'] for r in ui.rows.values()] == ['outside-rejected']
+        assert 'insufficient_match_or_cohesion' in ui.notes.get('1.0', 'end')
+        ui.search()
+        wait_for(lambda: ui.detail_data)
+        assert ui.filters == dict(kind='face', reason='insufficient_match_or_cohesion')
+        source = ui.open_scene()
+        wait_for(lambda: source.detail_data)
+        assert source.reader.scene == '10' and source.current_row['id'] == 'outside-rejected'
+        reference = ui.open_row(locate(config, 'body', 'accepted-body', 'scope'))
+        wait_for(lambda: reference.detail_data)
+        assert reference.reader.scene == '2' and reference.current_row['id'] == 'accepted-body'
+        assert all(r['state'] == 'withheld' for r in ui.rows.values())
+    finally:
+        scene.close()
+        root.destroy()
+        gc.collect()

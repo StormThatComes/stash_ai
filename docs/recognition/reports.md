@@ -405,6 +405,21 @@ Only states and reasons present in the entry scene are listed; empty kinds show 
 explicit message. Counts and pages share the same filters. The reasons describe
 retained decisions, and Details still identifies historical body decision policies.
 
+Choose **Withheld across all scenes…** to review these same observations across
+the entire Stash scope. The same view is available from the command line.
+
+```sh
+python stash_ai.py recognition inspect-withheld
+python stash_ai.py recognition inspect-withheld --scope SCOPE --face-config facial_recognition.yml --faces-db faces_state.sqlite3 --offline
+```
+
+The list shows the scene, VTT cue, kind, recorded reason and observation ID.
+**Kind / reason** shows counts across all matching scenes and filters before
+paging. Select a row for its crop, geometry, decision details and recorded
+evidence. **Inspect scene** opens that observation in its source scene.
+**Refresh** rereads the YAML and current results. Provide `--scope` when the
+database contains multiple Stash scopes in the selected model namespace.
+
 Select an unassigned observation to inspect its crop, retained rejection,
 matching attempts and available references. The detail panel also compares
 retained measurements with detection/collection and anchor/auxiliary quality

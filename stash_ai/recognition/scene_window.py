@@ -63,6 +63,14 @@ class SceneInspector(Inspector):
         self.listing.bind('<Button-3>', context)
         self.listing.tag_configure('entry_scene', foreground='#2466a0')
         ttk.Label(left, text='Expand a group. Blue rows belong to the entry scene.\nSelect “Load more…” to read the next page.').grid(row=1, column=0, sticky='w')
+        self.withheld_button = ttk.Button(left, text='Withheld across all scenes…', command=self.open_withheld)
+        self.withheld_button.grid(row=2, column=0, sticky='w')
+
+    def open_withheld(self):
+        from .performer_window import open_window
+        from .withheld_inspection import WithheldReader
+        from .withheld_window import WithheldInspector
+        return open_window(self, WithheldInspector, WithheldReader(self.reader.config, scope=self.scan['scope']))
 
     def search(self):
         scene = self.scene_entry.get().strip()
@@ -83,6 +91,7 @@ class SceneInspector(Inspector):
         self.merge_owner_items = {}
         self.merge_groups = []
         self.merge_button.state(['disabled'])
+        self.withheld_button.state(['disabled'])
         self.reader = SceneReader(config, str(int(scene)), scope=self.reader.scope)
         self.worker.invalidate()
         self.tree_worker.invalidate()
@@ -101,6 +110,7 @@ class SceneInspector(Inspector):
 
     def show_catalogue(self, result):
         self.scan = result['scan']
+        self.withheld_button.state(['!disabled'])
         self.merge_groups = result['groups']
         self.merge_button.state(['!disabled'] if self.merge_groups else ['disabled'])
         self.summary.configure(text=f"Scope {self.scan['scope']} · {self.scan['status']} scan · Current YAML results")

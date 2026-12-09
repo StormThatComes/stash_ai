@@ -29,7 +29,7 @@ def _reason(payload):
             "END END,'unknown_reason')")
 
 
-def _unassigned_query(kind, config, scan):
+def _unassigned_query(kind, config, scan=None, *, scope=None):
     """Share membership and displayed-state rules between counts and pages."""
     observations, members = TABLES[kind]
     status = ("COALESCE(m.status,'unassigned')" if kind == 'body' else
@@ -47,10 +47,17 @@ def _unassigned_query(kind, config, scan):
                     'ORDER BY fc.rowid DESC LIMIT 1) ')
         decision_args = [matching_policy(config)]
     reason = _reason('m.proof' if kind == 'body' else 'c.payload')
-    return (f"SELECT '{kind}' AS kind,o.id,s.scene,o.cue,o.seconds,"
+    if scan is None:
+        location, location_args = 's.scope=? AND s.namespace=?', [scope, namespace(config)]
+        scan_fields = 'o.scan,s.scope,s.namespace,s.policy_sha,s.status AS scan_status,'
+    else:
+        location, location_args = 'o.scan=?', [scan['id']]
+        scan_fields = ''
+    return (f"SELECT '{kind}' AS kind,o.id,s.scene,o.cue,o.seconds,{scan_fields}"
             f'{status} AS status,{role} AS role,o.rejected,{state} AS state,{reason} AS reason FROM {observations} o '
             f'JOIN scans s ON s.id=o.scan LEFT JOIN {members} m ON m.observation=o.id '
-            + evidence + f'WHERE o.scan=? AND NOT ({_accepted(kind)}) AND ' + current, [*decision_args, scan['id'], *args])
+            + evidence + f'WHERE {location} AND NOT ({_accepted(kind)}) AND ' + current,
+            [*decision_args, *location_args, *args])
 
 
 class SceneReader:
@@ -106,8 +113,9 @@ class UnassignedReader:
     Provisional body tracks stay here. Accepted identities without a Stash ID
     have their own tree nodes, preserving their existing membership evidence.
     """
-    def __init__(self, config, scan):
+    def __init__(self, config, scan, *, expected_state=None):
         self.config, self.scan = config, scan
+        self.expected_state = expected_state
         self.face_policy, self.body_policy = matching_policy(config), body_policy(config)
 
     @cached
@@ -147,10 +155,14 @@ class UnassignedReader:
 
     def detail(self, kind, address, *, pixels=True):
         with closing(_open_readonly(self.config.database)) as db:
-            observations, members = TABLES[kind]
-            current, args = selection(self.config, kind)
-            row = db.execute(f'SELECT o.id,o.scan,o.cue,o.seconds,o.quality,o.geometry,o.rejected{',o.face,o.contract' if kind == 'body' else ''} FROM {observations} o JOIN scans s ON s.id=o.scan LEFT JOIN {members} m ON m.observation=o.id '
-                f'WHERE o.id=? AND o.scan=? AND NOT ({_accepted(kind)}) AND '+current, (address, self.scan['id'], *args)).fetchone()
+            observations, _ = TABLES[kind]
+            query, args = _unassigned_query(kind, self.config, self.scan)
+            body_fields = ',o.face,o.contract' if kind == 'body' else ''
+            row = db.execute(f'SELECT u.state,o.scan,o.cue,o.seconds,o.quality,o.geometry,o.rejected{body_fields} '
+                             f'FROM ({query}) u JOIN {observations} o ON o.id=u.id WHERE u.id=?',
+                             (*args, address)).fetchone()
+            if self.expected_state is not None and (row is None or row['state'] != self.expected_state):
+                raise ValueError(f'This observation is no longer {self.expected_state}. Refresh the list.')
             if row is None:
                 raise ValueError('This observation is no longer unassigned in the current results for this YAML. Refresh the tree.')
             policies = admission_report.Policies(db, self.config, self.scan['scope'], self.scan['namespace'])

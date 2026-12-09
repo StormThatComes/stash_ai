@@ -348,11 +348,15 @@ def parser(*, parser_class=RecognitionParser):
     scene_inspect = commands.add_parser('inspect-scene', allow_abbrev=False,
         help='Browse scene identities, all their retained observations and unassigned scene evidence in a desktop tree.')
     scene_inspect.add_argument('--scene-id', type=stash_id, required=True)
-    scene_inspect.add_argument('--offline', action='store_true',
-        help='Use stored crops only. By default, selected missing previews are reconstructed from verified Stash VTT.')
     scene_inspect.add_argument('--scope', help='Stash instance scope, required for ambiguous scene IDs.')
-    scene_inspect.add_argument('--face-config', type=Path, help='Recognition YAML selecting the model namespace.')
-    scene_inspect.add_argument('--faces-db', type=Path, help='Existing recognition SQLite database.')
+    withheld = commands.add_parser('inspect-withheld', allow_abbrev=False,
+        help='Browse withheld face and body observations across all scenes in a desktop window.')
+    withheld.add_argument('--scope', help='Stash instance scope, required for databases with multiple scopes in this namespace.')
+    for inspector in (scene_inspect, withheld):
+        inspector.add_argument('--offline', action='store_true',
+            help='Use stored crops only. By default, selected missing previews are reconstructed from verified Stash VTT.')
+        inspector.add_argument('--face-config', type=Path, help='Recognition YAML selecting the model namespace.')
+        inspector.add_argument('--faces-db', type=Path, help='Existing recognition SQLite database.')
     builder = commands.add_parser('solver-builder', allow_abbrev=False,
         help='Build and copy a solver command from retained performer portraits and sample goals.')
     builder.add_argument('--face-config', type=Path, help='Input recognition YAML.')
@@ -524,7 +528,7 @@ def _execute(args, config, services):
     if args.command == 'report':
         from .fragmentation_report import execute
         return execute(args, config)
-    if args.command in ('inspect-identity', 'inspect-scene', 'inspect-performer', 'solver-builder'):
+    if args.command in ('inspect-identity', 'inspect-scene', 'inspect-performer', 'inspect-withheld', 'solver-builder'):
         try:
             if args.command == 'solver-builder':
                 from .goal_builder_window import execute

@@ -117,3 +117,113 @@ def test_reason_branch_worker_filters_and_history_keys_are_independent(tmp_path,
     ui.poll()
     assert [[r['id'] for r in rows] for rows, _ in output] == [['withheld-body', 'withheld-1'], ['withheld-2']]
 
+
+def across_scenes_fixture(tmp_path):
+    from stash_ai.recognition.clustering import matching_policy
+
+    config = reason_fixture(tmp_path)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        scan = db.execute("SELECT id FROM scans WHERE scene='10'").fetchone()[0]
+        db.execute("UPDATE observations SET rejected=NULL WHERE id='outside-rejected'")
+        db.execute('INSERT INTO candidates VALUES (?,?,?,?,?,?)',
+                   ('face-withheld', scan, matching_policy(config), None, 'withheld',
+                    json.dumps(dict(observation='outside-rejected', reason='insufficient_match_or_cohesion'))))
+        db.commit()
+    return config
+
+
+def test_withheld_across_scenes_matches_scene_state_before_paging(tmp_path, monkeypatch):
+    from stash_ai.recognition import identity_inspection, withheld_inspection
+    from stash_ai.recognition.withheld_inspection import WithheldReader
+
+    config = across_scenes_fixture(tmp_path)
+    before = config.database.read_bytes()
+    reader = WithheldReader(config)
+    with monkeypatch.context() as context:
+        context.setattr(withheld_inspection, 'PAGE_SIZE', 2)
+        context.setattr(identity_inspection, 'cold_crop', lambda *_: pytest.fail('List loaded pixels'))
+        scope, groups = reader.groups()
+        assert scope == 'scope'
+        assert {(g['kind'], g['reason']): g['count'] for g in groups} == {
+            ('face', 'insufficient_match_or_cohesion'): 1, ('body', 'body_anchor_keypoint_rules'): 2,
+            ('body', 'unconfirmed_contact_face'): 1, ('body', 'unknown_reason'): 4}
+        expected = []
+        for scene in ('2', '10'):
+            scan = SceneReader(config, scene).catalogue()['scan']
+            expected.extend(r['id'] for r in UnassignedReader(config, scan).page(state='withheld')[0])
+        pages = [reader.page(offset=n) for n in range(0, len(expected), 2)]
+        assert [more for _, more in pages] == [True, True, True, False]
+        assert [r['id'] for page, _ in pages for r in page] == expected
+        assert reader.page(kind='body', reason="missing' OR 1=1 --") == ([], False)
+        assert reader.page(kind='body', reason='unknown_reason', offset=2)[1] is False
+        faces, more = reader.page(kind='face')
+        assert not more and [r['scene'] for r in faces] == ['10']
+    face = faces[0]
+    owner = reader.owner(face)
+    detail = owner.detail('face', face['id'])
+    assert detail['scene'] == '10' and detail['image'][0].size == (37, 43)
+    assert detail['recorded_decisions'][0]['recorded']['reason'] == 'insufficient_match_or_cohesion'
+    assert config.database.read_bytes() == before
+    with FaceDatabase(config.database) as state:
+        state.connection.execute("DELETE FROM candidates WHERE id='face-withheld'")
+        state.connection.commit()
+    assert reader.page(kind='face') == ([], False)
+    assert not any(g['kind'] == 'face' for g in reader.groups()[1])
+    with pytest.raises(ValueError, match='no longer withheld'):
+        owner.detail('face', face['id'])
+
+
+def test_withheld_scope_current_head_and_body_contract(tmp_path):
+    from stash_ai.recognition.scan_heads import activate
+    from stash_ai.recognition.withheld_inspection import WithheldReader
+
+    config = across_scenes_fixture(tmp_path)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        original = dict(db.execute("SELECT * FROM scans WHERE scene='2'").fetchone())
+        for scan in (dict(original, id='new-head', policy_sha='different-yaml'),
+                     dict(original, id='other-scope', scope='other'),
+                     dict(original, id='other-model', namespace='other-model')):
+            db.execute('INSERT INTO scans VALUES (' + ','.join('?' for _ in scan) + ')', tuple(scan.values()))
+        body = dict(db.execute("SELECT * FROM body_observations WHERE id='withheld-body'").fetchone())
+        member = dict(db.execute("SELECT * FROM body_members WHERE observation='withheld-body'").fetchone())
+        for scan_id in ('other-scope', 'other-model'):
+            copy = dict(body, id=scan_id + '-body', scan=scan_id)
+            db.execute('INSERT INTO body_observations VALUES (' + ','.join('?' for _ in copy) + ')', tuple(copy.values()))
+            copy = dict(member, observation=copy['id'])
+            db.execute('INSERT INTO body_members VALUES (' + ','.join('?' for _ in copy) + ')', tuple(copy.values()))
+        db.execute("UPDATE body_observations SET contract='old-contract' WHERE id='withheld-body'")
+        db.commit()
+    with pytest.raises(ValueError, match='--scope'):
+        WithheldReader(config).groups()
+    other = WithheldReader(config, 'other')
+    assert other.groups() == ('other', [dict(kind='body', reason='body_anchor_keypoint_rules', count=1)])
+    assert [r['id'] for r in other.page()[0]] == ['other-scope-body']
+    reader = WithheldReader(config, 'scope')
+    assert [r['id'] for r in reader.page()[0]] == ['outside-rejected']
+    with FaceDatabase(config.database) as state:
+        activate(state.connection, original)
+        state.connection.commit()
+    rows, _ = reader.page(kind='body')
+    assert len(rows) == 6 and all(r['scan'] == original['id'] for r in rows)
+    assert 'withheld-body' not in {r['id'] for r in rows}
+
+
+def test_face_only_database_can_open_withheld_view(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from stash_ai.recognition.withheld_inspection import WithheldReader
+    from tests.test_recognition_identity_report import seed
+
+    config, _, _ = seed(tmp_path, version=5)
+    reader = WithheldReader(config)
+    assert reader.groups() == ('scope', [])
+    assert reader.page() == reader.page(kind='body') == ([], False)
+    with closing(sqlite3.connect(config.database)) as db:
+        db.execute('DELETE FROM members')
+        db.execute("UPDATE candidates SET person=NULL,status='withheld'")
+        db.commit()
+    faces, more = reader.page()
+    assert not more and len(faces) == 5 and {r['kind'] for r in faces} == {'face'}
+
