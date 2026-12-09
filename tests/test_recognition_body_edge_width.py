@@ -160,3 +160,55 @@ def test_edge_width_paths_defaults_and_previous_contract(tmp_path):
     assert contract(previous) == contract(current, legacy_edge_width=True) != contract(current)
     assert contract(previous) in compatible_contracts(current)[1:]
     assert person_contract(previous) == person_contract(current, legacy_edge_width=True) != person_contract(current)
+
+
+
+def test_pre_regional_body_inspection_offers_to_collect_current_measurement():
+    from stash_ai.recognition.sharpness_details import describe
+    lines = describe({}, kind='person')
+    assert 'Body edge widths unavailable. Rescan to measure them.' in lines
+    assert not any('regional' in line.lower() for line in lines)
+    archived = dict(regional_detail=dict(layout='silhouette'), regional_sharpness_regions=2, regional_sharpness=14.)
+    assert 'Historical body Regional measurement' in describe(archived, kind='person')
+
+
+
+def test_inspect_loads_verified_vtt_body_edges_with_retained_sam_mask(tmp_path):
+    import hashlib
+    from types import SimpleNamespace
+    from stash_ai.recognition.database import FaceDatabase, encoded
+    from stash_ai.recognition.inspection_crops import VttPreviews
+    from stash_ai.recognition.model_input_quality import body
+    from stash_ai.recognition.retained_body_masks import compress_mask
+    from stash_ai.recognition.sharpness_preview import load as load_preview
+    from tests.test_recognition_identity_inspector import vtt_fixture
+    config, reader, client, _, _, _, _ = vtt_fixture(tmp_path)
+    row = dict(kind='body', id='rejected-body')
+    scope = reader.detail('body', row['id'])['scope']
+    previews = VttPreviews(config, client_factory=lambda: client)
+    try:
+        crop, _ = previews.image('body', row['id'], scope, (None, 'Person crop'))
+        with crop:
+            mask = np.zeros((crop.height, crop.width), bool)
+            mask[5:-5, 5:-5] = True
+            q = body(crop, mask, mask)
+            q.update(sharpness_method='sam_mask', width=crop.width, height=crop.height, keypoints=10,
+                     source_pixel_digest=hashlib.sha256(str(crop.size).encode('ascii')+crop.tobytes()).hexdigest())
+        with FaceDatabase(config.database) as state:
+            db = state.connection
+            db.execute("UPDATE body_observations SET quality=json_set(quality, '$.quality', json(?)) WHERE id=?",
+                       (encoded(q), row['id']))
+            packed = base64.b64encode(np.packbits(mask).tobytes()).decode('ascii')
+            db.execute('INSERT INTO body_quality_masks VALUES (?,?)', (row['id'], compress_mask(packed)))
+            db.commit()
+        measured = reader.detail('body', row['id'])['admission']['sharpness']
+        layers, caption = load_preview(previews, row, scope, measured)
+        assert 'pixels verified' in caption
+        assert [title.split(' ·')[0] for title, _ in layers][-2:] == ['Interior', 'Outline (diagnostic only)']
+        for _, layer in layers:
+            layer.close()
+        hidden = body_collection.inspection_quality(measured,
+            SimpleNamespace(data={'sapiensid': {'storage': {'retain_body_masks': False}}}))
+        assert hidden['sharpness_preview'] is None and hidden['body_edge_width'] == q['body_edge_width']
+    finally:
+        previews.close()

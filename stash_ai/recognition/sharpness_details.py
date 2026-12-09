@@ -76,11 +76,14 @@ def edge_lines(quality):
                'insufficient_edge_support': 'requires 3 spatially separated tiles in each of 2 directions'}
     lines = []
     for key, label in (('interior', 'Interior'), ('outline', 'Outline (diagnostic only)')):
-        region = evidence.get(key) or {}
+        region = evidence.get(key)
+        region = region if isinstance(region, dict) else {}
         width = region.get('width_px')
         result = f'{width:.2f} px' if valid(width) else 'unavailable · '+reasons.get(region.get('reason'), 'missing evidence')
         lines.append(f"{label} · {result} · {region.get('centers', 0)} centers, {region.get('tiles', 0)} tiles")
-        for item in region.get('directions', ()):
+        for item in region.get('directions') or ():
+            if not isinstance(item, dict) or not valid(item.get('width_px')) or not all(k in item for k in ('angle', 'centers', 'tiles')):
+                continue
             lines.append(f"  {item['angle']}° · {item['width_px']:.2f} px · {item['centers']} centers in {item['tiles']} tiles")
     return lines
 
@@ -106,7 +109,7 @@ def regional_lines(quality):
     return lines
 
 
-def describe(quality):
+def describe(quality, *, kind=None):
     lines = ['Sharpness measurements (0-100; higher means sharper)',
              f"Multiscale detail: {value(quality, 'detail_sharpness')} · informative tiles: {value(quality, 'detail_sharpness_tiles', 0)} (requires 2)",
              f"Legacy sharpness: {value(quality, 'sharpness')}",
@@ -116,8 +119,11 @@ def describe(quality):
              'Confidence 0 means the split estimate is unavailable, not zero sharpness.',
              'Confidence measures fit consistency; it is not a calibrated probability or a diagnosis of the blur cause.',
              f"Split status: {'estimated' if estimated(quality) else 'unavailable'}; {reason(quality)}."]
-    if quality.get('body_edge_width'):
+    body = kind in ('person', 'body') or quality.get('sharpness_input_size') == [384, 384] or quality.get('body_edge_width')
+    if body:
         lines.extend(['Body edge widths (10–90% in encoder pixels, smaller is sharper)', *edge_lines(quality)])
+        if quality.get('regional_detail'):
+            lines.extend(['Historical body Regional measurement', *regional_lines(quality)])
     else:
         lines.extend(regional_lines(quality))
     if directional_score(quality) is not None:
@@ -269,4 +275,4 @@ def gate_summary(admission, *, parameters=False):
 def decision_text(admission):
     gates = gate_summary(admission, parameters=True) or 'No sharpness thresholds available for this observation.'
     return '\n'.join([gates, '', 'Recorded measurements (primary input unless labeled otherwise)',
-                      *describe(admission.get('sharpness') or {})])
+                      *describe(admission.get('sharpness') or {}, kind=admission.get('evidence_kind'))])
