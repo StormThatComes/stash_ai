@@ -64,11 +64,11 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
                         assert failure(original_quality, gate) == failure(compact, gate) == expected
                 else:
                     gate = dict(sharpness_mode='detail', min_directional_sharpness=100.)
-                    assert failure(original_quality, gate) == failure(compact, gate) is None
-                detail_score = original_quality.get('detail_sharpness')
-                for threshold in ((detail_score, detail_score + .01) if detail_score is not None else (1.,)):
+                    assert failure(original_quality, gate) == failure(compact, gate) == 'detail_evidence_missing'
+                for threshold in (0., 100.):
                     detail_gate = dict(sharpness_mode='detail', min_sharpness=threshold)
-                    assert failure(original_quality, detail_gate) == failure(compact, detail_gate)
+                    expected = None if split else 'detail_evidence_missing'
+                    assert failure(original_quality, detail_gate) == failure(compact, detail_gate) == expected
                 assert all(compact[key] == value for key, value in retained_split.items())
                 assert failure(json.loads(source['quality']), settings) == failure(compact, settings) == reason
                 assert json.loads(row['quality'])['view_shot'] == json.loads(source['quality'])['view_shot']
