@@ -124,7 +124,7 @@ def test_profile_scan_and_face_roles_show_their_own_score_sources():
     gates = gate_summary(admission)
     assert 'profile face' in gates
     assert 'Face scan · Settings verified against retained policy' in gates
-    assert 'Detail evidence · [FAIL] Directional: 0 supported (requires at least 1)' in gates
+    assert 'Detail evidence · [DISABLED] All applicable detail floors are off. No measurement is required.' in gates
     assert 'Face anchor · Current YAML quality gates' in gates
     assert 'Auxiliary requirement · Legacy fallback · [PASS] Legacy 33 ≥ 25' in gates
     assert 'Anchor requirement · Four-direction face retry · [FAIL] Focus 18 < 35 · [PASS] Motion 80 ≥ 60' in gates

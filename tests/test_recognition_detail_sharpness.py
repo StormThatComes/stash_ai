@@ -46,12 +46,17 @@ def test_one_textured_tile_gives_no_multiscale_estimate():
     ('face', False, 0, 15, 100, None, 'detail_evidence_missing'),
     ('face', False, 0, 0, None, 0, None),
     ('face', False, 0, 0, 0, None, None),
-    ('face', False, 0, 0, None, None, 'detail_evidence_missing'),
-    ('face', True, 0, 15, None, 100, 'detail_evidence_missing'),
+    ('face', False, 0, 0, None, None, None),
+    ('face', False, 0, 0, -1, 200, None),
+    ('face', True, 0, 15, None, 100, None),
+    ('face', True, 0, 15, None, None, None),
+    ('face', True, 8, 0, None, None, 'detail_evidence_missing'),
     ('face', True, 0, 15, 0, 0, None),
     ('body', False, 8, 15, 7, 100, 'directional_sharpness'),
     ('body', False, 8, 15, 8, 0, None),
-    ('body', False, 0, 0, None, 100, 'detail_evidence_missing'),
+    ('body', False, 0, 0, None, 100, None),
+    ('body', False, 0, 15, None, None, None),
+    ('body', False, 8, 0, None, 100, 'detail_evidence_missing'),
     ('body', False, 0, 15, 0, None, None),
 ])
 def test_detail_requires_supported_evidence_in_scan_compact_replay_and_sql(scope, profile, d_floor, r_floor, d, r, reason):
@@ -70,6 +75,18 @@ def test_detail_requires_supported_evidence_in_scan_compact_replay_and_sql(scope
                 assert failure(json.loads(record), settings) == reason
                 result, = db.execute('SELECT '+sql('o', settings)+' FROM (SELECT ? AS quality) o', (record,)).fetchone()
                 assert bool(result) is (reason is None)
+
+
+def test_zero_detail_floors_keep_anchor_views_usable_without_sharpness_measurements():
+    from stash_ai.recognition.config import defaults, validate
+    from stash_ai.recognition.pose_policy import quality_allows
+    from stash_ai.recognition.sharpness_gates import active, policy
+    config = defaults()
+    grouping = config['clustering']
+    grouping.update(anchor_view_matching=True, anchor_sharpness_mode='detail', max_anchor_pose_deviation=None)
+    validate(config)
+    assert not active(policy(grouping, 'anchor_', 'min_anchor_sharpness'))
+    assert quality_allows({}, grouping, anchor=True)
 
 
 def test_face_scan_query_and_anchor_use_their_own_detail_floors():
@@ -179,19 +196,24 @@ def test_detail_mode_ignores_scalar_stage_and_profile_floors_and_versions_old_bo
     settings['sapiensid']['collection'].update(sharpness_mode='detail', min_sharpness=20.)
     _, loaded = effective_data(v2_document(settings))
     q = dict(detail_sharpness=20., sharpness=98., face_profile=True)
-    assert failure(q, loaded['detection']) == 'detail_evidence_missing'
+    assert failure(q, loaded['detection']) is None
     q.update(directional_sharpness=0, directional_sharpness_tiles=2, directional_sharpness_angle=90)
     assert failure(q, loaded['detection']) is None
     assert failure(dict(q, face_profile=False), loaded['detection']) is None
     rows = sharpness_checks(q, loaded['detection'], 'detection.')
-    assert (rows[0]['parameter'], rows[0]['measured'], rows[0]['threshold']) == ('detection.sharpness_mode',1,1)
+    assert (rows[0]['parameter'], rows[0]['measured'], rows[0]['threshold']) == ('detection.sharpness_mode',None,0)
+    assert rows[0]['status'] == 'disabled'
     c = SimpleNamespace(data=settings)
     assert contract(c, legacy_tile_fit=True) in compatible_contracts(c)[1:]
     settings['detection']['profile_min_sharpness'] = 101.
     _, loaded = effective_data(v2_document(settings))
     assert loaded['detection']['profile_min_sharpness'] == 101.
     previous = contract(c, legacy_detail_gate=True)
-    assert previous != contract(c) and previous in compatible_contracts(c)[1:]
+    strict = contract(c, detail_gate_version=2)
+    assert len({previous, strict, contract(c)}) == 3
+    assert {previous, strict} <= set(compatible_contracts(c)[1:])
+    settings['sapiensid']['collection']['min_directional_sharpness'] = 8.
+    assert contract(c) == contract(c, detail_gate_version=2)
 
 
 def test_excluding_body_masks_from_storage_preserves_scores_and_hides_mask_recipe():

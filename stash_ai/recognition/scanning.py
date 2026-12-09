@@ -44,7 +44,8 @@ def scan_identity(config, namespace):
     # A retained settings snapshot identifies the evidence format that wrote it.
     quality_format = 19 if 'min_regional_sharpness' in detection else 18 if 'min_directional_sharpness' in detection else 17
     if detection.get('sharpness_mode') == 'detail':
-        quality_format = 20  # Admission now requires supported directional or regional evidence.
+        # Only a disabled Directional floor can change admission for a face or profile.
+        quality_format = 20 if detection.get('min_directional_sharpness') else 21
     return digest({'namespace': namespace, 'detection': detection,
                    'max_cues': config.data['execution']['max_cues'], 'quality_format': quality_format,
                    'visibility_contract': visibility_contract})

@@ -403,9 +403,9 @@ HELP.update({
 for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum',
                'matching.face.anchors.quality', 'matching.body.anchors'):
     HELP[_scope+'.min_sharpness'] += ' Ignored in detail mode.'
-    detail_help = ('Detail requires a supported Directional measurement, including at a zero floor. '
+    detail_help = ('In detail mode a positive Directional floor requires a supported measurement. Zero disables the gate. '
                    if _scope in ('body.collection', 'matching.body.anchors') else
-                   'Detail requires a supported Directional or frontal Regional measurement, even with zero floors. '
+                   'Detail uses Directional and frontal Regional. A zero floor disables its measurement requirement. '
                    'With positive applicable floors, at least one must be measured and every measured floor must pass. ')
     HELP[_scope+'.sharpness_mode'] = ('Legacy uses min_sharpness. '+detail_help+
         'Split replaces the legacy floor with both component floors '

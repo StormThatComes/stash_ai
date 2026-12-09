@@ -319,7 +319,7 @@ def quality_feedback(db, config, goals, *, priorities=None):
             else:
                 from .sharpness_gates import detail_evidence, policy
                 settings = policy(config.data['clustering'], role+'_', 'min_'+role+'_sharpness')
-                if not detail_evidence(quality, settings):
+                if detail_evidence(quality, settings) == 0:
                     missing.append('detail_evidence_missing')
             if mode in DETAIL_MODES:
                 fields.extend(('clustering.'+role+'_min_'+metric, metric)

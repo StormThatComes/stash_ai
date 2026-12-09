@@ -279,15 +279,24 @@ def complete_candidates(db, scan, policy, context, count, *, exact_memberships=F
     return True
 
 
+def _detail_admission(data):
+    stages = [(data['clustering'], 'auxiliary_'), (data['clustering'], 'anchor_')]
+    if data['sapiensid']['enabled']:
+        stages.append((data['sapiensid']['identities'], 'anchor_'))
+    directional = [settings.get(prefix+'min_directional_sharpness') for settings, prefix in stages
+                   if settings.get(prefix+'sharpness_mode') == 'detail']
+    if not directional:
+        return {}
+    return {'detail_admission': 2 if all(directional) else 3}
+
+
 def matching_policy(config):
     from .context import policy_digest
     from .person_signal import contract
     from .pose_anchor_rules import policy_rules
     from .face_landmark_fallback import policy as fallback_policy
     return policy_digest(config, f'matching-v{MATCHING_FORMAT}-assignment-guards-v1', lambda: {
-        **({'detail_admission': 2} if any(config.data['clustering'].get(r+'_sharpness_mode') == 'detail'
-              for r in ('auxiliary', 'anchor')) or (config.data['sapiensid']['enabled'] and
-              config.data['sapiensid']['identities'].get('anchor_sharpness_mode') == 'detail') else {}),
+        **_detail_admission(config.data),
         **({'assignment_guards': 4} if config.data['sapiensid']['enabled'] else {}),
         **({'hybrid': {'contract': contract(config),
                       'collection_quality':config.data['sapiensid']['collection'],

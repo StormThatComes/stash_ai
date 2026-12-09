@@ -166,7 +166,7 @@ def test_floors_on_full_compact_sql_and_inspect_evidence(mode):
                           {'regional_sharpness_regions':2.5}, {'regional_sharpness_regions':5}):
                 sample = dict(q, **branch, **patch)
                 below_floor = not patch and mode in ('detail','split_with_retry')
-                missing = mode == 'detail' and patch and patch != {'regional_sharpness':15.}
+                missing = mode == 'detail' and patch and patch not in ({'regional_sharpness':15.}, {'face_profile':True})
                 reason = 'regional_sharpness' if below_floor else 'detail_evidence_missing' if missing else None
                 for raw in (json.dumps(sample), compact_quality(json.dumps(sample))):
                     assert failure(json.loads(raw), settings) == reason

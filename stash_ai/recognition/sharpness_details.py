@@ -1,7 +1,7 @@
 """Readable retained blur measurements, separate from admission/advice gates."""
 from itertools import groupby
 
-from .sharpness_gates import SPLIT_MODES, directional_score, estimated, gate_quality, valid
+from .sharpness_gates import SPLIT_MODES, detail_metrics, directional_score, estimated, gate_quality, valid
 from .sharpness_recovery import MODE, usable
 from .split_blur import METHOD
 
@@ -53,7 +53,10 @@ def gate_note(quality, settings):
     if mode == 'edge_width':
         return 'Interior 10–90% edge width in encoder pixels. Smaller is sharper. Missing support skips this check. Outline is diagnostic only.'
     if mode == 'detail':
-        return 'Detail mode requires at least one supported directional or regional measurement at this stage.'
+        metrics = detail_metrics(settings, quality.get('face_profile') is True)
+        if not metrics:
+            return 'All applicable detail floors are off. No measurement is required.'
+        return 'Requires a measured score from '+', '.join(metrics)+'.'
     if mode not in SPLIT_MODES:
         return 'Legacy mode: uses min_sharpness; split measurements are informational.'
     confidence = value(quality, 'sharpness_confidence', 3)
@@ -201,6 +204,8 @@ def comparison(row):
     metric = METRICS[row['sharpness_metric']]
     score, floor = row['measured'], row['threshold']
     if row['sharpness_metric'] == 'detail_evidence':
+        if row['status'] == 'disabled':
+            return row['note']
         metrics = ' or '.join(key.split('_')[0].capitalize() for key in row['metrics'])
         return f'{metrics}: {int(score)} supported (requires at least 1)'
     if row['sharpness_metric'] == 'edge_width_px':

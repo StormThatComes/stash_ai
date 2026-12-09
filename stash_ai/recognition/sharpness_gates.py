@@ -91,13 +91,16 @@ def supported_floors(settings):
 
 
 def detail_metrics(settings, profile=False):
-    """Use enabled applicable floors, or require evidence without a numeric floor."""
+    """Only enabled floors applicable to this observation can require evidence."""
     applicable = ('directional_sharpness',) if profile or 'max_edge_width_px' in settings else tuple(SUPPORTED_SCORES)
-    return tuple(metric for metric in applicable if settings.get('min_'+metric)) or applicable
+    return tuple(metric for metric in applicable if settings.get('min_'+metric))
 
 
 def detail_evidence(quality, settings):
+    """Count supported active measurements. None means this observation needs none."""
     metrics = detail_metrics(settings, quality.get('face_profile') is True)
+    if not metrics:
+        return None
     return sum(SUPPORTED_SCORES[metric](quality) is not None for metric in metrics)
 
 
@@ -124,7 +127,7 @@ def failure(quality, settings):
         cap = settings.get('max_edge_width_px', 0)
         width = interior_width(quality)
         return 'edge_width_px' if cap and width is not None and width > cap else None
-    if settings.get('sharpness_mode') == 'detail' and not detail_evidence(quality, settings):
+    if settings.get('sharpness_mode') == 'detail' and detail_evidence(quality, settings) == 0:
         return 'detail_evidence_missing'
     quality = gate_quality(quality, settings.get('sharpness_mode'))
     for key, metric, floor in floors(quality, settings):
@@ -145,7 +148,7 @@ def requires_pixels(settings):
 def active(settings):
     if settings.get('sharpness_mode') == 'edge_width':
         return bool(settings.get('max_edge_width_px'))
-    return settings.get('sharpness_mode') == 'detail' or bool(requires_pixels(settings) or supported_floors(settings))
+    return bool(requires_pixels(settings) or supported_floors(settings))
 
 
 def sql(alias, settings):
@@ -176,7 +179,7 @@ def sql(alias, settings):
         return f'NOT COALESCE(({measured} AND {width}>{cap!r} AND {width}<=16),0)'
     if settings.get('sharpness_mode') == 'detail':
         def any_supported(profile):
-            return ' OR '.join(_supported_sql(alias, metric) for metric in detail_metrics(settings, profile))
+            return ' OR '.join(_supported_sql(alias, metric) for metric in detail_metrics(settings, profile)) or '1=1'
         frontal, profile = any_supported(False), any_supported(True)
         base = frontal if profile == frontal else (f"CASE WHEN json_type({alias}.quality,'$.face_profile')='true' "
                                                    f"THEN ({profile}) ELSE ({frontal}) END")

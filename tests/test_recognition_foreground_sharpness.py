@@ -71,12 +71,16 @@ def test_unusable_body_mask_cannot_satisfy_collection_or_anchor_sharpness(kind):
         policy=dict(min_person_pixels=1,min_keypoints=1,min_sharpness=10,max_overlap=1)
         measured,reason=quality(image,selected,[selected],policy)
         assert reason=='person_sharpness_mask_unavailable'
-        measured,reason=quality(image,selected,[selected],dict(policy,min_sharpness=0,
-                              sharpness_mode='detail',min_directional_sharpness=8.))
+        detail = dict(policy, sharpness_mode='detail', min_directional_sharpness=0., max_edge_width_px=0.)
+        _, reason = quality(image, selected, [selected], detail)
+        assert reason is None
+        measured,reason=quality(image,selected,[selected],dict(detail,min_directional_sharpness=8.))
     assert reason=='person_detail_evidence_missing' and measured['sharpness']==0
     anchor=defaults();anchor.update(anchor_min_keypoints=1,anchor_min_sharpness=1)
     assert anchor_gate({'quality':measured},anchor)['reason']=='body_anchor_sharpness'
     anchor.update(anchor_sharpness_mode='detail',anchor_min_sharpness=0)
+    assert anchor_gate({'quality':measured},anchor)['eligible']
+    anchor['anchor_min_directional_sharpness'] = 8.
     assert anchor_gate({'quality':measured},anchor)['reason']=='body_anchor_detail_evidence_missing'
 
 
