@@ -164,11 +164,15 @@ class Inspector(Visual, Diagnostics):
         if observation:
             self.entries['observation'].insert(0, observation)
         ttk.Button(bar, text='Search', command=self.search).pack(side='left')
+        self.build_list(panel)
+
+    def build_list(self, panel, *, extra_columns=()):
         left = ttk.Frame(panel)
         left.grid(row=1, column=0, sticky='nsew', padx=(0,8))
-        self.listing = ttk.Treeview(left, show='headings', columns=('scene','cue','kind'), height=15)
-        for name, width in (('scene',70), ('cue',58), ('kind',55)):
-            self.listing.heading(name, text=name.capitalize())
+        columns = (('scene', 'Scene', 70), ('cue', 'Cue', 58), ('kind', 'Kind', 55), *extra_columns)
+        self.listing = ttk.Treeview(left, show='headings', columns=[name for name, _, _ in columns], height=15)
+        for name, label, width in columns:
+            self.listing.heading(name, text=label)
             self.listing.column(name, width=width, stretch=False)
         self.listing.grid(row=0, column=0, sticky='nsew')
         left.rowconfigure(0, weight=1)
@@ -250,13 +254,16 @@ class Inspector(Visual, Diagnostics):
         self.offset, self.filters = 0, filters
         self.page(0)
 
-    def page(self, direction):
-        self.offset = max(0, self.offset + direction * PAGE_SIZE)
+    def clear_page(self):
         self.rows.clear()
         self.listing.delete(*self.listing.get_children())
         self.clear_detail()
         self.prev.state(['disabled'])
         self.next.state(['disabled'])
+
+    def page(self, direction):
+        self.offset = max(0, self.offset + direction * PAGE_SIZE)
+        self.clear_page()
         self.status.set('Loading observations…')
         self.worker.request(partial(self.reader.page, offset=self.offset, **self.filters),
                             self.show_page, self.error)
@@ -264,7 +271,7 @@ class Inspector(Visual, Diagnostics):
     def show_page(self, result):
         rows, more = result
         for row in rows:
-            item = self.listing.insert('', 'end', values=(row['scene'],row['cue'],row['kind']))
+            item = self.listing.insert('', 'end', values=self.row_values(row))
             self.rows[item] = row
         self.prev.state(['!disabled' if self.offset else 'disabled'])
         self.next.state(['!disabled' if more else 'disabled'])
@@ -274,6 +281,9 @@ class Inspector(Visual, Diagnostics):
             self.listing.focus(first)
         else:
             self.status.set('No observations match these filters.')
+
+    def row_values(self, row):
+        return row['scene'], row['cue'], row['kind']
 
     def select(self, _event=None):
         selection = self.listing.selection()
@@ -411,30 +421,35 @@ class Inspector(Visual, Diagnostics):
 
 
 def execute(args, config):
-    scene_mode = args.command == 'inspect-scene'
-    if scene_mode:
+    title = ''
+    if args.command == 'inspect-withheld':
+        from .withheld_inspection import WithheldReader
+        from .withheld_window import WithheldInspector
+        reader = WithheldReader(config, scope=args.scope)
+        inspector = WithheldInspector
+    elif args.command == 'inspect-scene':
         from .scene_inspection import SceneReader
         from .scene_window import SceneInspector
         reader = SceneReader(config, args.scene_id, scope=args.scope)
+        inspector, title = SceneInspector, 'Scene ' + args.scene_id
     else:
         reader = IdentityReader(config, identity_id=args.identity_id, performer_id=args.performer_id, scope=args.scope)
+        if args.command == 'inspect-performer':
+            from .performer_window import PerformerInspector
+            inspector = PerformerInspector
+        else:
+            inspector = Inspector
+            title = 'Performer ' + args.performer_id if args.performer_id else 'Identity ' + args.identity_id
     try:
         root = tk.Tk()
     except tk.TclError as error:
         raise RuntimeError('The identity inspector requires a graphical desktop. Try python -m tkinter.') from error
     try:
-        if scene_mode:
+        previews = None
+        if not getattr(args, 'offline', True):
             from .inspection_crops import VttPreviews
-            window = SceneInspector(root, reader, 'Scene ' + args.scene_id,
-                                    previews=None if args.offline else VttPreviews(config))
-        elif args.command == 'inspect-performer':
-            from .performer_window import PerformerInspector
-            from .inspection_crops import VttPreviews
-            window = PerformerInspector(root, reader, '', args.observation_id,
-                previews=None if args.offline else VttPreviews(config))
-        else:
-            title = 'Performer ' + args.performer_id if args.performer_id else 'Identity ' + args.identity_id
-            window = Inspector(root, reader, title, args.observation_id)
+            previews = VttPreviews(config)
+        window = inspector(root, reader, title, getattr(args, 'observation_id', None), previews=previews)
         def quit_inspectors():
             for child in root.winfo_children():
                 builder = getattr(child, 'solver_builder', None)
