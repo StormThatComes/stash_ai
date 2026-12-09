@@ -118,7 +118,7 @@ def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness')
     if mode == 'detail':
         count = detail_evidence(quality, selected)
         metrics = detail_metrics(selected, quality.get('face_profile') is True)
-        row = check(path+prefix+'sharpness_mode', count, 1, note='Requires a measured score from '+', '.join(metrics)+'.')
+        row = check(path+prefix+'sharpness_mode', count, int(bool(metrics)), enabled=bool(metrics), note=note)
         row.update(sharpness_metric='detail_evidence', sharpness_source='detail', sharpness_role=prefix.rstrip('_'),
                    parameter_requirement=None, metrics=list(metrics))
         rows.append(row)

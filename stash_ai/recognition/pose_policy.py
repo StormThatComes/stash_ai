@@ -68,6 +68,9 @@ def anchor_visibility(grouping):
 
 def restricted(grouping):
     from .sharpness_gates import active, policy
+    # Explicit detail mode still selects the anchor/view policy when its quality cutoffs are off.
+    if grouping.get('anchor_sharpness_mode') == 'detail':
+        return True
     return (active(policy(grouping, 'anchor_', 'min_anchor_sharpness')) or grouping['max_anchor_pose_deviation'] is not None or anchor_visibility(grouping)>0 or
             any(grouping.get(k) is not None for k in ('min_anchor_face_pixels','min_anchor_sharpness')))
 

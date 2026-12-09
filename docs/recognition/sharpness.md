@@ -118,8 +118,12 @@ measured metric with a positive floor must meet it. Equality passes. For
 example, with Directional 8 and Regional 15, a frontal face with Regional 15
 and no Directional measurement passes. Directional 7 rejects the same face.
 
-When all applicable floors are zero, at least one supported measurement is
-still required. An observation with none fails with `detail_evidence_missing`.
+A zero floor disables both the comparison and its measurement requirement. If
+all applicable floors are zero, the observation passes the sharpness gate even
+when both scores are missing. For example, with Directional 0 and Regional 15,
+a frontal face needs Regional, while a profile passes without either score.
+An observation with enabled applicable floors and no supported score for any
+of them fails with `detail_evidence_missing`.
 The scalar `min_sharpness` and face scan override `profile_min_sharpness` have
 no effect in this mode. Inspect shows which measurements could qualify, their
 count, and the comparisons made. Rescan to apply new face or body collection
@@ -226,7 +230,7 @@ axis. The reported count is the number of informative tiles on that axis.
 Inspect Scene and Inspect Performer show the score, angle and tile count. When
 every direction has insufficient support or an older observation lacks this
 measurement, Directional cannot supply evidence for detail admission. Profiles
-and bodies therefore fail in detail mode. In split_with_retry the extra check is skipped. Rescan the scene to record directional
+and bodies therefore fail in detail mode only when their Directional floor is positive. In split_with_retry the extra check is skipped. Rescan the scene to record directional
 evidence for older observations. Calibrate on several scenes including clear
 small faces and profiles as well as examples of motion blur.
 
@@ -400,7 +404,8 @@ The command opens the specified recognition database read-only. It requires mask
 encoder measurements and both sharp and blurred examples in each partition per
 kind. It compares current scan/collection settings with fitted overall, split and detail
 floors and the body edge-width limit. For detail it fits the applicable Directional
-and Regional floors jointly and counts missing evidence as a rejection. It searches integer floors from 0 to 100. Within each training branch
+and Regional floors jointly and counts missing evidence as a rejection only
+when at least one applicable floor is enabled. It searches integer floors from 0 to 100. Within each training branch
 (overall fallback or joint focus/motion), it maximizes rejected blurred examples
 under the sharp-rejection budget. Ties favour fewer rejected sharp examples and
 then lower cutoffs. The tool preserves the configured floors in branches missing

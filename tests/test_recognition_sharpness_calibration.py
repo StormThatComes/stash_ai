@@ -93,7 +93,17 @@ def test_detail_calibration_uses_supported_metrics_and_budgets_for_missing_evide
         assert fitted == {'min_directional_sharpness':5, 'min_regional_sharpness':9}
     else:
         assert fitted == {'min_directional_sharpness':5}
-    assert fit_detail([*rows, missing], kind, 0) == {}
+    disabled = dict(min_directional_sharpness=0)
+    if kind == 'face':
+        disabled['min_regional_sharpness'] = 0
+    assert fit_detail([*rows, missing], kind, 0) == disabled
+    off = score([missing], dict(sharpness_mode='detail', **disabled), kind)
+    assert off['labels']['sharp']['rejected'] == 0
+    assert off['measurements'] == {'detail_disabled':1}
+    if kind == 'face':
+        profile = ('sharp_profile', dict(missing[1], face_profile=True))
+        assert fit_detail([*rows, profile], kind, 0) == dict(min_directional_sharpness=0, min_regional_sharpness=9)
+        assert score([profile], dict(sharpness_mode='detail', min_regional_sharpness=9), kind)['labels']['sharp_profile']['rejected'] == 0
     settings = dict(sharpness_mode='detail', min_sharpness=100, **fitted)
     if kind == 'body':
         settings['max_edge_width_px'] = 0

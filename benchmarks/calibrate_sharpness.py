@@ -103,12 +103,12 @@ def fit_detail(rows, kind, max_sharp_reject_rate):
     for label, quality in rows:
         d = directional_score(quality)
         if kind == 'body' or quality.get('face_profile') is True:
-            passed = (d is not None) & (directional <= (d or 0))
+            passed = directional <= (d or 0)
         else:
             r = regional_score(quality)
             enabled = (directional > 0) | (regional > 0)
             measured = ((directional > 0) & (d is not None)) | ((regional > 0) & (r is not None))
-            passed = np.where(enabled, measured, d is not None or r is not None)
+            passed = ~enabled | measured
             if d is not None:
                 passed &= directional <= d
             if r is not None:
@@ -116,8 +116,7 @@ def fit_detail(rows, kind, max_sharp_reject_rate):
         rejected[int(label in SHARP)] += ~passed
     blur, sharp = rejected
     allowed = sharp <= max_sharp_reject_rate * sum(label in SHARP for label, _ in rows)
-    if not allowed.any():
-        return {}
+    # Zero applicable floors always admit every sample, including missing evidence.
     allowed &= blur == blur[allowed].max()
     allowed &= sharp == sharp[allowed].min()
     choices = np.argwhere(allowed)
@@ -147,7 +146,8 @@ def score(rows, settings, kind):
         missing_body_interior = kind == 'body' and quality['sharpness_pixels'] == 0 and requires_pixels(settings)
         counts[label]['rejected'] += int(missing_body_interior or failure(quality, settings) is not None)
         if settings['sharpness_mode'] == 'detail':
-            source = 'detail' if detail_evidence(quality, settings) else 'detail_unavailable'
+            count = detail_evidence(quality, settings)
+            source = 'detail_disabled' if count is None else 'detail' if count else 'detail_unavailable'
         else:
             source, _ = measurements(quality, settings['sharpness_mode'])
         sources[source] += 1
