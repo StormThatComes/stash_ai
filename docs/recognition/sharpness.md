@@ -139,45 +139,62 @@ minimum of 35 even if it passes a motion minimum of 60. The settings label
 identifies the policy used for the comparison. The YAML paths and recorded
 measurements, including the diagnostic portrait scores, appear in the Sharpness tab.
 
-### Regional fine-detail floor
+### Body edge width
+
+Use `sharpness_mode: edge_width` independently at `body.collection` and
+`matching.body.anchors`. The stage compares the measured interior width with
+`max_edge_width_px`. A width equal to the limit passes. A larger width rejects
+the observation at that stage. The default limit of 0 disables the comparison.
+The default mode remains `legacy`.
+
+The measurement uses the 384×384 SapiensID lattice. Within the foreground it
+follows isolated brightness transitions and measures the distance between 10%
+and 90% of the local contrast. It subtracts a shared local illumination slope
+and checks noise, contrast, monotonicity and plateaus on both sides. A profile
+and its smoothing footprint must fit entirely inside valid foreground pixels.
+Each 32px tile needs two separate 4px cells. A direction needs three tiles
+spanning at least three tile positions along one axis. When two or more
+directions qualify, the result is the widest of their median tile widths.
+This makes a supported direction of motion blur visible in the aggregate.
+
+Bare skin, flat cloth, a small logo, missing masks and disabled mask use can all
+leave the interior width unavailable. In this case the stage skips its sharpness
+comparison. Pixel size, keypoints, overlap and other admission rules still apply.
+There is no conversion between these widths and the 0–100 detail scores.
+
+The outline has a separate diagnostic width. Its profiles cross the outer SAM
+contour on source luminance before background replacement, within the real crop
+footprint. A contour can belong to an occluding person. Only interior evidence
+participates in admission, even when the outline is the only supported signal.
+
+Rerun recognition to collect measurements for older scenes. In **Inspect Scene**
+or **Inspect Performer**, open **Decision details → Sharpness inputs** to see
+the selected edge centers, orientations and transition widths. The **Sharpness**
+tab lists per-direction widths, center and tile counts and the limit applied at
+each stage. Pixel overlays require retained body masks and the matching VTT cue.
+Overlay widths are rounded to quarter pixels. Thresholds use the stored float.
+The numerical measurements survive disabled mask retention. Compare several
+sharp and blurred VTT crops at the same encoder scale when choosing a limit.
+`python -m benchmarks.benchmark_body_edge_width` runs the paired blur controls
+and reports availability alongside widths.
+
+### Frontal face regional fine-detail floor
 
 `min_regional_sharpness` checks how much fine detail survives in separate parts
-of a frontal face or a body. Use it alongside `min_sharpness` in `detail` mode.
-Faces also support this floor in `split_with_retry`, including when the primary
-split, four-direction retry, or overall fallback supplies the other score.
-Each enabled minimum must pass. The shipped template suggests **15 for face
-scan admission** and **10 for body collection** when using these modes. A zero
-or omitted setting disables the check at that stage. The template's initial
-mode is `legacy`. The two matching face stages and matching body anchors have
-their own floors, initially zero.
+of a frontal face. It applies alongside `min_sharpness` in `detail` mode and
+alongside the active primary, retry or fallback score in `split_with_retry`.
+The shipped face scan template suggests **15**. The matching face floors default
+to zero. Older configurations may specify a body Regional floor. Current body
+admission ignores it and Inspect can still display historical region evidence.
 
-- **Frontal faces** use four ellipses on the aligned 112×112 input, one at each
-  eye, one at the nose and one at the mouth. The visibility support is the same
-  one used for that observation's encoder measurement. Profiles skip this check.
-- **Bodies** use disjoint neighborhoods of the surviving head, torso, arm and
-  leg keypoints on the 384×384 SapiensID input. With mask-based measurement,
-  if fewer than two pose regions have enough covered pixels, the estimator
-  splits the tight foreground mask into quadrants. With crop-based measurement,
-  insufficient pose geometry leaves the regional score unavailable. Padding,
-  mask holes and artificial encoder-mask outlines are excluded.
-- **Measurement** compares central-gradient energy before and after a 3-tap
-  binomial blur, with local noise correction on both energies. The full 5×5
-  pixel footprint must have encoder support. A region needs at least 32
-  eligible centers covering at least 25% of its area and signal above the
-  noise floor. The score is the median across at least two informative regions
-  (0–100, higher is sharper). Sparse or old evidence skips this extra check.
-
-After updating, rerun recognition for existing scenes. In **Inspect Scene** or
-**Inspect Performer**, open **Decision details → Sharpness inputs** for the
-colored eligible centers, scores and coverage of individual regions. The
-**Sharpness** tab also shows the stage, threshold and pass/fail comparison.
-Directional sharpness remains useful for motion smear along one axis.
-
-Run `python -m benchmarks.benchmark_regional_sharpness` for paired original
-and synthetically blurred body inputs from the repository's annotated photos.
-The output includes availability, score changes and threshold crossings for
-whole person crops and partial limb masks. Calibrate on held-out VTT scenes
-before choosing production floors.
+Four ellipses on the aligned 112×112 input cover the eyes, nose and mouth.
+Profiles skip this check. Measurement compares central-gradient energy before
+and after a 3-tap binomial blur with local noise correction on both energies.
+The full 5×5 footprint must have encoder support. A region needs at least 32
+eligible centers covering at least 25% of its area and signal above the noise
+floor. The score is the median across at least two informative regions (0–100,
+higher is sharper). Sparse or old evidence skips this extra check. In Inspect,
+**Decision details → Sharpness inputs** shows eligible centers and coverage.
 
 ### Directional detail floor
 

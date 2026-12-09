@@ -202,7 +202,7 @@ def test_body_sharpness_contract_refresh_preserves_previous_mask_overlap_banks()
     previous=person_contract(config,legacy_foreground_sharpness=True)
     assert previous!=person_contract(config)
     collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness'):collection.pop(key)
+    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px'):collection.pop(key)
     old=digest(['independent-person-v4-independent-torso',previous,collection])
     assert old in compatible_contracts(config)[1:] and old!=contract(config)
 

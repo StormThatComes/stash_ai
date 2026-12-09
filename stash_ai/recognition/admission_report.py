@@ -109,7 +109,7 @@ class Policies:
 
 
 def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness'):
-    from .sharpness_gates import SPLIT_MODES, SUPPORTED_SCORES, floors, gate_quality, policy
+    from .sharpness_gates import SPLIT_MODES, SUPPORTED_SCORES, floors, gate_quality, interior_width, policy
     selected = dict(settings) if not prefix else policy(settings, prefix, legacy)
     note = gate_note(quality, selected)
     mode = selected.get('sharpness_mode', 'legacy')
@@ -127,7 +127,10 @@ def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness')
                 source = 'legacy_fallback'
             else:
                 source = 'split_primary' if effective is quality else 'split_retry'
-        if metric in SUPPORTED_SCORES:
+        if metric == 'edge_width_px':
+            measured = interior_width(quality)
+            row = check(path+parameter, measured, floor, '<=', enabled=bool(floor) and measured is not None, note=note)
+        elif metric in SUPPORTED_SCORES:
             measured = SUPPORTED_SCORES[metric](quality)
             row = check(path+parameter, measured, floor, enabled=measured is not None)
             if metric == 'regional_sharpness':

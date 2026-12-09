@@ -10,7 +10,7 @@ import sqlite3
 import numpy as np
 
 from stash_ai.recognition.config import load
-from stash_ai.recognition.sharpness_gates import estimated, failure, gate_quality, requires_pixels, valid
+from stash_ai.recognition.sharpness_gates import estimated, failure, gate_quality, interior_width, requires_pixels, valid
 from stash_ai.recognition.sharpness_policy import INPUT_SPACE
 from stash_ai.recognition.sharpness_recovery import COMPONENTS, MODE
 
@@ -62,6 +62,9 @@ def read_labels(db, labels):
 
 
 def measurements(quality, mode):
+    if mode == 'edge_width':
+        width = interior_width(quality)
+        return ('edge_width', (width,)) if width is not None else ('edge_width_unavailable', ())
     if mode == 'detail':
         score = quality.get('detail_sharpness')
         return ('detail', (score,)) if valid(score) and score <= 100 else ('detail_unavailable', ())
@@ -95,6 +98,21 @@ def fit(rows, fields, max_sharp_reject_rate):
     return dict(zip(fields, map(int, cutoffs), strict=True))
 
 
+def fit_width(rows, max_sharp_reject_rate):
+    """Fit an inclusive upper limit at .01 encoder px, counting abstentions as passes."""
+    widths = {label: sorted(width for name, q in rows if (name in SHARP) == label
+                            and (width := interior_width(q)) is not None) for label in (True, False)}
+    if not all(widths.values()):
+        return {}
+    caps = np.arange(1, 1601)/100
+    sharp_rejected = len(widths[True])-np.searchsorted(widths[True], caps, side='right')
+    blur_rejected = len(widths[False])-np.searchsorted(widths[False], caps, side='right')
+    allowed = sharp_rejected <= max_sharp_reject_rate*sum(name in SHARP for name, _ in rows)
+    best = blur_rejected[allowed].max()
+    # Among equal rejection counts, the widest limit is the most permissive.
+    return {'max_edge_width_px': float(caps[allowed & (blur_rejected == best)][-1]) if best else 0.}
+
+
 def score(rows, settings, kind):
     counts, sources = defaultdict(Counter), Counter()
     for label, quality in rows:
@@ -116,6 +134,8 @@ def calibrate(groups, data, max_sharp_reject_rate):
                     'min_focus_sharpness', 'min_motion_sharpness')}
         for key in ('min_directional_sharpness', 'min_regional_sharpness'):
             baseline[key] = settings.get(key, 0.)
+        if kind == 'body':
+            baseline['max_edge_width_px'] = settings.get('max_edge_width_px', 0.)
         if kind == 'face':
             baseline['profile_min_sharpness'] = settings['profile_min_sharpness']
         result = {'configured': dict(settings=baseline, holdout=score(partitions['holdout'], baseline, kind))}
@@ -142,6 +162,11 @@ def calibrate(groups, data, max_sharp_reject_rate):
             candidate.update(fitted)
             result[mode] = dict(fitted=fitted, settings=candidate, train=score(partitions['train'], candidate, kind),
                                 holdout=score(partitions['holdout'], candidate, kind))
+        if kind == 'body':
+            fitted = fit_width(partitions['train'], max_sharp_reject_rate)
+            candidate = dict(baseline, sharpness_mode='edge_width', **fitted)
+            result['edge_width'] = dict(fitted=fitted, settings=candidate, train=score(partitions['train'], candidate, kind),
+                                        holdout=score(partitions['holdout'], candidate, kind))
         report[kind] = result
     return report
 

@@ -122,7 +122,7 @@ class DiagnosticWindow:
 
         frame = ttk.Frame(self.tabs)
         self.tabs.add(frame, text='Sharpness inputs')
-        from .sharpness_details import regional_lines, value
+        from .sharpness_details import edge_lines, regional_lines, value
         body = self.row and self.row['kind'] == 'body'
         kind = 'Body' if body else ('Profile face' if quality.get('face_profile') else 'Frontal face' if quality.get('face_profile') is False else 'Face')
         status = ttk.Label(frame, wraplength=950)
@@ -152,11 +152,19 @@ class DiagnosticWindow:
             retry = quality.get('face_edge_retry')
             if isinstance(retry, dict):
                 scores += f" · Retry focus {value(retry, 'focus_sharpness')} / motion {value(retry, 'motion_sharpness')}"
-            scores += f" · Regional {value(quality, 'regional_sharpness')}"
+            edges = quality.get('body_edge_width')
+            if body and edges:
+                for key, label in (('interior', 'Interior width'), ('outline', 'Outline (diagnostic)')):
+                    measured = (edges.get(key) or {}).get('width_px')
+                    scores += f' · {label} ' + ('unavailable' if measured is None else f'{measured:.2f} px')
+            elif not body or quality.get('regional_detail'):
+                scores += f" · Regional {value(quality, 'regional_sharpness')}"
             status.configure(text=f'{kind} · {scores}\n{caption}')
             panel.configure(state='normal')
             self.sharpness_photos = []
             for label, image in images:
+                if label.startswith('Interior ·'):
+                    panel.insert('end', '\n'.join(edge_lines(quality))+'\n')
                 if label.startswith('Regional ·'):
                     panel.insert('end', '\n'.join(regional_lines(quality))+'\n')
                 photo = ImageTk.PhotoImage(image, master=self.window)

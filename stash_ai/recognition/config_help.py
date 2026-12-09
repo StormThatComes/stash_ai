@@ -405,9 +405,9 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
     HELP[_scope+'.sharpness_mode'] = ('legacy uses min_sharpness. detail applies min_sharpness to multiscale detail (0..100). split replaces that floor with both component floors '
         'when the local blur fit is reliable; otherwise min_sharpness remains the fallback. '
         'Modes apply independently at each admission stage. Default legacy; calibrate on real VTT crops.')
-    HELP[_scope+'.min_regional_sharpness'] = ('Minimum median fine detail across at least two supported frontal face or body regions (0..100). '
+    HELP[_scope+'.min_regional_sharpness'] = ('Minimum median fine detail across at least two supported frontal face regions (0..100). '
         'Applies in detail and face split_with_retry modes. Profiles and insufficient or older evidence skip this check. '
-        '0 disables it. Calibrate face and body separately.')
+        '0 disables it.')
     HELP[_scope+'.min_directional_sharpness'] = ('Minimum weakest supported directional detail (0..100) in detail or split_with_retry mode. '
         'Uses the primary input even after a face retry. A direction needs two informative 32px tiles. '
         'Missing evidence skips this extra comparison. 0 disables it.')
@@ -418,3 +418,10 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
 
 for _scope in ('face.quality', 'matching.face.samples.minimum', 'matching.face.anchors.quality'):
     HELP[_scope+'.sharpness_mode'] += ' split_with_retry also accepts a reliable four-direction masked face retry.'
+
+for _scope in ('body.collection', 'matching.body.anchors'):
+    HELP[_scope+'.sharpness_mode'] += ' edge_width uses max_edge_width_px on supported foreground transitions.'
+    HELP[_scope+'.max_edge_width_px'] = ('Maximum interior 10–90% transition width in pixels on the 384px SapiensID input. '
+        'Only used in edge_width mode. A missing mask or insufficient distributed edges skips the check. '
+        '0 disables. The outline is diagnostic only.')
+    HELP[_scope+'.min_regional_sharpness'] = 'Historical body Regional setting retained for older scans. Current body measurements use other modes.'

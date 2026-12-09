@@ -119,7 +119,7 @@ def test_previous_body_contract_is_frozen_and_new_policy_invalidates_matching():
     data = defaults(); data['sapiensid']['enabled'] = True
     config = SimpleNamespace(data=data)
     old_collection = {k:v for k,v in data['sapiensid']['collection'].items()
-                      if k not in ('enabled','sharpness_mode','min_focus_sharpness','min_motion_sharpness','min_directional_sharpness', 'min_regional_sharpness')}
+                      if k not in ('enabled','sharpness_mode','min_focus_sharpness','min_motion_sharpness','min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px')}
     old = digest(['independent-person-v10-model-input-sharpness',
                   person_contract(config, legacy_split_sharpness=True), old_collection])
     assert old in compatible_contracts(config)[1:] and old != contract(config)

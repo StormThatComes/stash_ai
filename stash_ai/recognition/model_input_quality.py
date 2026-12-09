@@ -157,17 +157,41 @@ def body_input(image, mask, encoder_mask, resize, prepare):
     return gray, valid
 
 
+def body_edge_luminance(image, resize, gray, masked_input):
+    if not masked_input:
+        return gray
+    from .sapiensid_v1 import preprocess
+    from .sharpness_preview import body_luminance
+    return body_luminance(preprocess(image, resize)[0]).numpy()
+
+
+def _body_edges(image, mask, encoder_mask, resize, pixels, support, recipe):
+    import torch
+    from .body_edge_width import empty, measure
+    from .sapiensid_v1 import square_resize
+    from .sharpness_gates import BODY_EDGE_METHOD
+    from .sharpness_preview import edge_recipe
+    if mask is None:
+        return dict(method=BODY_EDGE_METHOD, interior=empty('mask_unavailable'), outline=empty('mask_unavailable'))
+    source_mask = torch.from_numpy(np.array(mask, dtype=np.float32))[None]
+    silhouette = square_resize(source_mask, fill=0, resize=resize)[0].numpy() >= .5
+    footprint = square_resize(torch.ones_like(source_mask), fill=0, resize=resize, support=True)[0].numpy() >= 1-1e-6
+    raw = body_edge_luminance(image, resize, pixels, encoder_mask is not None)
+    evidence, marks = measure(raw, support, footprint, silhouette)
+    recipe['body_edges'] = edge_recipe(raw, marks)
+    return evidence
+
+
 def body(image, mask=None, encoder_mask=None, resize=BodyResize(), *, points=None):
+    """Measure body pixels. The historical points argument is accepted for callers of the Regional API."""
     import torch
     from .sapiensid_v1 import quality_input
     from .sharpness_preview import body_recipe
     gray, valid = body_input(image, mask, encoder_mask, resize, quality_input)
     value = records(batch(gray[None], valid[None], torch).tolist(), diagnostics=True)[0]
-    from . import regional_sharpness
     pixels, support = gray.numpy(), valid.numpy()
-    layout = regional_sharpness.body_layout(points, image.size, resize, support if mask is not None else None)
-    value.update(regional_sharpness.measure(pixels, support, layout))
     preview = body_recipe(pixels, support, mask is not None, encoder_mask is not None, resize)
-    return dict(value, sharpness_preview=dict(preview, regional_layout=layout),
+    evidence = _body_edges(image, mask, encoder_mask, resize, pixels, support, preview)
+    return dict(value, sharpness_preview=preview, body_edge_width=evidence,
                 sharpness_space=SPACE, sharpness_input_size=[384, 384],
                 sharpness_source_size=list(image.size), sharpness_scale=384/resize.square_side(*image.size))

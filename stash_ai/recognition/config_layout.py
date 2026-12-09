@@ -48,7 +48,7 @@ _GROUPS = (
     ('body', 'sapiensid', 'enabled'),
     ('body.encoder', 'sapiensid.model', 'variant upscale downscale source_directory checkpoint_directory model_yaml_sha256'),
     ('body.encoder', 'sapiensid.execution', 'batch_size'),
-    ('body.collection', 'sapiensid.collection', 'enabled min_person_pixels min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_directional_sharpness min_regional_sharpness min_keypoints max_overlap'),
+    ('body.collection', 'sapiensid.collection', 'enabled min_person_pixels min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_directional_sharpness min_regional_sharpness max_edge_width_px min_keypoints max_overlap'),
     ('body.collection', 'sapiensid', 'max_head_landmark_error'),
 
     ('matching.face', 'recognition', 'metric match_threshold ambiguity_margin'),
@@ -82,7 +82,7 @@ _GROUPS = (
      'min_appearance_distance'),
     ('matching.body.anchors', 'sapiensid.identities',
      'min_keypoints=anchor_min_keypoints min_person_pixels=anchor_min_person_pixels '
-     'min_sharpness=anchor_min_sharpness sharpness_mode=anchor_sharpness_mode min_focus_sharpness=anchor_min_focus_sharpness min_motion_sharpness=anchor_min_motion_sharpness min_directional_sharpness=anchor_min_directional_sharpness min_regional_sharpness=anchor_min_regional_sharpness'),
+     'min_sharpness=anchor_min_sharpness sharpness_mode=anchor_sharpness_mode min_focus_sharpness=anchor_min_focus_sharpness min_motion_sharpness=anchor_min_motion_sharpness min_directional_sharpness=anchor_min_directional_sharpness min_regional_sharpness=anchor_min_regional_sharpness max_edge_width_px=anchor_max_edge_width_px'),
     ('matching.body.anchors.keypoint_rules', 'sapiensid.identities.anchor_keypoint_rules', 'all any'),
     ('matching.body.anchors.face_landmark_fallback', 'sapiensid.identities.anchor_face_landmark_fallback',
      'enabled points min_face_score max_eye_pose_deviation'),

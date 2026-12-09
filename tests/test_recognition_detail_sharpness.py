@@ -100,7 +100,7 @@ def test_body_preview_matches_measured_square_with_padding_and_encoder_mask(mask
             rgb[~mask] = 127
         expected = body_luminance(preprocess(Image.fromarray(rgb), resize)[0]).numpy()
         np.testing.assert_array_equal(images[0][1], display_pixels(expected))
-        assert [label.split(' ·')[0] for label, _ in images] == ['Encoder luminance', 'Primary', 'Regional']
+        assert [label.split(' ·')[0] for label, _ in images] == ['Encoder luminance', 'Primary', 'Interior', 'Outline (diagnostic only)']
     assert all(image.size == (384,384) for _, image in images)
 
 

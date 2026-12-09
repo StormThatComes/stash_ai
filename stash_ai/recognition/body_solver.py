@@ -2,8 +2,8 @@
 from .body_identity import enabled,available
 from .body_global import banks
 from .merge_report_policy import _floor
-from .threshold_boundaries import sides
-from .body_parameters import active
+from .threshold_boundaries import at_or_above, sides
+from .body_parameters import EDGE_WIDTH, active
 from .face_landmark_fallback import body_face_sql
 
 
@@ -47,7 +47,7 @@ def options_and_quality(db,config,goals,*,frozen_goals=None):
                 (('keypoints','sapiensid.identities.anchor_min_keypoints'),
                  ('sharpness','sapiensid.identities.anchor_min_sharpness'),('pixels',PIXEL_PARAMETER))]
         import json
-        from .sharpness_gates import SUPPORTED_SCORES, estimated
+        from .sharpness_gates import SUPPORTED_SCORES, estimated, interior_width
         raw = json.loads(row['quality']) if isinstance(row['quality'],str) else row['quality']
         quality = (raw or {}).get('quality') or {}
         if config.data['sapiensid']['identities'].get('anchor_sharpness_mode')=='split' and estimated(quality):
@@ -55,6 +55,14 @@ def options_and_quality(db,config,goals,*,frozen_goals=None):
             values.extend((quality[field],'sapiensid.identities.anchor_min_'+field) for field in ('focus_sharpness','motion_sharpness'))
         values.extend((read(quality), 'sapiensid.identities.anchor_min_'+metric)
                       for metric, read in SUPPORTED_SCORES.items())
+        width = interior_width(quality)
+        if EDGE_WIDTH in options and width is not None:
+            cap = at_or_above(width)
+            domain = domains[EDGE_WIDTH]
+            options[EDGE_WIDTH].extend(domain.project(v) for v in (round(cap-.000001, 6), cap))
+            if width > parameter(config.data, EDGE_WIDTH):
+                patch[EDGE_WIDTH] = cap
+                joint[EDGE_WIDTH] = max(cap, joint.get(EDGE_WIDTH, cap))
         regional=measured['keypoint_rules']
         for value,key in values:
             if key not in options:continue
