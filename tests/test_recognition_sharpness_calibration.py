@@ -60,3 +60,21 @@ def test_split_thresholds_fit_joint_rejections_and_never_see_holdout():
     assert split['fitted'] == {'min_focus_sharpness': 5, 'min_motion_sharpness': 6}
     assert split['holdout']['labels']['sharp']['rejected'] == 1
     assert split['holdout']['labels']['motion']['rejected'] == 0
+
+
+
+def test_body_edge_width_calibration_uses_an_upper_limit_and_counts_abstentions():
+    from benchmarks.calibrate_sharpness import fit_width, score
+    from stash_ai.recognition.sharpness_gates import BODY_EDGE_METHOD
+    def quality(width):
+        region = dict(width_px=width, tiles=4, reason='measured',
+                      directions=[dict(angle=a, width_px=width, tiles=4) for a in (0,90)])
+        return dict(body_edge_width=dict(method=BODY_EDGE_METHOD, interior=region), sharpness_pixels=400)
+    rows = [('sharp', quality(3.127)), ('defocus', quality(6.228)), ('motion', {'sharpness_pixels':0})]
+    assert fit_width(rows, 0) == {'max_edge_width_px': 6.22}
+    assert fit_width(rows[-1:], 0) == {}
+    settings = dict(sharpness_mode='edge_width', max_edge_width_px=6.22, min_sharpness=100)
+    result = score(rows, settings, 'body')
+    assert result['labels']['defocus']['rejected'] == 1
+    assert result['labels']['motion']['rejected'] == result['labels']['sharp']['rejected'] == 0
+    assert result['measurements'] == {'edge_width':2, 'edge_width_unavailable':1}

@@ -319,7 +319,12 @@ masking. With `pose.mask.apply_to.sharpness: false`, the same score uses the ful
 original person crop and does not require a mask. Existing numeric thresholds
 are preserved and must be recalibrated after the update.
 
-If segmentation fails for a particular person, its sharpness is unavailable
+With `sharpness_mode: edge_width`, the stage uses `max_edge_width_px` on
+distributed interior edges. Missing foreground support skips this check. See
+[body edge width](recognition/sharpness.md#body-edge-width) for the units,
+calibration and outline overlay.
+
+For the legacy masked floor, if segmentation fails for a particular person, its sharpness is unavailable
 (`0`, no usable pixels); a positive collection threshold rejects it with
 `person_sharpness_mask_unavailable`, and a positive anchor floor cannot pass.
 This does not discard an independently accepted face. The crop score is retained

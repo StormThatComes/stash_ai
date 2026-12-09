@@ -93,7 +93,7 @@ def joint_locations():
 
 
 @pytest.mark.parametrize('upscale,head', [('bilinear', (193,68)), ('no_upscale', (192,153))])
-def test_body_projects_crop_points_through_the_actual_square_resize(upscale, head):
+def test_historical_body_recipe_replays_pose_regions_through_actual_square_resize(upscale, head):
     size = 73, 120
     resize = BodyResize(upscale)
     points = joint_locations()
@@ -101,10 +101,11 @@ def test_body_projects_crop_points_through_the_actual_square_resize(upscale, hea
     with Image.fromarray(gray).convert('RGB') as image:
         result = body(image, resize=resize, points=points)
         recipe = json.loads(json.dumps(result['sharpness_preview']))
-        layout = recipe['regional_layout']
+        assert 'regional_layout' not in recipe
+        layout = recipe['regional_layout'] = regional.body_layout(points, image.size, resize)
         assert layout['kind'] == 'pose'
         assert tuple(layout['centers'][0][0]) == head
-        assert result['regional_sharpness_regions'] == 4
+        assert 'regional_sharpness_regions' not in result
         assert reconstruct(image, 'body', recipe)[-1][0].startswith('Regional ·')
 
 
@@ -128,7 +129,7 @@ def test_body_sparse_pose_uses_only_a_supported_silhouette_and_skips_duplicate_p
     assert regional.body_layout(None, (384,384), resize)['kind'] == 'unavailable'
 
 
-def test_body_collection_cache_separates_same_pixels_with_different_pose(tmp_path):
+def test_body_collection_shares_same_pixels_and_counts_each_pose(tmp_path):
     from stash_ai.recognition.body_collection import quality
     from stash_ai.recognition.inference_cache import Store, using
     settings = dict(min_person_pixels=1, min_keypoints=0, min_sharpness=0, max_overlap=1.)
@@ -139,12 +140,13 @@ def test_body_collection_cache_separates_same_pixels_with_different_pose(tmp_pat
         full, _ = quality(image,person,[person],settings)
         empty, _ = quality(image,moved,[moved],settings)
         replay, _ = quality(image,person,[person],settings)
-        assert replay == full and full['regional_sharpness'] is not None
-        assert empty['regional_sharpness'] is None
+        assert replay == full
+        assert empty['body_edge_width'] == full['body_edge_width']
+        assert empty['keypoints'] == 0 < full['keypoints']
+        assert full['body_edge_width']['interior']['reason'] == 'mask_disabled'
         missing = dict(person, mask_usage={'sharpness':True})
         unavailable, _ = quality(image,missing,[missing],settings)
-        assert unavailable['regional_sharpness'] is None and unavailable['regional_sharpness_regions'] == 0
-        assert 'mask is missing' in regional_lines(unavailable)[0]
+        assert unavailable['body_edge_width']['interior']['reason'] == 'mask_unavailable'
 
 
 @pytest.mark.parametrize('mode', ['legacy','detail','split','split_with_retry'])
@@ -204,6 +206,7 @@ def test_new_floor_in_existing_yaml_and_previous_body_contract(tmp_path):
     previous = SimpleNamespace(data=defaults())
     previous.data['sapiensid']['enabled'] = True
     previous.data['sapiensid']['collection'].pop('min_regional_sharpness')
+    previous.data['sapiensid']['collection'].pop('max_edge_width_px')
     previous.data['detection'].pop('min_regional_sharpness')
     assert scan_identity(previous, 'test') != scan_identity(current, 'test')
     assert contract(previous) == contract(current, legacy_regional=True)
@@ -211,21 +214,20 @@ def test_new_floor_in_existing_yaml_and_previous_body_contract(tmp_path):
     assert contract(previous) in compatible_contracts(current)[1:]
 
 
-def test_region_gate_reaches_body_collection_and_body_anchors():
+def test_retired_region_floor_is_ignored_by_body_collection_and_body_anchors():
     from stash_ai.recognition.body_collection import quality
     from stash_ai.recognition.config import defaults
     from stash_ai.recognition.person_anchor import anchor_gate
     settings = dict(min_person_pixels=1, min_keypoints=0, min_sharpness=0, max_overlap=1.,
-                    sharpness_mode='detail', min_regional_sharpness=100.)
+                    sharpness_mode='detail', min_regional_sharpness=100., max_edge_width_px=0.)
     gray = texture(120,73).clip(0,255).astype(np.uint8)
     person = dict(bounds=[0,0,73,120], keypoints=joint_locations(), mask_usage={'sharpness':False})
     with Image.fromarray(gray) as image:
         q, reason = quality(image, person, [person], settings)
-    assert reason == 'person_regional_sharpness' and q['regional_sharpness'] < 100
+    assert reason is None and 'regional_sharpness' not in q
+    q.update(regional_sharpness=.1, regional_sharpness_regions=2)  # Previous scan evidence.
     identity = defaults()['sapiensid']['identities']
     identity.update(anchor_sharpness_mode='detail', anchor_min_regional_sharpness=100.,
                     anchor_min_keypoints=0, anchor_min_sharpness=0., anchor_min_person_pixels=None)
     evidence = dict(quality=q, person=person)
-    assert anchor_gate(evidence, identity)['reason'] == 'body_anchor_regional_sharpness'
-    identity['anchor_min_regional_sharpness'] = q['regional_sharpness']
     assert anchor_gate(evidence, identity)['eligible']

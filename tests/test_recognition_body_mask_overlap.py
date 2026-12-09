@@ -167,7 +167,7 @@ def test_contract_refreshes_old_overlap_but_keeps_legacy_banks_recognizable(mask
     previous=person_contract(config,legacy_mask_overlap=True)
     assert pose_contract(config)[1]['quality_mask'] == 'owned-crop-bits-v2'
     collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness'):collection.pop(key)
+    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px'):collection.pop(key)
     old_body=digest(['independent-person-v4-independent-torso',previous,collection])
     assert person_contract(config) != previous
     assert contract(config) != old_body
@@ -177,6 +177,7 @@ def test_contract_refreshes_old_overlap_but_keeps_legacy_banks_recognizable(mask
     assert 'quality_mask' not in pose_contract(config)[1]
     assert person_contract(config,legacy_sharpness=True) == person_contract(config,legacy_mask_overlap=True)
     current_collection=plain(data['sapiensid']['collection']);current_collection.pop('enabled')
+    current_collection.pop('min_regional_sharpness')  # Historical floor excluded from new body collection contracts.
     assert contract(config) == digest(['independent-person-v12-equal-span-sharpness',person_contract(config),current_collection])
 
 

@@ -83,6 +83,8 @@ def test_resized_mask_excludes_holes_and_external_texture(size):
         after = body(image,mask)
     # Display verification covers the full input, including excluded pixels.
     assert before.pop('sharpness_preview')['digest'] != after.pop('sharpness_preview')['digest']
+    # The diagnostic exterior samples real pixels on both sides of the silhouette.
+    assert before.pop('body_edge_width')['interior'] == after.pop('body_edge_width')['interior']
     assert before == after
 
 
@@ -208,6 +210,6 @@ def test_prior_sharpness_space_is_a_frozen_contract_even_without_masks():
     data=defaults();data['sapiensid']['pose']['refinement']['enabled']=False
     config=SimpleNamespace(data=data)
     collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness'):collection.pop(key)
+    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px'):collection.pop(key)
     previous=digest(['independent-person-v9-directional-sharpness',person_contract(config,legacy_input_sharpness=True),collection])
     assert contract(config)!=previous and previous in compatible_contracts(config)[1:]

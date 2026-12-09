@@ -22,6 +22,7 @@ class NumericDomain:
 
 PROBABILITY = NumericDomain(0, 1)
 BATCH = NumericDomain(1, 16, int)
+EDGE_WIDTH = NumericDomain(0, 16)
 SHARPNESS = NumericDomain(0, 100)
 FACE_SHARPNESS = NumericDomain(0, 100000, slider_max=100)
 BODY_SHARPNESS = NumericDomain(0, 1000000, slider_max=100)
@@ -81,6 +82,7 @@ DETECTION_FIELDS = {
     'face.quality.min_sharpness': FACE_SHARPNESS,
     'body.collection.max_head_landmark_error': PROBABILITY,
     'body.collection.min_sharpness': BODY_SHARPNESS,
+    'body.collection.max_edge_width_px': EDGE_WIDTH,
     **{f'{group}.{field}': SHARPNESS for group in ('face.quality', 'body.collection')
        for field in ('min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness')},
     **{f'pose.point_quality.{name}': domain for name, domain in POINTS.items()},

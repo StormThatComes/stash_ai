@@ -4,7 +4,7 @@ import uuid
 import numpy as np
 import pytest
 
-from stash_ai.recognition.body_parameters import LOCAL,GLOBAL,PARAMETERS,QUALITY,SPLIT,DIRECTIONAL,REGIONAL
+from stash_ai.recognition.body_parameters import LOCAL,GLOBAL,PARAMETERS,QUALITY,SPLIT,DIRECTIONAL,EDGE_WIDTH
 from stash_ai.recognition.person_anchor import PIXEL_PARAMETER
 from stash_ai.recognition.body_solver import analyse
 from stash_ai.recognition.database import FaceDatabase,encoded
@@ -17,12 +17,14 @@ from stash_ai.recognition.models import namespace
 from tests.test_recognition_body_integration import seeded
 
 
-@pytest.mark.parametrize('mode,extra', [('legacy', ()), ('split', SPLIT), ('detail', DIRECTIONAL + REGIONAL)])
+@pytest.mark.parametrize('mode,extra', [('legacy', ()), ('split', SPLIT), ('detail', DIRECTIONAL), ('edge_width', (EDGE_WIDTH,))])
 def test_all_retained_body_parameters_reach_search_and_tpe_dimensions(tmp_path, mode, extra):
     c,_,_,_=seeded(tmp_path)
     c.data['sapiensid']['identities'].update(anchor_sharpness_mode=mode,
-        anchor_min_focus_sharpness=23.,anchor_min_motion_sharpness=31.,anchor_min_directional_sharpness=8.,anchor_min_regional_sharpness=10.)
+        anchor_min_focus_sharpness=23.,anchor_min_motion_sharpness=31.,anchor_min_directional_sharpness=8.,anchor_min_regional_sharpness=10.,anchor_max_edge_width_px=4.)
     expected = set(LOCAL + GLOBAL + extra)
+    if mode == 'edge_width':
+        expected.remove('sapiensid.identities.anchor_min_sharpness')
     c.data['sapiensid']['identities']['min_appearance_distance']=4
     c.data['sapiensid']['identities']['anchor_min_person_pixels']=96
     with _open_readonly(c.database) as db:
@@ -84,12 +86,22 @@ def test_tpe_samples_body_quality_and_deduplication_in_their_native_domains(tmp_
 
 
 @pytest.mark.parametrize('gate,value',[
-    ('anchor_min_keypoints',11),('anchor_min_sharpness',101.),('min_appearance_distance',4)])
+    ('anchor_min_keypoints',11),('anchor_min_sharpness',101.),('min_appearance_distance',4),('anchor_max_edge_width_px',3.)])
 def test_solver_repairs_body_gate_with_production_replay(tmp_path,monkeypatch,gate,value):
     from stash_ai.recognition.merge_solver import solve
     from stash_ai.recognition.body_observations import contract
     c,_,ids,_=seeded(tmp_path,vectors=[[1,0]])
     c.data['sapiensid']['global_matching']['enabled']=False
+    if gate == 'anchor_max_edge_width_px':
+        from stash_ai.recognition.sharpness_gates import BODY_EDGE_METHOD
+        c.data['sapiensid']['identities']['anchor_sharpness_mode'] = 'edge_width'
+        width = 4.5678901
+        region = dict(width_px=width, tiles=4, reason='measured',
+                      directions=[dict(angle=a, width_px=width, tiles=4) for a in (0,90)])
+        with FaceDatabase(c.database) as state:
+            state.connection.executemany("UPDATE body_observations SET quality=json_set(quality, '$.quality.body_edge_width', json(?)) WHERE id=?",
+                [(encoded(dict(method=BODY_EDGE_METHOD, interior=region)), oid) for oid in ids[0]])
+            state.connection.commit()
     if gate=='min_appearance_distance':
         with FaceDatabase(c.database) as state:
             for oid,hashed in zip(ids[0],['0','1','3']):
@@ -111,7 +123,10 @@ def test_solver_repairs_body_gate_with_production_replay(tmp_path,monkeypatch,ga
         assert result['status']=='fully_solved'
         changes={r['parameter']:r['proposed'] for r in result['recommendation']['changes']}
         key='sapiensid.identities.'+gate
-        assert changes[key]<value
+        if gate == 'anchor_max_edge_width_px':
+            assert changes[key] >= width
+        else:
+            assert changes[key]<value
         assert evaluate(patched(c,changes),goals,db)['trials']['baseline']['goal_result']['fully_solved']
     assert c.database.read_bytes()==before
 

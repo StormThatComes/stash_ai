@@ -46,7 +46,7 @@ def export(image, admission, directory, name, *, observation, role, rejection):
              (f'Retained rejection: {rejection or "none"}. Exact values and gate boundaries: companion JSON.', '#475467')]
     if admission.get('sharpness'):
         from .sharpness_details import describe
-        lines.extend((line, '#475467') for text in ('', *describe(admission['sharpness']))
+        lines.extend((line, '#475467') for text in ('', *describe(admission['sharpness'], kind=admission.get('evidence_kind')))
                      for line in (wrap(text, width=120) or ['']))
     for group in admission['groups']:
         lines.append(('', '#101828'))

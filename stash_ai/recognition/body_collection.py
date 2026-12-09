@@ -6,7 +6,7 @@ from .encoder_resize import BodyResize
 from .body_observations import contract, identifier
 
 
-def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None, resize=BodyResize(), points=None):
+def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None, resize=BodyResize()):
     left,top,right,bottom=bounds
     with image.crop(bounds) as crop, crop.convert('RGB') as rgb, rgb.convert('L') as gray:
         values=np.asarray(gray,dtype=np.float32)
@@ -14,7 +14,7 @@ def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None, resize=B
         measured=None
         if measure:
             from .model_input_quality import body
-            measured=body(rgb,mask,encoder_mask,resize,points=points)
+            measured=body(rgb,mask,encoder_mask,resize)
             measured['portrait_sharpness']=score(values, mask)
         pixel_digest=hashlib.sha256(str(rgb.size).encode('ascii')+rgb.tobytes()).hexdigest()
         with gray.resize((9,8)) as thumb:
@@ -40,13 +40,13 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
     if mask is not None or packed:
         from .person_geometry import unpack_mask
         encoder_mask = unpack_mask(packed,right-left,bottom-top) if packed else None
-        sharp,pixel_digest,appearance_hash = _pixels(image,bounds,mask,encoder_mask=encoder_mask,resize=resize,points=joints)
+        sharp,pixel_digest,appearance_hash = _pixels(image,bounds,mask,encoder_mask=encoder_mask,resize=resize)
     else:
-        key = 'body-pixels-v10-regional-detail'
+        key = 'body-pixels-v11-edge-width'
         if resize.contract():
             key = [key, resize.contract()]
-        sharp,pixel_digest,appearance_hash=many('body_quality',key,[(image,bounds,joints)],
-            lambda values:[_pixels(pixels,box,resize=resize,points=joints) for pixels,box,joints in values])[0]
+        sharp,pixel_digest,appearance_hash=many('body_quality',key,[(image,bounds)],
+            lambda values:[_pixels(pixels,box,resize=resize) for pixels,box in values])[0]
     source_pixel_digest = pixel_digest
     if packed:
         from .person_geometry import encoder_crop
@@ -55,12 +55,17 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
     if masked_sharpness and mask is None:
         sharp=dict(sharp,crop_sharpness=sharp['sharpness'],sharpness=0.,sharpness_normalized=0.,
                    portrait_sharpness=0.,sharpness_pixels=0, focus_sharpness=None, motion_sharpness=None,
-                   regional_sharpness=None, regional_sharpness_regions=0, regional_detail=None,
                    directional_sharpness=None, directional_sharpness_angle=None, directional_sharpness_tiles=0,
                    detail_sharpness=None, detail_sharpness_tiles=0, sharpness_preview=None,
                    sharpness_confidence=0., sharpness_split_status='unavailable',
                    sharpness_split_reason='mask_unavailable', sharpness_split_diagnostics=None)
-    sharpness=sharp['sharpness']
+    if not masked_sharpness:
+        from .body_edge_width import empty
+        from .sharpness_gates import BODY_EDGE_METHOD
+        sharp = dict(sharp, body_edge_width=dict(method=BODY_EDGE_METHOD,
+                     interior=empty('mask_disabled'), outline=empty('mask_disabled')))
+    else:
+        sharp = dict(sharp)  # Keep the cached pixel measurements independent of this detection.
     sharp['sharpness_method']=('sam_mask' if mask is not None else 'unavailable') if masked_sharpness else 'person_crop'
     from .body_overlap import admission_overlap, measure
     overlaps=measure(person,people,report_above=settings['max_overlap'],masks=masks)

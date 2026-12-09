@@ -69,9 +69,11 @@ def registry(config, changes=None):
             result[f'clustering.min_{role}_{suffix}'] = Domain(low=low, high=high)
     if not config.data['sapiensid']['enabled']:
         result = {k: v for k, v in result.items() if not k.startswith('sapiensid.')}
-    from .body_parameters import active
+    from .body_parameters import EDGE_WIDTH, active
     settings_discount=config.data['sapiensid']['identities'].get('turn_similarity_discount',.06)
+    from .parameter_domains import EDGE_WIDTH as WIDTH_DOMAIN
     special={
+        EDGE_WIDTH: Domain(low=.000001, high=WIDTH_DOMAIN.high, relax=1),
         'sapiensid.identities.scene_match_bonus':Domain(high=.1,relax=1),
         'sapiensid.identities.turn_similarity_discount':Domain(high=max(.1,settings_discount),relax=1),
         'sapiensid.identities.min_support': Domain(int, MIN_SUPPORT, MAX_SUPPORT),

@@ -64,6 +64,34 @@ def body_recipe(gray, valid, masked_region, masked_input, resize):
                 resize=[resize.upscale, resize.downscale])
 
 
+def edge_recipe(raw, marks):
+    return dict(raw_digest=hashlib.sha256(display_pixels(raw)).hexdigest(),
+                interior=_encode(marks[0].tobytes()), outline=_encode(marks[1].tobytes()))
+
+
+def _edge_layers(raw, record):
+    from PIL import ImageDraw
+    from .face_edge_retry import EDGE_COLORS
+    from .split_blur import DIRECTIONS
+    pixels = display_pixels(raw)
+    if hashlib.sha256(pixels).hexdigest() != record['raw_digest']:
+        raise ValueError('Replayed source luminance differs from the body edge measurement.')
+    result = []
+    for key, title in (('interior', 'Interior'), ('outline', 'Outline (diagnostic only)')):
+        marks = _decode(record[key], pixels.size).reshape(pixels.shape)
+        overlay = Image.fromarray(pixels).convert('RGB')
+        draw = ImageDraw.Draw(overlay)
+        for y, x in zip(*np.nonzero(marks), strict=True):
+            direction, quarters = divmod(int(marks[y, x]), 64)
+            dy, dx = DIRECTIONS[direction]
+            half = quarters/(8*np.hypot(dx, dy))
+            draw.line((round(x-half*dx), round(y-half*dy), round(x+half*dx), round(y+half*dy)),
+                      fill=EDGE_COLORS[direction])
+        label = f'{title} · measured centers and 10–90% widths · 0° red, 90° blue, 45° yellow, 135° green'
+        result.append((label, overlay))
+    return result
+
+
 def _layers(pixels, mask, retry, regional=None):
     from .blur_quality import _interior, RADIUS
     from .face_edge_retry import EDGE_COLORS
@@ -139,7 +167,12 @@ def reconstruct(source, kind, record, retry=None, *, body_mask=None):
                 raise ValueError('Replayed body mask differs from the measured support.')
     if hashlib.sha256(pixels).hexdigest() != record['digest']:
         raise ValueError('Replayed luminance differs from the measured input.')
-    return _layers(pixels, support, retry, record.get('regional_layout'))
+    layers = _layers(pixels, support, retry, record.get('regional_layout'))
+    if kind == 'body' and 'body_edges' in record:
+        from .model_input_quality import body_edge_luminance
+        raw = body_edge_luminance(source, BodyResize(up, down), gray.numpy(), owned is not None)
+        layers.extend(_edge_layers(raw, record['body_edges']))
+    return layers
 
 
 def load(previews, row, scope, quality):

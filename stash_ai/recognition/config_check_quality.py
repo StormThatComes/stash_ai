@@ -57,7 +57,7 @@ def _face(c):
 def _pose(c):
     collection, anchor = 'body.collection.', 'matching.body.anchors.'
     for key in ('min_person_pixels', 'min_sharpness', 'min_keypoints'):
-        if key == 'min_sharpness' and (c.value(collection+'sharpness_mode') != c.value(anchor+'sharpness_mode') or any(c.value(scope+'sharpness_mode') == 'split' for scope in (collection, anchor))):
+        if key == 'min_sharpness' and (c.value(collection+'sharpness_mode') != c.value(anchor+'sharpness_mode') or any(c.value(scope+'sharpness_mode') in ('split', 'edge_width') for scope in (collection, anchor))):
             continue
         first, second = collection + key, anchor + key
         if c.value(second) is not None and c.value(second) > 0:

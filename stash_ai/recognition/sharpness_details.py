@@ -14,7 +14,7 @@ REASONS = {
     'inconsistent_edge_widths': 'Directional edge widths disagree with the blur model',
     'mask_unavailable': 'The required foreground mask is unavailable',
 }
-FIELDS = ('regional_sharpness', 'regional_sharpness_regions', 'regional_detail',
+FIELDS = ('body_edge_width', 'regional_sharpness', 'regional_sharpness_regions', 'regional_detail',
           'directional_sharpness', 'directional_sharpness_angle', 'directional_sharpness_tiles', 'face_profile', 'detail_sharpness', 'detail_sharpness_tiles', 'sharpness_preview', 'sharpness_preview_status', 'sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
           'sharpness_split_method', 'sharpness_split_status', 'sharpness_split_reason',
           'sharpness_split_diagnostics', 'sharpness_space', 'sharpness_input_size',
@@ -50,6 +50,8 @@ def gate_note(quality, settings):
     selected = gate_quality(quality, mode)
     if selected is not quality:
         return f"Split uses four-direction face retry. Primary: {reason(quality)}. Retry confidence {value(selected, 'sharpness_confidence', 3)}."
+    if mode == 'edge_width':
+        return 'Interior 10–90% edge width in encoder pixels. Smaller is sharper. Missing support skips this check. Outline is diagnostic only.'
     if mode == 'detail':
         return 'Detail mode uses min_sharpness on the multiscale detail score. A positive floor requires a measured score.'
     if mode not in SPLIT_MODES:
@@ -63,6 +65,27 @@ def gate_note(quality, settings):
         status = retry.get('reason') if isinstance(retry, dict) else 'not retained'
         note += f' Four-direction retry unavailable ({status}).'
     return note
+
+
+def edge_lines(quality):
+    evidence = quality.get('body_edge_width')
+    if not isinstance(evidence, dict):
+        return ['Body edge widths unavailable. Rescan to measure them.']
+    reasons = {'mask_disabled': 'mask use for sharpness was disabled', 'mask_unavailable': 'foreground mask unavailable',
+               'no_outer_contour': 'no exterior silhouette in the crop',
+               'insufficient_edge_support': 'requires 3 spatially separated tiles in each of 2 directions'}
+    lines = []
+    for key, label in (('interior', 'Interior'), ('outline', 'Outline (diagnostic only)')):
+        region = evidence.get(key)
+        region = region if isinstance(region, dict) else {}
+        width = region.get('width_px')
+        result = f'{width:.2f} px' if valid(width) else 'unavailable · '+reasons.get(region.get('reason'), 'missing evidence')
+        lines.append(f"{label} · {result} · {region.get('centers', 0)} centers, {region.get('tiles', 0)} tiles")
+        for item in region.get('directions') or ():
+            if not isinstance(item, dict) or not valid(item.get('width_px')) or not all(k in item for k in ('angle', 'centers', 'tiles')):
+                continue
+            lines.append(f"  {item['angle']}° · {item['width_px']:.2f} px · {item['centers']} centers in {item['tiles']} tiles")
+    return lines
 
 
 def regional_lines(quality):
@@ -86,7 +109,7 @@ def regional_lines(quality):
     return lines
 
 
-def describe(quality):
+def describe(quality, *, kind=None):
     lines = ['Sharpness measurements (0-100; higher means sharper)',
              f"Multiscale detail: {value(quality, 'detail_sharpness')} · informative tiles: {value(quality, 'detail_sharpness_tiles', 0)} (requires 2)",
              f"Legacy sharpness: {value(quality, 'sharpness')}",
@@ -96,7 +119,13 @@ def describe(quality):
              'Confidence 0 means the split estimate is unavailable, not zero sharpness.',
              'Confidence measures fit consistency; it is not a calibrated probability or a diagnosis of the blur cause.',
              f"Split status: {'estimated' if estimated(quality) else 'unavailable'}; {reason(quality)}."]
-    lines.extend(regional_lines(quality))
+    body = kind in ('person', 'body') or quality.get('sharpness_input_size') == [384, 384] or quality.get('body_edge_width')
+    if body:
+        lines.extend(['Body edge widths (10–90% in encoder pixels, smaller is sharper)', *edge_lines(quality)])
+        if quality.get('regional_detail'):
+            lines.extend(['Historical body Regional measurement', *regional_lines(quality)])
+    else:
+        lines.extend(regional_lines(quality))
     if directional_score(quality) is not None:
         lines.append(f"Weakest supported direction: {value(quality, 'directional_sharpness')} at "
                      f"{quality.get('directional_sharpness_angle')}° across {quality.get('directional_sharpness_tiles')} tiles.")
@@ -159,9 +188,9 @@ def describe(quality):
     return lines
 
 
-METRICS = {'regional_sharpness': 'Regional detail', 'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
+METRICS = {'edge_width_px': 'Interior edge width', 'regional_sharpness': 'Regional detail', 'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
            'focus_sharpness': 'Focus', 'motion_sharpness': 'Motion'}
-METHOD_LABELS = {'regional_detail': 'Primary regional measurement', 'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Multiscale detail', 'split_primary': 'Primary split',
+METHOD_LABELS = {'edge_width': 'Body edge width', 'regional_detail': 'Primary regional measurement', 'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Multiscale detail', 'split_primary': 'Primary split',
            'split_retry': 'Four-direction face retry', 'legacy_fallback': 'Legacy fallback'}
 STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxiliary',
           'face_anchor_quality': 'Face anchor', 'independent_person_collection': 'Body collection',
@@ -171,6 +200,16 @@ STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxilia
 def comparison(row):
     metric = METRICS[row['sharpness_metric']]
     score, floor = row['measured'], row['threshold']
+    if row['sharpness_metric'] == 'edge_width_px':
+        if not floor:
+            return f'{metric} · maximum off'
+        if score is None:
+            return f'{metric} unavailable (comparison skipped, maximum {floor:g} px)'
+        operator = '≤' if score <= floor else '>'
+        measured, maximum = f'{score:.4g}', f'{floor:.4g}'
+        if score != floor and measured == maximum:
+            measured, maximum = str(score), str(floor)
+        return f'{metric} {measured} {operator} {maximum} px'
     if row['sharpness_metric'] in ('directional_sharpness', 'regional_sharpness'):
         if score is None:
             return f'{metric} unavailable (comparison skipped, minimum {floor:g})'
@@ -208,7 +247,11 @@ def gate_summary(admission, *, parameters=False):
                 label = f"{role.capitalize()} requirement · {label}"
             if checks[0]['parameter'].endswith('.profile_min_sharpness'):
                 label += ' (profile floor)'
-            scores = ' · '.join(f"[{r['status'].upper()}] {comparison(r)}" for r in checks)
+            def status(row):
+                if row['sharpness_metric'] == 'edge_width_px' and row['threshold'] and row['measured'] is None:
+                    return 'SKIPPED'
+                return row['status'].upper()
+            scores = ' · '.join(f"[{status(r)}] {comparison(r)}" for r in checks)
             lines.append(f'  {label} · {scores}')
             if parameters:
                 lines.append('    ' + ' · '.join(r.get('yaml_parameter', r['parameter']) for r in checks))
@@ -232,4 +275,4 @@ def gate_summary(admission, *, parameters=False):
 def decision_text(admission):
     gates = gate_summary(admission, parameters=True) or 'No sharpness thresholds available for this observation.'
     return '\n'.join([gates, '', 'Recorded measurements (primary input unless labeled otherwise)',
-                      *describe(admission.get('sharpness') or {})])
+                      *describe(admission.get('sharpness') or {}, kind=admission.get('evidence_kind'))])

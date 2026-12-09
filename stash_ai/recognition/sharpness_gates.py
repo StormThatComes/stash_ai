@@ -3,6 +3,8 @@ import math
 
 from . import sharpness_recovery as recovery
 
+BODY_EDGE_METHOD = 'body-edge-width-10-90-v1'
+
 SPLIT_MODES = ('split', recovery.MODE)
 
 DETAIL_MODES = ('detail', recovery.MODE)
@@ -14,7 +16,8 @@ def defaults(prefix=''):
 
 
 def policy(settings, prefix='', legacy='min_sharpness'):
-    return dict(min_sharpness=settings.get(legacy) or 0,
+    edge = {'max_edge_width_px': settings[prefix+'max_edge_width_px']} if prefix+'max_edge_width_px' in settings else {}
+    return dict(min_sharpness=settings.get(legacy) or 0, **edge,
                 **{key: settings.get(prefix+key, value) for key, value in defaults().items()})
 
 
@@ -56,14 +59,40 @@ def regional_score(quality):
 SUPPORTED_SCORES = {'directional_sharpness': directional_score, 'regional_sharpness': regional_score}
 
 
+def interior_width(quality):
+    evidence = quality.get('body_edge_width')
+    if not isinstance(evidence, dict) or evidence.get('method') != BODY_EDGE_METHOD:
+        return None
+    region = evidence.get('interior')
+    if not isinstance(region, dict) or region.get('reason') != 'measured':
+        return None
+    width, directions = region.get('width_px'), region.get('directions')
+    if (not valid(width) or not 0 < width <= 16 or not isinstance(directions, list) or not 2 <= len(directions) <= 4
+            or type(region.get('tiles')) is not int or region['tiles'] < 3):
+        return None
+    angles = set()
+    for item in directions:
+        if not isinstance(item, dict):
+            return None
+        angle, median, tiles = item.get('angle'), item.get('width_px'), item.get('tiles')
+        if (type(angle) is not int or angle not in (0, 45, 90, 135) or angle in angles
+                or not valid(median) or not 0 < median <= width or type(tiles) is not int or not 3 <= tiles <= region['tiles']):
+            return None
+        angles.add(angle)
+    return width if any(item['width_px'] == width for item in directions) else None
+
+
 def supported_floors(settings):
     if settings.get('sharpness_mode') not in DETAIL_MODES:
         return []
     return [('min_'+metric, metric, floor) for metric in SUPPORTED_SCORES
-            if (floor := settings.get('min_'+metric))]
+            if (metric != 'regional_sharpness' or 'max_edge_width_px' not in settings)
+            and (floor := settings.get('min_'+metric))]
 
 
 def floors(quality, settings):
+    if settings.get('sharpness_mode') == 'edge_width':
+        return [('max_edge_width_px', 'edge_width_px', settings.get('max_edge_width_px', 0))]
     return _base_floors(quality, settings) + supported_floors(settings)
 
 
@@ -77,6 +106,10 @@ def _base_floors(quality, settings):
 
 
 def failure(quality, settings):
+    if settings.get('sharpness_mode') == 'edge_width':
+        cap = settings.get('max_edge_width_px', 0)
+        width = interior_width(quality)
+        return 'edge_width_px' if cap and width is not None and width > cap else None
     quality = gate_quality(quality, settings.get('sharpness_mode'))
     for key, metric, floor in floors(quality, settings):
         if metric in SUPPORTED_SCORES and SUPPORTED_SCORES[metric](quality) is None:
@@ -88,15 +121,44 @@ def failure(quality, settings):
 
 
 def requires_pixels(settings):
+    if settings.get('sharpness_mode') == 'edge_width':
+        return False
     return bool(settings.get('min_sharpness') or settings.get('sharpness_mode') in SPLIT_MODES
                 and (settings.get('min_focus_sharpness') or settings.get('min_motion_sharpness')))
 
 
 def active(settings):
+    if settings.get('sharpness_mode') == 'edge_width':
+        return bool(settings.get('max_edge_width_px'))
     return bool(requires_pixels(settings) or supported_floors(settings))
 
 
 def sql(alias, settings):
+    if settings.get('sharpness_mode') == 'edge_width':
+        cap = settings.get('max_edge_width_px', 0)
+        if not cap:
+            return '1=1'
+        def field(name, fn='json_extract'):
+            return f"{fn}({alias}.quality,'$.body_edge_width.{name}')"
+        # Gate predicates are also used by offline SQL replay. Sanitize each
+        # element before reading JSON fields, including malformed text scalars.
+        elements = f"json_each({alias}.quality,'$.body_edge_width.interior.directions')"
+        obj = "CASE WHEN d.type='object' THEN d.value ELSE '{}' END"
+        angle = f"json_extract({obj},'$.angle')"
+        median = f"json_extract({obj},'$.width_px')"
+        tiles = f"json_extract({obj},'$.tiles')"
+        width = field('interior.width_px')
+        count = field('interior.directions','json_array_length')
+        support = (f"(SELECT count(DISTINCT {angle})={count} AND max({median})={width} "
+                   f"FROM {elements} d WHERE json_type({obj},'$.angle')='integer' AND {angle} IN (0,45,90,135) "
+                   f"AND json_type({obj},'$.width_px') IN ('real','integer') AND {median}>0 AND {median}<={width} "
+                   f"AND json_type({obj},'$.tiles')='integer' AND {tiles} BETWEEN 3 AND {field('interior.tiles')})")
+        measured = (f"{field('method')}='{BODY_EDGE_METHOD}' AND {field('interior.reason')}='measured' "
+                    f"AND {field('interior.tiles','json_type')}='integer' AND {field('interior.tiles')}>=3 "
+                    f"AND {field('interior.directions','json_type')}='array' "
+                    f"AND {count} BETWEEN 2 AND 4 AND {support} "
+                    f"AND {field('interior.width_px','json_type')} IN ('integer','real')")
+        return f'NOT COALESCE(({measured} AND {width}>{cap!r} AND {width}<=16),0)'
     base = _base_sql(alias, settings)
     for _, metric, floor in supported_floors(settings):
         score = f"json_extract({alias}.quality,'$.{metric}')"
@@ -140,7 +202,7 @@ def _base_sql(alias, settings):
 
 def validate(settings, name, prefix="", *, face=False):
     from .parameter_domains import SHARPNESS
-    modes = ('legacy', 'detail', *SPLIT_MODES) if face else ('legacy', 'detail', 'split')
+    modes = ('legacy', 'detail', *SPLIT_MODES) if face else ('legacy', 'detail', 'split', 'edge_width')
     if settings.get(prefix+'sharpness_mode', 'legacy') not in modes:
         raise ValueError(name+'.'+prefix+'sharpness_mode must be one of '+', '.join(modes)+'.')
     if settings.get(prefix+'sharpness_mode') == 'detail':
@@ -149,5 +211,8 @@ def validate(settings, name, prefix="", *, face=False):
         for key in keys:
             if settings.get(key) is not None:
                 SHARPNESS.validate(settings[key], name+'.'+key)
+    if not face:
+        from .parameter_domains import EDGE_WIDTH
+        EDGE_WIDTH.validate(settings.get(prefix+'max_edge_width_px', 0), name+'.'+prefix+'max_edge_width_px')
     for key in FIELDS[1:]:
         SHARPNESS.validate(settings.get(prefix+key, 0), name+'.'+prefix+key)

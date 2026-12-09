@@ -21,7 +21,7 @@ CREATE TABLE body_cues (
 
 def defaults():
     from .sharpness_gates import defaults as sharpness_defaults
-    return dict(**sharpness_defaults(), enabled=False, min_person_pixels=64, min_sharpness=10.,
+    return dict(**sharpness_defaults(), enabled=False, min_person_pixels=64, min_sharpness=10., max_edge_width_px=0.,
                 min_keypoints=4, max_overlap=.65)
 
 
@@ -36,10 +36,12 @@ def available(db):
 def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,legacy_mask_quality=False,
               legacy_mask_overlap=True,legacy_foreground_sharpness=True,legacy_drift_mask=True,legacy_mask_prompts=True,
               legacy_pair_fallback=False,legacy_contact_masks=True,legacy_sharpness=True,legacy_input_sharpness=True,
-              legacy_split_sharpness=True,legacy_split_profiles=False,legacy_selective_pose=True,legacy_mask_precision=True,legacy_tile_fit=False,legacy_directional=True,legacy_regional=True):
+              legacy_split_sharpness=True,legacy_split_profiles=False,legacy_selective_pose=True,legacy_mask_precision=True,legacy_tile_fit=False,legacy_directional=True,legacy_regional=True,legacy_edge_width=True):
     from .person_signal import contract as person_contract
     settings=plain(config.data['sapiensid']['collection']);settings.pop('enabled')
-    if legacy_regional:
+    if legacy_edge_width:
+        settings.pop('max_edge_width_px', None)
+    if legacy_regional or not legacy_edge_width:
         settings.pop('min_regional_sharpness', None)
     if legacy_directional:
         settings.pop('min_directional_sharpness', None)
@@ -57,16 +59,19 @@ def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,
                                           legacy_split_sharpness=legacy_split_sharpness,legacy_split_profiles=legacy_split_profiles,
                                           legacy_selective_pose=legacy_selective_pose,
                                           legacy_mask_precision=legacy_mask_precision,legacy_tile_fit=legacy_tile_fit,
-                                          legacy_directional=legacy_directional,legacy_regional=legacy_regional),settings])
+                                          legacy_directional=legacy_directional,legacy_regional=legacy_regional,
+                                          legacy_edge_width=legacy_edge_width),settings])
 
 
-def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False):
+def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False, legacy_edge_width=False):
     legacy_directional = legacy_directional or legacy_tile_fit or legacy_mask_precision
+    legacy_regional = legacy_regional or legacy_directional
     return _contract(config,'independent-person-v12-equal-span-sharpness',legacy_selective_pose=False,legacy_split_sharpness=False,legacy_mask_overlap=False,
                      legacy_foreground_sharpness=False,legacy_drift_mask=False,legacy_mask_prompts=False,
                      legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
                      legacy_mask_precision=legacy_mask_precision, legacy_tile_fit=legacy_tile_fit,
-                     legacy_directional=legacy_directional, legacy_regional=legacy_regional or legacy_directional)
+                     legacy_directional=legacy_directional, legacy_regional=legacy_regional,
+                     legacy_edge_width=legacy_edge_width or legacy_regional or 'max_edge_width_px' not in config.data['sapiensid']['collection'])
 
 
 def compatible_contracts(config):
@@ -89,7 +94,7 @@ def _previous_contracts(config):
     if pose.get('backend') != 'pmpose' and pose.get('refinement', {}).get('enabled'):
         for old_fit in (False, True):
             old_precision.append(contract(config, legacy_mask_precision=True, legacy_tile_fit=old_fit))
-    return [contract(config, legacy_regional=True), contract(config, legacy_directional=True), contract(config, legacy_tile_fit=True), *old_precision, _contract(config,'independent-person-v12-equal-span-sharpness',legacy_split_sharpness=False,
+    return [contract(config, legacy_edge_width=True), contract(config, legacy_regional=True), contract(config, legacy_directional=True), contract(config, legacy_tile_fit=True), *old_precision, _contract(config,'independent-person-v12-equal-span-sharpness',legacy_split_sharpness=False,
                       legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,
                       legacy_mask_prompts=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False),
             _contract(config,'independent-person-v11-split-sharpness',legacy_split_profiles=True,

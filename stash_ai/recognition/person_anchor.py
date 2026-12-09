@@ -42,8 +42,9 @@ def body_gate(row, settings, *, collection=None):
 
 def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
     """Measured pose and sharpness must qualify every body reference route."""
-    from .sharpness_gates import failure, policy
+    from .sharpness_gates import failure, interior_width, policy
     gate=pixel_gate(metadata,settings)
+    mode = settings.get('anchor_sharpness_mode')
     from .pose_anchor_rules import evaluate
     rules=settings.get('anchor_keypoint_rules', {})
     regional=evaluate(rules,None)
@@ -51,7 +52,10 @@ def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
         record=json.loads(metadata) if isinstance(metadata,str) else metadata
         quality=record.get('quality') or {}
         points=quality.get('keypoints')
-        sharpness=quality.get('detail_sharpness' if settings.get('anchor_sharpness_mode') == 'detail' else 'sharpness')
+        sharpness=quality.get('detail_sharpness' if mode == 'detail' else 'sharpness')
+        if mode == 'edge_width':
+            gate['edge_width_px'] = interior_width(quality)
+            sharpness = None
         valid=lambda value:type(value) in (int,float) and math.isfinite(value) and value>=0
         person=record.get('person') or {}
         if 'keypoints' in person:
@@ -91,7 +95,7 @@ def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
             reason=('body_anchor_keypoints_missing' if not valid(points) else
                     'body_anchor_keypoints' if points<settings['anchor_min_keypoints'] else
                     regional['reason'] if not regional['eligible'] else
-                    'body_anchor_sharpness_missing' if not valid(sharpness) and settings.get('anchor_sharpness_mode') != 'detail' else
+                    'body_anchor_sharpness_missing' if not valid(sharpness) and mode not in ('detail', 'edge_width') else
                     'body_anchor_'+blur_failure if blur_failure else None)
     except (ValueError,TypeError,AttributeError,KeyError,OverflowError):
         points=sharpness=None;reason='body_anchor_quality_missing'

@@ -44,10 +44,11 @@ def validate(data):
         return
     # Face-associated hybrid evidence also uses these gates when independent
     # collection/local identities are disabled.
-    active = [path for path, value in (
-        ('sapiensid.collection.min_sharpness', body['collection']['min_sharpness']),
-        ('sapiensid.identities.anchor_min_sharpness', body['identities']['anchor_min_sharpness']),
-    ) if value > 0]
+    active = []
+    for path, settings in (('sapiensid.collection.min_sharpness', body['collection']),
+                           ('sapiensid.identities.anchor_min_sharpness', policy(body['identities'], 'anchor_', 'anchor_min_sharpness'))):
+        if settings.get('sharpness_mode') != 'edge_width' and settings['min_sharpness'] > 0:
+            active.append(path)
     active.extend('sapiensid.collection.'+key for key, _, _ in supported_floors(body['collection']))
     active.extend('sapiensid.identities.anchor_'+key for key, _, _ in
                   supported_floors(policy(body['identities'], 'anchor_', 'anchor_min_sharpness')))
