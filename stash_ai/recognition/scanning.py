@@ -42,10 +42,12 @@ def scan_identity(config, namespace):
     if visibility_contract is None or detection.get('faceocc_logit_threshold') == DEFAULT_FACEOCC_LOGIT_THRESHOLD:
         detection.pop('faceocc_logit_threshold', None)  # Preserve legacy and visibility-disabled scan keys.
     # A retained settings snapshot identifies the evidence format that wrote it.
-    quality_format = 19 if 'min_regional_sharpness' in detection else 18 if 'min_directional_sharpness' in detection else 17
-    if detection.get('sharpness_mode') == 'detail':
-        # Only a disabled Directional floor can change admission for a face or profile.
+    if 'min_texture_sharpness' in detection:
+        quality_format = 22
+    elif detection.get('sharpness_mode') == 'detail':
         quality_format = 20 if detection.get('min_directional_sharpness') else 21
+    else:
+        quality_format = 19 if 'min_regional_sharpness' in detection else 18 if 'min_directional_sharpness' in detection else 17
     return digest({'namespace': namespace, 'detection': detection,
                    'max_cues': config.data['execution']['max_cues'], 'quality_format': quality_format,
                    'visibility_contract': visibility_contract})

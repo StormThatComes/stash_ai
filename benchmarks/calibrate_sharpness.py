@@ -10,7 +10,7 @@ import sqlite3
 import numpy as np
 
 from stash_ai.recognition.config import load
-from stash_ai.recognition.sharpness_gates import estimated, failure, gate_quality, interior_width, requires_pixels, directional_score, regional_score, detail_evidence, valid
+from stash_ai.recognition.sharpness_gates import estimated, failure, gate_quality, interior_width, requires_pixels, directional_score, regional_score, detail_evidence, texture_score, valid
 from stash_ai.recognition.sharpness_policy import INPUT_SPACE
 from stash_ai.recognition.sharpness_recovery import COMPONENTS, MODE
 
@@ -95,11 +95,12 @@ def fit(rows, fields, max_sharp_reject_rate):
     return dict(zip(fields, map(int, cutoffs), strict=True))
 
 
-def fit_detail(rows, kind, max_sharp_reject_rate):
-    """Count rejections at each pair of integer floors, including missing evidence."""
+def fit_detail(rows, kind, max_sharp_reject_rate, *, texture=False):
+    """Fit the enabled integer floors jointly, including the cost of missing evidence."""
     directional = np.arange(101)[:, None]
     regional = np.arange(101 if kind == 'face' else 1)[None, :]
-    rejected = np.zeros((2, directional.size, regional.size), dtype=int)
+    passing = np.zeros((2, 101 if texture else 1, directional.size, regional.size), dtype=int)
+    totals = np.zeros(2, dtype=int)
     for label, quality in rows:
         d = directional_score(quality)
         if kind == 'body' or quality.get('face_profile') is True:
@@ -113,15 +114,25 @@ def fit_detail(rows, kind, max_sharp_reject_rate):
                 passed &= directional <= d
             if r is not None:
                 passed &= regional <= r
-        rejected[int(label in SHARP)] += ~passed
-    blur, sharp = rejected
-    allowed = sharp <= max_sharp_reject_rate * sum(label in SHARP for label, _ in rows)
-    # Zero applicable floors always admit every sample, including missing evidence.
+        group = int(label in SHARP)
+        ceiling = int(texture_score(quality) or 0) if texture else 0
+        passing[group, ceiling] += passed
+        totals[group] += 1
+    # Each row contributes to every texture floor up to its measured score. A
+    # missing measurement contributes only at zero, even if other scores pass.
+    np.cumsum(passing[:, ::-1], axis=1, out=passing[:, ::-1])
+    blur, sharp = totals[:, None, None, None] - passing
+    allowed = sharp <= max_sharp_reject_rate * totals[1]
     allowed &= blur == blur[allowed].max()
     allowed &= sharp == sharp[allowed].min()
     choices = np.argwhere(allowed)
-    d, r = map(int, choices[choices.sum(axis=1).argmin()])
-    return dict(min_directional_sharpness=d, **({'min_regional_sharpness': r} if kind == 'face' else {}))
+    t, d, r = map(int, choices[choices.sum(axis=1).argmin()])
+    result = {'min_directional_sharpness': d}
+    if kind == 'face':
+        result['min_regional_sharpness'] = r
+    if texture:
+        result['min_texture_sharpness'] = t
+    return result
 
 
 def fit_width(rows, max_sharp_reject_rate):
@@ -141,6 +152,7 @@ def fit_width(rows, max_sharp_reject_rate):
 
 def score(rows, settings, kind):
     counts, sources = defaultdict(Counter), Counter()
+    texture_support = Counter()
     for label, quality in rows:
         counts[label]['total'] += 1
         missing_body_interior = kind == 'body' and quality['sharpness_pixels'] == 0 and requires_pixels(settings)
@@ -148,10 +160,18 @@ def score(rows, settings, kind):
         if settings['sharpness_mode'] == 'detail':
             count = detail_evidence(quality, settings)
             source = 'detail_disabled' if count is None else 'detail' if count else 'detail_unavailable'
+            if kind == 'face' and 'min_texture_sharpness' in settings:
+                supported = texture_score(quality) is not None
+                texture_support['measured' if supported else 'unavailable'] += 1
+                if settings['min_texture_sharpness']:
+                    source = 'detail' if supported and count != 0 else 'detail_unavailable'
         else:
             source, _ = measurements(quality, settings['sharpness_mode'])
         sources[source] += 1
-    return dict(labels=counts, measurements=sources)
+    result = dict(labels=counts, measurements=sources)
+    if texture_support:
+        result['texture_support'] = texture_support
+    return result
 
 
 def calibrate(groups, data, max_sharp_reject_rate):
@@ -168,6 +188,7 @@ def calibrate(groups, data, max_sharp_reject_rate):
             baseline['max_edge_width_px'] = settings.get('max_edge_width_px', 0.)
         if kind == 'face':
             baseline['profile_min_sharpness'] = settings['profile_min_sharpness']
+            baseline['min_texture_sharpness'] = settings.get('min_texture_sharpness', 0.)
         result = {'configured': dict(settings=baseline, holdout=score(partitions['holdout'], baseline, kind))}
         for mode in (('legacy', 'split', MODE) if kind == 'face' else ('legacy', 'split')):
             overall, split = [], []
@@ -193,8 +214,15 @@ def calibrate(groups, data, max_sharp_reject_rate):
                                 holdout=score(partitions['holdout'], candidate, kind))
         fitted = fit_detail(partitions['train'], kind, max_sharp_reject_rate)
         candidate = dict(baseline, sharpness_mode='detail', **fitted)
+        if kind == 'face':
+            candidate['min_texture_sharpness'] = 0.
         result['detail'] = dict(fitted=fitted, settings=candidate, train=score(partitions['train'], candidate, kind),
                                 holdout=score(partitions['holdout'], candidate, kind))
+        if kind == 'face' and len({label in SHARP for label, q in partitions['train'] if texture_score(q) is not None}) == 2:
+            fitted = fit_detail(partitions['train'], kind, max_sharp_reject_rate, texture=True)
+            candidate = {**baseline, 'sharpness_mode': 'detail', **fitted}
+            result['detail_texture'] = dict(fitted=fitted, settings=candidate, train=score(partitions['train'], candidate, kind),
+                                            holdout=score(partitions['holdout'], candidate, kind))
         if kind == 'body':
             fitted = fit_width(partitions['train'], max_sharp_reject_rate)
             candidate = dict(baseline, sharpness_mode='edge_width', **fitted)

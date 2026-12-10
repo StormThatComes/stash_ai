@@ -413,6 +413,15 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                             if entry['ellipse_pending'] and not _ELLIPSE_FIELDS.issubset(measurement):
                                 finish_ellipse(image, entry, config)
                             entry['quality'].update(measurement)
+                            # A visibility-only provider cannot substitute ellipse texture for a required masked score.
+                            texture_measured = isinstance(measurement.get('face_texture'), dict) and {
+                                'texture_sharpness', 'texture_sharpness_regions'} <= measurement.keys()
+                            if not texture_measured:
+                                entry['quality'].update(texture_sharpness=None, texture_sharpness_regions=0, face_texture=None)
+                            preview = entry['quality'].get('sharpness_preview')
+                            if (preview and 'texture_layout' in preview
+                                    and (not texture_measured or not measurement.get('sharpness_preview'))):
+                                entry['quality']['sharpness_preview'] = {k:v for k,v in preview.items() if k != 'texture_layout'}
                             if measurement.get('sharpness_method') == 'faceocc_mask' and 'regional_detail' not in measurement:
                                 # Older/custom providers can supply a semantic score without its regional evidence.
                                 # The ellipse replay cannot supply regions for that different input.

@@ -317,10 +317,15 @@ def quality_feedback(db, config, goals, *, priorities=None):
             elif mode != 'detail':
                 fields.append(('clustering.min_'+role+'_sharpness','sharpness'))
             else:
-                from .sharpness_gates import detail_evidence, policy
+                from .sharpness_gates import detail_evidence, policy, texture_score
                 settings = policy(config.data['clustering'], role+'_', 'min_'+role+'_sharpness')
                 if detail_evidence(quality, settings) == 0:
                     missing.append('detail_evidence_missing')
+                if settings.get('min_texture_sharpness'):
+                    if texture_score(quality) is None:
+                        missing.append('texture_sharpness_unavailable')
+                    else:
+                        fields.append(('clustering.'+role+'_min_texture_sharpness', 'texture_sharpness'))
             if mode in DETAIL_MODES:
                 fields.extend(('clustering.'+role+'_min_'+metric, metric)
                               for metric, read in SUPPORTED_SCORES.items() if read(quality) is not None)

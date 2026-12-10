@@ -113,6 +113,9 @@ def test_face_encoder_mask_projection_cpu_device_parity_and_scalar_transfers(mon
     for name in ('sharpness','detail_sharpness','regional_sharpness','regional_sharpness_regions','directional_sharpness','directional_sharpness_angle','directional_sharpness_tiles','portrait_sharpness','sharpness_pixels','sharpness_noise','visible_face_fraction'):
         assert actual[name] == pytest.approx(expected[name],abs=1e-4)
     assert actual['regional_detail'] == expected['regional_detail']
+    assert actual['face_texture'] == expected['face_texture']
+    assert actual['texture_sharpness'] == expected['texture_sharpness']
+    assert actual['texture_sharpness_regions'] == expected['texture_sharpness_regions'] == 4
     assert copied == [1,26,26]
     for result in (expected, actual):
         portrait = result['face_sharpness_256']

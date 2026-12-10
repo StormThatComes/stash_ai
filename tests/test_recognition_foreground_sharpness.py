@@ -196,6 +196,8 @@ def test_scan_applies_face_threshold_after_semantic_mask(tmp_path,monkeypatch,ba
             assert quality['sharpness']==foreground and quality['sharpness_method']=='faceocc_mask'
             assert quality['regional_sharpness'] is None and quality['regional_sharpness_regions'] == 0
             assert 'regional_layout' not in (quality.get('sharpness_preview') or {})
+            assert quality['texture_sharpness'] is None and quality['texture_sharpness_regions'] == 0
+            assert 'texture_layout' not in (quality.get('sharpness_preview') or {})
 
 
 def test_body_sharpness_contract_refresh_preserves_previous_mask_overlap_banks():

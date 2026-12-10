@@ -63,6 +63,9 @@ def fingerprint_fields(config):
     if 'detail' in modes or MODE in modes:
         fields += ", '$.regional_sharpness', '$.regional_sharpness_regions', '$.face_profile'"
         fields += ", '$.directional_sharpness', '$.directional_sharpness_tiles', '$.directional_sharpness_angle'"
+    if any(settings.get(prefix+'sharpness_mode') == 'detail' and settings.get(prefix+'min_texture_sharpness')
+           for settings, prefix in ((config.data['detection'], ''), (grouping, 'anchor_'), (grouping, 'auxiliary_'))):
+        fields += ", '$.texture_sharpness', '$.texture_sharpness_regions'"
     if MODE not in modes:
         return fields
     return fields + ",'$.sharpness_split_reason'" + ''.join(f",'$.face_edge_retry.{field}'" for field in FIELDS)

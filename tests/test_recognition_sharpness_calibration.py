@@ -62,6 +62,27 @@ def test_split_thresholds_fit_joint_rejections_and_never_see_holdout():
     assert split['holdout']['labels']['motion']['rejected'] == 0
 
 
+def test_joint_face_texture_calibration_compares_on_held_out_scenes_and_budgets_missing_scores():
+    def row(label, texture):
+        return label, dict(sharpness=90, directional_sharpness=20, directional_sharpness_angle=0,
+                           directional_sharpness_tiles=3, regional_sharpness=20, regional_sharpness_regions=4,
+                           texture_sharpness=texture, texture_sharpness_regions=3 if texture is not None else 0)
+    train = [row('sharp', 12), row('sharp_profile', 18), row('motion', 7), row('defocus', None)]
+    holdout = [row('sharp', 8), row('sharp', None), row('motion', 6), row('motion', 9)]
+    config = defaults()
+    config['detection'].update(sharpness_mode='detail', min_texture_sharpness=13)
+    def results(rows):
+        return calibrate({'face': dict(train=rows, holdout=holdout)}, config, 0)['face']
+    report = results(train)
+    assert report['configured']['settings']['min_texture_sharpness'] == 13
+    assert report['detail']['holdout']['labels']['motion']['rejected'] == 0
+    candidate = report['detail_texture']
+    assert candidate['fitted'] == dict(min_directional_sharpness=0, min_regional_sharpness=0, min_texture_sharpness=8)
+    assert candidate['holdout']['labels']['sharp']['rejected'] == candidate['holdout']['labels']['motion']['rejected'] == 1
+    assert candidate['holdout']['texture_support'] == {'unavailable': 1, 'measured': 3}
+    assert results([*train, row('sharp', None)])['detail_texture']['fitted']['min_texture_sharpness'] == 0
+
+
 
 def test_body_edge_width_calibration_uses_an_upper_limit_and_counts_abstentions():
     from benchmarks.calibrate_sharpness import fit_width, score

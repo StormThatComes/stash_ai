@@ -15,6 +15,7 @@ REASONS = {
     'mask_unavailable': 'The required foreground mask is unavailable',
 }
 FIELDS = ('body_edge_width', 'regional_sharpness', 'regional_sharpness_regions', 'regional_detail',
+          'texture_sharpness', 'texture_sharpness_regions', 'face_texture',
           'directional_sharpness', 'directional_sharpness_angle', 'directional_sharpness_tiles', 'face_profile', 'detail_sharpness', 'detail_sharpness_tiles', 'sharpness_preview', 'sharpness_preview_status', 'sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
           'sharpness_split_method', 'sharpness_split_status', 'sharpness_split_reason',
           'sharpness_split_diagnostics', 'sharpness_space', 'sharpness_input_size',
@@ -54,9 +55,10 @@ def gate_note(quality, settings):
         return 'Interior 10–90% edge width in encoder pixels. Smaller is sharper. Missing support skips this check. Outline is diagnostic only.'
     if mode == 'detail':
         metrics = detail_metrics(settings, quality.get('face_profile') is True)
-        if not metrics:
-            return 'All applicable detail floors are off. No measurement is required.'
-        return 'Requires a measured score from '+', '.join(metrics)+'.'
+        notes = ['Requires a measured score from '+', '.join(metrics)+'.'] if metrics else []
+        if settings.get('min_texture_sharpness'):
+            notes.append('Fine texture requires at least two measured face regions. Missing evidence fails this floor.')
+        return ' '.join(notes) or 'All applicable detail floors are off. No measurement is required.'
     if mode not in SPLIT_MODES:
         return 'Legacy mode: uses min_sharpness; split measurements are informational.'
     confidence = value(quality, 'sharpness_confidence', 3)
@@ -112,6 +114,20 @@ def regional_lines(quality):
     return lines
 
 
+def texture_lines(quality):
+    info = quality.get('face_texture')
+    if not isinstance(info, dict):
+        return ['Fine texture unavailable. Rescan to collect regional texture measurements.']
+    if info.get('layout') == 'unavailable':
+        return ['Fine texture unavailable. The input has insufficient face geometry.']
+    lines = [f"Fine texture {value(quality, 'texture_sharpness')} · "
+             f"{quality.get('texture_sharpness_regions', 0)} supported face regions (requires 2)"]
+    for name, region in (info.get('regions') or {}).items():
+        lines.append(f"  {name.replace('_', ' ').capitalize()} · {value(region, 'score')} · "
+                     f"{region.get('patches', 0)}/{region.get('possible', 0)} patches")
+    return lines
+
+
 def describe(quality, *, kind=None):
     lines = ['Sharpness measurements (0-100; higher means sharper)',
              f"Multiscale detail: {value(quality, 'detail_sharpness')} · informative tiles: {value(quality, 'detail_sharpness_tiles', 0)} (requires 2)",
@@ -129,6 +145,7 @@ def describe(quality, *, kind=None):
             lines.extend(['Historical body Regional measurement', *regional_lines(quality)])
     else:
         lines.extend(regional_lines(quality))
+        lines.extend(texture_lines(quality))
     if directional_score(quality) is not None:
         lines.append(f"Weakest supported direction: {value(quality, 'directional_sharpness')} at "
                      f"{quality.get('directional_sharpness_angle')}° across {quality.get('directional_sharpness_tiles')} tiles.")
@@ -191,9 +208,9 @@ def describe(quality, *, kind=None):
     return lines
 
 
-METRICS = {'detail_evidence': 'Detail evidence', 'edge_width_px': 'Interior edge width', 'regional_sharpness': 'Regional detail', 'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
+METRICS = {'detail_evidence': 'Detail evidence', 'edge_width_px': 'Interior edge width', 'regional_sharpness': 'Regional detail', 'texture_sharpness': 'Fine texture', 'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
            'focus_sharpness': 'Focus', 'motion_sharpness': 'Motion'}
-METHOD_LABELS = {'edge_width': 'Body edge width', 'regional_detail': 'Primary regional measurement', 'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Detail evidence', 'split_primary': 'Primary split',
+METHOD_LABELS = {'edge_width': 'Body edge width', 'face_texture': 'Regional fine texture', 'regional_detail': 'Primary regional measurement', 'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Detail evidence', 'split_primary': 'Primary split',
            'split_retry': 'Four-direction face retry', 'legacy_fallback': 'Legacy fallback'}
 STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxiliary',
           'face_anchor_quality': 'Face anchor', 'independent_person_collection': 'Body collection',
@@ -225,6 +242,8 @@ def comparison(row):
             metric += f" ({row['regions']} supported regions)"
         else:
             metric += f" ({row['angle']}°, {row['tiles']} informative tiles)"
+    if row['sharpness_metric'] == 'texture_sharpness' and row.get('regions') is not None:
+        metric += f" ({row['regions']} supported regions)"
     if row['status'] == 'disabled':
         measured = f'{score:.4g}' if score is not None else 'unavailable'
         return f'{metric} {measured} (threshold off)'

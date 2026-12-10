@@ -54,8 +54,10 @@ def face_input(image, face, affine, pixels=None, method='bilinear'):
     my = inverse[1, 0]*(sx+.5) + inverse[1, 1]*(sy+.5) + inverse[1, 2] - .5
     coords = gray, real, mx.astype(np.float32), my.astype(np.float32)
     from .regional_sharpness import face_layout
+    from . import face_texture
     recipe = face_recipe(matrix, method, gray, image, supplied)
     recipe['regional_layout'] = face_layout(face)
+    recipe['texture_layout'] = face_texture.layout(recipe['regional_layout']['kind'], face.landmarks, matrix)
     if method == 'bilinear':
         return FaceInput(coords, recipe)
     # Map the source kernel's full square footprint to the mask lattice.
@@ -121,11 +123,13 @@ def faces(inputs, masks, *, diagnostics=True, xp=np):
         weights = xp.tensor([128 >> i for i in range(8)], dtype=xp.uint8, device=parts.device)
         packed = (parts*weights).sum(dim=-1).to(xp.uint8).cpu().numpy()
         masks_cpu = np.unpackbits(packed, axis=-1).astype(bool)
-    from . import regional_sharpness
+    from . import face_texture, regional_sharpness
     retain_retries(quality, inputs, masks_cpu)
     for value, item, mask in zip(quality, inputs, masks_cpu, strict=True):
-        layout = getattr(item, 'preview', {}).get('regional_layout', {'kind': 'unavailable'})
+        recipe = getattr(item, 'preview', {})
+        layout = recipe.get('regional_layout', {'kind': 'unavailable'})
         value.update(regional_sharpness.measure(item[0], mask, layout))
+        value.update(face_texture.measure(item[0], mask, recipe.get('texture_layout', {'kind': 'unavailable'})))
         if hasattr(item, 'preview'):
             value['sharpness_preview'] = dict(item.preview, support=pack_mask(mask & np.isfinite(item[0])))
     return [dict(value, sharpness_space=SPACE, sharpness_input_size=[112, 112]) for value in quality]

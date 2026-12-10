@@ -406,7 +406,8 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
     detail_help = ('In detail mode a positive Directional floor requires a supported measurement. Zero disables the gate. '
                    if _scope in ('body.collection', 'matching.body.anchors') else
                    'Detail uses Directional and frontal Regional. A zero floor disables its measurement requirement. '
-                   'With positive applicable floors, at least one must be measured and every measured floor must pass. ')
+                   'With positive applicable Directional or Regional floors, at least one must be measured and every measured floor must pass. '
+                   'A positive fine texture floor independently requires its own measurement. ')
     HELP[_scope+'.sharpness_mode'] = ('Legacy uses min_sharpness. '+detail_help+
         'Split replaces the legacy floor with both component floors '
         'when the local blur fit is reliable; otherwise min_sharpness remains the fallback. '
@@ -424,6 +425,9 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
 
 for _scope in ('face.quality', 'matching.face.samples.minimum', 'matching.face.anchors.quality'):
     HELP[_scope+'.sharpness_mode'] += ' split_with_retry also accepts a reliable four-direction masked face retry.'
+    HELP[_scope+'.min_texture_sharpness'] = ('Minimum fine spatial-frequency detail across visible eye, nose and mouth regions '
+        'on the 112px face. A positive floor in detail mode requires a measured score from at least two regions. '
+        '0 disables this independent check.')
 
 for _scope in ('body.collection', 'matching.body.anchors'):
     HELP[_scope+'.sharpness_mode'] += ' edge_width uses max_edge_width_px on supported foreground transitions.'
