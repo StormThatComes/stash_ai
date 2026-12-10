@@ -512,6 +512,16 @@ head points on another pose or foreign foreground on the head/shoulder region
 prevents recovery. Details retains the failed two-shoulder path and the
 separate shoulder/hip result. A crowded row recovered this way cannot serve as a clean temporal witness.
 
+When the candidate's own mask is unavailable, `same_frame_exclusive_head`
+can confirm a crowded link in that cue. The original nose and both eyes must
+match three distinct detector landmarks within 10% of the shorter face side
+(or the configured head limit, if lower). Both shoulders and at least one hip
+must support the head geometry. Another face box intersecting the candidate's
+face, a comparable nearby pose head, or an uncleared peer in the face/shoulder
+region blocks this path. Details shows the measured head error, effective
+limit and the outcome. A temporal identity conflict still vetoes the link,
+and this local confirmation cannot serve as a clean witness for another cue.
+
 In **Geometry layers → Contact mask probes** for one or two shoulders, cyan dots mark face landmarks inside
 the mask and red dots mark those outside it. Amber marks the lowest-coverage
 sample line and its anatomical segment. Pink marks the longest consecutive run of missed samples, which

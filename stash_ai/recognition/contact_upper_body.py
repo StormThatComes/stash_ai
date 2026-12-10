@@ -9,7 +9,7 @@ import numpy as np
 from . import contact_mask_path
 from .mask_usage import uses, contact_disabled_settings
 
-from .contact_face_evidence import (LIMITS as FULL_LIMITS, FACE_BASE_TORSO, PEER_MASK_CONTACT, SHOULDER_HIP_MASK, _coverage,
+from .contact_face_evidence import (LIMITS as FULL_LIMITS, EXCLUSIVE_HEAD, FACE_BASE_TORSO, PEER_MASK_CONTACT, SHOULDER_HIP_MASK, _coverage,
                                     _face_landmarks, _head, _mask, _points, _torso, peer_masks)
 
 LIMITS = dict(ear_distance_min=.10, ear_distance_max=1.25, min_shoulder_pixels=6.,
@@ -265,8 +265,41 @@ def _shoulder_hip_path(face, person, people, points, landmarks, region, mask, ma
     return dict(result, reason='confirmed')
 
 
+def _distinct_pairs(aligned):
+    return all(math.dist(a[1], b[1]) >= 1 and math.dist(a[2], b[2]) >= 1
+               for i, a in enumerate(aligned) for b in aligned[i+1:])
+
+
+def _exclusive_head(face, faces, people, peers, aligned, error, head_error):
+    from .face_landmark_repair import overlap
+
+    limit = min(head_error, contact_mask_path.HEAD_ERROR)
+    evidence = dict(head_error_limit=limit)
+    if len(aligned) != 3 or not _distinct_pairs(aligned):
+        return dict(evidence, reason='need_three_distinct_head_points')
+    if error > limit:
+        return dict(evidence, reason='head_landmark_mismatch')
+    if not any(other is face for other in faces):
+        return dict(evidence, reason='cue_faces_unavailable')
+    for index, other in enumerate(faces):
+        if other is not face and overlap(face, other) > 0:
+            return dict(evidence, reason='overlapping_face_box', face_index=index)
+    rival_limit = min(head_error, error + FULL_LIMITS['rival_margin'])
+    for peer in peers:
+        if peer['reason'] == 'separated_peer_box':
+            continue
+        index = peer['person_index']
+        if peer['reason'] != 'peer_mask_clear':
+            return dict(evidence, reason=peer['reason'], person_index=index)
+        _, rival_error, independent = _head(face, _original_points(people[index]), rival_limit)
+        if independent and rival_error <= rival_limit:
+            return dict(evidence, reason='competing_pose_head', person_index=index,
+                        rival_head_error=rival_error, rival_head_error_limit=rival_limit)
+    return dict(evidence, reason='confirmed')
+
+
 def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMITS['head_error'],
-            disconnected_torso=False):
+            full_body_reason=None):
     points = _original_points(person)
     aligned, error, independent = _head(face, points, head_error)
     indices = [i for i, _, _ in aligned]
@@ -349,6 +382,13 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
     failures = [value for value in checks.values() if value != 'confirmed']
     result.update(confirmed=not failures, reason=failures[0] if failures else
                   'same_frame_single_shoulder' if single else 'same_frame_upper_body')
+    if (full_body_reason == 'own_mask_unavailable' and failures == ['masks_unavailable_or_invalid']
+            and not single and any(i in points for i in (11, 12)) and peers):
+        exclusive = _exclusive_head(face, faces, people, peers, aligned, error, head_error)
+        result['exclusive_head'] = exclusive
+        if exclusive['reason'] == 'confirmed':
+            result.update(confirmed=True, reason=EXCLUSIVE_HEAD)
+        return result
     if not failures or own_mask is None or indices != [0, 1, 2] or not peers:
         return result
     face_base = (checks['shoulders'] == 'head_torso_mismatch' and checks['mask'] == 'confirmed'
@@ -359,8 +399,7 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
     limit = min(head_error, contact_mask_path.HEAD_ERROR if single or face_base else contact_mask_path.PAIRED_HEAD_ERROR)
     if (error > limit or checks['head'] != 'confirmed'
             or checks['faces'] != 'confirmed' or landmarks is None
-            or not all(math.dist(a[1], b[1]) >= 1 and math.dist(a[2], b[2]) >= 1
-                       for i, a in enumerate(aligned) for b in aligned[i+1:])):
+            or not _distinct_pairs(aligned)):
         return result
     path = contact_mask_path.connected_path(person, own_mask[0], region, scale, [points[i] for i in indices],
                                             shoulders, landmarks)
@@ -370,7 +409,7 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
     if path['reason'] == 'confirmed':
         reason = 'same_frame_single_shoulder_connected_mask' if single else 'same_frame_paired_shoulders_connected_mask'
         result.update(confirmed=True, reason=FACE_BASE_TORSO if face_base else reason)
-    elif (disconnected_torso and not single and checks['shoulders'] == 'confirmed'
+    elif (full_body_reason == 'disconnected_head_shoulder' and not single and checks['shoulders'] == 'confirmed'
           and path['reason'] == 'disconnected_head_shoulder'
           and checks['mask'] == 'mask_upper_body_gap' and all(result['mask_probes']['inside'])):
         limit = min(head_error, contact_mask_path.HEAD_ERROR)
