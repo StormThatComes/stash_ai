@@ -55,10 +55,26 @@ def test_eye_indices_are_anatomical_and_a_conflicting_third_point_vetoes():
     pose['keypoints'][1:3] = list(reversed(pose['keypoints'][1:3]))
     assert association_rejection(FACE, pose) == 'head_landmark_mismatch'
     pose = person()
-    pose['keypoints'][0][0] += 10  # the two perfect eyes do not hide a wrong nose
+    pose['keypoints'][0][0] += 13  # the two perfect eyes do not hide a wrong nose
     assert association_rejection(FACE, pose) == 'head_landmark_mismatch'
-    pose['keypoints'][0][0] -= 1  # exactly 15% of the 60px shorter side
+    pose['keypoints'][0][0] -= 1  # exactly the configured default of 20% of the 60px shorter side
     assert associate([FACE], [pose]) == [0]
+
+
+def test_partial_face_and_retinaface_contact_review_use_the_configured_limit():
+    from stash_ai.recognition import contact_faces
+    own, rival = person(), person()
+    own['keypoints'][0][0] += 13
+    for point in rival['keypoints'][1:3]:
+        point[0] += 17
+    people = [own, rival]
+    for limit, expected in ((.20, [None]), (.25, [0])):
+        matches = associate([FACE], people, head_error=limit)
+        assert matches == expected
+        contact_faces.guard_body_inputs([FACE], people, matches, (120, 160), head_error=limit)
+        assert matches == expected
+        mixed, *_ = contact_faces.cue_work([{'rejected': None}], [FACE], people, True, head_error=limit)
+        assert bool(mixed) == (expected == [None])
 
 
 def test_collapsed_head_points_do_not_count_as_independent_confirmation():
@@ -89,7 +105,7 @@ def test_bad_partial_candidate_does_not_block_the_correct_person():
 def test_mixed_new_failures_are_reported_without_mislabeling_missing_points():
     few, wrong = person(), person()
     few['keypoints'][1:3] = [[-1., -1.]] * 2
-    wrong['keypoints'][0][0] += 10
+    wrong['keypoints'][0][0] += 13
     details = explain_associations([FACE], [few, wrong], [None])[0]
     assert details['reason'] == 'mixed_association_failures'
     assert details['pair_rejections'] == [dict(person_index=0, reason='insufficient_head_landmarks'),

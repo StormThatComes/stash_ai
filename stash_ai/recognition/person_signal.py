@@ -242,21 +242,13 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
         evidence.update(variant=variant,model_sha256=model['sha256'],source_revision=UPSTREAM_COMMIT)
     if legacy_association is not True and not legacy_boundaries:
         from .person_association import policy
-        evidence['face_person_association'] = policy(config)
-        if legacy_association == 'v7':
-            evidence['face_person_association']['version'] = 'contact-head-ownership-v7'
-        if legacy_association == 'v6':
-            evidence['face_person_association']['version'] = 'contact-head-ownership-v6'
-        elif legacy_association == 'v5':
-            evidence['face_person_association']['version'] = 'contact-ownership-v5'
-        if legacy_association == 'v4':
-            evidence['face_person_association']['version'] = 'visible-landmark-track-retry-v4'
-        if legacy_association == 'v3':
-            evidence['face_person_association']['version'] = 'joint-landmark-assignment-v3'
-        if legacy_association == 'partial':
-            evidence['face_person_association']['version'] = 'landmark-supported-partial-face-v1'
-        if legacy_association == 'joint':
-            evidence['face_person_association']['version'] = 'joint-landmark-assignment-v2'
+        historical = {
+            'v7': 'contact-head-ownership-v7', 'v6': 'contact-head-ownership-v6',
+            'v5': 'contact-ownership-v5', 'v4': 'visible-landmark-track-retry-v4',
+            'v3': 'joint-landmark-assignment-v3', 'partial': 'landmark-supported-partial-face-v1',
+            'joint': 'joint-landmark-assignment-v2',
+        }
+        evidence['face_person_association'] = policy(config, version=historical.get(legacy_association))
     if legacy_association == 'joint' and 'refinement' in evidence.get('pose_refiner', {}):
         evidence['pose_refiner']['refinement']['version'] = 'pmpose-sam-pose2seg-refinement-v2'
     elif legacy_association and legacy_association not in ('v3','v4','v5','v6') and 'refinement' in evidence.get('pose_refiner', {}):

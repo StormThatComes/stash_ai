@@ -1,4 +1,4 @@
-"""Masked, rotation-independent ownership evidence for a partial/profile body.
+"""Rotation-independent face ownership for a partial or profile body.
 
 The mask corroborates original anatomy; it never supplies a missing keypoint.
 Only the head/shoulder region participates in competition, so contact at a knee
@@ -7,10 +7,11 @@ or hip does not make an otherwise exclusive head ambiguous.
 import math
 import numpy as np
 from . import contact_mask_path
+from .face_pose_points import head_match, point_conflicts, pose_points
 from .mask_usage import uses, contact_disabled_settings
 
-from .contact_face_evidence import (LIMITS as FULL_LIMITS, EXCLUSIVE_HEAD, FACE_BASE_TORSO, PEER_MASK_CONTACT, SHOULDER_HIP_MASK, _coverage,
-                                    _face_landmarks, _head, _mask, _points, _torso, peer_masks)
+from .contact_face_evidence import (LIMITS as FULL_LIMITS, EXCLUSIVE_HEAD, FACE_BASE_TORSO, SHOULDER_HIP_MASK, _coverage,
+                                    _face_landmarks, _mask, _torso, competing_face, peer_evidence, peer_veto)
 
 LIMITS = dict(ear_distance_min=.10, ear_distance_max=1.25, min_shoulder_pixels=6.,
               shoulder_face_ratio_min=.25, shoulder_face_ratio_max=4.,
@@ -29,7 +30,7 @@ def _excluded(person, accepted):
         borrowed[details['face_prompt'][0]] = 'face_prompt'
     raw = person.get('keypoints', ())
     visibility = person.get('keypoint_visibility')
-    conflicts = _conflicts(person)
+    conflicts = point_conflicts(person)
     result = []
     for i in range(7):
         if i in accepted:
@@ -38,36 +39,21 @@ def _excluded(person, accepted):
                   or not all(math.isfinite(v) and v >= 0 for v in raw[i]) else
                   borrowed[i] if i in borrowed else
                   conflicts[i] if i in conflicts else
-                  'occluded' if visibility is not None and (not math.isfinite(visibility[i]) or visibility[i] < .5)
+                  'occluded' if visibility is not None and (i >= len(visibility) or not math.isfinite(visibility[i]) or visibility[i] < .5)
                   else 'outside_box')
         result.append(dict(point=i, reason=reason))
     return result
 
 
-def _conflicts(person):
-    details = person.get('pose_refinement', {})
-    result = {i:state for i,state in enumerate(person.get('keypoint_states', ()))
-              if state in ('occluded','conflicted')}
-    for key in ('joint_ownership_withheld','withheld_rival_joints','mask_ownership_withheld'):
-        result.update((i,'point_ownership_conflict') for i in details.get(key, ()))
-    contested = details.get('point_exclusions', {}).get('near_peer', 0)
-    result.update((i,'point_ownership_conflict') for i in range(17) if contested & (1 << i))
-    return result
-
-
-def _original_points(person):
-    conflicts = _conflicts(person)
-    return {i:p for i,p in _points(person).items() if i not in conflicts}
-
-
-def _single_shoulder(points, head, scale, landmarks):
-    if landmarks is None:
+def _single_shoulder(points, head, scale, face_axis):
+    if face_axis is None:
         return None, 'single_shoulder_landmarks_unavailable'
     index = next(i for i in (5, 6) if i in points)
     shoulder = points[index]
     # Use measured face orientation instead of screen-up or an invented shoulder
     # midpoint. This keeps the test invariant under camera/whole-body rotation.
-    axis = np.mean(landmarks[3:5], axis=0)-np.mean(landmarks[:2], axis=0)
+    eye_center, face_base = face_axis
+    axis = face_base - eye_center
     length = float(np.linalg.norm(axis))
     if length < max(2., scale*LIMITS['face_axis_min']):
         return None, 'single_shoulder_face_axis_unavailable'
@@ -75,7 +61,6 @@ def _single_shoulder(points, head, scale, landmarks):
     projection = float(delta @ axis/length/scale)
     lateral = float(np.linalg.norm(delta-projection*scale*axis/length))/scale
     distance = float(np.linalg.norm(delta))/scale
-    face_base = np.mean(landmarks[3:5], axis=0)
     # Probe down the face axis, then across to the measured shoulder. A direct
     # diagonal can cut through background beside a narrow neck. This bend is
     # only a mask sampling location, never a synthesized pose keypoint.
@@ -103,9 +88,7 @@ def _single_shoulder(points, head, scale, landmarks):
     return result, 'confirmed'
 
 
-def _anatomy(points, head, scale, *, landmarks=None, allow_single=False):
-    if head is not None and allow_single and sum(i in points for i in (5,6)) == 1:
-        return _single_shoulder(points, head, scale, landmarks)
+def _anatomy(points, head, scale, *, landmarks=None):
     if head is None or not all(i in points for i in (5, 6)):
         return None, 'insufficient_shoulder_points'
     across = points[6]-points[5]
@@ -219,7 +202,7 @@ def _support(person, mask, core, corridors, scale, *, probes=None, segments=()):
                 and gap <= LIMITS['mask_gap'])
 
 
-def _shoulder_hip_path(face, person, people, points, landmarks, region, mask, mask_cache, rival_limit):
+def _shoulder_hip_path(face, person, people, points, landmarks, region, mask, mask_cache):
     shoulders = [points[5], points[6]]
     inside = _membership(person, mask, shoulders)
     if sum(inside) != 1:
@@ -247,14 +230,9 @@ def _shoulder_hip_path(face, person, people, points, landmarks, region, mask, ma
     hip = points[hip_index]
     torso = contact_mask_path.ContactRegion(face.box, [[middle, hip]])
     excluded = []
-    for peer_index, peer in enumerate(people):
+    for peer in people:
         if peer is person:
             continue
-        if region.intersects_box(peer['bounds']):
-            _, error, independent = _head(face, _original_points(peer), rival_limit)
-            if independent and error <= rival_limit:
-                return dict(result, reason='competing_pose_head', person_index=peer_index,
-                            rival_head_error=error, rival_head_error_limit=rival_limit)
         if torso.intersects_box(peer['bounds']):
             other = _mask(peer, mask_cache)
             if other is not None:
@@ -270,38 +248,10 @@ def _distinct_pairs(aligned):
                for i, a in enumerate(aligned) for b in aligned[i+1:])
 
 
-def _exclusive_head(face, faces, people, peers, aligned, error, head_error):
-    from .face_landmark_repair import overlap
-
-    limit = min(head_error, contact_mask_path.HEAD_ERROR)
-    evidence = dict(head_error_limit=limit)
-    if len(aligned) != 3 or not _distinct_pairs(aligned):
-        return dict(evidence, reason='need_three_distinct_head_points')
-    if error > limit:
-        return dict(evidence, reason='head_landmark_mismatch')
-    if not any(other is face for other in faces):
-        return dict(evidence, reason='cue_faces_unavailable')
-    for index, other in enumerate(faces):
-        if other is not face and overlap(face, other) > 0:
-            return dict(evidence, reason='overlapping_face_box', face_index=index)
-    rival_limit = min(head_error, error + FULL_LIMITS['rival_margin'])
-    for peer in peers:
-        if peer['reason'] == 'separated_peer_box':
-            continue
-        index = peer['person_index']
-        if peer['reason'] != 'peer_mask_clear':
-            return dict(evidence, reason=peer['reason'], person_index=index)
-        _, rival_error, independent = _head(face, _original_points(people[index]), rival_limit)
-        if independent and rival_error <= rival_limit:
-            return dict(evidence, reason='competing_pose_head', person_index=index,
-                        rival_head_error=rival_error, rival_head_error_limit=rival_limit)
-    return dict(evidence, reason='confirmed')
-
-
 def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMITS['head_error'],
             full_body_reason=None):
-    points = _original_points(person)
-    aligned, error, independent = _head(face, points, head_error)
+    points = pose_points(person)
+    aligned, error, independent = head_match(face, points, head_error)
     indices = [i for i, _, _ in aligned]
     result = dict(confirmed=False, reason='insufficient_head_points', head_points=indices,
                   ear_points=[], shoulder_points=[i for i in (5, 6) if i in points],
@@ -334,11 +284,23 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
     single = len(result['shoulder_points']) == 1
     landmarks = _face_landmarks(face)
     result['shoulder_mode'] = 'single' if single else 'paired'
-    anatomy, checks['shoulders'] = _anatomy(points, head, scale, allow_single=single, landmarks=landmarks)
+    own_mask = _mask(person, mask_cache)
+    if single and head is not None:
+        face_axis = None
+        if landmarks is not None:
+            face_axis = (np.mean(landmarks[:2], axis=0), np.mean(landmarks[3:5], axis=0))
+        elif own_mask is None:
+            # Mouth corners are only needed for sampling a mask. The detector's
+            # eyes and nose can still orient the shoulder without adding pose votes.
+            head_marks = _face_landmarks(face, count=3)
+            if head_marks is not None:
+                face_axis = (np.mean(head_marks[:2], axis=0), head_marks[2])
+        anatomy, checks['shoulders'] = _single_shoulder(points, head, scale, face_axis)
+    else:
+        anatomy, checks['shoulders'] = _anatomy(points, head, scale, landmarks=landmarks)
     if anatomy is not None:
         result.update({k:anatomy[k] for k in ('neck_distance', 'head_lateral', 'neck_normal', 'head_projection', 'face_base_torso')
                        if k in anatomy})
-    own_mask = _mask(person, mask_cache)
     result['mask_available'] = own_mask is not None
     checks['mask'] = ('mask_conflict' if person.get('pose_refinement', {}).get('mask_conflict') else
                       'masks_disabled' if not uses(person,'contact_confirmation') else
@@ -350,10 +312,9 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
         targets = landmarks if landmarks is not None else [target for _, _, target in aligned]
         head_points = [points[i] for i in available]
         paths = contact_mask_path.anatomical_paths(head, shoulders, head_points + list(targets), neck)
-        core, corridors, segments = _samples(points, available, anatomy)
-        # Landmark coordinates test the mask but add no independent pose vote.
-        core.extend(target for _, _, target in aligned)
         if own_mask is not None:
+            core, corridors, segments = _samples(points, available, anatomy)
+            core.extend(target for _, _, target in aligned)
             probes = {}
             result['mask'] = _support(person, own_mask[0], core, corridors, scale, probes=probes, segments=segments)
             checks['mask'] = 'confirmed' if result['mask']['confirmed'] else 'mask_upper_body_gap'
@@ -365,29 +326,35 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
                 support = sum(inside)/len(inside)
                 result['face_landmark_mask_support'] = support
                 checks['face_landmark_mask'] = 'confirmed' if support == 1. else 'face_landmarks_outside_mask'
-    checks['faces'] = 'confirmed'
-    for other_face in faces:
-        if other_face is face:
-            continue
-        rival, rival_error, _ = _head(other_face, points, head_error)
-        if rival and error is not None and rival_error-error < FULL_LIMITS['rival_margin']:
-            checks['faces'] = 'competing_face_claim'
-            break
+    rival = competing_face(face, faces, points, error, head_error, profile=not independent)
+    checks['faces'] = 'competing_face_claim' if rival is not None else 'confirmed'
+    if rival is not None:
+        result['competing_face'] = rival
     region = contact_mask_path.ContactRegion(face.box, paths)
-    peers = result['peers'] = peer_masks(region, person, people, mask_cache)
-    if any(p['reason'] == PEER_MASK_CONTACT for p in peers):
-        result['reason'] = PEER_MASK_CONTACT
+    peers = result['peers'] = peer_evidence(region, person, people, mask_cache, face, error, head_error)
+    if veto := peer_veto(peers):
+        result['reason'] = veto
+        return result
+    if rival is not None:
+        result['reason'] = 'competing_face_claim'
         return result
 
     failures = [value for value in checks.values() if value != 'confirmed']
     result.update(confirmed=not failures, reason=failures[0] if failures else
                   'same_frame_single_shoulder' if single else 'same_frame_upper_body')
-    if (full_body_reason == 'own_mask_unavailable' and failures == ['masks_unavailable_or_invalid']
-            and not single and any(i in points for i in (11, 12)) and peers):
-        exclusive = _exclusive_head(face, faces, people, peers, aligned, error, head_error)
-        result['exclusive_head'] = exclusive
-        if exclusive['reason'] == 'confirmed':
+    if failures in (['masks_unavailable_or_invalid'], ['masks_disabled']):
+        # The complete cue inventory was checked for competing face and pose heads.
+        # Missing foreground measurements carry no evidence of another owner.
+        if not independent or not _distinct_pairs(aligned):
+            reason = 'need_two_distinct_head_points'
+        elif not any(other is face for other in faces):
+            reason = 'cue_faces_unavailable'
+        else:
+            reason = 'confirmed'
             result.update(confirmed=True, reason=EXCLUSIVE_HEAD)
+        if reason != 'confirmed':
+            result['reason'] = reason
+        result['exclusive_head'] = dict(reason=reason, head_error_limit=head_error)
         return result
     if not failures or own_mask is None or indices != [0, 1, 2] or not peers:
         return result
@@ -416,9 +383,8 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
         if error > limit:
             recovery = dict(reason='head_landmark_mismatch')
         else:
-            rival_limit = min(head_error, error + FULL_LIMITS['rival_margin'])
             recovery = _shoulder_hip_path(face, person, people, points, landmarks, region,
-                                          own_mask[0], mask_cache, rival_limit)
+                                          own_mask[0], mask_cache)
         result['shoulder_hip_path'] = dict(recovery, head_error_limit=limit)
         if recovery['reason'] == 'confirmed':
             result.update(confirmed=True, reason=SHOULDER_HIP_MASK)

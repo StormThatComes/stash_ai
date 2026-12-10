@@ -462,8 +462,8 @@ the limit and the matching geometry.
 Set `body.collection.max_head_landmark_error` in `facial_recognition.yml` and
 rerun recognition on the scene to apply a different tolerance. The default
 `0.20` allows 8 px on a face whose shorter side is 40 px. Partially contained
-faces still need two corresponding points within 0.15 of that side. The
-contact check also evaluates the torso, competing people and temporal evidence.
+faces need two distinct corresponding points within the configured tolerance.
+The contact check compares the face with the other poses and the pose with the other faces.
 
 If the full head/torso path fails, Details also shows the masked upper-body path:
 aligned original eyes/nose, anatomically eligible ears, shoulders, excluded points
@@ -516,15 +516,19 @@ head points on another pose or foreign foreground on the head/shoulder region
 prevents recovery. Details retains the failed two-shoulder path and the
 separate shoulder/hip result. A crowded row recovered this way cannot serve as a clean temporal witness.
 
-When the candidate's own mask is unavailable, `same_frame_exclusive_head`
-can confirm a crowded link in that cue. The original nose and both eyes must
-match three distinct detector landmarks within 10% of the shorter face side
-(or the configured head limit, if lower). Both shoulders and at least one hip
-must support the head geometry. Another face box intersecting the candidate's
-face, a comparable nearby pose head, or an uncleared peer in the face/shoulder
-region blocks this path. Details shows the measured head error, effective
-limit and the outcome. A temporal identity conflict still vetoes the link,
-and this local confirmation cannot serve as a clean witness for another cue.
+With a missing or disabled mask, `same_frame_exclusive_head` confirms a
+face from two distinct original nose/eye measurements and a compatible
+measured shoulder. Every comparable point must fit
+`body.collection.max_head_landmark_error`. With one shoulder, the detector's
+eye-to-mouth direction or its measured eye-to-nose direction locates the
+shoulder relative to the face. Both hips and the other shoulder may be absent.
+The complete cue must distinguish this face from other detected faces and
+this pose from other measured heads. Overlapping rectangles alone carry no
+landmark evidence. A rival head within the configured limit must trail by at
+least 0.12 of the shorter face side. Details records its error even when its
+mask is missing. Measured local peer foreground and a temporal identity
+conflict veto the link. This local confirmation cannot serve as a clean
+witness for another crowded cue.
 
 In **Geometry layers → Contact mask probes** for one or two shoulders, cyan dots mark face landmarks inside
 the mask and red dots mark those outside it. Amber marks the lowest-coverage

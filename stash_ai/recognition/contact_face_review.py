@@ -9,6 +9,7 @@ from . import contact_faces
 from .body_observations import contract, repair_projections
 from .database import encoded
 from .models import checked_detection
+from .person_association import head_error_limit
 from .rotated_faces import head_crop, detect_head, store_recovered
 
 
@@ -28,7 +29,7 @@ class CueReview:
         return bool(self.mixed or self.retries or self.search or self.centers)
 
 
-def _inputs(db, scan, cue, expected, size, strict):
+def _inputs(db, scan, cue, expected, size, strict, head_error):
     rows = list(db.execute('SELECT id,geometry,rejected FROM observations WHERE scan=? AND cue=? ORDER BY id',
                            (scan, cue)))
     bodies = list(db.execute('SELECT id,geometry,face FROM body_observations '
@@ -36,7 +37,7 @@ def _inputs(db, scan, cue, expected, size, strict):
     faces = [checked_detection(json.loads(row['geometry'])) for row in rows]
     people = [json.loads(body['geometry']) for body in bodies]
     measured = contact_faces.measured_people(people, size)
-    mixed, retries, search, centers = contact_faces.cue_work(rows, faces, measured, strict)
+    mixed, retries, search, centers = contact_faces.cue_work(rows, faces, measured, strict, head_error)
     rejected = {rows[i]['id'] for i in mixed.keys() | centers.keys()}
     search = {i for i in search if bodies[i]['face'] is None or bodies[i]['face'] in rejected}
     return CueReview(rows, bodies, faces, people, measured, mixed, retries, search, centers)
@@ -54,7 +55,7 @@ def _reject(db, row, face, bodies, sources, reason):
                (row['id'],))
 
 
-def _center_replaced(backend, image, face, measured, owners):
+def _center_replaced(backend, image, face, measured, owners, head_error):
     """A midpoint alone might be a third person. Vote only if a fresh crop sees exactly both heads."""
     from .rotated_faces import restore
     x, y, w, h = face.box
@@ -70,12 +71,13 @@ def _center_replaced(backend, image, face, measured, owners):
     for local in found:
         candidate = restore(local, box, 0)
         heads = contact_faces.nearby_heads(candidate, measured)
-        claims.add(contact_faces.ownership(candidate, measured, heads)[0])
+        claims.add(contact_faces.ownership(candidate, measured, heads, head_error)[0])
     return claims == set(owners)
 
 
 def _apply(db, scan, index, cue, image, config, model, visibility, inputs):
     rows, faces, bodies = inputs.rows, inputs.faces, inputs.bodies
+    head_error = head_error_limit(config)
     mixed = inputs.mixed
     # Crop-only mode has discarded the original points. Re-measure only the
     # disputed boxes, without admitting any result until pose ownership agrees.
@@ -84,7 +86,7 @@ def _apply(db, scan, index, cue, image, config, model, visibility, inputs):
         candidates = model().contact_candidates(image, [faces[i] for i in inputs.retries])
         for i, candidate in zip(inputs.retries, candidates, strict=True):
             heads = contact_faces.nearby_heads(candidate, inputs.measured)
-            owner, sources = contact_faces.ownership(candidate, inputs.measured, heads)
+            owner, sources = contact_faces.ownership(candidate, inputs.measured, heads, head_error)
             if sources:
                 mixed[i] = sources
                 faces[i] = candidate
@@ -95,7 +97,7 @@ def _apply(db, scan, index, cue, image, config, model, visibility, inputs):
                 repairs.setdefault(owner, []).append((i, candidate))
 
     replaced = {i: owners for i, owners in inputs.centers.items()
-                if _center_replaced(model(), image, faces[i], inputs.measured, owners)}
+                if _center_replaced(model(), image, faces[i], inputs.measured, owners, head_error)}
     for i, sources in (mixed | replaced).items():
         reason = contact_faces.BETWEEN if i in replaced else contact_faces.MIXED
         _reject(db, rows[i], faces[i], bodies, sources, reason)
@@ -117,7 +119,7 @@ def _apply(db, scan, index, cue, image, config, model, visibility, inputs):
             continue
         if any(b['face'] == rows[i]['id'] for j,b in enumerate(bodies) if j != owner):
             continue
-        if any(contact_faces.conflicting_duplicate(candidate, other, inputs.measured, owner) for other in existing):
+        if any(contact_faces.conflicting_duplicate(candidate, other, inputs.measured, owner, head_error) for other in existing):
             continue
         if store(owner, candidate, rows[i]['id']):
             existing.append(candidate)
@@ -158,8 +160,9 @@ def review(db, scan, source, config, acquire, visibility, release):
     crowded = db.execute('SELECT b.cue FROM body_observations b WHERE b.scan=? AND b.contract=? '
                          'AND EXISTS (SELECT 1 FROM observations o WHERE o.scan=b.scan AND o.cue=b.cue) '
                          'GROUP BY b.cue HAVING COUNT(*) >= 2 ORDER BY b.cue', (scan, expected))
+    head_error = head_error_limit(config)
     def inputs(i):
-        return _inputs(db, scan, i, expected, source.cues[i].rect[2:], strict)
+        return _inputs(db, scan, i, expected, source.cues[i].rect[2:], strict, head_error)
     planned = []
     for (i,) in crowded:
         inspected = inputs(i)
@@ -172,7 +175,7 @@ def review(db, scan, source, config, acquire, visibility, release):
             heads = contact_faces.nearby_heads(face, inspected.measured)
             if len(heads) < 2:
                 continue
-            owner, _ = contact_faces.ownership(face, inspected.measured, heads)
+            owner, _ = contact_faces.ownership(face, inspected.measured, heads, head_error)
             if owner is not None and owner != assigned:
                 db.execute('DELETE FROM person_evidence WHERE observation=?',(row['id'],))
                 db.execute("UPDATE body_observations SET face=NULL,rejected=coalesce(rejected,'contact_head_owner_conflict'),"

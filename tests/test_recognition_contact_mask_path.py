@@ -82,7 +82,9 @@ def test_local_mask_recovery_preserves_conflicts_and_real_gaps(change):
     if change == 'missing_mask':
         del own['pose_refinement']['overlap_mask']
     proof = measure(face, own, [own, peer], face_id='face', faces=faces, head_error=limit)
-    assert proof['confirmed'] == (change == 'near_peer'), (change, proof)
+    assert proof['confirmed'] == (change in ('near_peer', 'missing_mask')), (change, proof)
+    if change == 'missing_mask':
+        assert proof['reason'] == 'same_frame_exclusive_head'
 
 
 def test_crop_local_mask_and_inspection_layer_agree_on_outside_landmark_and_gap():
@@ -185,7 +187,7 @@ def test_new_collection_contract_keeps_previous_association_versions_recognizabl
     config = load(root=tmp_path)
     current = person_contract(config)
     compatible = compatible_contracts(config)
-    for version in ('contact-head-ownership-v15', 'contact-head-ownership-v14', 'contact-head-ownership-v13', 'contact-head-ownership-v12', 'contact-head-ownership-v11', 'contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
+    for version in ('contact-head-ownership-v16', 'contact-head-ownership-v15', 'contact-head-ownership-v14', 'contact-head-ownership-v13', 'contact-head-ownership-v12', 'contact-head-ownership-v11', 'contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
         with previous_version(version):
             assert person_contract(config) != current
             assert contract(config) != compatible[0] and contract(config) in compatible[1:]
