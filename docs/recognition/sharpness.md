@@ -112,16 +112,18 @@ it is not the paper's original metric or a call to scikit-image.
 Set `sharpness_mode: detail` independently in `face.quality`,
 `matching.face.samples.minimum`, `matching.face.anchors.quality`,
 `body.collection` and `matching.body.anchors`. Detail admission uses Directional for profiles and bodies.
-Frontal faces can also use Regional. If applicable floors are positive,
+Frontal faces can also use Regional. If applicable Directional or Regional floors are positive,
 at least one of those metrics must have a supported measurement and every
 measured metric with a positive floor must meet it. Equality passes. For
 example, with Directional 8 and Regional 15, a frontal face with Regional 15
-and no Directional measurement passes. Directional 7 rejects the same face.
+and no Directional measurement passes these two checks. Directional 7 rejects the same face.
+Faces can also enable an independent fine texture floor. When positive, this
+floor requires a supported texture score even if Directional or Regional passes.
 
 A zero floor disables both the comparison and its measurement requirement. If
 all applicable floors are zero, the observation passes the sharpness gate even
 when both scores are missing. For example, with Directional 0 and Regional 15,
-a frontal face needs Regional, while a profile passes without either score.
+a frontal face needs Regional, while a profile passes those two checks without either score.
 An observation with enabled applicable floors and no supported score for any
 of them fails with `detail_evidence_missing`.
 The scalar `min_sharpness` and face scan override `profile_min_sharpness` have
@@ -208,6 +210,34 @@ floor. The score is the median across at least two informative regions (0–100,
 higher is sharper). Sparse or old evidence cannot supply a Regional measurement. In Inspect,
 **Decision details → Sharpness inputs** shows eligible centers and coverage.
 
+### Fine texture across face regions
+
+Set `min_texture_sharpness` under `face.quality`, `matching.face.samples.minimum`
+or `matching.face.anchors.quality` with `sharpness_mode: detail` at that stage.
+Zero disables this floor. A positive floor requires a score at or above the
+minimum. When fewer than two regions are measurable, scan admission records
+`face_texture_sharpness_unavailable`. A measured score below the floor gives
+`face_texture_sharpness`.
+
+On the aligned 112×112 encoder luminance, sample 8×8 patches every two pixels
+within each eye, the nose and the mouth. In profile, the projected landmarks
+define one eye region, the nose and the mouth. Features projecting less than one
+patch apart contribute at most one region. All 64 pixels in a patch must be
+supported. A region needs at least eight patches and at least 25% of its possible
+patch centers. Each patch loses its best-fitting brightness plane before a
+2-D DCT. After local noise correction, its score is the fine-band energy as a
+percentage of the combined medium- and fine-band energy. A well-covered, smooth
+region can score zero. The region score is the median across its patches.
+Use the median across three or four measured regions and the lower score when
+only two are measurable. A sharp feature in just one region cannot carry the
+whole face.
+
+Rerun recognition to collect these measurements on existing scenes. Inspect's
+**Decision details → Sharpness inputs** shows the score and patch counts for
+each region and overlays the actual sampled centers. Calibrate on labelled
+VTT observations from several scenes, including clear low-contrast faces,
+profiles, occlusion and compression. The default is zero at all three stages.
+
 ### Directional detail floor
 
 Set `min_directional_sharpness` alongside `sharpness_mode` at any of the five
@@ -229,8 +259,8 @@ axis. The reported count is the number of informative tiles on that axis.
 
 Inspect Scene and Inspect Performer show the score, angle and tile count. When
 every direction has insufficient support or an older observation lacks this
-measurement, Directional cannot supply evidence for detail admission. Profiles
-and bodies therefore fail in detail mode only when their Directional floor is positive. In split_with_retry the extra check is skipped. Rescan the scene to record directional
+measurement, Directional cannot supply evidence for detail admission. For profiles
+and bodies a positive Directional floor requires this measurement. In split_with_retry the extra check is skipped. Rescan the scene to record directional
 evidence for older observations. Calibrate on several scenes including clear
 small faces and profiles as well as examples of motion blur.
 
@@ -404,8 +434,12 @@ The command opens the specified recognition database read-only. It requires mask
 encoder measurements and both sharp and blurred examples in each partition per
 kind. It compares current scan/collection settings with fitted overall, split and detail
 floors and the body edge-width limit. For detail it fits the applicable Directional
-and Regional floors jointly and counts missing evidence as a rejection only
-when at least one applicable floor is enabled. It searches integer floors from 0 to 100. Within each training branch
+and Regional floors jointly. For face labels with measured texture in both
+training classes it also reports `detail_texture`, jointly fitting all three
+floors under the same sharp-rejection budget. Compare both reports on held-out
+scenes. A positive texture floor counts missing texture as a rejection.
+The `texture_support` counts show how often this measurement was available.
+The search uses integer floors from 0 to 100. Within each training branch
 (overall fallback or joint focus/motion), it maximizes rejected blurred examples
 under the sharp-rejection budget. Ties favour fewer rejected sharp examples and
 then lower cutoffs. The tool preserves the configured floors in branches missing

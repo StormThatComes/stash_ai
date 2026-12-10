@@ -4,7 +4,7 @@ from .sharpness_gates import FIELDS, SPLIT_MODES, failure, gate_quality
 
 EDITABLE = frozenset(scope+'.'+key for scope in ('face.quality', 'body.collection')
                      for key in (*FIELDS, 'min_sharpness') if (scope, key) != ('body.collection', 'min_regional_sharpness'))
-EDITABLE |= {'body.collection.max_edge_width_px'}
+EDITABLE |= {'body.collection.max_edge_width_px', 'face.quality.min_texture_sharpness'}
 
 
 def preview(image, faces, people, data):
@@ -14,6 +14,9 @@ def preview(image, faces, people, data):
         from .foreground_quality import face_geometry
         for index, face in enumerate(faces):
             quality = face_geometry(image, face, method=face_filter(data))
+            layout = (quality.get('face_texture') or {}).get('layout')
+            if layout in ('frontal', 'profile'):
+                quality['face_profile'] = layout == 'profile'
             selected = gate_quality(quality, mode)
             region = 'ellipse preview (FaceOcc not applied)'
             if selected is not quality:
@@ -40,7 +43,8 @@ def caption(rows):
         if q.get('body_edge_width'):
             width = (q['body_edge_width'].get('interior') or {}).get('width_px')
             return 'interior width unavailable' if width is None else f'interior width {width:.2f} px'
-        return f"regional {value(q, 'regional_sharpness')}"
+        regional = f"regional {value(q, 'regional_sharpness')}"
+        return regional + f" | fine texture {value(q, 'texture_sharpness')}" if q.get('face_texture') else regional
     def line(row):
         if row.get('mode') == 'edge_width':
             cap = row['cap']

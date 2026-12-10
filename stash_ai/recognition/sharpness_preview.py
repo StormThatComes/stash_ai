@@ -92,7 +92,7 @@ def _edge_layers(raw, record):
     return result
 
 
-def _layers(pixels, mask, retry, regional=None):
+def _layers(pixels, mask, retry, regional=None, texture=None):
     from .blur_quality import _interior, RADIUS
     from .face_edge_retry import EDGE_COLORS
     inner = np.zeros_like(mask)
@@ -117,6 +117,17 @@ def _layers(pixels, mask, retry, regional=None):
         for index, color in enumerate(EDGE_COLORS, 2):
             overlay[indices == index] = list(bytes.fromhex(color[1:]))
         result.append(('Retry · accepted edge centers at 0°, 90°, 45°, 135° in red, blue, yellow, green', Image.fromarray(overlay)))
+    if texture and texture.get('kind') in ('frontal', 'profile'):
+        from .face_texture import centers
+        names, _, sampled = centers(texture, mask)
+        palette = {'image_left_eye': ('cyan', (0, 190, 255)), 'eye': ('cyan', (0, 190, 255)),
+                   'image_right_eye': ('amber', (255, 170, 0)), 'nose': ('green', (110, 230, 120)),
+                   'mouth': ('pink', (255, 110, 180))}
+        overlay = np.repeat((pixels//4)[:, :, None], 3, axis=2)
+        for index, name in enumerate(names, 1):
+            overlay[sampled == index] = palette[name][1]
+        legend = ', '.join(f"{name.replace('_', ' ')} ({palette[name][0]})" for name in names)
+        result.append((f'Fine texture · eligible 8×8 patch centers · {legend}', Image.fromarray(overlay)))
     if regional and regional.get('kind') in ('frontal', 'pose', 'silhouette'):
         from .regional_sharpness import interior, region_labels
         names, labels = region_labels(regional, mask)
@@ -167,7 +178,7 @@ def reconstruct(source, kind, record, retry=None, *, body_mask=None):
                 raise ValueError('Replayed body mask differs from the measured support.')
     if hashlib.sha256(pixels).hexdigest() != record['digest']:
         raise ValueError('Replayed luminance differs from the measured input.')
-    layers = _layers(pixels, support, retry, record.get('regional_layout'))
+    layers = _layers(pixels, support, retry, record.get('regional_layout'), record.get('texture_layout'))
     if kind == 'body' and 'body_edges' in record:
         from .model_input_quality import body_edge_luminance
         raw = body_edge_luminance(source, BodyResize(up, down), gray.numpy(), owned is not None)

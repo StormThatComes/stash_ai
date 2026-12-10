@@ -11,14 +11,18 @@ DETAIL_MODES = ('detail', recovery.MODE)
 FIELDS = ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness')
 
 
-def defaults(prefix=''):
-    return {prefix+k: v for k, v in zip(FIELDS, ('legacy', 0., 0., 0., 0.), strict=True)}
+def defaults(prefix='', *, face=False):
+    settings = {prefix+k: v for k, v in zip(FIELDS, ('legacy', 0., 0., 0., 0.), strict=True)}
+    if face:
+        settings[prefix+'min_texture_sharpness'] = 0.
+    return settings
 
 
 def policy(settings, prefix='', legacy='min_sharpness'):
     edge = {'max_edge_width_px': settings[prefix+'max_edge_width_px']} if prefix+'max_edge_width_px' in settings else {}
     return dict(min_sharpness=settings.get(legacy) or 0, **edge,
-                **{key: settings.get(prefix+key, value) for key, value in defaults().items()})
+                **{key: settings.get(prefix+key, value) for key, value in
+                   defaults(face=prefix+'min_texture_sharpness' in settings).items()})
 
 
 def valid(value):
@@ -59,6 +63,15 @@ def regional_score(quality):
 SUPPORTED_SCORES = {'directional_sharpness': directional_score, 'regional_sharpness': regional_score}
 
 
+def texture_score(quality):
+    score = quality.get('texture_sharpness')
+    regions = quality.get('texture_sharpness_regions')
+    limit = 3 if quality.get('face_profile') is True else 4
+    if valid(score) and score <= 100 and type(regions) is int and 2 <= regions <= limit:
+        return score
+    return None
+
+
 def interior_width(quality):
     evidence = quality.get('body_edge_width')
     if not isinstance(evidence, dict) or evidence.get('method') != BODY_EDGE_METHOD:
@@ -85,9 +98,12 @@ def interior_width(quality):
 def supported_floors(settings):
     if settings.get('sharpness_mode') not in DETAIL_MODES:
         return []
-    return [('min_'+metric, metric, floor) for metric in SUPPORTED_SCORES
-            if (metric != 'regional_sharpness' or 'max_edge_width_px' not in settings)
-            and (floor := settings.get('min_'+metric))]
+    result = [('min_'+metric, metric, floor) for metric in SUPPORTED_SCORES
+              if (metric != 'regional_sharpness' or 'max_edge_width_px' not in settings)
+              and (floor := settings.get('min_'+metric))]
+    if settings.get('sharpness_mode') == 'detail' and settings.get('min_texture_sharpness'):
+        result.append(('min_texture_sharpness', 'texture_sharpness', settings['min_texture_sharpness']))
+    return result
 
 
 def detail_metrics(settings, profile=False):
@@ -109,7 +125,8 @@ def floors(quality, settings):
         return [('max_edge_width_px', 'edge_width_px', settings.get('max_edge_width_px', 0))]
     if settings.get('sharpness_mode') == 'detail':
         metrics = detail_metrics(settings, quality.get('face_profile') is True)
-        return [(key, metric, floor) for key, metric, floor in supported_floors(settings) if metric in metrics]
+        return [(key, metric, floor) for key, metric, floor in supported_floors(settings)
+                if metric in metrics or metric == 'texture_sharpness']
     return _base_floors(quality, settings) + supported_floors(settings)
 
 
@@ -127,8 +144,11 @@ def failure(quality, settings):
         cap = settings.get('max_edge_width_px', 0)
         width = interior_width(quality)
         return 'edge_width_px' if cap and width is not None and width > cap else None
-    if settings.get('sharpness_mode') == 'detail' and detail_evidence(quality, settings) == 0:
-        return 'detail_evidence_missing'
+    if settings.get('sharpness_mode') == 'detail':
+        if settings.get('min_texture_sharpness') and texture_score(quality) is None:
+            return 'texture_sharpness_unavailable'
+        if detail_evidence(quality, settings) == 0:
+            return 'detail_evidence_missing'
     quality = gate_quality(quality, settings.get('sharpness_mode'))
     for key, metric, floor in floors(quality, settings):
         if metric in SUPPORTED_SCORES and SUPPORTED_SCORES[metric](quality) is None:
@@ -187,13 +207,21 @@ def sql(alias, settings):
         base = _base_sql(alias, settings)
     for _, metric, floor in supported_floors(settings):
         score = f"json_extract({alias}.quality,'$.{metric}')"
-        base = f"(({base}) AND NOT ({_supported_sql(alias, metric)} AND {score} < {floor!r}))"
+        supported = _supported_sql(alias, metric)
+        if metric == 'texture_sharpness':
+            base = f"(({base}) AND {supported} AND {score} >= {floor!r})"
+        else:
+            base = f"(({base}) AND NOT ({supported} AND {score} < {floor!r}))"
     return base
 
 
 def _supported_sql(alias, metric):
     score = f"json_extract({alias}.quality,'$.{metric}')"
-    if metric == 'regional_sharpness':
+    if metric == 'texture_sharpness':
+        support = (f"json_type({alias}.quality,'$.texture_sharpness_regions')='integer' "
+                   f"AND json_extract({alias}.quality,'$.texture_sharpness_regions') BETWEEN 2 AND "
+                   f"CASE WHEN json_type({alias}.quality,'$.face_profile')='true' THEN 3 ELSE 4 END")
+    elif metric == 'regional_sharpness':
         support = (f"json_type({alias}.quality,'$.regional_sharpness_regions')='integer' "
                    f"AND json_extract({alias}.quality,'$.regional_sharpness_regions') BETWEEN 2 AND 4 "
                    f"AND json_type({alias}.quality,'$.face_profile') IS NOT 'true'")
@@ -233,7 +261,9 @@ def validate(settings, name, prefix="", *, face=False):
     modes = ('legacy', 'detail', *SPLIT_MODES) if face else ('legacy', 'detail', 'split', 'edge_width')
     if settings.get(prefix+'sharpness_mode', 'legacy') not in modes:
         raise ValueError(name+'.'+prefix+'sharpness_mode must be one of '+', '.join(modes)+'.')
-    if not face:
+    if face:
+        SHARPNESS.validate(settings.get(prefix+'min_texture_sharpness', 0), name+'.'+prefix+'min_texture_sharpness')
+    else:
         from .parameter_domains import EDGE_WIDTH
         EDGE_WIDTH.validate(settings.get(prefix+'max_edge_width_px', 0), name+'.'+prefix+'max_edge_width_px')
     for key in FIELDS[1:]:

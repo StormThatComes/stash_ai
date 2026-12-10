@@ -40,6 +40,12 @@ def _face(c):
                      if c.value(scope+'sharpness_mode') in DETAIL_MODES]
             has_band |= c.value(ANCHOR+key) > max([0, *lower])
             all_paths.append(ANCHOR+key)
+    if c.value(ANCHOR+'sharpness_mode') == 'detail':
+        key = 'min_texture_sharpness'
+        lower = [c.value(scope+key) or 0 for scope in ('face.quality.', QUERY)
+                 if c.value(scope+'sharpness_mode') == 'detail']
+        has_band |= (c.value(ANCHOR+key) or 0) > max([0, *lower])
+        all_paths.append(ANCHOR+key)
     scan, anchor = 'face.quality.max_pose_deviation', ANCHOR + 'max_pose_deviation'
     all_paths.extend((scan, anchor))
     limit = 1. if c.value(scan) is None else c.value(scan)

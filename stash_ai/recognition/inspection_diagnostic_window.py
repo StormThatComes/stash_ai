@@ -122,7 +122,7 @@ class DiagnosticWindow:
 
         frame = ttk.Frame(self.tabs)
         self.tabs.add(frame, text='Sharpness inputs')
-        from .sharpness_details import edge_lines, regional_lines, value
+        from .sharpness_details import edge_lines, regional_lines, texture_lines, value
         body = self.row and self.row['kind'] == 'body'
         kind = 'Body' if body else ('Profile face' if quality.get('face_profile') else 'Frontal face' if quality.get('face_profile') is False else 'Face')
         status = ttk.Label(frame, wraplength=950)
@@ -159,6 +159,8 @@ class DiagnosticWindow:
                     scores += f' · {label} ' + ('unavailable' if measured is None else f'{measured:.2f} px')
             elif not body or quality.get('regional_detail'):
                 scores += f" · Regional {value(quality, 'regional_sharpness')}"
+            if not body:
+                scores += f" · Fine texture {value(quality, 'texture_sharpness')}"
             status.configure(text=f'{kind} · {scores}\n{caption}')
             panel.configure(state='normal')
             self.sharpness_photos = []
@@ -167,6 +169,8 @@ class DiagnosticWindow:
                     panel.insert('end', '\n'.join(edge_lines(quality))+'\n')
                 if label.startswith('Regional ·'):
                     panel.insert('end', '\n'.join(regional_lines(quality))+'\n')
+                if label.startswith('Fine texture ·'):
+                    panel.insert('end', '\n'.join(texture_lines(quality))+'\n')
                 photo = ImageTk.PhotoImage(image, master=self.window)
                 self.sharpness_photos.append(photo)
                 panel.insert('end', label+'\n')

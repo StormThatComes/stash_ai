@@ -12,6 +12,8 @@ from tests.test_recognition_clustering import setup, scan
 
 DIRECTIONAL_FIELDS = {'directional_sharpness', 'directional_sharpness_angle', 'directional_sharpness_tiles'}
 REGIONAL_FIELDS = {'regional_sharpness', 'regional_sharpness_regions'}
+TEXTURE_FIELDS = {'texture_sharpness', 'texture_sharpness_regions'}
+DETAIL_FIELDS = DIRECTIONAL_FIELDS | REGIONAL_FIELDS | TEXTURE_FIELDS | {'detail_sharpness'}
 BASE_FIELDS = {'pose_deviation', 'pixels', 'sharpness', 'roll_deviation', 'alignment_valid', 'alignment_error',
                'alignment_scale', 'alignment_coverage', 'alignment_face_coverage', 'view_shot',
                'transition_verified', 'face_profile'}
@@ -37,7 +39,7 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
             quality.update(sharpness=sharpness, **split)
             if not split:
                 # Recreate an observation recorded before the detail estimators.
-                for key in DIRECTIONAL_FIELDS | REGIONAL_FIELDS | {'regional_detail', 'detail_sharpness', 'detail_sharpness_tiles', 'detail_sharpness_method'}:
+                for key in DETAIL_FIELDS | {'regional_detail', 'face_texture', 'detail_sharpness_tiles', 'detail_sharpness_method'}:
                     quality.pop(key, None)
             database.connection.execute('UPDATE observations SET quality=? WHERE id=?',
                                         (json.dumps(quality), row['id']))
@@ -52,7 +54,7 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
                 source = next(item for item in original if item['id'] == row['id'])
                 compact = json.loads(row['quality'])
                 original_quality = json.loads(source['quality'])
-                detail_fields = DIRECTIONAL_FIELDS | REGIONAL_FIELDS | {'detail_sharpness'} if split else set()
+                detail_fields = DETAIL_FIELDS if split else set()
                 retained_split = {key: value for key, value in split.items() if value is not None}
                 assert set(compact) == BASE_FIELDS | set(retained_split) | detail_fields
                 for key in detail_fields:
@@ -65,6 +67,11 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
                 else:
                     gate = dict(sharpness_mode='detail', min_directional_sharpness=100.)
                     assert failure(original_quality, gate) == failure(compact, gate) == 'detail_evidence_missing'
+                texture_floor = original_quality['texture_sharpness'] if split else 1.
+                assert texture_floor > 0
+                texture_gate = dict(sharpness_mode='detail', min_texture_sharpness=texture_floor)
+                expected_texture = None if split else 'texture_sharpness_unavailable'
+                assert failure(original_quality, texture_gate) == failure(compact, texture_gate) == expected_texture
                 for threshold in (0., 100.):
                     detail_gate = dict(sharpness_mode='detail', min_sharpness=threshold)
                     assert failure(original_quality, detail_gate) is failure(compact, detail_gate) is None
@@ -96,7 +103,7 @@ def test_pose_aware_replay_retains_only_pose_not_full_quality(tmp_path):
             rows = replay.execute('SELECT quality,crop FROM observations').fetchall()
             assert rows
             assert all(json.loads(row['quality'])['pose_deviation'] == 0.0
-                       and set(json.loads(row['quality'])) == BASE_FIELDS | DIRECTIONAL_FIELDS | REGIONAL_FIELDS | {'detail_sharpness', 'sharpness_confidence'}
+                       and set(json.loads(row['quality'])) == BASE_FIELDS | DETAIL_FIELDS | {'sharpness_confidence'}
                        and row['crop'] is None for row in rows)
 
 
