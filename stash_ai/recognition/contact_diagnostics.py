@@ -61,7 +61,19 @@ def describe(check):
         names = ('nose','left_eye','right_eye','left_ear','right_ear','left_shoulder','right_shoulder')
         def points(indices):
             return ', '.join(names[i] for i in indices) or 'none'
-        lines.append('Masked upper-body path: '+upper['reason'])
+        exclusive = upper.get('exclusive_head')
+        if exclusive:
+            lines.append(f"  Head ownership without own mask: {exclusive['reason']} · "
+                         f"head error {number(upper['head_error'])} (limit {number(exclusive['head_error_limit'])}).")
+            if 'face_index' in exclusive:
+                lines.append(f"  Overlapping face box: detection {exclusive['face_index']}.")
+            if 'person_index' in exclusive:
+                lines.append(f"  Competing pose: {exclusive['person_index']}.")
+            if 'rival_head_error' in exclusive:
+                lines.append(f"  Competing head error: {number(exclusive['rival_head_error'])} "
+                             f"(limit {number(exclusive['rival_head_error_limit'])}).")
+        else:
+            lines.append('Masked upper-body path: '+upper['reason'])
         lines.append(f"  Original aligned head points: {points(upper['head_points'])}; "
                      f"supporting ears: {points(upper['ear_points'])}; shoulders: {points(upper['shoulder_points'])}")
         lines.append('  Checks: '+', '.join(f'{k}={v}' for k,v in upper['checks'].items()))

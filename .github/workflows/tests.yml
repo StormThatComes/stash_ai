@@ -196,29 +196,49 @@ jobs:
         run: choco install ffmpeg -y --no-progress
       - name: Trace configured recognition writes on Windows
         if: runner.os == 'Windows' && matrix.suite == 'core' && matrix.shard == 1
+        timeout-minutes: 5
         shell: pwsh
         env:
           PYTHONDONTWRITEBYTECODE: '1'
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
         run: |
-          $zip = Join-Path $env:RUNNER_TEMP procmon.zip
-          $bin = Join-Path $env:RUNNER_TEMP procmon
-          Invoke-WebRequest https://download.sysinternals.com/files/ProcessMonitor.zip -OutFile $zip
-          Expand-Archive $zip $bin
+          # Microsoft's TSS distribution includes the signed Process Monitor used by its storage diagnostics.
+          $zip = Join-Path $env:RUNNER_TEMP TSS.zip
+          $bin = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP procmon)
+          $launcher = Join-Path $bin Procmon.exe
           $exe = Join-Path $bin Procmon64.exe
+          Invoke-WebRequest https://aka.ms/getTSS -OutFile $zip
+          $bundle = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $entry = $bundle.GetEntry('BIN/Procmon.exe')
+            if (-not $entry) { throw 'Process Monitor missing from Microsoft TSS' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $launcher)
+          } finally { $bundle.Dispose() }
+          # TSS ships the x86 launcher with its signed x64 executable in BINRES/1308.
+          # Use that executable directly for capture, control and export on this x64 runner.
+          7z e -tPE $launcher '.rsrc\BINRES\1308' "-o$($bin.FullName)" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract native Process Monitor from TSS' }
+          Move-Item (Join-Path $bin 1308) $exe
           $signature = Get-AuthenticodeSignature $exe
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Invalid Process Monitor signature' }
+          Write-Host "Microsoft TSS Process Monitor $((Get-Item $exe).VersionInfo.FileVersion)"
           $pml = Join-Path $env:RUNNER_TEMP recognition.pml
           $csv = Join-Path $env:RUNNER_TEMP recognition.csv
           $root = Join-Path $env:RUNNER_TEMP recognition-allowed
-          Start-Process $exe -ArgumentList "/AcceptEula /Quiet /Minimized /BackingFile `"$pml`""
-          Start-Process $exe -ArgumentList '/WaitForIdle' -Wait
+          function Invoke-ProcmonControl([string] $options) {
+            Write-Host "Process Monitor $options"
+            $control = Start-Process $exe -ArgumentList "/AcceptEula /Quiet $options" -PassThru
+            if (-not $control.WaitForExit(90000)) { throw "Process Monitor timed out: $options" }
+            if ($control.ExitCode -ne 0) { throw "Process Monitor $options failed with exit code $($control.ExitCode)" }
+          }
+          Start-Process $exe -ArgumentList "/AcceptEula /Quiet /Minimized /NoFilter /BackingFile `"$pml`""
           try {
+            Invoke-ProcmonControl '/WaitForIdle'
             python -B -m tests.recognition_storage_probe "$root"
             if ($LASTEXITCODE) { throw 'Recognition probe failed' }
-          } finally { Start-Process $exe -ArgumentList '/Terminate' -Wait }
-          Start-Process $exe -ArgumentList "/OpenLog `"$pml`" /SaveAs `"$csv`"" -Wait
+          } finally { Invoke-ProcmonControl '/Terminate' }
+          Invoke-ProcmonControl "/OpenLog `"$pml`" /SaveAs `"$csv`""
           python -B -m tests.recognition_write_trace "$root" "$csv" windows
 
       - name: Run Windows lifecycle tests

@@ -24,9 +24,10 @@ def crowded_link(q, row=None):
 def clean_witness(row, quality):
     if not crowded_link(quality, row):
         return True
-    from .contact_face_evidence import SHOULDER_HIP_MASK, retained
+    from .contact_face_evidence import EXCLUSIVE_HEAD, SHOULDER_HIP_MASK, retained
     proof = retained(row, quality)
-    if quality.get('overlap', 1.) != 0 or not proof['confirmed'] or proof['reason'] == SHOULDER_HIP_MASK:
+    if (quality.get('overlap', 1.) != 0 or not proof['confirmed']
+            or proof['reason'] in (EXCLUSIVE_HEAD, SHOULDER_HIP_MASK)):
         return False
     upper = proof.get('upper_body', {})
     if upper.get('confirmed') and upper.get('mask_available'):
