@@ -28,8 +28,8 @@ def reliable_head_points(person, size):
     borrowed = {i for i, _ in details.get('temporal_prompts', ())}
     if details.get('face_prompt'):
         borrowed.add(details['face_prompt'][0])
-    from .contact_upper_body import _conflicts
-    borrowed.update(_conflicts(person))
+    from .face_pose_points import point_conflicts
+    borrowed.update(point_conflicts(person))
     bounds = person.get('bounds', (0,0,*size))
     def reliable(i,p):
         return (i not in borrowed and len(p)==2 and all(math.isfinite(v) and v>=0 for v in p)
@@ -100,6 +100,7 @@ def detect_head(backend, image, box, turn, people, owner, faces, *, contact=Fals
     from .face_landmark_repair import same_box
     from .contact_faces import measured_people, nearby_heads, ownership, conflicting_duplicate
     measured = measured_people(people, image.size)
+    head_error = head_error_limit(getattr(backend, 'config', None))
     options = []
     rotations = (0, True, 180, False) if turn is None else (turn,)
     for ccw in rotations:
@@ -111,7 +112,7 @@ def detect_head(backend, image, box, turn, people, owner, faces, *, contact=Fals
         for detection in found:
             face = restore(detection, box, ccw)
             if contact or len(found) > 1:
-                claim, _ = ownership(face, measured, nearby_heads(face, measured))
+                claim, _ = ownership(face, measured, nearby_heads(face, measured), head_error)
                 if claim != owner:
                     continue
             quality = alignment_measurements(face, image)
@@ -123,13 +124,13 @@ def detect_head(backend, image, box, turn, people, owner, faces, *, contact=Fals
         candidate = candidates[0]
         face = candidate[3]
         if contact:
-            if any(conflicting_duplicate(face, other, measured, owner) for other in faces):
+            if any(conflicting_duplicate(face, other, measured, owner, head_error) for other in faces):
                 continue
         elif any(same_box(face, other) or duplicate_face(face, other) for other in faces):
             if outcome is not None:
                 outcome[0] = "duplicate"
             continue
-        if associate(faces+[face], measured, head_error_limit(getattr(backend, 'config', None)))[-1] == owner:
+        if associate(faces+[face], measured, head_error)[-1] == owner:
             options.append(candidate)
     if not options or any(not duplicate_face(a[3],b[3]) for i,a in enumerate(options) for b in options[i+1:]):
         return None

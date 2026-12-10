@@ -133,7 +133,8 @@ def test_local_shoulder_recovery_rejects_missing_or_competing_evidence(change):
     if change == 'loose_head':
         assert proof['upper_body']['shoulder_hip_path'] == dict(reason='head_landmark_mismatch', head_error_limit=.10)
     if change == 'rival_pose':
-        assert proof['upper_body']['shoulder_hip_path']['reason'] == 'competing_pose_head'
+        assert proof['reason'] == 'competing_pose_head'
+        assert proof['upper_body']['peers'][0]['competing_head']
 
 
 def test_foreign_pixels_off_the_torso_path_leave_a_local_assignment_only():

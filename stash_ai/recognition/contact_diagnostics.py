@@ -1,13 +1,21 @@
 """Readable recorded contact checks for assigned and withheld scene details."""
 
 
-def _peer_mask_detail(peer):
+def _peer_detail(peer):
+    lines = []
     if peer['reason'] == 'peer_mask_unavailable':
-        return ['    No usable competing mask was available. This peer casts no veto.']
-    if 'face_pixels' in peer:
-        return [f"    Competing foreground covers {peer['face_pixels']} px in the face box and "
-                f"{peer['pose_pixels']} px in the head/shoulder bands (radius {peer['pose_radius_pixels']} px)."]
-    return []
+        lines.append('    No usable competing mask was available.')
+    elif 'face_pixels' in peer:
+        lines.append(f"    Competing foreground covers {peer['face_pixels']} px in the face box and "
+                     f"{peer['pose_pixels']} px in the head/shoulder bands (radius {peer['pose_radius_pixels']} px).")
+    if 'competing_head' in peer:
+        error = peer['head_error']
+        if error is None:
+            lines.append('    This pose has no comparable original nose or eye measurements.')
+        else:
+            outcome = 'competing pose' if peer['competing_head'] else 'clear'
+            lines.append(f"    Other pose head error {error:.4f} · {outcome}.")
+    return lines
 
 
 def describe(check):
@@ -35,7 +43,7 @@ def describe(check):
         lines.append('Maximum head/landmark distance / face side: '+number(local.get('head_error'))+
                      ' (limit '+number(limits.get('head_error'))+' · body.collection.max_head_landmark_error)')
     if 'torso_points' in local:
-        lines.append(f"Independent torso points: {len(local['torso_points'])}; need both shoulders and at least one hip")
+        lines.append(f"Full-torso path uses {len(local['torso_points'])} torso points and requires both shoulders and a hip")
     if 'head_projection' in local:
         lines.append(f"Head/torso projection: {number(local['head_projection'])} "
                      f"(range {number(limits.get('head_projection_min'))}..{number(limits.get('head_projection_max'))}); "
@@ -45,10 +53,10 @@ def describe(check):
                      ' (minimum '+number(limits.get('mask_support'))+').')
     for peer in local.get('peers', ()):
         lines.append(f"Peer {peer.get('observation', peer['person_index'])}: {peer['reason']}")
-        lines.extend(_peer_mask_detail(peer))
+        lines.extend(_peer_detail(peer))
         if peer.get('disabled_mask_settings'):
             lines.append('  Peer contact mask disabled by: '+', '.join(peer['disabled_mask_settings']))
-        if peer.get('head_error') is not None:
+        if 'competing_head' not in peer and peer.get('head_error') is not None:
             lines.append('  Rival head/landmark error: '+number(peer['head_error'])+
                          ' (required error advantage '+number(limits.get('rival_margin'))+')')
         if 'own_mask_support' in peer:
@@ -57,6 +65,12 @@ def describe(check):
                          f"(maximum {number(limits.get('foreign_mask_support'))}); mask overlap: {number(peer['mask_overlap'])} "
                          f"(maximum {number(limits.get('mask_overlap'))})")
     upper = local.get('upper_body')
+    rival_face = local.get('competing_face') or (upper or {}).get('competing_face')
+    if rival_face:
+        lines.append(f"Face detection {rival_face['face_index']} also fits this pose "
+                     f"with head error {number(rival_face['head_error'])}.")
+    if any('competing_head' in peer for peer in (upper or local).get('peers', ())):
+        lines.append('Required head error advantage over another eligible head: '+number(limits.get('rival_margin'))+'.')
     if upper:
         names = ('nose','left_eye','right_eye','left_ear','right_ear','left_shoulder','right_shoulder')
         def points(indices):
@@ -87,8 +101,11 @@ def describe(check):
             lines.append('  Need two original nose/eye points, or one original eye with its same-side original ear. '
                          'Missing, borrowed, occluded and out-of-box points cannot support this path.')
         if upper.get('shoulder_mode') == 'single':
-            lines.append('  Single-shoulder path: strict check uses original head support, all five face landmarks in the mask, '
-                         'and a masked head-to-shoulder connection; no shoulder is synthesized.')
+            if exclusive:
+                lines.append('  A measured shoulder supports the face direction. Hips and masks are optional for this check.')
+            else:
+                lines.append('  Single-shoulder path: strict check uses original head support, all five face landmarks in the mask, '
+                             'and a masked head-to-shoulder connection; no shoulder is synthesized.')
             if 'neck_distance' in upper:
                 single_limits = upper['thresholds']
                 lines.append(f"  Head/shoulder distance / face side: {number(upper['neck_distance'])}; "
@@ -150,7 +167,7 @@ def describe(check):
             lines.append('  Inspect Scene → Geometry layers → Contact mask probes shows the recorded samples.')
         for peer in upper['peers']:
             lines.append(f"  Upper-body peer {peer.get('observation', peer['person_index'])}: {peer['reason']}")
-            lines.extend(_peer_mask_detail(peer))
+            lines.extend(_peer_detail(peer))
             exclusion = peer.get('local_exclusion')
             if exclusion:
                 lines.append('    Local peer mask exclusion: '+exclusion['reason'])

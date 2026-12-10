@@ -6,57 +6,22 @@ ownership. No face landmark is copied into the pose by this module.
 import math
 import numpy as np
 from .contact_mask_path import ContactRegion, anatomical_paths
-from .person_association import DEFAULT_HEAD_ERROR
+from .face_pose_points import head_match, pose_points
+from .person_association import DEFAULT_HEAD_ERROR, RIVAL_MARGIN
 from .mask_usage import uses, contact_disabled_settings
 
-VERSION = 'same-cue-head-torso-v11-exclusive-head'
+VERSION = 'same-cue-head-shoulder-v12'
 EXCLUSIVE_HEAD = 'same_frame_exclusive_head'
 SHOULDER_HIP_MASK = 'same_frame_shoulder_hip_mask'
 FACE_BASE_TORSO = 'same_frame_face_base_torso'
 PEER_MASK_CONTACT = 'peer_mask_contact'
+COMPETING_HEADS = ('competing_pose_head', 'competing_face_claim')
 # Historical proofs retain the decision originally measured on their masks.
-READABLE_VERSIONS = (VERSION, 'same-cue-head-torso-v10-shoulder-hip-mask', 'same-cue-head-torso-v9-face-base-measured-hips', 'same-cue-head-torso-v8-face-base', 'same-cue-head-torso-v7-peer-foreground', 'same-cue-head-torso-v6-local-peer-mask',
+READABLE_VERSIONS = (VERSION, 'same-cue-head-torso-v11-exclusive-head', 'same-cue-head-torso-v10-shoulder-hip-mask', 'same-cue-head-torso-v9-face-base-measured-hips', 'same-cue-head-torso-v8-face-base', 'same-cue-head-torso-v7-peer-foreground', 'same-cue-head-torso-v6-local-peer-mask',
                      'same-cue-head-torso-v5-connected-contact-mask', 'same-cue-head-torso-v4-contact-mask-policy')
-LIMITS = dict(head_error=DEFAULT_HEAD_ERROR, rival_margin=.12, min_torso_pixels=6.,
+LIMITS = dict(head_error=DEFAULT_HEAD_ERROR, rival_margin=RIVAL_MARGIN, min_torso_pixels=6.,
               head_projection_min=-.25, head_projection_max=1.25, head_lateral_ratio=.75,
               core_gap_pixels=4., mask_support=.8)
-
-
-def _points(person):
-    details = person.get('pose_refinement', {})
-    borrowed = {i for i, _ in details.get('temporal_prompts', ())}
-    if details.get('face_prompt'):
-        borrowed.add(details['face_prompt'][0])
-    visibility = person.get('keypoint_visibility')
-    left, top, right, bottom = person['bounds']
-    return {i: np.asarray(p, dtype=float) for i, p in enumerate(person.get('keypoints', ()))
-            if i not in borrowed and len(p) == 2 and all(math.isfinite(v) for v in p)
-            and left <= p[0] < right and top <= p[1] < bottom and min(p) >= 0
-            and (visibility is None or visibility[i] >= .5)}
-
-
-def head_pairs(face, points):
-    """Yield every comparable original pose/face pair, including mismatches."""
-    x, y, w, h = face.box
-    for index, landmark in enumerate((2, 1, 0)):
-        if index not in points or landmark >= len(face.landmarks):
-            continue
-        target = face.landmarks[landmark]
-        if not (all(math.isfinite(v) for v in target) and x <= target[0] <= x+w and y <= target[1] <= y+h):
-            continue
-        error = math.dist(points[index], target) / min(w, h)
-        yield index, points[index], target, error
-
-
-def _head(face, points, head_error):
-    aligned, errors = [], []
-    for index, point, target, error in head_pairs(face, points):
-        errors.append(error)
-        if error <= head_error:
-            aligned.append((index, point, target))
-    independent = any(math.dist(a[1], b[1]) >= 1 and math.dist(a[2], b[2]) >= 1
-                      for i, a in enumerate(aligned) for b in aligned[i+1:])
-    return aligned, max(errors, default=None), independent
 
 
 def _torso(points, head):
@@ -106,19 +71,45 @@ def _coverage(person, mask, points):
                for x, y in points)/len(points)
 
 
-def _face_landmarks(face):
-    """All five landmarks corroborate a mask; they never add pose votes."""
+def _face_landmarks(face, count=5):
+    """Detector landmarks inside the face box, in their original order."""
     x, y, w, h = face.box
-    if len(face.landmarks) != 5:
+    landmarks = getattr(face, 'landmarks', ())[:count]
+    if len(landmarks) != count:
         return None
     if any(len(p) != 2 or not all(math.isfinite(v) for v in p)
-           or not (x <= p[0] <= x+w and y <= p[1] <= y+h) for p in face.landmarks):
+           or not (x <= p[0] <= x+w and y <= p[1] <= y+h) for p in landmarks):
         return None
-    return np.asarray(face.landmarks, dtype=float)
+    return np.asarray(landmarks, dtype=float)
 
 
-def peer_masks(region, person, people, cache):
-    """Record each competing mask against the candidate in source coordinates."""
+def _rival_head(face, points, error, head_error, *, profile=False):
+    aligned, rival_error, independent = head_match(face, points, head_error)
+    comparable = independent or profile and bool(aligned)
+    return dict(head_points=[i for i, _, _ in aligned], head_error=rival_error,
+                competing_head=comparable and rival_error <= head_error and rival_error - error < RIVAL_MARGIN)
+
+
+def competing_face(face, faces, points, error, head_error, *, profile=False):
+    if error is None:
+        return None
+    for index, other in enumerate(faces):
+        if other is face:
+            continue
+        rival = _rival_head(other, points, error, head_error, profile=profile)
+        if rival['competing_head']:
+            return dict(face_index=index, head_error=rival['head_error'])
+
+
+def peer_veto(peers):
+    if any(p['reason'] == PEER_MASK_CONTACT for p in peers):
+        return PEER_MASK_CONTACT
+    if any(p.get('competing_head') for p in peers):
+        return 'competing_pose_head'
+
+
+def peer_evidence(region, person, people, cache, face, error, head_error):
+    """Compare local competitors even when their foreground masks are missing."""
     peers = []
     for index, peer in enumerate(people):
         if peer is person:
@@ -131,6 +122,8 @@ def peer_masks(region, person, people, cache):
         if separated:
             evidence['reason'] = 'separated_peer_box'
             continue
+        if error is not None:
+            evidence.update(_rival_head(face, pose_points(peer, count=3), error, head_error))
         mask = _mask(peer, cache)
         evidence['mask_available'] = mask is not None
         if mask is None:
@@ -146,7 +139,7 @@ def _needs_torso_mask(core, head, peer):
     bounds = peer['bounds']
     if _separated(core, [bounds[:2], bounds[2:]]):
         return False
-    other = _points(peer)
+    other = pose_points(peer)
     torso = _torso(other, head)
     if torso is None:
         return True
@@ -159,8 +152,8 @@ def _full_body(face, person, people, *, face_id, faces, mask_cache, head_error):
     result = dict(version=VERSION, face=face_id, confirmed=False, reason='insufficient_head_points',
                   head_points=[], peers=[], thresholds=dict(LIMITS, head_error=head_error),
                   disabled_mask_settings=contact_disabled_settings(person))
-    points = _points(person)
-    aligned, error, independent = _head(face, points, head_error)
+    points = pose_points(person)
+    aligned, error, independent = head_match(face, points, head_error)
     result.update(head_points=[i for i, _, _ in aligned], head_error=error)
     if not independent:
         return result
@@ -178,13 +171,9 @@ def _full_body(face, person, people, *, face_id, faces, mask_cache, head_error):
     result['reason'] = 'head_torso_mismatch'
     if not torso['connected']:
         return result
-    for other in faces:
-        if other is face:
-            continue
-        _, rival_error, strong = _head(other, points, head_error)
-        if strong and rival_error-error < LIMITS['rival_margin']:
-            result['reason'] = 'competing_face_claim'
-            return result
+    rival = competing_face(face, faces, points, error, head_error)
+    if rival is not None:
+        return dict(result, reason='competing_face_claim', competing_face=rival)
     if person.get('pose_refinement', {}).get('mask_conflict'):
         result['reason'] = 'mask_conflict'
         return result
@@ -194,9 +183,9 @@ def _full_body(face, person, people, *, face_id, faces, mask_cache, head_error):
     shoulders = [points[5], points[6]]
     paths = anatomical_paths(head, shoulders, [*head_points, *targets])
     region = ContactRegion(face.box, paths)
-    peers = result['peers'] = peer_masks(region, person, people, mask_cache)
-    if any(p['reason'] == PEER_MASK_CONTACT for p in peers):
-        result['reason'] = PEER_MASK_CONTACT
+    peers = result['peers'] = peer_evidence(region, person, people, mask_cache, face, error, head_error)
+    if veto := peer_veto(peers):
+        result['reason'] = veto
         return result
 
     # As before, separated torso geometry is sufficient on its own. When cores
@@ -222,7 +211,7 @@ def _full_body(face, person, people, *, face_id, faces, mask_cache, head_error):
 
 
 def measure(face, person, people, *, face_id, faces=(), mask_cache=None, head_error=DEFAULT_HEAD_ERROR):
-    """Keep the full-body proof and independently evaluate a masked upper body."""
+    """Evaluate local anatomy and any corroborating mask available for this cue."""
     cache = {} if mask_cache is None else mask_cache
     result = _full_body(face, person, people, face_id=face_id, faces=faces, mask_cache=cache, head_error=head_error)
     result['full_body_reason'] = result['reason']
@@ -234,19 +223,26 @@ def measure(face, person, people, *, face_id, faces=(), mask_cache=None, head_er
     result['upper_body'] = upper
     if upper['reason'] == PEER_MASK_CONTACT:
         result['reason'] = PEER_MASK_CONTACT
+    elif result['reason'] in (PEER_MASK_CONTACT, *COMPETING_HEADS, 'mask_conflict', 'head_landmark_mismatch'):
+        return result
+    elif upper['reason'] in COMPETING_HEADS:
+        result['reason'] = upper['reason']
     elif upper['confirmed']:
-        if result['reason'] in ('head_landmark_mismatch', 'competing_face_claim', 'mask_conflict', PEER_MASK_CONTACT):
-            return result
-        if upper['reason'] == FACE_BASE_TORSO:
-            # Only replace a lateral failure on the same measured torso. A hip
-            # excluded by the upper-body ownership check can change that axis.
-            hips = [i for i in result.get('torso_points', ()) if i in (11, 12)]
-            if result['reason'] != 'head_torso_mismatch' or hips != upper['face_base_torso']['hip_points']:
-                return result
-        elif result['reason'] == 'head_torso_mismatch':
-            return result
-        result.update(confirmed=True, reason=upper['reason'])
+        # A torso contradiction can only be resolved on that measured torso.
+        if (result['reason'] == 'head_torso_mismatch') == (upper['reason'] == FACE_BASE_TORSO):
+            result.update(confirmed=True, reason=upper['reason'])
+    elif result['reason'] in ('insufficient_torso_points', 'masks_disabled', 'own_mask_unavailable'):
+        result['reason'] = upper['reason']
     return result
+
+
+def ownership_conflict(proof):
+    reason = proof.get('reason')
+    version = proof.get('version')
+    if reason == PEER_MASK_CONTACT and version in READABLE_VERSIONS:
+        return reason
+    if reason in COMPETING_HEADS and version == VERSION:
+        return reason
 
 
 def retained(row, quality):

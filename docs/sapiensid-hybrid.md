@@ -249,7 +249,7 @@ temporal prompts are excluded from the independent pose points. Where torso
 geometry overlaps or is incomplete on a nearby peer, the candidate's mask
 must support its torso and connect its measured head points to both shoulders.
 
-For each peer, all three routes check the detected face rectangle and narrow
+For each peer, local confirmation checks the detected face rectangle and narrow
 bands along the candidate's original head, neck and shoulder geometry. The band
 radius is 15% of the shorter face side, rounded up to at least one source pixel.
 Any validated competing foreground pixel in either region records
@@ -289,10 +289,13 @@ Available hip measurements may veto contradictory anatomy; missing hips do not.
 Success is retained as `same_frame_single_shoulder`, with geometry and
 landmark coverage shown separately in the inspector.
 
-The upper-body routes require a valid mask for the selected pose. They check
-its measured points and the corridors connecting the head, neck and shoulders.
-A partial peer with a valid mask still contributes all of its local foreground
-even when it has no usable keypoints.
+A missing or disabled own mask also permits a geometric confirmation,
+`same_frame_exclusive_head`. It requires two distinct original nose/eye matches
+within the configured limit, a compatible measured shoulder and a clear advantage
+over competing faces and pose heads in the cue. The other shoulder and hips may be
+unavailable. The masked routes can also confirm a profile with one original eye
+and its corresponding ear. Any measured peer foreground in the local region still
+counts even when the peer has no usable head points.
 
 Same-cue evidence supplements the existing adjacent-cue and independent-endpoint
 checks. A measured temporal identity conflict still vetoes it. A newly confirmed

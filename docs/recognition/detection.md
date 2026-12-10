@@ -204,10 +204,11 @@ Face/person matching keeps the existing contained-face path (5% of the shorter
 face side as boundary tolerance, with a valid pose nose/eye inside the face).
 A partially protruding face can also match when at least **50% of its box area**
 overlaps the person box and at least **two corresponding nose/eye landmarks**
-agree within **15% of the shorter face side**. All available compared landmarks
-must agree; missing, out-of-crop or collapsed points cannot provide extra support.
+agree within `body.collection.max_head_landmark_error` times the shorter face
+side (default 0.20). Every comparable original point must fit this limit.
+Borrowed, contested, out-of-crop and collapsed points cannot add support.
 The anatomical COCO nose/left-eye/right-eye order maps to face indices 2/1/0.
-Multiple eligible people or competing faces still prevent an association.
+When several poses or faces qualify, the one-to-one assignment requires a clear landmark advantage.
 The gates are automatic, shared across pose backends, and recorded in
 `annotations.face_person_association`; no YAML changes are required.
 

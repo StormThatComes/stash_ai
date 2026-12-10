@@ -176,5 +176,5 @@ def test_fallback_uses_the_same_independent_hips_as_the_failed_torso_check(exclu
     proof = measure(face, own, [own, peer], face_id='face')
     base = proof['upper_body']['face_base_torso']
     assert base['hip_points'] == [11] and base['connected']
-    assert proof['confirmed'] == (excluded_by == 'temporal_prompt')
-    assert proof['reason'] == ('same_frame_face_base_torso' if proof['confirmed'] else 'head_torso_mismatch')
+    assert proof['torso_points'] == [5, 6, 11]
+    assert proof['confirmed'] and proof['reason'] == 'same_frame_face_base_torso'

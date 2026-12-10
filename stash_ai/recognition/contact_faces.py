@@ -3,7 +3,7 @@ import math
 from itertools import combinations
 
 from .body_observations import enabled as body_enabled
-from .person_association import association_rejection
+from .person_association import DEFAULT_HEAD_ERROR, RIVAL_MARGIN, association_rejection
 
 
 CONTRACT = 'retina-contact-heads-v2'
@@ -40,7 +40,7 @@ def nearby_heads(face, people):
     return result
 
 
-def ownership(face, people, heads):
+def ownership(face, people, heads, head_error=DEFAULT_HEAD_ERROR):
     """Return a unique coherent owner, or the two heads contributing distinct features."""
     if not face.landmarks_available:
         return None, ()
@@ -49,7 +49,7 @@ def ownership(face, people, heads):
     votes = {}
     for owner, points in heads.items():
         errors = {i: math.dist(p, face.landmarks[HEAD[i]]) / side for i, p in points.items()}
-        if max(errors.values()) <= .20 and association_rejection(face, people[owner]) is None:
+        if max(errors.values()) <= head_error and association_rejection(face, people[owner], head_error) is None:
             owners.append(owner)
         for i, distance in errors.items():
             votes.setdefault(i, []).append((distance, owner))
@@ -59,17 +59,17 @@ def ownership(face, people, heads):
     for distances in votes.values():
         distances.sort()
         # Require the same anatomical point measured on both competing heads.
-        if len(distances) >= 2 and distances[0][0] <= .20 and distances[1][0]-distances[0][0] >= .12:
+        if len(distances) >= 2 and distances[0][0] <= head_error and distances[1][0]-distances[0][0] >= RIVAL_MARGIN:
             sources.add(distances[0][1])
     return None, tuple(sorted(sources)) if len(sources) >= 2 else ()
 
 
-def conflicting_duplicate(face, previous, people, owner):
+def conflicting_duplicate(face, previous, people, owner, head_error=DEFAULT_HEAD_ERROR):
     from .face_landmark_repair import same_box
     from .rotated_faces import duplicate_face
     if not (same_box(face, previous) or duplicate_face(face, previous)):
         return False
-    neighbour, _ = ownership(previous, people, nearby_heads(previous, people))
+    neighbour, _ = ownership(previous, people, nearby_heads(previous, people), head_error)
     return neighbour is None or neighbour == owner
 
 
@@ -93,7 +93,7 @@ def intermediate_pair(face, heads):
     return first, second
 
 
-def guard_body_inputs(faces, people, matches, size):
+def guard_body_inputs(faces, people, matches, size, head_error=DEFAULT_HEAD_ERROR):
     """Keep contradicted face points out of the SapiensID input before collection."""
     measured = measured_people(people, size)
     for i, (face, match) in enumerate(zip(faces, matches, strict=True)):
@@ -101,12 +101,12 @@ def guard_body_inputs(faces, people, matches, size):
             continue
         heads = nearby_heads(face, measured)
         if len(heads) >= 2:
-            owner, sources = ownership(face, measured, heads)
+            owner, sources = ownership(face, measured, heads, head_error)
             if (owner is not None and owner != match) or sources or (owner is None and intermediate_pair(face, heads)):
                 matches[i] = None
 
 
-def cue_work(rows, faces, people, strict):
+def cue_work(rows, faces, people, strict, head_error=DEFAULT_HEAD_ERROR):
     """Geometry-only plan. Missing pose support alone never rejects a face."""
     from .face_landmark_repair import overlap
     mixed, retry_boxes, search, centers = {}, [], set(), {}
@@ -114,7 +114,7 @@ def cue_work(rows, faces, people, strict):
         heads = nearby_heads(face, people)
         if not heads or row['rejected'] in (MIXED, BETWEEN):
             continue
-        owner, sources = ownership(face, people, heads)
+        owner, sources = ownership(face, people, heads, head_error)
         if sources:
             mixed[i] = sources
         elif owner is None and not row['rejected'] and (pair := intermediate_pair(face, heads)):

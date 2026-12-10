@@ -1,7 +1,8 @@
 """Reconstruct the recorded contact head comparison on the original cue geometry."""
 import math
 
-from .contact_face_evidence import _points, head_pairs
+from .contact_face_evidence import VERSION
+from .face_pose_points import head_pairs, pose_points
 from .models import checked_detection
 
 
@@ -17,7 +18,7 @@ def contact_geometry(proof, face_id, face_row, person, *, body_id=None):
     try:
         face = checked_detection(face_row)
         pairs = [(index, tuple(point), target, error)
-                 for index, point, target, error in head_pairs(face, _points(person))]
+                 for index, point, target, error in head_pairs(face, pose_points(person, include_contested=proof.get('version') != VERSION))]
         # A recovered face can reuse an observation ID with different geometry.
         # Only draw distances consistent with the evidence in this observation.
         if (not pairs or not math.isclose(max(pair[3] for pair in pairs), proof['head_error'])

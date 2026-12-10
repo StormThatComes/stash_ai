@@ -140,7 +140,7 @@ HELP = {
     'body.collection.min_person_pixels': 'Minimum shorter body-crop side in source thumbnail pixels. Range: 1..8192.',
     'body.collection.min_sharpness': 'Minimum body reblur sharpness (0..100), measured after square padding and resize to the 384px SapiensID input. With pose.mask.apply_to.sharpness: true, positive values require mask.enabled: true and mode: all; missing masks reject the body. False measures the real full input area, excluding padding and synthetic mask outlines. 0 disables this gate. Recalibrate former Laplacian thresholds.',
     'body.collection.min_keypoints': 'Minimum usable pose keypoints after pose.estimator.keypoint_score_threshold. Range: 1..17.',
-    'body.collection.max_head_landmark_error': 'Maximum nose/eye pose-to-landmark distance divided by the shorter face-box side for face/body association and contact confirmation. Inclusive; 0 requires coincident points. Partial face boxes also require distance <= 0.15. Range: 0..1. Rerun recognition to apply.',
+    'body.collection.max_head_landmark_error': 'Maximum nose/eye pose-to-landmark distance divided by the shorter face-box side for face/body association and contact confirmation. Applies to contained and partial face boxes. The limit is inclusive and 0 requires coincident points. Range 0..1. Rerun recognition to apply.',
     'body.collection.max_overlap': 'Maximum overlap with any peer. A masked person compares only with masked peers. For an unmasked person, use the fraction of their box covered by the peer mask, or by the peer box if both lack masks. Range: 0..1.',
     'matching': 'Build and match identities from retained evidence.',
     'matching.face': 'Identity matching using face embeddings.',

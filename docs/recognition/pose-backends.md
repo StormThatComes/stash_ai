@@ -764,7 +764,7 @@ can now use a landmark-supported partial-box path:
 - At least 50% of the face-box area must overlap the person box.
 - At least two distinct corresponding head landmarks must be usable: COCO
   nose/left eye/right eye map to the five-point face detector's indices 2/1/0.
-- Every usable compared pair must be within 15% of the shorter face-box side.
+- Every usable pair must fit `body.collection.max_head_landmark_error` times the shorter face-box side (default 0.20).
   One contradictory measured landmark vetoes the partial-box path. Missing
   points, points outside their actual crop/face box and collapsed predictions
   cannot provide the required support.

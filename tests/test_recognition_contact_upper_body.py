@@ -249,8 +249,8 @@ def test_collection_retains_upper_body_peer_references_and_inspector_resolves_th
     assert any(r['observation']==peer_id and r['label']=='Same-cue contact peer' for r in refs)
 
 
-@pytest.mark.parametrize('single', [False, True])
-def test_production_membership_and_replay_snapshot_preserve_the_upper_body_proof(tmp_path, single):
+@pytest.mark.parametrize('route', ['paired', 'single', 'maskless'])
+def test_production_membership_and_replay_snapshot_preserve_the_upper_body_proof(tmp_path, route):
     import sqlite3
     from tests.test_recognition_face_landmark_fallback import retained_scene
     from stash_ai.recognition.database import FaceDatabase, SCHEMA
@@ -258,10 +258,18 @@ def test_production_membership_and_replay_snapshot_preserve_the_upper_body_proof
     from stash_ai.recognition.evaluation_scenarios import copy_history
     config,item,ids = retained_scene(tmp_path)
     face,own = masked_profile(); _,peer = masked_profile(220)
-    if single:
+    faces = [face]
+    reason = 'same_frame_upper_body'
+    if route == 'single':
         from tests.test_recognition_contact_single_shoulder import single_shoulder
         face, own, peer = single_shoulder()
-    reason = 'same_frame_single_shoulder' if single else 'same_frame_upper_body'
+        faces = [face]
+        reason = 'same_frame_single_shoulder'
+    elif route == 'maskless':
+        from tests.test_recognition_contact_exclusive_head import partial_cue
+        faces, own, peer = partial_cue()
+        face = faces[0]
+        reason = 'same_frame_exclusive_head'
     with FaceDatabase(config.database) as state:
         db = state.connection
         db.execute("INSERT INTO people VALUES ('A','scope','ns',1,NULL,'face-A')")
@@ -269,7 +277,7 @@ def test_production_membership_and_replay_snapshot_preserve_the_upper_body_proof
         for oid in ids:
             quality = json.loads(db.execute('SELECT quality FROM body_observations WHERE id=?',(oid,)).fetchone()[0])
             quality['quality'].update(detected_people=2,overlap=0.,box_overlap=.2604,
-                contact_face_evidence=measure(face,own,[own,peer],face_id='face-'+oid))
+                contact_face_evidence=measure(face,own,[own,peer],face_id='face-'+oid,faces=faces))
             db.execute('UPDATE body_observations SET quality=? WHERE id=?',(json.dumps(quality),oid))
         expected = scene_plan(db,item['scan'],config)[2]
         assert all(d['status']=='accepted' and d['person']=='A' for d in expected.values())
