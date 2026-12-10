@@ -202,31 +202,33 @@ jobs:
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
         run: |
-          $zip = Join-Path $env:RUNNER_TEMP procmon.zip
-          $bin = Join-Path $env:RUNNER_TEMP procmon
-          Invoke-WebRequest https://download.sysinternals.com/files/ProcessMonitor.zip -OutFile $zip
-          Expand-Archive $zip $bin
-          $exe = Join-Path $bin procmonc64.exe
+          # Microsoft's TSS distribution includes the signed Process Monitor used by its storage diagnostics.
+          $zip = Join-Path $env:RUNNER_TEMP TSS.zip
+          $exe = Join-Path $env:RUNNER_TEMP Procmon.exe
+          Invoke-WebRequest https://aka.ms/getTSS -OutFile $zip
+          $bundle = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $entry = $bundle.GetEntry('BIN/Procmon.exe')
+            if (-not $entry) { throw 'Process Monitor missing from Microsoft TSS' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe)
+          } finally { $bundle.Dispose() }
           $signature = Get-AuthenticodeSignature $exe
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Invalid Process Monitor signature' }
-          Write-Host "Process Monitor CLI $((Get-Item $exe).VersionInfo.FileVersion)"
+          Write-Host "Microsoft TSS Process Monitor $((Get-Item $exe).VersionInfo.FileVersion)"
           $pml = Join-Path $env:RUNNER_TEMP recognition.pml
           $csv = Join-Path $env:RUNNER_TEMP recognition.csv
           $root = Join-Path $env:RUNNER_TEMP recognition-allowed
-          $output = & $exe session start --output $pml --duration 600 --categories 'file-system,process' --accept-eula
-          if ($LASTEXITCODE -ne 0) { throw "Process Monitor could not start capture: $output" }
-          $session = ($output -join "`n") | ConvertFrom-Json
-          $sessionId = $session.meta.session_id
-          if (-not $session.ok -or -not $sessionId) { throw "Missing capture session: $output" }
+          function Invoke-ProcmonControl([string] $options) {
+            $control = Start-Process $exe -ArgumentList $options -Wait -PassThru
+            if ($control.ExitCode -ne 0) { throw "Process Monitor $options failed with exit code $($control.ExitCode)" }
+          }
+          Start-Process $exe -ArgumentList "/AcceptEula /Quiet /Minimized /NoFilter /BackingFile `"$pml`""
           try {
+            Invoke-ProcmonControl '/WaitForIdle'
             python -B -m tests.recognition_storage_probe "$root"
             if ($LASTEXITCODE) { throw 'Recognition probe failed' }
-          } finally {
-            & $exe session stop --session $sessionId
-            if ($LASTEXITCODE -ne 0) { throw 'Process Monitor could not finalize the capture' }
-          }
-          & $exe log export --input $pml --output $csv --format csv
-          if ($LASTEXITCODE -ne 0) { throw 'Process Monitor could not export the capture' }
+          } finally { Invoke-ProcmonControl '/Terminate' }
+          Invoke-ProcmonControl "/OpenLog `"$pml`" /SaveAs `"$csv`""
           python -B -m tests.recognition_write_trace "$root" "$csv" windows
 
       - name: Run Windows lifecycle tests
