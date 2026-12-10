@@ -206,19 +206,27 @@ jobs:
           $bin = Join-Path $env:RUNNER_TEMP procmon
           Invoke-WebRequest https://download.sysinternals.com/files/ProcessMonitor.zip -OutFile $zip
           Expand-Archive $zip $bin
-          $exe = Join-Path $bin Procmon64.exe
+          $exe = Join-Path $bin procmonc64.exe
           $signature = Get-AuthenticodeSignature $exe
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Invalid Process Monitor signature' }
+          Write-Host "Process Monitor CLI $((Get-Item $exe).VersionInfo.FileVersion)"
           $pml = Join-Path $env:RUNNER_TEMP recognition.pml
           $csv = Join-Path $env:RUNNER_TEMP recognition.csv
           $root = Join-Path $env:RUNNER_TEMP recognition-allowed
-          Start-Process $exe -ArgumentList "/AcceptEula /Quiet /Minimized /BackingFile `"$pml`""
-          Start-Process $exe -ArgumentList '/WaitForIdle' -Wait
+          $output = & $exe session start --output $pml --duration 600 --categories 'file-system,process' --accept-eula
+          if ($LASTEXITCODE -ne 0) { throw "Process Monitor could not start capture: $output" }
+          $session = ($output -join "`n") | ConvertFrom-Json
+          $sessionId = $session.meta.session_id
+          if (-not $session.ok -or -not $sessionId) { throw "Missing capture session: $output" }
           try {
             python -B -m tests.recognition_storage_probe "$root"
             if ($LASTEXITCODE) { throw 'Recognition probe failed' }
-          } finally { Start-Process $exe -ArgumentList '/Terminate' -Wait }
-          Start-Process $exe -ArgumentList "/OpenLog `"$pml`" /SaveAs `"$csv`"" -Wait
+          } finally {
+            & $exe session stop --session $sessionId
+            if ($LASTEXITCODE -ne 0) { throw 'Process Monitor could not finalize the capture' }
+          }
+          & $exe log export --input $pml --output $csv --format csv
+          if ($LASTEXITCODE -ne 0) { throw 'Process Monitor could not export the capture' }
           python -B -m tests.recognition_write_trace "$root" "$csv" windows
 
       - name: Run Windows lifecycle tests
