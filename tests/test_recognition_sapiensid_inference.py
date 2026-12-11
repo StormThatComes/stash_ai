@@ -219,6 +219,7 @@ def test_pose_backend_selects_nms_and_preserves_coco17_to_22_point_input(monkeyp
     def predict(**kwargs):calls.append(kwargs);return [result]
     monkeypatch.setattr(backend,'load_pose',lambda config:SimpleNamespace(predict=predict))
     data=defaults();data['models']['device']='cpu';data['sapiensid']['pose']['nms_threshold']=.42
+    data['sapiensid']['collection']['measure_kim_blur'] = False
     detector=backend.SapiensIDFaces(SimpleNamespace(data=data),{},load_identity=False,load_detector=False)
     face=checked_detection([10,10,30,30,18,20,32,20,25,27,19,33,31,33,.99])
     try:
