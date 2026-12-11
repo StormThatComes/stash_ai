@@ -54,7 +54,7 @@ def _quality(config, title, groups, *, next_action=REBUILD):
                     failures += 1
                     notes.append(row['note'])
                 continue
-            if row.get('sharpness_metric') in ('directional_sharpness', 'regional_sharpness', 'edge_width_px') and row['measured'] is None:
+            if row.get('sharpness_metric') in ('directional_sharpness', 'regional_sharpness', 'texture_sharpness', 'edge_width_px') and row['measured'] is None:
                 continue  # A missing score has no numeric boundary to suggest.
             path, measured, operator = row['parameter'], row['measured'], row['operator']
             try:
@@ -69,11 +69,6 @@ def _quality(config, title, groups, *, next_action=REBUILD):
             enabled = current is not None and not (operator in ('>=', '==') and not current)
             result = check(path, measured, current, operator, enabled=enabled)
             if result['status'] == 'unknown':
-                if row.get('sharpness_metric') == 'texture_sharpness':
-                    failures += 1
-                    notes.append(f'{_name(config,path)} requires measured fine texture in at least two face regions. '
-                                 'The observation fails every positive floor.')
-                    continue
                 notes.append(f'{_name(config,path)}: measurement unavailable; no numeric value suggested.')
                 continue
             if result['status'] != 'fail':

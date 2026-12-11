@@ -48,8 +48,7 @@ face:
     # Recalibrate former Laplacian thresholds.
     sharpness_mode: legacy
     # Legacy uses min_sharpness. Detail supports Directional, frontal Regional and face fine texture.
-    # Positive Directional or Regional floors require at least one applicable score. Each measured floor must pass.
-    # A positive fine texture floor always requires its own score.
+    # At least one enabled, applicable metric must have a score. Each measured score must meet its floor.
     # With all applicable floors off, no sharpness measurement is required.
     # Split uses focus/motion when reliable and min_sharpness otherwise.
     # split_with_retry also accepts a reliable four-direction masked face retry.
@@ -60,10 +59,10 @@ face:
     # Weakest reliable direction in detail or split_with_retry mode (0..100). 0 disables this extra floor.
     min_regional_sharpness: 15.0
     # Median fine detail from at least two supported regions. Used in detail mode and face split_with_retry.
-    # Profiles use Directional. Missing Regional evidence cannot satisfy detail admission. 0 disables the floor.
+    # Profiles skip Regional. 0 disables the floor.
     min_texture_sharpness: 0.0
-    # Fine texture in visible eye, nose and mouth regions (0..100). In detail mode a positive floor
-    # rejects both an insufficient score and a missing measurement. Calibrate on labelled face crops.
+    # Fine texture in visible eye, nose and mouth regions (0..100). Detail mode skips this comparison
+    # when fewer than two regions are measurable. Another enabled metric can supply the required score.
     min_motion_sharpness: 0.0
     # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
     # components can fail together. 0 disables this component.
@@ -446,8 +445,7 @@ matching:
         # an active face visibility floor. Null adds no floor. Must be at least face.quality.min_sharpness.
         sharpness_mode: legacy
         # Legacy uses min_sharpness. Detail supports Directional, frontal Regional and face fine texture.
-        # Positive Directional or Regional floors require at least one applicable score. Each measured floor must pass.
-        # A positive fine texture floor always requires its own score.
+        # At least one enabled, applicable metric must have a score. Each measured score must meet its floor.
         # With all applicable floors off, no sharpness measurement is required.
         # Split uses focus/motion when reliable and min_sharpness otherwise.
         # split_with_retry also accepts a reliable four-direction masked face retry.
@@ -459,7 +457,7 @@ matching:
         min_regional_sharpness: 0.0
         # Minimum regional fine detail in detail or split_with_retry mode. Applies to supported frontal faces. 0 disables.
         min_texture_sharpness: 0.0
-        # A positive floor in detail mode requires measured fine texture in at least two visible face regions.
+        # In detail mode, compare fine texture when at least two face regions are measurable. 0 disables.
         min_motion_sharpness: 0.0
         # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
         # components can fail together. 0 disables this component.
@@ -491,8 +489,7 @@ matching:
         # visibility floor. Null adds no anchor floor. Must be at least face.quality.min_sharpness.
         sharpness_mode: legacy
         # Legacy uses min_sharpness. Detail supports Directional, frontal Regional and face fine texture.
-        # Positive Directional or Regional floors require at least one applicable score. Each measured floor must pass.
-        # A positive fine texture floor always requires its own score.
+        # At least one enabled, applicable metric must have a score. Each measured score must meet its floor.
         # With all applicable floors off, no sharpness measurement is required.
         # Split uses focus/motion when reliable and min_sharpness otherwise.
         # split_with_retry also accepts a reliable four-direction masked face retry.
@@ -504,7 +501,7 @@ matching:
         min_regional_sharpness: 0.0
         # Minimum regional fine detail in detail or split_with_retry mode. Applies to supported frontal faces. 0 disables.
         min_texture_sharpness: 0.0
-        # A positive floor in detail mode requires measured fine texture in at least two visible face regions.
+        # In detail mode, compare fine texture when at least two face regions are measurable. 0 disables.
         min_motion_sharpness: 0.0
         # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
         # components can fail together. 0 disables this component.

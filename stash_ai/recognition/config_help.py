@@ -405,15 +405,14 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
     HELP[_scope+'.min_sharpness'] += ' Ignored in detail mode.'
     detail_help = ('In detail mode a positive Directional floor requires a supported measurement. Zero disables the gate. '
                    if _scope in ('body.collection', 'matching.body.anchors') else
-                   'Detail uses Directional and frontal Regional. A zero floor disables its measurement requirement. '
-                   'With positive applicable Directional or Regional floors, at least one must be measured and every measured floor must pass. '
-                   'A positive fine texture floor independently requires its own measurement. ')
+                   'Detail uses Directional, Fine texture and frontal Regional. A zero floor disables its measurement requirement. '
+                   'With any applicable floors enabled, at least one must be measured and every measured floor must pass. ')
     HELP[_scope+'.sharpness_mode'] = ('Legacy uses min_sharpness. '+detail_help+
         'Split replaces the legacy floor with both component floors '
         'when the local blur fit is reliable; otherwise min_sharpness remains the fallback. '
         'Modes apply independently at each admission stage. Default legacy; calibrate on real VTT crops.')
     HELP[_scope+'.min_regional_sharpness'] = ('Minimum median fine detail across at least two supported frontal face regions (0..100). '
-        'Applies in detail and face split_with_retry modes. Profiles use Directional. Missing Regional evidence cannot satisfy detail admission. '
+        'Applies in detail and face split_with_retry modes. Profiles skip Regional. '
         '0 disables it.')
     HELP[_scope+'.min_directional_sharpness'] = ('Minimum weakest supported directional detail (0..100) in detail or split_with_retry mode. '
         'Uses the primary input even after a face retry. A direction needs two informative 32px tiles. '
@@ -426,8 +425,8 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
 for _scope in ('face.quality', 'matching.face.samples.minimum', 'matching.face.anchors.quality'):
     HELP[_scope+'.sharpness_mode'] += ' split_with_retry also accepts a reliable four-direction masked face retry.'
     HELP[_scope+'.min_texture_sharpness'] = ('Minimum fine spatial-frequency detail across visible eye, nose and mouth regions '
-        'on the 112px face. A positive floor in detail mode requires a measured score from at least two regions. '
-        '0 disables this independent check.')
+        'on the 112px face. Detail mode compares the score when at least two regions are measurable. '
+        'Otherwise another enabled detail metric must supply a score. 0 disables this check.')
 
 for _scope in ('body.collection', 'matching.body.anchors'):
     HELP[_scope+'.sharpness_mode'] += ' edge_width uses max_edge_width_px on supported foreground transitions.'
