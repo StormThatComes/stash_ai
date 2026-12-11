@@ -93,7 +93,25 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
     return measured,reason
 
 
+def kim_quality(model, image, person, config, measured, *, masks=None):
+    settings = config.data['sapiensid']['collection']
+    if not settings.get('measure_kim_blur'):
+        return measured, None
+    from . import kim_blur, kim_policy
+    from .body_overlap import foreground_mask
+    from .mask_usage import uses
+    masked = config.data['sapiensid']['pose']['refinement']['enabled'] and uses(person, 'sharpness')
+    foreground = (masks[id(person)] if masks is not None else foreground_mask(person)) if masked else None
+    record = kim_blur.body(getattr(model, 'kim_blur', None), image, person, foreground, masked=masked)
+    failed = kim_policy.failure(record, settings)
+    return dict(measured, kim_blur=record), 'person_' + failed if failed else None
+
+
 def inspection_quality(measured, config):
+    kim = measured.get('kim_blur')
+    if (kim and kim.get('region') == 'sam_mask' and 'preview' in kim
+            and not config.data['sapiensid']['storage']['retain_body_masks']):
+        measured = dict(measured, kim_blur={k:v for k,v in kim.items() if k != 'preview'})
     recipe = measured.get('sharpness_preview')
     if (recipe and not config.data['sapiensid']['storage']['retain_body_masks']
             and (measured.get('sharpness_method') == 'sam_mask' or recipe.get('masked_input') or 'encoder_mask' in recipe)):
@@ -201,6 +219,9 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         face=faces[associated] if associated is not None else None
         row=rows[associated] if associated is not None else None
         measured,reason=measurements[index]
+        measured, kim_reason = kim_quality(model, image, person, config, measured, masks=masks)
+        # A separated overlap may be waived below. A failed blur cap still applies.
+        reason = kim_reason or reason
         measured = inspection_quality(measured, config)
         if 'overlap_peer_index' in measured:
             peer = people[measured['overlap_peer_index']]

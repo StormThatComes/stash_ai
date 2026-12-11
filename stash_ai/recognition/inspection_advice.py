@@ -66,6 +66,13 @@ def _quality(config, title, groups, *, next_action=REBUILD):
                     failures += row['status'] == 'fail'
                     notes.append(f'{path}: {row["status"]}; no YAML threshold can repair missing or invalid geometry.')
                 continue
+            if row.get('sharpness_source') == 'kim':
+                if not current:
+                    continue
+                if measured is None:
+                    failures += 1
+                    notes.append(f'{_name(config,path)} requires a Kim measurement. Rescan to collect it.')
+                    continue
             enabled = current is not None and not (operator in ('>=', '==') and not current)
             result = check(path, measured, current, operator, enabled=enabled)
             if result['status'] == 'unknown':

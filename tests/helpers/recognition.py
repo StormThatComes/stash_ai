@@ -11,6 +11,14 @@ from stash_ai.recognition.models import checked_detection
 FACE = checked_detection([16, 16, 128, 128, 49, 60, 111, 60, 80, 84, 56, 108, 104, 108, .99])
 
 
+def historical_body_collection(data, *, split=False):
+    """Fields actually persisted by pre-directional independent body contracts."""
+    fields = ('min_person_pixels', 'min_sharpness', 'min_keypoints', 'max_overlap')
+    if split:
+        fields += ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness')
+    return {key: data['sapiensid']['collection'][key] for key in fields}
+
+
 def textured_image():
     # Resolved texture, not a one-pixel Nyquist checkerboard removed by denoising.
     grid = (np.indices((160, 160))//4).sum(axis=0) % 2

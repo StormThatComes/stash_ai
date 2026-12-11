@@ -14,7 +14,7 @@ REASONS = {
     'inconsistent_edge_widths': 'Directional edge widths disagree with the blur model',
     'mask_unavailable': 'The required foreground mask is unavailable',
 }
-FIELDS = ('body_edge_width', 'regional_sharpness', 'regional_sharpness_regions', 'regional_detail',
+FIELDS = ('kim_blur', 'body_edge_width', 'regional_sharpness', 'regional_sharpness_regions', 'regional_detail',
           'texture_sharpness', 'texture_sharpness_regions', 'face_texture',
           'directional_sharpness', 'directional_sharpness_angle', 'directional_sharpness_tiles', 'face_profile', 'detail_sharpness', 'detail_sharpness_tiles', 'sharpness_preview', 'sharpness_preview_status', 'sharpness', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
           'sharpness_split_method', 'sharpness_split_status', 'sharpness_split_reason',
@@ -127,6 +127,26 @@ def texture_lines(quality):
     return lines
 
 
+def kim_lines(quality):
+    from .kim_policy import METHOD, score
+    record = quality.get('kim_blur')
+    if not isinstance(record, dict):
+        return ['No Kim measurement recorded. Enable measurement and rescan this scene to collect it.']
+    if record.get('method') != METHOD:
+        return ['Unrecognized Kim measurement version.']
+    region = {'faceocc_mask': 'visible face mask', 'face_ellipse': 'face ellipse',
+              'sam_mask': 'person mask', 'person_crop': 'person box'}.get(record.get('region'), 'unavailable')
+    if record.get('status') != 'measured':
+        reasons = {'empty_region': 'empty subject region', 'mask_unavailable': 'required mask unavailable',
+                   'invalid_landmarks': 'invalid face landmarks', 'model_unavailable': 'model unavailable'}
+        return [f"Kim blur unavailable · {reasons.get(record.get('status'), 'unknown reason')} · region {region}"]
+    def number(channel):
+        v = score(record, channel)
+        return 'unavailable' if v is None else f'{v:.6f}'
+    return [f"Blur {number('blur')}   Motion {number('motion')}   Defocus {number('defocus')}   Sharp {number('sharp')}",
+            f"Region · {region}. Scores are mean pixel probabilities. Blur is motion + defocus."]
+
+
 def describe(quality, *, kind=None):
     lines = ['Sharpness measurements (0-100; higher means sharper)',
              f"Multiscale detail: {value(quality, 'detail_sharpness')} · informative tiles: {value(quality, 'detail_sharpness_tiles', 0)} (requires 2)",
@@ -204,14 +224,15 @@ def describe(quality, *, kind=None):
     elif size == [112, 112] and not portrait and quality.get('sharpness_split_reason') in (
             'insufficient_edge_support', 'no_foreground_interior'):
         lines.append("Face retry evidence was not retained. Rerun recognition for this scene to collect it.")
+    lines.extend(['Kim blur model (0–1)', *kim_lines(quality)])
     return lines
 
 
-METRICS = {'detail_evidence': 'Detail evidence', 'edge_width_px': 'Interior edge width', 'regional_sharpness': 'Regional detail', 'texture_sharpness': 'Fine texture', 'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
+METRICS = {'kim_blur': 'Blur', 'kim_motion': 'Motion', 'kim_defocus': 'Defocus', 'detail_evidence': 'Detail evidence', 'edge_width_px': 'Interior edge width', 'regional_sharpness': 'Regional detail', 'texture_sharpness': 'Fine texture', 'directional_sharpness': 'Directional detail', 'sharpness': 'Legacy', 'detail_sharpness': 'Detail',
            'focus_sharpness': 'Focus', 'motion_sharpness': 'Motion'}
-METHOD_LABELS = {'edge_width': 'Body edge width', 'face_texture': 'Regional fine texture', 'regional_detail': 'Primary regional measurement', 'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Detail evidence', 'split_primary': 'Primary split',
+METHOD_LABELS = {'kim': 'Kim blur', 'edge_width': 'Body edge width', 'face_texture': 'Regional fine texture', 'regional_detail': 'Primary regional measurement', 'directional_detail': 'Primary directional measurement', 'legacy': 'Legacy mode', 'detail': 'Detail evidence', 'split_primary': 'Primary split',
            'split_retry': 'Four-direction face retry', 'legacy_fallback': 'Legacy fallback'}
-STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxiliary',
+STAGES = {'face_person_association': 'Face-associated body', 'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxiliary',
           'face_anchor_quality': 'Face anchor', 'independent_person_collection': 'Body collection',
           'person_anchor_quality': 'Body anchor'}
 
@@ -219,6 +240,16 @@ STAGES = {'face_detection': 'Face scan', 'face_auxiliary_quality': 'Face auxilia
 def comparison(row):
     metric = METRICS[row['sharpness_metric']]
     score, floor = row['measured'], row['threshold']
+    if row.get('sharpness_source') == 'kim':
+        measured = 'unavailable' if score is None else f'{score:.6f}'
+        if not floor:
+            return f'{metric} {measured} (maximum off)'
+        if score is None:
+            return f'{metric} unavailable (maximum {floor:g} requires a score)'
+        maximum = f'{floor:.6f}'
+        if score != floor and measured == maximum:
+            measured, maximum = repr(score), repr(floor)
+        return f"{metric} {measured} {'≤' if score <= floor else '>'} {maximum}"
     if row['sharpness_metric'] == 'detail_evidence':
         if row['status'] == 'disabled':
             return row['note']

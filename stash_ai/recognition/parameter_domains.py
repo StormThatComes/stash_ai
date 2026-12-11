@@ -81,6 +81,8 @@ DETECTION_FIELDS = {
     'pose.estimator.pmpose.visibility_threshold': PROBABILITY,
     'face.quality.min_sharpness': FACE_SHARPNESS,
     'face.quality.min_texture_sharpness': SHARPNESS,
+    **{f'{group}.{field}': PROBABILITY for group in ('face.quality', 'body.collection')
+       for field in ('max_kim_blur', 'max_kim_motion', 'max_kim_defocus')},
     'body.collection.max_head_landmark_error': PROBABILITY,
     'body.collection.min_sharpness': BODY_SHARPNESS,
     'body.collection.max_edge_width_px': EDGE_WIDTH,

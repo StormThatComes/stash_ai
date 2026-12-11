@@ -13,7 +13,7 @@ _GROUPS = (
     ('face.detector', 'models', 'backend=detector'),
     ('face.detector', 'detection', 'score_threshold nms_threshold max_faces_per_frame landmarks_from_facebox pose_guided_rotation candidate_score_threshold alignment_retry_error'),
     ('face.quality', 'detection',
-     'min_face_pixels min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_directional_sharpness min_regional_sharpness min_texture_sharpness sharpness_metric profile_min_sharpness quality_diagnostics min_visible_face_fraction faceocc_logit_threshold visibility_region min_face_source_fraction max_pose_deviation require_complete_face'),
+     'min_face_pixels measure_kim_blur max_kim_blur max_kim_motion max_kim_defocus min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_directional_sharpness min_regional_sharpness min_texture_sharpness sharpness_metric profile_min_sharpness quality_diagnostics min_visible_face_fraction faceocc_logit_threshold visibility_region min_face_source_fraction max_pose_deviation require_complete_face'),
     ('face.recognizer', 'models', 'backend=recognizer alignment_filter'),
 
     ('pose.detector', 'sapiensid.pose',
@@ -48,7 +48,7 @@ _GROUPS = (
     ('body', 'sapiensid', 'enabled'),
     ('body.encoder', 'sapiensid.model', 'variant upscale downscale source_directory checkpoint_directory model_yaml_sha256'),
     ('body.encoder', 'sapiensid.execution', 'batch_size'),
-    ('body.collection', 'sapiensid.collection', 'enabled min_person_pixels min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_directional_sharpness min_regional_sharpness max_edge_width_px min_keypoints max_overlap'),
+    ('body.collection', 'sapiensid.collection', 'enabled min_person_pixels measure_kim_blur max_kim_blur max_kim_motion max_kim_defocus min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_directional_sharpness min_regional_sharpness max_edge_width_px min_keypoints max_overlap'),
     ('body.collection', 'sapiensid', 'max_head_landmark_error'),
 
     ('matching.face', 'recognition', 'metric match_threshold ambiguity_margin'),

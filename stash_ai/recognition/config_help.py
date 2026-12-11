@@ -434,3 +434,12 @@ for _scope in ('body.collection', 'matching.body.anchors'):
         'Only used in edge_width mode. A missing mask or insufficient distributed edges skips the check. '
         '0 disables. The outline is diagnostic only.')
     HELP[_scope+'.min_regional_sharpness'] = 'Historical body Regional setting retained for older scans. Current body measurements use other modes.'
+
+
+for _scope in ('face.quality', 'body.collection'):
+    HELP[_scope+'.measure_kim_blur'] = ('Collect the Kim sharp, motion and defocus scores on natural RGB for Inspect. '
+                                         'Scores are measured even with all Kim limits at zero.')
+    for _field, _component in (('max_kim_blur', 'combined motion and defocus'),
+                               ('max_kim_motion', 'motion'), ('max_kim_defocus', 'defocus')):
+        HELP[_scope+'.'+_field] = (f'Maximum mean Kim {_component} probability (0..1). '
+                                   '0 disables filtering. A positive limit requires a measured score.')

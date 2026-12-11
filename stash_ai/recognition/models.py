@@ -299,6 +299,8 @@ class YuNetDetector:
     def __init__(self, config, paths, *, runtime_info=None):
         import cv2
         self.cv = cv2
+        from .kim_blur import Estimator
+        self.kim_blur = getattr(paths, 'kim_blur', None) or Estimator(config)
         self.config = config
         self.alignment_filter = config.data['models'].get('alignment_filter', 'bilinear')
         self.device = 'cpu'
@@ -423,6 +425,8 @@ class YuNetDetector:
         return result
 
     def close(self):
+        if getattr(self, 'kim_blur', None) is not None:
+            self.kim_blur.close()
         self._prepared_frame = None
         self.detector = None
         if getattr(self, 'ort_detector', None) is not None:

@@ -5,6 +5,47 @@ by default consume one **0–100 directional reblur score**, with larger values 
 more resolved detail. Motion blur and optical defocus lower the same score; an optional split estimator is described below and requires no additional model. This is an uncalibrated sharpness
 measure, not a probability or an image-quality percentage.
 
+## Kim blur for faces and bodies
+
+`face.quality` and `body.collection` each have the following independent settings.
+Kim applies in every sharpness mode. Face settings cover frontal and profile faces.
+Body settings also apply to face-associated body evidence.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `measure_kim_blur` | `true` | Record scores and a class map during recognition, including when every Kim maximum is zero. |
+| `max_kim_blur` | `0.0` | Upper bound on mean motion + defocus probability. |
+| `max_kim_motion` | `0.0` | Upper bound on mean motion-blur probability. |
+| `max_kim_defocus` | `0.0` | Upper bound on mean defocus probability. |
+
+All three maxima use the range 0–1. Zero turns off that comparison. For a
+positive maximum, equality passes and a missing score fails. A crop must pass
+every enabled maximum along with its other admission gates. Existing YAML files
+receive the defaults above. To opt out of inference, set `measure_kim_blur: false`
+with all three maxima at zero in the corresponding section.
+
+The detector reads natural RGB at source resolution up to a 256 px long side.
+It averages the per-pixel probabilities over the subject. Faces use visible
+FaceOcc support when visibility is active, or the fitted face ellipse otherwise.
+Bodies use the valid person mask when enabled for sharpness, or the person box
+when masking is switched off. A required mask that could not be measured is
+reported as unavailable. Image padding and excluded background do not contribute.
+
+Run recognition on the scenes you want to calibrate. Open **Inspect Scene →
+Decision details → Kim blur** on a mixture of sharp and blurry observations.
+The tab shows the recorded probabilities and the limits used by the scan. After
+editing the YAML, reopen Inspect to compare the same scores with the new limits.
+Green denotes sharp regions, orange motion blur, blue defocus and dark gray
+excluded areas. Each preview cell shows the most likely class. Numeric scores
+use the full probability maps. With `storage.retain_body_masks: false`, masked
+body observations retain the scores only. The Kim tab reads these records without
+model weights or VTT access. Rescan to apply changed admission limits.
+
+The first inference downloads the authors' 128 MiB checkpoint and uses
+`execution.gpu.device`. For offline runs, put the verified file at
+`<execution.models.directory>/kim_blur/final_model.ckpt.data-00000-of-00001`.
+[Checkpoint and SHA-256](../../THIRD_PARTY_NOTICES.md#kim-blur-detector)
+
 ## Updating an existing installation
 
 The YAML names and numeric settings are preserved. **Recalibrate every active

@@ -83,7 +83,9 @@ def test_native_window_selects_observation_and_displays_recorded_reason(tmp_path
         diagnostics=ui.visual_windows[-1]
         assert diagnostics.worker.future is None  # Opening evidence does not calculate rivals.
         tabs = {diagnostics.tabs.tab(tab, 'text'): tab for tab in diagnostics.tabs.tabs()}
-        assert list(tabs) == ['Decision chain', 'Sharpness', 'Sharpness inputs', 'Recorded rivals', 'New comparison']
+        assert list(tabs) == ['Decision chain', 'Sharpness', 'Kim blur', 'Sharpness inputs', 'Recorded rivals', 'New comparison']
+        kim_panel = diagnostics.tabs.nametowidget(tabs['Kim blur'])
+        assert any('No Kim measurement recorded' in str(widget.cget('text')) for widget in kim_panel.winfo_children())
         diagnostics.tabs.select(tabs['Sharpness'])
         panel = diagnostics.tabs.nametowidget(tabs['Sharpness'])
         sharpness = next(widget for widget in panel.winfo_children() if isinstance(widget, tk.Text))

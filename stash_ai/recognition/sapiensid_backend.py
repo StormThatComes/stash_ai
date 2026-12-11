@@ -106,6 +106,9 @@ class SapiensIDFaces(YuNetDetector):
             self.has_detector=load_detector
             if load_detector:
                 super().__init__(config, paths)
+            else:
+                from .kim_blur import Estimator
+                self.kim_blur = getattr(paths, 'kim_blur', None) or Estimator(config)
             from .sapiensid_inference import resolve_device
             from .resident_models import BatchedPoseStage, Encoder, Stage, current
             lazy=current() is not None
@@ -393,10 +396,14 @@ class SapiensIDFaces(YuNetDetector):
     def observation_quality(self, image, face):
         self._owner()
         person = self._person(image, face)
-        from .body_collection import quality, public_person, inspection_quality
-        measured=quality(image,person,self.frame_people,self.config.data['sapiensid']['collection'], self.resize)[0] if person else {}
-        return {'identity_input': input_contract(self.config), 'person': public_person(person), 'quality': inspection_quality(measured, self.config),
-                'identity_rejection': None if person else 'person_face_association_unavailable'}
+        from .body_collection import inspection_quality, kim_quality, public_person, quality
+        measured, reason = {}, 'person_face_association_unavailable'
+        if person:
+            settings = self.config.data['sapiensid']['collection']
+            measured, _ = quality(image, person, self.frame_people, settings, self.resize)
+            measured, reason = kim_quality(self, image, person, self.config, measured)
+        return {'identity_input': input_contract(self.config), 'person': public_person(person),
+                'quality': inspection_quality(measured, self.config), 'identity_rejection': reason}
 
     def _person_geometry(self, image, face):
         import numpy as np

@@ -94,6 +94,7 @@ class DiagnosticWindow:
         text.pack(fill='both', expand=True)
         admission = self.detail.get('admission') or {}
         text.insert('1.0', decision_text(admission))
+        self.show_kim_blur(admission)
         self.sharpness_inputs(admission.get('sharpness') or {})
         retry = (admission.get('sharpness') or {}).get('face_edge_retry')
         if isinstance(retry, dict) and retry.get('preview_png'):
@@ -114,6 +115,44 @@ class DiagnosticWindow:
         self.candidates=self.tree('New comparison',('performer','mean','minimum','maximum','references','bank_selection'))
         self.note(contribution(self.detail))
         self.status.configure(text='Retained decision evidence. Double-click an evidence ID to inspect it.')
+
+    def show_kim_blur(self, admission):
+        from zlib import error as ZlibError
+        from PIL import Image, ImageTk
+        from .admission_panel import SOURCES
+        from .kim_preview import render
+        from .sharpness_details import comparison, kim_lines
+        quality = admission.get('sharpness') or {}
+        frame = ttk.Frame(self.tabs, padding=10)
+        self.tabs.add(frame, text='Kim blur')
+        lines = kim_lines(quality)
+        for group in admission.get('groups', ()):
+            rows = [r for r in group['checks'] if r.get('sharpness_source') == 'kim']
+            if rows:
+                lines.append(SOURCES[group['configuration_source']])
+            for row in rows:
+                name = row.get('yaml_parameter', row['parameter'])
+                lines.append(f"{name}  ·  {comparison(row)}  [{row['status']}]")
+                if 'current_threshold' in row:
+                    now = dict(row, threshold=row['current_threshold'], status=row['current_status'])
+                    lines.append(f"    Current YAML · {comparison(now)}  [{now['status']}]")
+        ttk.Label(frame, text='\n'.join(lines), justify='left', wraplength=950).pack(anchor='w')
+        record = quality.get('kim_blur') or {}
+        if not isinstance(record, dict) or record.get('status') != 'measured':
+            return
+        preview = record.get('preview')
+        if not preview:
+            ttk.Label(frame, text='Class map was not retained for this observation.').pack(anchor='w', pady=8)
+            return
+        try:
+            img = render(preview)
+            self.kim_photo = ImageTk.PhotoImage(img.resize((4*img.width, 4*img.height), Image.Resampling.NEAREST),
+                                                master=self.window)
+        except (ValueError, TypeError, AttributeError, ZlibError):
+            ttk.Label(frame, text='Recorded class map is unreadable.').pack(anchor='w')
+            return
+        ttk.Label(frame, image=self.kim_photo).pack(anchor='w', pady=8)
+        ttk.Label(frame, text='Most likely class per cell · green = sharp, orange = motion, blue = defocus, dark = excluded.').pack(anchor='w')
 
     def sharpness_inputs(self, quality):
         from .sharpness_preview import load

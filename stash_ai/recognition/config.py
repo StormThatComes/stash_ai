@@ -17,6 +17,7 @@ MAX_FLOAT32 = float.fromhex('0x1.fffffep127')
 def defaults():
     # Conservative starting policies; these are not calibrated probabilities or
     # claims about accuracy on an operator's VTT thumbnails.
+    from .kim_policy import DEFAULTS as kim_defaults
     from .sharpness_gates import defaults as sharpness_defaults
     from .person_signal import defaults as person_defaults
     return {
@@ -24,7 +25,7 @@ def defaults():
         'version': 1,
         'models': {'detector': 'scrfd_10g', 'recognizer': 'sface', 'alignment_filter': 'bilinear', 'device': 'cuda',
                    'directory': 'recognition_models', 'download_missing': True},
-        'detection': {**sharpness_defaults(face=True), 'score_threshold': .9, 'nms_threshold': .3, 'pose_guided_rotation': False, 'candidate_score_threshold': None, 'alignment_retry_error': 0.,
+        'detection': {**sharpness_defaults(face=True), **kim_defaults, 'score_threshold': .9, 'nms_threshold': .3, 'pose_guided_rotation': False, 'candidate_score_threshold': None, 'alignment_retry_error': 0.,
                       'landmarks_from_facebox': False,
                       'sharpness_metric': 'raw', 'profile_min_sharpness': None, 'quality_diagnostics': False,
                       'min_face_pixels': 32, 'min_sharpness': 10., 'max_faces_per_frame': 100,
@@ -192,6 +193,9 @@ def validate(data, *, detection_preview=False):
         _number(data['detection']['candidate_score_threshold'],'detection.candidate_score_threshold',0,data['detection']['score_threshold'])
     PROBABILITY.validate(data['detection']['alignment_retry_error'], 'detection.alignment_retry_error')
     from .sharpness_gates import SPLIT_MODES, validate as validate_split
+    from .kim_policy import validate as validate_kim
+    validate_kim(data['detection'], 'detection')
+    validate_kim(data['sapiensid']['collection'], 'sapiensid.collection')
     validate_split(data['detection'], 'detection', face=True)
     validate_split(data['sapiensid']['collection'], 'sapiensid.collection')
     validate_split(data['sapiensid']['identities'], 'sapiensid.identities', 'anchor_')

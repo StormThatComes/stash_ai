@@ -12,6 +12,8 @@ class LazyAssets(Mapping):
     """Prepare only model assets actually consumed by this invocation."""
     def __init__(self, config, factory, report):
         self.config, self.factory, self.report = config, factory, report
+        from .kim_blur import Estimator
+        self.kim_blur = Estimator(config)
         self.selective = factory is ensure_assets
         self.paths = {} if self.selective else None
         self.errors = {}

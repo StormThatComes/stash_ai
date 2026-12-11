@@ -8,7 +8,7 @@ import zlib
 from .progress import work
 
 
-def _selected(chunks, skip, length, progress):
+def _selected(chunks, skip, length, progress, label):
     remaining = length
     for chunk in chunks:
         progress.advance(len(chunk))
@@ -22,7 +22,7 @@ def _selected(chunks, skip, length, progress):
             yield part
         if not skip and not remaining:
             return
-    raise ValueError('Incomplete SapiensID download.')
+    raise ValueError(f'Incomplete {label} download.')
 
 
 def _inflate(chunks):
@@ -37,7 +37,7 @@ def _inflate(chunks):
         raise ValueError('Incomplete SapiensID ZIP entry.')
 
 
-def install(url, destination, size, checksum, *, byte_range=None, archive_size=None):
+def install(url, destination, size, checksum, *, byte_range=None, archive_size=None, label='SapiensID'):
     """Never expose partial or unverified bytes at the configured destination."""
     import requests
     destination = Path(destination)
@@ -49,16 +49,16 @@ def install(url, destination, size, checksum, *, byte_range=None, archive_size=N
     with requests.get(url, headers=headers, stream=True, timeout=(15, 60)) as response:
         response.raise_for_status()
         if response.status_code not in (200, 206):
-            raise ValueError('Unexpected SapiensID download response.')
+            raise ValueError(f'Unexpected {label} download response.')
         skip = offset if byte_range and response.status_code == 200 else 0
         if response.status_code == 206:
             expected = f'bytes {offset}-{offset+length-1}/{archive_size or size}'
             if response.headers.get('Content-Range') != expected:
-                raise ValueError('SapiensID server returned a different byte range.')
+                raise ValueError(f'{label} server returned a different byte range.')
         # Some proxies ignore Range: stream past the prefix without retaining it.
         # Hash validation still applies, and the connection closes after this entry.
-        with work('Download SapiensID '+destination.name, total=skip+length, unit='byte') as progress:
-            chunks = _selected(response.iter_content(1048576), skip, length, progress)
+        with work(f'Download {label} {destination.name}', total=skip+length, unit='byte') as progress:
+            chunks = _selected(response.iter_content(1048576), skip, length, progress, label)
             if byte_range:
                 chunks = _inflate(chunks)
             descriptor, temporary = tempfile.mkstemp(prefix=destination.name+'.', suffix='.part', dir=destination.parent)
@@ -68,11 +68,11 @@ def install(url, destination, size, checksum, *, byte_range=None, archive_size=N
                     for chunk in chunks:
                         consumed += len(chunk)
                         if consumed > size:
-                            raise ValueError('SapiensID asset exceeds its pinned size.')
+                            raise ValueError(f'{label} asset exceeds its pinned size.')
                         digest.update(chunk)
                         target.write(chunk)
                     if consumed != size or digest.hexdigest() != checksum:
-                        raise ValueError('SapiensID download size/SHA256 mismatch.')
+                        raise ValueError(f'{label} download size/SHA256 mismatch.')
                     target.flush()
                     os.fsync(target.fileno())
                 os.replace(temporary, destination)

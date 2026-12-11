@@ -201,7 +201,7 @@ def test_scan_applies_face_threshold_after_semantic_mask(tmp_path,monkeypatch,ba
 
 
 def test_body_sharpness_contract_refresh_preserves_previous_mask_overlap_banks():
-    from stash_ai.recognition.config import defaults,plain,digest
+    from stash_ai.recognition.config import defaults, digest
     from stash_ai.recognition.person_signal import contract as person_contract
     from stash_ai.recognition.body_observations import contract,compatible_contracts
     data=defaults();data['sapiensid']['pose']['backend']='pmpose'
@@ -209,8 +209,8 @@ def test_body_sharpness_contract_refresh_preserves_previous_mask_overlap_banks()
     config=SimpleNamespace(data=data)
     previous=person_contract(config,legacy_foreground_sharpness=True)
     assert previous!=person_contract(config)
-    collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px'):collection.pop(key)
+    from tests.helpers.recognition import historical_body_collection
+    collection = historical_body_collection(data)
     old=digest(['independent-person-v4-independent-torso',previous,collection])
     assert old in compatible_contracts(config)[1:] and old!=contract(config)
 

@@ -169,7 +169,7 @@ def test_torch_batch_matches_numpy_with_mask_holes_noise_and_empty_members():
 
 
 def test_contracts_refresh_unmasked_bodies_and_preserve_old_frozen_banks():
-    from stash_ai.recognition.config import defaults, plain, digest
+    from stash_ai.recognition.config import defaults, digest
     from stash_ai.recognition.person_signal import contract as person_contract
     from stash_ai.recognition.body_observations import contract, compatible_contracts
     data = defaults()
@@ -177,9 +177,8 @@ def test_contracts_refresh_unmasked_bodies_and_preserve_old_frozen_banks():
     config = SimpleNamespace(data=data)
     old_person = person_contract(config, legacy_sharpness=True)
     assert old_person != person_contract(config)
-    collection = plain(data['sapiensid']['collection'])
-    collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px'):collection.pop(key)
+    from tests.helpers.recognition import historical_body_collection
+    collection = historical_body_collection(data)
     old = digest(['independent-person-v8-contact-mask-policy', old_person, collection])
     assert old in compatible_contracts(config)[1:]
     assert old != contract(config)
