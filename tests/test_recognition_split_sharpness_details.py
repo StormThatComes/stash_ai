@@ -190,7 +190,8 @@ def test_equal_span_contract_refreshes_unmasked_faces_and_preserves_v11_body_ban
     from stash_ai.recognition.body_observations import contract, compatible_contracts
     config = SimpleNamespace(data=defaults())
     config.data['sapiensid']['enabled'] = True
-    collection = {k: v for k, v in config.data['sapiensid']['collection'].items() if k not in ('enabled', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px')}
+    from tests.helpers.recognition import historical_body_collection
+    collection = historical_body_collection(config.data, split=True)
     previous = digest(['independent-person-v11-split-sharpness',
                        person_contract(config, legacy_split_profiles=True), collection])
     assert previous in compatible_contracts(config)[1:] and previous != contract(config)

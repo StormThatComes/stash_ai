@@ -42,6 +42,14 @@ face:
     # Scan admission. Rejected faces cannot seed or attach to identities.
     min_face_pixels: 35
     # Minimum shorter face-box side in source thumbnail pixels. Range: 8..4096.
+    measure_kim_blur: true
+    # Collect sharp, motion and defocus scores from natural RGB even when all Kim limits are zero.
+    max_kim_blur: 0.0
+    # Maximum mean motion + defocus probability (0..1). 0 disables this filter in every sharpness mode.
+    max_kim_motion: 0.0
+    # Maximum mean motion probability (0..1). A positive limit requires a measurement.
+    max_kim_defocus: 0.0
+    # Maximum mean defocus probability (0..1). A score equal to the limit passes.
     min_sharpness: 4.0
     # Minimum foreground reblur sharpness (0..100) on the aligned 112px recognition input; filter footprints
     # exclude mask edges. Positive values require an active face visibility floor. 0 disables this gate.
@@ -386,6 +394,14 @@ body:
     # Collect independent body observations, including cues without an accepted face. Requires body.enabled.
     min_person_pixels: 100
     # Minimum shorter body-crop side in source thumbnail pixels. Range: 1..8192.
+    measure_kim_blur: true
+    # Collect sharp, motion and defocus scores from natural RGB even when all Kim limits are zero.
+    max_kim_blur: 0.0
+    # Maximum mean motion + defocus probability (0..1). 0 disables this filter in every sharpness mode.
+    max_kim_motion: 0.0
+    # Maximum mean motion probability (0..1). A positive limit requires a measurement.
+    max_kim_defocus: 0.0
+    # Maximum mean defocus probability (0..1). A score equal to the limit passes.
     min_sharpness: 4.0
     # Minimum body reblur sharpness (0..100), measured after square padding and resize to the 384px SapiensID
     # input. With pose.mask.apply_to.sharpness: true, positive values require mask.enabled: true and mode: all;

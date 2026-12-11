@@ -115,3 +115,14 @@ uses only the visual segmentation tracker on still images.
 RF-DETR-Seg Large uses the existing RF-DETR runtime and the official
 `rf-detr-seg-l-ft.pth` checkpoint from Roboflow, verified by SHA256. This is
 independent of the existing RF-DETR-XL box detector.
+
+### Kim blur detector
+
+Beomseok Kim, Hyeongseok Son, Seong-Jin Park, Sunghyun Cho and Seungyong Lee
+published *Defocus and Motion Blur Detection with Deep Contextual Features* (2018).
+The native PyTorch inference port in `stash_ai/recognition/kim_network.py` adapts
+their TensorFlow network at [upstream revision 0c21f4e](https://github.com/HyeongseokSon1/deep_blur_detection_and_classification/tree/0c21f4ec96cf0d26d5e803a2ed23eb732327da05).
+The upstream [AGPL-3.0 license](docs/licenses/Kim-blur-AGPL-3.0.txt) accompanies the port.
+The [authors' checkpoint](https://drive.google.com/file/d/11FBVmAIfeHDHpOjLXewzpA2lgcOOqo2_/view)
+is downloaded separately and verified against SHA-256
+`7953be685623993b3325c3a78a43ea3e27e87ffc8f41c5957432462008f24689`.

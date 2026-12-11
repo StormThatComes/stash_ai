@@ -182,6 +182,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                                       if measurement_required(config) else policy)
                     reason = ('face_detection_score' if face.score <= policy['score_threshold']
                               else rejection(quality, initial_policy))
+                    support = None
                     if reason is None and measurement_required(config):
                         try:
                             measurement = visibility.measure(image, face)
@@ -190,11 +191,17 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                         else:
                             if not visibility_cached(measurement, policy['faceocc_logit_threshold'], policy['visibility_region']):
                                 raise VisibilityError('Alignment audit received invalid FaceOcc measurements.')
+                            if measurement.get('sharpness_method') == 'faceocc_mask':
+                                support = measurement.get('sharpness_preview')
                             quality.update(measurement)
                             if quality['visible_face_fraction'] < policy['min_visible_face_fraction']:
                                 reason = 'face_occluded'
                             elif sharpness_failed(quality, policy):
                                 reason = blur_rejection(quality, policy)
+                    if reason is None and policy.get('measure_kim_blur'):
+                        from .kim_blur import assess_face
+                        reason = assess_face(detector, image, face, quality, policy, support,
+                                             masked=measurement_required(config))
                     reasons[reason or 'passed_detection_gates'] += 1
                     sizes.append(quality['pixels'])
                     if reason is not None:
@@ -222,7 +229,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                         'cue_index': index, 'seconds': float(cue.start),
                         'face_index': face_index, 'detection_score': float(face.score),
                         'quality': {key: value for key, value in quality.items()
-                                    if key in ('pixels', 'pose_deviation', 'sharpness', 'sharpness_method',
+                                    if key in ('pixels', 'pose_deviation', 'kim_blur', 'sharpness', 'sharpness_method',
                                                'sharpness_pixels', 'focus_sharpness', 'motion_sharpness', 'sharpness_confidence',
                                                'sharpness_split_status', 'crop_sharpness', 'exposure',
                                                'clipped_fraction', 'visible_face_fraction',
@@ -234,7 +241,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                     })
                 from .body_observations import enabled as body_enabled
                 if body_enabled(config) and hasattr(detector,'frame_people'):
-                    from .body_collection import quality as body_quality
+                    from .body_collection import kim_quality, quality as body_quality
                     from .sapiensid_backend import associate,association_choices
                     from .person_collection import audit_person
                     people=detector.frame_people
@@ -248,6 +255,8 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                         face_index=next((i for i,m in enumerate(matches) if m==person_index),None)
                         if face_index is not None and any(s['cue_index']==index and s['face_index']==face_index for s in samples):continue
                         measured,rejected=body_quality(image,person,people,config.data['sapiensid']['collection'], resize)
+                        measured, kim_reason = kim_quality(detector, image, person, config, measured)
+                        rejected = kim_reason or rejected
                         if face_index is None and any(person_index in c for c in choices):rejected='person_face_association_ambiguous'
                         if (selected is not None and index not in selected) or (maximum is not None and len(body_samples)>=maximum):continue
                         name=f'cue-{index:05d}-body-{person_index:03d}'

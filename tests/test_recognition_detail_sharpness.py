@@ -213,7 +213,8 @@ def test_detail_mode_ignores_scalar_stage_and_profile_floors_and_versions_old_bo
     assert len({previous, strict, contract(c)}) == 3
     assert {previous, strict} <= set(compatible_contracts(c)[1:])
     settings['sapiensid']['collection']['min_directional_sharpness'] = 8.
-    assert contract(c) == contract(c, detail_gate_version=2)
+    assert contract(c, legacy_kim=True) == contract(c, detail_gate_version=2)
+    assert contract(c) != contract(c, legacy_kim=True)
 
 
 def test_excluding_body_masks_from_storage_preserves_scores_and_hides_mask_recipe():

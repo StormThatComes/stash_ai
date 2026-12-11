@@ -85,7 +85,8 @@ def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
             # Older face projections discarded collection rejection reasons.
             # Re-evaluate measured quality before admitting those retained rows.
             source_pixels=pixels(record);overlap=admission_overlap(quality)
-            blur_failure = failure(quality, collection)
+            from .kim_policy import failure as kim_failure
+            blur_failure = kim_failure(quality.get('kim_blur'), collection) or failure(quality, collection)
             reason=('person_pixels' if source_pixels is not None and source_pixels<collection['min_person_pixels'] else
                     'person_'+blur_failure if blur_failure else
                     'person_keypoints' if valid(points) and points<collection['min_keypoints'] else

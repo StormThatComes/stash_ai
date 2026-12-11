@@ -166,8 +166,8 @@ def test_contract_refreshes_old_overlap_but_keeps_legacy_banks_recognizable(mask
     config=SimpleNamespace(data=data)
     previous=person_contract(config,legacy_mask_overlap=True)
     assert pose_contract(config)[1]['quality_mask'] == 'owned-crop-bits-v2'
-    collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px'):collection.pop(key)
+    from tests.helpers.recognition import historical_body_collection
+    collection = historical_body_collection(data)
     old_body=digest(['independent-person-v4-independent-torso',previous,collection])
     assert person_contract(config) != previous
     assert contract(config) != old_body

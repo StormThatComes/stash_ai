@@ -207,12 +207,12 @@ def test_portrait_preference_is_independent_of_recognition_sharpness():
 
 def test_prior_sharpness_space_is_a_frozen_contract_even_without_masks():
     from types import SimpleNamespace
-    from stash_ai.recognition.config import defaults,plain,digest
+    from stash_ai.recognition.config import defaults, digest
     from stash_ai.recognition.person_signal import contract as person_contract
     from stash_ai.recognition.body_observations import contract,compatible_contracts
     data=defaults();data['sapiensid']['pose']['refinement']['enabled']=False
     config=SimpleNamespace(data=data)
-    collection=plain(data['sapiensid']['collection']);collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px'):collection.pop(key)
+    from tests.helpers.recognition import historical_body_collection
+    collection = historical_body_collection(data)
     previous=digest(['independent-person-v9-directional-sharpness',person_contract(config,legacy_input_sharpness=True),collection])
     assert contract(config)!=previous and previous in compatible_contracts(config)[1:]

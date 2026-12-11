@@ -21,6 +21,7 @@ from tests.test_recognition_sapiensid_inference import PersonModel
 def detector(monkeypatch):
     data = defaults()
     data['models']['device'] = 'cpu'
+    data['sapiensid']['collection']['measure_kim_blur'] = False  # Geometry fixture has no external weights.
     config = SimpleNamespace(data=data)
     confidence = torch.ones((1, 17))
     confidence[0, -1] = .1

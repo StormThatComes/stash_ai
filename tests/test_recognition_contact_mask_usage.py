@@ -105,8 +105,8 @@ def test_contracts_refresh_current_proofs_and_preserve_pre_switch_hashes(tmp_pat
     old_data = deepcopy(data)
     old_data['sapiensid']['pose']['refinement'].pop('mask_contact_confirmation')
     old_person = person_contract(SimpleNamespace(data=old_data), legacy_sharpness=True)
-    collection = deepcopy(data['sapiensid']['collection']); collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px'):collection.pop(key)
+    from tests.helpers.recognition import historical_body_collection
+    collection = historical_body_collection(data)
     old = digest(['independent-person-v7-single-shoulder-contact',old_person,collection])
     before = deepcopy(config.data)
     assert old in compatible_contracts(config) and old != contract(config)

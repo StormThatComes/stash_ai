@@ -261,11 +261,19 @@ def recognition_pixels(image, entry, backend):
     return pixels(entry['tensor'])
 
 
+def needs_visibility(entry, backend, config):
+    if entry['reason'] is None:
+        return True
+    # Retain semantic Kim scores for geometrically valid faces rejected by earlier gates.
+    return (config.data['detection'].get('measure_kim_blur') and getattr(backend, 'kim_blur', None) is not None
+            and entry['quality'].get('alignment_valid', False))
+
+
 def cue_visibility(frames,prepared,visibility,config,stage,backend=None):
     from .pose_policy import measurement_required
     from .visibility import prepare_measurement,VisibilityGeometryError,VisibilityError
     if not measurement_required(config) or visibility is None:return visibility
-    requests=[(image,e) for (_,_,image),entries in zip(frames,prepared) for e in entries if e['reason'] is None]
+    requests=[(image,e) for (_,_,image),entries in zip(frames,prepared) for e in entries if needs_visibility(e, backend, config)]
     if not requests:return visibility
     values={}
     many=getattr(visibility,'measure_many',None)
@@ -373,7 +381,7 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
             batch_size = max(1, min(32, max(settings['scan_cpu_workers']*2, settings['recognizer_batch_size']),
                 stage.limit//(3*112*112*4 + config.data['storage']['max_crop_bytes'] + 4096)))
             while batch := list(islice(stream, batch_size)):
-                visible = [entry for entry in batch if entry['reason'] is None]
+                visible = [entry for entry in batch if needs_visibility(entry, backend, config)]
                 if visible and measurement_required(config):
                     if visibility is None:
                         raise VisibilityError('Recognition visibility gate requires a visibility model.')
@@ -403,13 +411,17 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                             entry['visibility_input'] = None
                             if isinstance(measurement,VisibilityGeometryError):
                                 finish_ellipse(image, entry, config)
-                                entry['reason'] = 'face_visibility_unmeasurable'
+                                entry['reason'] = entry['reason'] or 'face_visibility_unmeasurable'
                                 entry['quality'].update(measurement.diagnostics)
                                 continue
                             if isinstance(measurement,BaseException):
                                 raise measurement
                             if not isinstance(measurement,dict) or not cached(measurement, config.data['detection']['faceocc_logit_threshold']):
                                 raise VisibilityError('Recognition visibility gate received an invalid measurement.')
+                            if measurement.get('sharpness_method') == 'faceocc_mask':
+                                entry['kim_support'] = measurement.get('sharpness_preview')
+                            if entry['reason'] is not None:
+                                continue
                             if entry['ellipse_pending'] and not _ELLIPSE_FIELDS.issubset(measurement):
                                 finish_ellipse(image, entry, config)
                             entry['quality'].update(measurement)
@@ -433,6 +445,13 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                                 entry['reason'] = 'face_occluded'
                             elif sharpness_failed(entry['quality'],config.data['detection']):
                                 entry['reason'] = blur_rejection(entry['quality'], config.data['detection'])
+                if config.data['detection'].get('measure_kim_blur'):
+                    from .kim_blur import assess_face
+                    masked = measurement_required(config)
+                    for entry in batch:
+                        failed = assess_face(backend, image, entry['face'], entry['quality'],
+                                             config.data['detection'], entry.get('kim_support'), masked=masked)
+                        entry['reason'] = entry['reason'] or failed
                 accepted = [entry for entry in batch if entry['reason'] is None]
                 # JPEG workers can overlap owner-thread inference. Their owned
                 # copies stay alive through cancellation and deferred cue commits.

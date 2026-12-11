@@ -54,9 +54,8 @@ def test_partial_association_refreshes_evidence_and_keeps_legacy_body_competitor
     data['sapiensid']['pose'].update(backend=backend, detector=detector)
     config = SimpleNamespace(data=data)
     old_person = contract(config, legacy_association=True)
-    collection = plain(data['sapiensid']['collection'])
-    collection.pop('enabled')
-    for key in ('sharpness_mode', 'min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness', 'max_edge_width_px'):collection.pop(key)
+    from tests.helpers.recognition import historical_body_collection
+    collection = historical_body_collection(data)
     old_body = digest(['independent-person-v2-rgb-pixels', old_person, collection])
     assert contract(config) != old_person
     assert body_contract(config) != old_body

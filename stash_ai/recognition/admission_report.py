@@ -108,6 +108,25 @@ class Policies:
         return result
 
 
+def kim_checks(quality, settings, path, *, current=None):
+    from .kim_policy import CAPS, score
+    rows = []
+    for key, channel in CAPS.items():
+        if key not in settings:
+            continue
+        maximum = settings[key]
+        measured = score(quality.get('kim_blur'), channel)
+        row = check(path + key, measured, maximum, '<=', enabled=bool(maximum))
+        if maximum and measured is None:
+            row.update(status='fail', note='An enabled Kim maximum requires a recorded score.')
+        row.update(sharpness_metric='kim_' + channel, sharpness_source='kim')
+        if current is not None and key in current and current[key] != maximum:
+            now = check(path + key, measured, current[key], '<=', enabled=bool(current[key]))
+            row.update(current_threshold=current[key], current_status='fail' if now['status'] == 'unknown' else now['status'])
+        rows.append(row)
+    return rows
+
+
 def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness'):
     from .sharpness_gates import SPLIT_MODES, SUPPORTED_SCORES, detail_evidence, detail_metrics, floors, gate_quality, interior_width, policy
     selected = dict(settings) if not prefix else policy(settings, prefix, legacy)
@@ -176,6 +195,7 @@ def face(quality, geometry, config, policies, fingerprint):
         check('detection.score_threshold', score, d['score_threshold'], '>'),
         check('detection.min_face_pixels', quality.get('pixels'), d['min_face_pixels']),
         *sharpness_checks(quality, d, 'detection.'),
+        *kim_checks(quality, d, 'detection.', current=config.data['detection']),
         check('detection.require_complete_face', quality.get('complete'), d['require_complete_face'], '==', enabled=d['require_complete_face']),
         check('detection.max_pose_deviation', quality.get('pose_deviation'), d['max_pose_deviation'], '<=',
               enabled=d['max_pose_deviation'] is not None),
@@ -234,6 +254,7 @@ def person(metadata, config, policies, fingerprint, *, independent=False, face_e
                 ('min_person_pixels', pixels(metadata), '>='),
                 ('min_keypoints', quality.get('keypoints'), '>='))]
         checks.extend(sharpness_checks(quality, collection, 'sapiensid.collection.'))
+        checks.extend(kim_checks(quality, collection, 'sapiensid.collection.', current=config.data['sapiensid']['collection']))
         skipped = quality.get('overlap_skipped_peer_indices', [])
         maximum = admission_overlap(quality)
         overlap_check = check('sapiensid.collection.max_overlap', maximum, collection['max_overlap'], '<=',
@@ -265,8 +286,9 @@ def person(metadata, config, policies, fingerprint, *, independent=False, face_e
             note='An ambiguous face/person association can also reject the observation.'))
     else:
         groups.append(group('face_person_association', [check('unique_face_person_association',
-            bool(person) if 'person' in metadata else None, True, '==')], source=source,
-            note='Face-associated evidence inherits face admission. Independent collection quality floors are not required here.'))
+            bool(person) if 'person' in metadata else None, True, '=='),
+            *kim_checks(quality, settings['collection'], 'sapiensid.collection.', current=config.data['sapiensid']['collection'])], source=source,
+            note='Face-associated evidence inherits face admission and applies the configured body Kim maxima.'))
     identity = config.data['sapiensid']['identities']
     from .person_anchor import anchor_gate
     gate = anchor_gate(metadata, identity, face_evidence=face_evidence)
