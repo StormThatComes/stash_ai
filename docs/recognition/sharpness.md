@@ -111,19 +111,18 @@ it is not the paper's original metric or a call to scikit-image.
 
 Set `sharpness_mode: detail` independently in `face.quality`,
 `matching.face.samples.minimum`, `matching.face.anchors.quality`,
-`body.collection` and `matching.body.anchors`. Detail admission uses Directional for profiles and bodies.
-Frontal faces can also use Regional. If applicable Directional or Regional floors are positive,
+`body.collection` and `matching.body.anchors`. Bodies use Directional. Faces can
+use Directional and Fine texture. Frontal faces can also use Regional.
+If any applicable floors are positive,
 at least one of those metrics must have a supported measurement and every
 measured metric with a positive floor must meet it. Equality passes. For
-example, with Directional 8 and Regional 15, a frontal face with Regional 15
-and no Directional measurement passes these two checks. Directional 7 rejects the same face.
-Faces can also enable an independent fine texture floor. When positive, this
-floor requires a supported texture score even if Directional or Regional passes.
+example, with Directional 8, Regional 15 and Fine texture 10, a frontal face
+with only a Regional score of 15 passes. A measured Fine texture score of 9 rejects the same face.
 
 A zero floor disables both the comparison and its measurement requirement. If
 all applicable floors are zero, the observation passes the sharpness gate even
-when both scores are missing. For example, with Directional 0 and Regional 15,
-a frontal face needs Regional, while a profile passes those two checks without either score.
+when all scores are missing. For example, with only Regional enabled at 15,
+a frontal face needs a Regional score of at least 15. A profile skips this check.
 An observation with enabled applicable floors and no supported score for any
 of them fails with `detail_evidence_missing`.
 The scalar `min_sharpness` and face scan override `profile_min_sharpness` have
@@ -214,10 +213,10 @@ higher is sharper). Sparse or old evidence cannot supply a Regional measurement.
 
 Set `min_texture_sharpness` under `face.quality`, `matching.face.samples.minimum`
 or `matching.face.anchors.quality` with `sharpness_mode: detail` at that stage.
-Zero disables this floor. A positive floor requires a score at or above the
-minimum. When fewer than two regions are measurable, scan admission records
-`face_texture_sharpness_unavailable`. A measured score below the floor gives
-`face_texture_sharpness`.
+Zero disables this floor. When fewer than two regions are measurable, the
+texture comparison is skipped. Another enabled detail metric can supply the
+required measurement. If none can, scan admission records `face_detail_evidence_missing`.
+A measured texture score below its positive floor gives `face_texture_sharpness`.
 
 On the aligned 112×112 encoder luminance, sample 8×8 patches every two pixels
 within each eye, the nose and the mouth. In profile, the projected landmarks
@@ -437,7 +436,7 @@ floors and the body edge-width limit. For detail it fits the applicable Directio
 and Regional floors jointly. For face labels with measured texture in both
 training classes it also reports `detail_texture`, jointly fitting all three
 floors under the same sharp-rejection budget. Compare both reports on held-out
-scenes. A positive texture floor counts missing texture as a rejection.
+scenes. Calibration applies the same shared evidence rule as scan admission.
 The `texture_support` counts show how often this measurement was available.
 The search uses integer floors from 0 to 100. Within each training branch
 (overall fallback or joint focus/motion), it maximizes rejected blurred examples

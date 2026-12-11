@@ -55,10 +55,9 @@ def gate_note(quality, settings):
         return 'Interior 10–90% edge width in encoder pixels. Smaller is sharper. Missing support skips this check. Outline is diagnostic only.'
     if mode == 'detail':
         metrics = detail_metrics(settings, quality.get('face_profile') is True)
-        notes = ['Requires a measured score from '+', '.join(metrics)+'.'] if metrics else []
-        if settings.get('min_texture_sharpness'):
-            notes.append('Fine texture requires at least two measured face regions. Missing evidence fails this floor.')
-        return ' '.join(notes) or 'All applicable detail floors are off. No measurement is required.'
+        if metrics:
+            return 'Requires at least one measured score from '+', '.join(metrics)+'.'
+        return 'All applicable detail floors are off. No measurement is required.'
     if mode not in SPLIT_MODES:
         return 'Legacy mode: uses min_sharpness; split measurements are informational.'
     confidence = value(quality, 'sharpness_confidence', 3)
@@ -235,15 +234,13 @@ def comparison(row):
         if score != floor and measured == maximum:
             measured, maximum = str(score), str(floor)
         return f'{metric} {measured} {operator} {maximum} px'
-    if row['sharpness_metric'] in ('directional_sharpness', 'regional_sharpness'):
+    if row['sharpness_metric'] in ('directional_sharpness', 'regional_sharpness', 'texture_sharpness'):
         if score is None:
             return f'{metric} unavailable (comparison skipped, minimum {floor:g})'
-        if row['sharpness_metric'] == 'regional_sharpness':
+        if row['sharpness_metric'] != 'directional_sharpness':
             metric += f" ({row['regions']} supported regions)"
         else:
             metric += f" ({row['angle']}°, {row['tiles']} informative tiles)"
-    if row['sharpness_metric'] == 'texture_sharpness' and row.get('regions') is not None:
-        metric += f" ({row['regions']} supported regions)"
     if row['status'] == 'disabled':
         measured = f'{score:.4g}' if score is not None else 'unavailable'
         return f'{metric} {measured} (threshold off)'

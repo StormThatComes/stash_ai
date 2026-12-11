@@ -49,7 +49,10 @@ def _policy_value(config):
     from .pose_policy import measurement_required
     uses_mask = uses_visibility or measurement_required(config)
     tuning = {'faceocc_logit_threshold': cutoff} if uses_mask and cutoff != DEFAULT_FACEOCC_LOGIT_THRESHOLD else {}
-    return {'version': 15, 'portraits': policy, **tuning,
+    from .sharpness_gates import texture_enabled
+    texture_admission = policy['anchor_only'] and any(texture_enabled(config.data['clustering'], prefix)
+                                                      for prefix in ('anchor_', 'auxiliary_'))
+    return {'version': 16 if texture_admission else 15, 'portraits': policy, **tuning,
                    'pose_contract': pose_contract(config) if policy['kind'] == 'auto' else None,
                    'body_policy': body_policy(config) if bodies_enabled(config) else None,
                    'max_crop_bytes': config.data['storage']['max_crop_bytes'],

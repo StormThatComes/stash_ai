@@ -80,7 +80,12 @@ def test_joint_face_texture_calibration_compares_on_held_out_scenes_and_budgets_
     assert candidate['fitted'] == dict(min_directional_sharpness=0, min_regional_sharpness=0, min_texture_sharpness=8)
     assert candidate['holdout']['labels']['sharp']['rejected'] == candidate['holdout']['labels']['motion']['rejected'] == 1
     assert candidate['holdout']['texture_support'] == {'unavailable': 1, 'measured': 3}
-    assert results([*train, row('sharp', None)])['detail_texture']['fitted']['min_texture_sharpness'] == 0
+    with_missing = results([*train, row('sharp', None)])['detail_texture']
+    fitted = with_missing['fitted']
+    assert fitted['min_texture_sharpness'] == 8
+    assert max(fitted['min_regional_sharpness'], fitted['min_directional_sharpness']) == 1
+    assert with_missing['holdout']['labels']['sharp']['rejected'] == 0
+    assert with_missing['holdout']['measurements'] == {'detail': 4}
 
 
 

@@ -25,6 +25,10 @@ def policy(settings, prefix='', legacy='min_sharpness'):
                    defaults(face=prefix+'min_texture_sharpness' in settings).items()})
 
 
+def texture_enabled(settings, prefix=''):
+    return settings.get(prefix+'sharpness_mode') == 'detail' and bool(settings.get(prefix+'min_texture_sharpness'))
+
+
 def valid(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
@@ -60,9 +64,6 @@ def regional_score(quality):
     return None
 
 
-SUPPORTED_SCORES = {'directional_sharpness': directional_score, 'regional_sharpness': regional_score}
-
-
 def texture_score(quality):
     score = quality.get('texture_sharpness')
     regions = quality.get('texture_sharpness_regions')
@@ -70,6 +71,10 @@ def texture_score(quality):
     if valid(score) and score <= 100 and type(regions) is int and 2 <= regions <= limit:
         return score
     return None
+
+
+SUPPORTED_SCORES = {'directional_sharpness': directional_score, 'regional_sharpness': regional_score,
+                    'texture_sharpness': texture_score}
 
 
 def interior_width(quality):
@@ -95,21 +100,22 @@ def interior_width(quality):
     return width if any(item['width_px'] == width for item in directions) else None
 
 
-def supported_floors(settings):
-    if settings.get('sharpness_mode') not in DETAIL_MODES:
+def supported_floors(settings, profile=False):
+    mode = settings.get('sharpness_mode')
+    if mode not in DETAIL_MODES:
         return []
-    result = [('min_'+metric, metric, floor) for metric in SUPPORTED_SCORES
-              if (metric != 'regional_sharpness' or 'max_edge_width_px' not in settings)
-              and (floor := settings.get('min_'+metric))]
-    if settings.get('sharpness_mode') == 'detail' and settings.get('min_texture_sharpness'):
-        result.append(('min_texture_sharpness', 'texture_sharpness', settings['min_texture_sharpness']))
-    return result
+    metrics = ['directional_sharpness']
+    if 'max_edge_width_px' not in settings:
+        if not profile:
+            metrics.append('regional_sharpness')
+        if mode == 'detail':
+            metrics.append('texture_sharpness')
+    return [('min_'+metric, metric, floor) for metric in metrics if (floor := settings.get('min_'+metric))]
 
 
 def detail_metrics(settings, profile=False):
     """Only enabled floors applicable to this observation can require evidence."""
-    applicable = ('directional_sharpness',) if profile or 'max_edge_width_px' in settings else tuple(SUPPORTED_SCORES)
-    return tuple(metric for metric in applicable if settings.get('min_'+metric))
+    return tuple(metric for _, metric, _ in supported_floors(settings, profile))
 
 
 def detail_evidence(quality, settings):
@@ -124,9 +130,7 @@ def floors(quality, settings):
     if settings.get('sharpness_mode') == 'edge_width':
         return [('max_edge_width_px', 'edge_width_px', settings.get('max_edge_width_px', 0))]
     if settings.get('sharpness_mode') == 'detail':
-        metrics = detail_metrics(settings, quality.get('face_profile') is True)
-        return [(key, metric, floor) for key, metric, floor in supported_floors(settings)
-                if metric in metrics or metric == 'texture_sharpness']
+        return supported_floors(settings, quality.get('face_profile') is True)
     return _base_floors(quality, settings) + supported_floors(settings)
 
 
@@ -144,11 +148,8 @@ def failure(quality, settings):
         cap = settings.get('max_edge_width_px', 0)
         width = interior_width(quality)
         return 'edge_width_px' if cap and width is not None and width > cap else None
-    if settings.get('sharpness_mode') == 'detail':
-        if settings.get('min_texture_sharpness') and texture_score(quality) is None:
-            return 'texture_sharpness_unavailable'
-        if detail_evidence(quality, settings) == 0:
-            return 'detail_evidence_missing'
+    if settings.get('sharpness_mode') == 'detail' and detail_evidence(quality, settings) == 0:
+        return 'detail_evidence_missing'
     quality = gate_quality(quality, settings.get('sharpness_mode'))
     for key, metric, floor in floors(quality, settings):
         if metric in SUPPORTED_SCORES and SUPPORTED_SCORES[metric](quality) is None:
@@ -208,10 +209,7 @@ def sql(alias, settings):
     for _, metric, floor in supported_floors(settings):
         score = f"json_extract({alias}.quality,'$.{metric}')"
         supported = _supported_sql(alias, metric)
-        if metric == 'texture_sharpness':
-            base = f"(({base}) AND {supported} AND {score} >= {floor!r})"
-        else:
-            base = f"(({base}) AND NOT ({supported} AND {score} < {floor!r}))"
+        base = f"(({base}) AND NOT ({supported} AND {score} < {floor!r}))"
     return base
 
 

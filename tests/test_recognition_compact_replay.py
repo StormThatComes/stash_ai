@@ -70,7 +70,7 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
                 texture_floor = original_quality['texture_sharpness'] if split else 1.
                 assert texture_floor > 0
                 texture_gate = dict(sharpness_mode='detail', min_texture_sharpness=texture_floor)
-                expected_texture = None if split else 'texture_sharpness_unavailable'
+                expected_texture = None if split else 'detail_evidence_missing'
                 assert failure(original_quality, texture_gate) == failure(compact, texture_gate) == expected_texture
                 for threshold in (0., 100.):
                     detail_gate = dict(sharpness_mode='detail', min_sharpness=threshold)

@@ -296,7 +296,8 @@ def quality_feedback(db, config, goals, *, priorities=None):
     """Retained admission boundaries for target observations, never new measurements."""
     import json
     from .visibility import cached
-    from .sharpness_gates import DETAIL_MODES, SPLIT_MODES, SUPPORTED_SCORES, estimated, gate_quality
+    from .sharpness_gates import (DETAIL_MODES, SPLIT_MODES, SUPPORTED_SCORES, detail_evidence, estimated,
+                                  gate_quality, policy, supported_floors)
     ids = [r['id'] for g in goals['groups'] for m in g['members'] for r in m['observations']
            if priorities is None or priorities.get(r['id'], 0) > 0]
     entries, joint = [], {}
@@ -316,19 +317,13 @@ def quality_feedback(db, config, goals, *, priorities=None):
                 fields.extend(('clustering.'+role+'_min_'+field,field) for field in ('focus_sharpness','motion_sharpness'))
             elif mode != 'detail':
                 fields.append(('clustering.min_'+role+'_sharpness','sharpness'))
-            else:
-                from .sharpness_gates import detail_evidence, policy, texture_score
-                settings = policy(config.data['clustering'], role+'_', 'min_'+role+'_sharpness')
-                if detail_evidence(quality, settings) == 0:
-                    missing.append('detail_evidence_missing')
-                if settings.get('min_texture_sharpness'):
-                    if texture_score(quality) is None:
-                        missing.append('texture_sharpness_unavailable')
-                    else:
-                        fields.append(('clustering.'+role+'_min_texture_sharpness', 'texture_sharpness'))
             if mode in DETAIL_MODES:
-                fields.extend(('clustering.'+role+'_min_'+metric, metric)
-                              for metric, read in SUPPORTED_SCORES.items() if read(quality) is not None)
+                settings = policy(config.data['clustering'], role+'_', 'min_'+role+'_sharpness')
+                if mode == 'detail' and detail_evidence(quality, settings) == 0:
+                    missing.append('detail_evidence_missing')
+                fields.extend(('clustering.'+role+'_'+key, metric)
+                              for key, metric, _ in supported_floors(settings)
+                              if SUPPORTED_SCORES[metric](quality) is not None)
             for key,field in fields:
                 current = parameter(config.data, key)
                 if not current:

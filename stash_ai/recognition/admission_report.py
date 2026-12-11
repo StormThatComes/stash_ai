@@ -109,7 +109,7 @@ class Policies:
 
 
 def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness'):
-    from .sharpness_gates import SPLIT_MODES, SUPPORTED_SCORES, detail_evidence, detail_metrics, floors, gate_quality, interior_width, policy, texture_score
+    from .sharpness_gates import SPLIT_MODES, SUPPORTED_SCORES, detail_evidence, detail_metrics, floors, gate_quality, interior_width, policy
     selected = dict(settings) if not prefix else policy(settings, prefix, legacy)
     note = gate_note(quality, selected)
     mode = selected.get('sharpness_mode', 'legacy')
@@ -121,16 +121,13 @@ def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness')
         row = check(path+prefix+'sharpness_mode', count, int(bool(metrics)), enabled=bool(metrics), note=note)
         row.update(sharpness_metric='detail_evidence', sharpness_source='detail', sharpness_role=prefix.rstrip('_'),
                    parameter_requirement=None, metrics=list(metrics))
-        if metrics or not selected.get('min_texture_sharpness'):
-            rows.append(row)
+        rows.append(row)
     for key, metric, floor in floors(effective, selected):
         parameter = legacy if key == 'min_sharpness' else prefix+key
         if key == 'min_sharpness' and quality.get('face_profile') and selected.get('profile_min_sharpness') is not None:
             parameter = 'profile_min_sharpness'
         source = mode
-        if metric in SUPPORTED_SCORES:
-            source = 'regional_detail' if metric == 'regional_sharpness' else 'directional_detail'
-        elif mode in SPLIT_MODES:
+        if mode in SPLIT_MODES and metric not in SUPPORTED_SCORES:
             if metric == 'sharpness':
                 source = 'legacy_fallback'
             else:
@@ -138,18 +135,13 @@ def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness')
         if metric == 'edge_width_px':
             measured = interior_width(quality)
             row = check(path+parameter, measured, floor, '<=', enabled=bool(floor) and measured is not None, note=note)
-        elif metric == 'texture_sharpness':
-            source = 'face_texture'
-            measured = texture_score(quality)
-            row = check(path+parameter, measured, floor, note=note)
-            row['regions'] = quality.get('texture_sharpness_regions')
-            if measured is None:
-                row['status'] = 'fail'
         elif metric in SUPPORTED_SCORES:
+            source = {'directional_sharpness': 'directional_detail', 'regional_sharpness': 'regional_detail',
+                      'texture_sharpness': 'face_texture'}[metric]
             measured = SUPPORTED_SCORES[metric](quality)
             row = check(path+parameter, measured, floor, enabled=measured is not None)
-            if metric == 'regional_sharpness':
-                row['regions'] = quality.get('regional_sharpness_regions')
+            if metric in ('regional_sharpness', 'texture_sharpness'):
+                row['regions'] = quality.get(metric+'_regions')
             else:
                 row['angle'] = quality.get('directional_sharpness_angle')
                 row['tiles'] = quality.get('directional_sharpness_tiles')

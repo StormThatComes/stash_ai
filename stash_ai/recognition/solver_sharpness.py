@@ -5,7 +5,7 @@ import json
 
 from .database import encoded
 from .merge_report_policy import parameter
-from .sharpness_gates import SUPPORTED_SCORES, estimated, gate_quality, texture_score, valid
+from .sharpness_gates import SUPPORTED_SCORES, estimated, gate_quality, valid
 from .threshold_boundaries import RESOLUTION, at_or_below
 
 MINIMUM = 1 / RESOLUTION
@@ -30,9 +30,8 @@ def with_measured_floors(config, db, goals, scans):
         ids = chain(ids, addresses(goals))
     measurements = {}
     parameters = {'body': [], 'face': []}
-    readers = dict(SUPPORTED_SCORES, texture_sharpness=texture_score)
     for key in domains:
-        field = next((name for name in ('focus_sharpness', 'motion_sharpness', *readers) if key.endswith(name)), 'sharpness')
+        field = next((name for name in ('focus_sharpness', 'motion_sharpness', *SUPPORTED_SCORES) if key.endswith(name)), 'sharpness')
         kind = 'body' if key.startswith('sapiensid.') else 'face'
         mode = None
         if kind == 'face':
@@ -57,7 +56,7 @@ def with_measured_floors(config, db, goals, scans):
                 selected = gate_quality(quality, mode)
                 if field in ('focus_sharpness', 'motion_sharpness') and not estimated(selected):
                     continue
-                value = readers[field](quality) if field in readers else selected.get(field)
+                value = SUPPORTED_SCORES[field](quality) if field in SUPPORTED_SCORES else selected.get(field)
                 if valid(value) and value >= MINIMUM:
                     measurements[key] = min(measurements.get(key, value), value)
 

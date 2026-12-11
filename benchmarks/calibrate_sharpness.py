@@ -103,24 +103,28 @@ def fit_detail(rows, kind, max_sharp_reject_rate, *, texture=False):
     totals = np.zeros(2, dtype=int)
     for label, quality in rows:
         d = directional_score(quality)
-        if kind == 'body' or quality.get('face_profile') is True:
-            passed = directional <= (d or 0)
-        else:
+        enabled = directional > 0
+        measured = enabled & (d is not None)
+        above_floors = directional <= (100 if d is None else d)
+        if kind == 'face' and quality.get('face_profile') is not True:
             r = regional_score(quality)
-            enabled = (directional > 0) | (regional > 0)
-            measured = ((directional > 0) & (d is not None)) | ((regional > 0) & (r is not None))
-            passed = ~enabled | measured
-            if d is not None:
-                passed &= directional <= d
+            enabled = enabled | (regional > 0)
+            measured = measured | ((regional > 0) & (r is not None))
             if r is not None:
-                passed &= regional <= r
+                above_floors = above_floors & (regional <= r)
         group = int(label in SHARP)
-        ceiling = int(texture_score(quality) or 0) if texture else 0
-        passing[group, ceiling] += passed
+        passing[group, 0] += above_floors & (~enabled | measured)
+        if texture:
+            t = texture_score(quality)
+            if t is None:
+                passing[group, 100] += above_floors & measured
+            elif t >= 1:
+                passing[group, int(t)] += above_floors
         totals[group] += 1
-    # Each row contributes to every texture floor up to its measured score. A
-    # missing measurement contributes only at zero, even if other scores pass.
-    np.cumsum(passing[:, ::-1], axis=1, out=passing[:, ::-1])
+    # Positive texture floors share evidence with the other enabled metrics.
+    # Floor zero was counted separately because texture cannot supply evidence there.
+    positive = passing[:, :0:-1]
+    np.cumsum(positive, axis=1, out=positive)
     blur, sharp = totals[:, None, None, None] - passing
     allowed = sharp <= max_sharp_reject_rate * totals[1]
     allowed &= blur == blur[allowed].max()
@@ -163,8 +167,6 @@ def score(rows, settings, kind):
             if kind == 'face' and 'min_texture_sharpness' in settings:
                 supported = texture_score(quality) is not None
                 texture_support['measured' if supported else 'unavailable'] += 1
-                if settings['min_texture_sharpness']:
-                    source = 'detail' if supported and count != 0 else 'detail_unavailable'
         else:
             source, _ = measurements(quality, settings['sharpness_mode'])
         sources[source] += 1
