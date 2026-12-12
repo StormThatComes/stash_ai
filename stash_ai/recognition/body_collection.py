@@ -98,14 +98,19 @@ def kim_quality(model, image, person, config, measured, *, masks=None):
     settings = config.data['sapiensid']['collection']
     if not settings.get('measure_kim_blur'):
         return measured, None
-    from . import kim_blur, kim_policy
+    from .kim_policy import failure
+    record = _kim_input(getattr(model, 'kim_blur', None), image, person, config, masks)
+    failed = failure(record, settings)
+    return dict(measured, kim_blur=record), 'person_' + failed if failed else None
+
+
+def _kim_input(estimator, image, person, config, masks):
+    from . import kim_blur
     from .body_overlap import foreground_mask
     from .mask_usage import uses
     masked = config.data['sapiensid']['pose']['refinement']['enabled'] and uses(person, 'sharpness')
     foreground = (masks[id(person)] if masks is not None else foreground_mask(person)) if masked else None
-    record = kim_blur.body(getattr(model, 'kim_blur', None), image, person, foreground, masked=masked)
-    failed = kim_policy.failure(record, settings)
-    return dict(measured, kim_blur=record), 'person_' + failed if failed else None
+    return kim_blur.body(estimator, image, person, foreground, masked=masked)
 
 
 def inspection_quality(measured, config):
@@ -214,15 +219,22 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
     for row,match in zip(rows,matches):
         if row['rejected'] is None and (match is None or match in merged):
             items.append(([row['id'],dict(person=None,identity_rejection='person_face_association_unavailable'),None,None],None))
+    settings_kim = config.data['sapiensid']['collection']
+    if settings_kim.get('measure_kim_blur'):
+        from . import kim_blur, kim_policy
+        records = kim_blur.grouped(getattr(model, 'kim_blur', None), people,
+            lambda estimator, person: _kim_input(estimator, image, person, config, masks))
     for index,person in enumerate(people):
         merged_pair = index in merged
         associated=next((i for i,m in enumerate(matches) if m==index),None)
         face=faces[associated] if associated is not None else None
         row=rows[associated] if associated is not None else None
         measured,reason=measurements[index]
-        measured, kim_reason = kim_quality(model, image, person, config, measured, masks=masks)
-        # A separated overlap may be waived below. A failed blur cap still applies.
-        reason = kim_reason or reason
+        if settings_kim.get('measure_kim_blur'):
+            measured = dict(measured, kim_blur=records[index])
+            failed = kim_policy.failure(records[index], settings_kim)
+            if failed:
+                reason = 'person_' + failed
         measured = inspection_quality(measured, config)
         if 'overlap_peer_index' in measured:
             peer = people[measured['overlap_peer_index']]

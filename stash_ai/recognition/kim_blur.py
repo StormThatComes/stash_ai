@@ -38,42 +38,121 @@ class Estimator:
         self.device = resolve_device(self.config.data['models']['device'])
         self.model = kim_network.load(verified_bytes(path, WEIGHTS), self.device)
 
-    @pipeline_stage('kim_blur')
     def measure(self, rgb, mask, region):
-        import cv2
+        return self.measure_many([prepare(rgb, mask, region)])[0]
+
+    @pipeline_stage('kim_blur')
+    def measure_many(self, requests):
+        from .inference_cache import many
+        result = list(requests)
+        pending = [i for i, item in enumerate(requests) if not isinstance(item, dict)]
+        if not pending:
+            return result
+        device = self.config.data['models']['device'] if self.config else str(self.device)
+        if device == 'auto':
+            from .sapiensid_inference import resolve_device
+            device = str(resolve_device(device))
+        # The input includes the exact padded pixels and resized mask. Neither
+        # the admission thresholds nor the observation UUID affect this score.
+        measured = many('kim_measurement', [METHOD, WEIGHTS.sha256, device],
+                        [requests[i] for i in pending], self._calculate)
+        for i, record in zip(pending, measured, strict=True):
+            result[i] = record
+        return result
+
+    def _calculate(self, requests):
         import torch
-        h, w = rgb.shape[:2]
-        scale = min(1., MAX_SIDE / max(w, h))
-        size = max(1, round(w * scale)), max(1, round(h * scale))
-        if mask is None:
-            weights = np.ones(size[::-1], np.float32)
-        else:
-            if mask.shape != (h, w):
-                raise ValueError('Kim blur mask must match the source crop.')
-            weights = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA)
-        area = weights.sum(dtype=np.float64)
-        if not area:
-            return unavailable('empty_region', region)
-        if size != (w, h):
-            rgb = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA)
-        w, h = size
-        extra_y, extra_x = (-h) % 16, (-w) % 16
-        top, left = extra_y // 2, extra_x // 2
-        padded = cv2.copyMakeBorder(rgb, top, extra_y-top, left, extra_x-left, cv2.BORDER_REPLICATE)
         if self.model is None:
             self._load()
+        groups = {}
+        for i, item in enumerate(requests):
+            groups.setdefault(item[0].shape, []).append(i)
+        result = [None] * len(requests)
+        step = self.config.data['execution'].get('kim_batch_size', 1) if self.config else 8
+        for (height, width, _), indices in groups.items():
+            limit = step
+            if torch.device(self.device).type == 'cuda':
+                free, _ = torch.cuda.mem_get_info(self.device)
+                # Conservative activation estimate, leaving room for other backends.
+                limit = min(step, max(1, free // (4 * height * width * 4096)))
+            while indices:
+                chunk = indices[:limit]
+                try:
+                    output = self._infer([requests[i][0] for i in chunk])
+                except torch.cuda.OutOfMemoryError:
+                    if len(chunk) == 1:
+                        raise
+                    limit = len(chunk) // 2
+                    continue
+                for i, maps in zip(chunk, output, strict=True):
+                    result[i] = reduce_maps(maps, *requests[i][1:])
+                del output, indices[:len(chunk)]
+        return result
+
+    def _infer(self, pixels):
+        import torch
         with torch.inference_mode():
-            x = torch.from_numpy(padded).permute(2, 0, 1).unsqueeze(0)
+            x = torch.from_numpy(np.stack(pixels)).permute(0, 3, 1, 2)
             x = x.to(device=self.device, dtype=torch.float32, memory_format=torch.channels_last)
-            prob = self.model(x)[0, :, top:top+h, left:left+w].cpu().numpy()
-        if not np.isfinite(prob).all():
-            return unavailable('invalid_probabilities', region)
-        weighted = prob * weights
-        scores = (weighted.sum(axis=(1, 2), dtype=np.float64) / area).clip(0, 1)
-        from .kim_preview import pack
-        return dict(method=METHOD, status='measured', region=region, size=list(size),
-                    **dict(zip(CHANNELS, map(float, scores), strict=True)),
-                    blur=min(1., float(scores[1]+scores[2])), preview=pack(weighted, weights))
+            return self.model(x).cpu().numpy()
+
+
+def prepare(rgb, mask, region):
+    import cv2
+    h, w = rgb.shape[:2]
+    scale = min(1., MAX_SIDE / max(w, h))
+    size = max(1, round(w * scale)), max(1, round(h * scale))
+    if mask is None:
+        weights = np.ones(size[::-1], np.float32)
+    else:
+        if mask.shape != (h, w):
+            raise ValueError('Kim blur mask must match the source crop.')
+        weights = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+    area = weights.sum(dtype=np.float64)
+    if not area:
+        return unavailable('empty_region', region)
+    if size != (w, h):
+        rgb = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA)
+    w, h = size
+    extra_y, extra_x = (-h) % 16, (-w) % 16
+    top, left = extra_y // 2, extra_x // 2
+    padded = cv2.copyMakeBorder(rgb, top, extra_y-top, left, extra_x-left, cv2.BORDER_REPLICATE)
+    return padded, weights, region, top, left
+
+
+def reduce_maps(maps, weights, region, top, left):
+    h, w = weights.shape
+    size = (w, h)
+    area = weights.sum(dtype=np.float64)
+    prob = maps[:, top:top+h, left:left+w]
+    if not np.isfinite(prob).all():
+        return unavailable('invalid_probabilities', region)
+    weighted = prob * weights
+    scores = (weighted.sum(axis=(1, 2), dtype=np.float64) / area).clip(0, 1)
+    from .kim_preview import pack
+    return dict(method=METHOD, status='measured', region=region, size=list(size),
+                **dict(zip(CHANNELS, map(float, scores), strict=True)),
+                blur=min(1., float(scores[1]+scores[2])), preview=pack(weighted, weights))
+
+
+class _Prepare:
+    measure = staticmethod(prepare)
+
+
+def grouped(estimator, subjects, crop):
+    if not isinstance(estimator, Estimator):
+        return [crop(estimator, subject) for subject in subjects]
+    pending = []
+    results = []
+    step = estimator.config.data['execution'].get('kim_batch_size', 1) if estimator.config else 8
+    for subject in subjects:
+        pending.append(crop(_Prepare, subject))
+        if len(pending) >= step:
+            results.extend(estimator.measure_many(pending))
+            pending.clear()
+    if pending:
+        results.extend(estimator.measure_many(pending))
+    return results
 
 
 def unavailable(reason, region=None):

@@ -662,3 +662,38 @@ each missing face can be recovered on its own head crop even if the neighbour
 is visible. The usual recognition quality gates apply to each recovered face.
 This review also runs with `face.detector.pose_guided_rotation: false`; rerun
 recognition on the affected scenes to see the recorded decisions in Inspect Scene.
+
+### Kim tuning and reuse
+
+The configured section in benchmarks.calibrate_sharpness applies the same Kim
+requirement and caps as detection. The kim section fits joint upper limits on
+training rows and evaluates them on separate holdout scenes. A null fit warns
+that even disabled caps exceed the sharp rejection budget. The named classical
+alternatives remain independent comparisons.
+
+Set execution.scan.kim_batch_size to 1 for single-crop inference, or up to 16
+to group subjects with identical padded dimensions in one frame. CUDA free
+memory and allocation failures can reduce this automatically. Check threshold
+decisions on representative data when changing device or batch size.
+
+With the execution inference cache enabled, Kim reuses raw measurements across
+threshold changes by exact prepared pixels, support mask, geometry, method,
+weights and device. Detection, pose and embedding stages use their own keys.
+The scan still verifies input and runs admission again. Newly eligible crops,
+missing entries and evictions can require model execution. Earlier caches
+without Kim measurements require an initial pass.
+
+With verified Kim weights already installed, compare grouped inference against
+the serial default before increasing the batch limit.
+
+```powershell
+python -m benchmarks.benchmark_kim_batches --config facial_recognition.yml --device cuda --batch 4 --repeats 10
+```
+
+The benchmark uses two synthetic face and two body crops per frame with distinct
+masks, fixed seed and no inference cache. It warms each size, then reports median
+inference and reduction time per frame and peak allocated PyTorch bytes on CUDA.
+The report checks the excluded mask area, configured decisions and isolated caps
+at each serial score and one millionth above and below it. A boundary change may
+matter for a threshold exactly on a measured value. Check representative scenes
+before adopting a larger batch. Use --device cpu for a smoke test without VRAM.

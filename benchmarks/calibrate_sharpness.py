@@ -10,6 +10,7 @@ import sqlite3
 import numpy as np
 
 from stash_ai.recognition.config import load
+from stash_ai.recognition import kim_policy
 from stash_ai.recognition.sharpness_gates import (allows_missing_sharpness, detail_evidence, directional_score,
                                                   estimated, failure, gate_quality, interior_width, legacy_score,
                                                   regional_score, requires_pixels, texture_score, valid)
@@ -51,7 +52,10 @@ def read_labels(db, labels):
                 or quality.get('sharpness_method') != method or quality.get('sharpness_space') != INPUT_SPACE
                 or quality.get('sharpness_input_size') != [size, size] or not valid(quality.get('sharpness'))
                 or quality['sharpness'] > 100):
-            raise ValueError(f'{oid} lacks a current masked {kind} encoder measurement.')
+            if not isinstance(quality.get('kim_blur'), dict):
+                raise ValueError(f'{oid} lacks a current masked {kind} encoder measurement.')
+            quality.setdefault('sharpness', 0.)
+            quality.setdefault('sharpness_pixels', 0)
         groups[kind][partition].append((label, quality))
     if not groups:
         raise ValueError('No labelled observations.')
@@ -156,6 +160,41 @@ def fit_width(rows, max_sharp_reject_rate):
     return {'max_edge_width_px': float(caps[allowed & (blur_rejected == best)][-1]) if best else 0.}
 
 
+def fit_kim(rows, settings, rate):
+    """Greedy joint cap search. Always charge unavailable Kim and other gate failures."""
+    limits = dict.fromkeys(kim_policy.CAPS, 0.)
+    sharp = np.array([label in SHARP for label, _ in rows])
+    missed = np.array([not kim_policy.measured(q.get('kim_blur')) or failure(q, settings) is not None
+                       for _, q in rows])
+    budget = int(rate * sharp.sum())
+    if (missed & sharp).sum() > budget:
+        return None
+    for _ in range(len(limits)):
+        best = None
+        for key, channel in kim_policy.CAPS.items():
+            if limits[key]:
+                continue
+            values = np.array([kim_policy.score(q.get('kim_blur'), channel) or 0. for _, q in rows])
+            # Choose the lowest admissible positive cap, then prefer fewer false rejects.
+            remaining = np.sort(values[sharp & ~missed])[::-1]
+            room = budget - int((sharp & missed).sum())
+            cap = max(float(remaining[room]) if room < len(remaining) else 0., 1e-12)
+            extra = (values > cap) & ~missed
+            gain = int((extra & ~sharp).sum())
+            if not gain:
+                continue
+            smallest_rejected = values[extra & ~sharp].min()
+            cap = max(float(values[values < smallest_rejected].max(initial=0.)), cap)
+            trial = missed | (values > cap)
+            rank = (gain, -int((trial & sharp).sum()))
+            if best is None or rank > best[0]:
+                best = rank, key, cap, trial
+        if best is None:
+            break
+        _, key, limits[key], missed = best
+    return limits
+
+
 def score(rows, settings, kind):
     counts, sources = defaultdict(Counter), Counter()
     texture_support = Counter()
@@ -163,7 +202,8 @@ def score(rows, settings, kind):
         counts[label]['total'] += 1
         missing_body_interior = (kind == 'body' and quality['sharpness_pixels'] == 0 and requires_pixels(settings)
                                  and not allows_missing_sharpness(quality, settings))
-        counts[label]['rejected'] += int(missing_body_interior or failure(quality, settings) is not None)
+        counts[label]['rejected'] += int(missing_body_interior or failure(quality, settings) is not None
+                                        or kim_policy.failure(quality.get('kim_blur'), settings) is not None)
         if settings['sharpness_mode'] == 'detail':
             count = detail_evidence(quality, settings)
             source = 'detail_disabled' if count is None else 'detail' if count else 'detail_unavailable'
@@ -194,7 +234,17 @@ def calibrate(groups, data, max_sharp_reject_rate):
         if kind == 'face':
             baseline['profile_min_sharpness'] = settings['profile_min_sharpness']
             baseline['min_texture_sharpness'] = settings.get('min_texture_sharpness', 0.)
-        result = {'configured': dict(settings=baseline, holdout=score(partitions['holdout'], baseline, kind))}
+        active = {**baseline, **{key: settings.get(key, default) for key, default in kim_policy.DEFAULTS.items()}}
+        result = {'configured': dict(settings=active, holdout=score(partitions['holdout'], active, kind))}
+        if active['measure_kim_blur']:
+            fitted = fit_kim(partitions['train'], active, max_sharp_reject_rate)
+            if fitted is None:
+                result['kim'] = dict(fitted=None, reason='sharp_rejection_budget_exceeded_without_caps')
+            else:
+                combined = {**active, **fitted}
+                result['kim'] = dict(fitted=fitted, settings=combined,
+                    train=score(partitions['train'], combined, kind),
+                    holdout=score(partitions['holdout'], combined, kind))
         for mode in (('legacy', 'split', MODE) if kind == 'face' else ('legacy', 'split')):
             overall, split = [], []
             for label, quality in partitions['train']:

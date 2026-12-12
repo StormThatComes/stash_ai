@@ -10,23 +10,28 @@ from .person_signal import contract
 PREFIX = 'recognition-rejections-v1:'
 
 
-def counts(db, scan, kind, policy):
-    if kind == 'face':
-        return dict(db.execute('SELECT rejected,COUNT(*) FROM observations WHERE scan=? '
-                               'AND rejected IS NOT NULL GROUP BY rejected', (scan,)))
-    if kind == 'body':
-        return dict(db.execute('SELECT rejected,COUNT(*) FROM body_observations WHERE scan=? '
-                               'AND contract=? AND rejected IS NOT NULL GROUP BY rejected', (scan, policy)))
+def counts(db, scan, kind, policy, config):
+    if kind in ('face', 'body'):
+        from .kim_policy import rejection_sql
+        rejection, args = rejection_sql(kind, config)
+        table = 'observations' if kind == 'face' else 'body_observations'
+        where = 'o.scan=? AND o.rejected IS NOT NULL'
+        args.append(scan)
+        if kind == 'body':
+            where += ' AND o.contract=?'
+            args.append(policy)
+        return dict(db.execute(f'SELECT {rejection},COUNT(*) FROM {table} o WHERE {where} GROUP BY 1', args))
     return dict(db.execute("SELECT COALESCE(json_extract(p.metadata,'$.identity_rejection'),'unavailable'),COUNT(*) "
         "FROM person_evidence p JOIN observations o ON o.id=p.observation WHERE o.scan=? "
         "AND p.contract=? AND p.status='unavailable' GROUP BY 1", (scan, policy)))
 
 
 def summary(db, scan, config):
-    policies = dict(face='', body=body_contract(config) if bodies_enabled(config) else None,
+    from .kim_policy import contract as kim_contract
+    policies = dict(face=['kim-v2', kim_contract(config.data['detection'])], body=body_contract(config) if bodies_enabled(config) else None,
                     person_evidence_unavailable=contract(config) if config.data['sapiensid']['enabled'] else None)
     if db.execute('PRAGMA user_version').fetchone()[0] < 13:
-        return {kind: counts(db, scan, kind, policy) if policy is not None else {}
+        return {kind: counts(db, scan, kind, policy, config) if policy is not None else {}
                 for kind, policy in policies.items()}
     from .dependency_schema import validate_triggers
     from .local_dependencies import scene_key
@@ -44,14 +49,14 @@ def summary(db, scan, config):
                 result[kind] = {}
                 continue
             dependency = {'face': 'raw-observations', 'person_evidence_unavailable': 'raw-person', 'body': 'raw-body'}[kind]
-            stamp = [policy, version(db, dependency, scan)]
+            stamp = ['kim-v2', policy, version(db, dependency, scan)]
             if kind == 'body':
                 # The scene clock includes the old address of a cross-scan SQLite REPLACE.
                 stamp.append(version(db, 'scene', scene_key(db, scan)))
             entry = cached.get(kind) if isinstance(cached, dict) else None
             values = entry.get('values') if isinstance(entry, dict) and entry.get('stamp') == stamp else None
             if not isinstance(values, dict) or any(type(n) is not int or n < 0 for n in values.values()):
-                values = counts(db, scan, kind, policy)
+                values = counts(db, scan, kind, policy, config)
             result[kind] = values
             fresh[kind] = dict(stamp=stamp, values=values)
         if fresh != cached and cache_writable(db):

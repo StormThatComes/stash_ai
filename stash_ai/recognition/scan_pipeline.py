@@ -446,12 +446,15 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                             elif sharpness_failed(entry['quality'],config.data['detection']):
                                 entry['reason'] = blur_rejection(entry['quality'], config.data['detection'])
                 if config.data['detection'].get('measure_kim_blur'):
-                    from .kim_blur import assess_face
+                    from . import kim_blur, kim_policy
                     masked = measurement_required(config)
-                    for entry in batch:
-                        failed = assess_face(backend, image, entry['face'], entry['quality'],
-                                             config.data['detection'], entry.get('kim_support'), masked=masked)
-                        entry['reason'] = entry['reason'] or failed
+                    records = kim_blur.grouped(getattr(backend, 'kim_blur', None), batch,
+                        lambda model, item: kim_blur.face(model, image, item['face'], item.get('kim_support'), masked=masked))
+                    for entry, record in zip(batch, records, strict=True):
+                        entry['quality']['kim_blur'] = record
+                        failed = kim_policy.failure(record, config.data['detection'])
+                        if failed:
+                            entry['reason'] = entry['reason'] or 'face_' + failed
                 accepted = [entry for entry in batch if entry['reason'] is None]
                 # JPEG workers can overlap owner-thread inference. Their owned
                 # copies stay alive through cancellation and deferred cue commits.

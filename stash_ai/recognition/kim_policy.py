@@ -69,3 +69,32 @@ def contract(settings, *, previous=False):
             stamp.append(ADMISSION)
         return stamp
     return None
+
+
+def rejection_sql(kind, config):
+    """Refine older aggregate Kim rejections before grouping, filtering and paging.
+
+    selection() restricts the rows to the same scan and body thresholds.
+    Only a stored aggregate rejection needs a look at the retained scores.
+    """
+    if kind == 'face':
+        settings, prefix, path = config.data['detection'], 'face', '$.kim_blur'
+    else:
+        settings = config.data['sapiensid']['collection']
+        prefix, path = 'person', '$.quality.kim_blur'
+    active = [key for key in COMPONENT_CAPS if settings.get(key)]
+    if not settings.get('max_kim_blur') or not active:
+        return 'o.rejected', []
+
+    cases = [f"CASE WHEN o.rejected IS NOT '{prefix}_kim_blur' THEN o.rejected",
+             "WHEN NOT json_valid(o.quality) THEN o.rejected",
+             f"WHEN json_extract(o.quality,'{path}.method') IS NOT ? THEN o.rejected",
+             f"WHEN json_extract(o.quality,'{path}.status') IS NOT 'measured' THEN o.rejected"]
+    args = [METHOD]
+    for key in active:
+        channel = CAPS[key]
+        field = f"o.quality,'{path}.{channel}'"
+        cases.append(f"WHEN json_type({field}) IN ('integer','real') AND json_extract({field}) > ? "
+                     f"AND json_extract({field}) <= 1 THEN '{prefix}_kim_{channel}'")
+        args.append(settings[key])
+    return ' '.join(cases) + ' ELSE o.rejected END', args
