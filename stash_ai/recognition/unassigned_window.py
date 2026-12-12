@@ -10,8 +10,10 @@ class UnassignedInspector(Inspector):
         self.active_scope = self.reader.scope
         self.root.title('Unassigned observations · All scenes')
         self.root.geometry('1440x850')
-        bar = ttk.Frame(panel)
-        bar.grid(row=0, column=0, columnspan=2, sticky='ew', pady=(0, 8))
+        toolbar = ttk.Frame(panel)
+        toolbar.grid(row=0, column=0, columnspan=2, sticky='ew', pady=(0, 8))
+        bar = ttk.Frame(toolbar)
+        bar.pack(fill='x')
         ttk.Label(bar, text='Kind / state / reason').pack(side='left')
         self.group = ttk.Combobox(bar, width=52, state='disabled')
         self.group.pack(side='left', padx=6)
@@ -22,16 +24,29 @@ class UnassignedInspector(Inspector):
         self.scope_label = ttk.Label(bar)
         self.scope_label.pack(side='left', padx=6)
 
+        filters = ttk.Frame(toolbar)
+        filters.pack(side='bottom', fill='x')
+        for field, title in [('scene_id', 'Scene'), ('minimum', 'Min sharpness'), ('metric', 'Kim above cap'),
+                             ('max_gap', 'Max excess')]:
+            ttk.Label(filters, text=title).pack(side='left')
+            widget = (ttk.Combobox(filters, values=('', 'motion', 'defocus', 'blur', 'missing'),
+                                  state='readonly', width=9) if field == 'metric' else ttk.Entry(filters, width=8))
+            setattr(self, field, widget)
+            widget.pack(side='left', padx=3)
+            widget.bind('<Return>', lambda _: self.search())
         self.build_list(panel, extra_columns=(('state', 'State', 135), ('reason', 'Decision reason', 235),
-                                              ('id', 'Observation ID', 255)))
+                                              ('gap', 'Kim excess', 85), ('id', 'Observation ID', 255)))
 
     def search(self):
         try:
             config = self.reload_configuration()
+            def optional(widget):
+                return float(widget.get()) if widget.get().strip() else None
+            self.reader = ScopeUnassignedReader(config, scope=self.reader.scope, scene=self.scene_id.get().strip(),
+                minimum=optional(self.minimum), metric=self.metric.get(), max_gap=optional(self.max_gap))
         except (ValueError, OSError) as error:
             self.error(error)
             return
-        self.reader = ScopeUnassignedReader(config, scope=self.reader.scope)
         self.clear_page()
         self.group.configure(state='disabled', values=())
         self.group.set('')
@@ -79,7 +94,7 @@ class UnassignedInspector(Inspector):
         reason = row['reason']
         if reason == 'unknown_reason' and row['state'] != 'withheld':
             reason = ''
-        return row['scene'], row['cue'], row['kind'], row['state'], reason, row['id']
+        return row['scene'], row['cue'], row['kind'], row['state'], reason, (f"{row['gap']:.4f}" if 'gap' in row else ''), row['id']
 
     def clear_detail(self):
         super().clear_detail()

@@ -346,14 +346,17 @@ class GoalBuilder:
                                            *OPTIONS.items()]):
             ttk.Label(window, text=label).grid(row=row, column=0, sticky='w', padx=5)
             var = fields[key] = tk.StringVar(window, context.get(key, self.plan.options.get(key, '')))
-            if key == 'yaml-mode':
+            if key == 'goal-policy':
+                entry = ttk.Combobox(window, values=('', 'identity', 'identity-physical', 'strict'),
+                                     textvariable=var, state='readonly')
+            elif key == 'yaml-mode':
                 entry = ttk.Combobox(window, values=('', 'full', 'diff'), textvariable=var, state='readonly')
             else:
                 entry = ttk.Entry(window, textvariable=var, width=47)
             entry.grid(row=row, column=1, sticky='ew', pady=2)
-            if key in ('yaml', 'database', 'checkpoint', 'output', 'yaml-output'):
+            if key in ('yaml', 'database', 'solver-validation', 'checkpoint', 'output', 'yaml-output'):
                 def choose(k=key, v=var):
-                    picker = filedialog.askopenfilename if k in ('yaml','database') else filedialog.asksaveasfilename
+                    picker = filedialog.askopenfilename if k in ('yaml','database','solver-validation') else filedialog.asksaveasfilename
                     if path := picker(parent=window):
                         v.set(path)
                 ttk.Button(window, text='Browse…', command=choose).grid(row=row, column=2)

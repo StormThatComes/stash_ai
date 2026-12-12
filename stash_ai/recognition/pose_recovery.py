@@ -99,7 +99,7 @@ def _recover(durable, database, config, external, *, appearance, relaxed=False, 
     aliases.update({r[0]:canonical(db,r[0]) for r in db.execute('SELECT id FROM people')})
     ownership = FrozenOwnership(db, durable.connection, aliases)
     policy = matching_policy(config)
-    db.execute('CREATE TEMP TABLE pose_recovery_claims(candidate TEXT PRIMARY KEY,observation TEXT,owner TEXT,proof TEXT)')
+    db.execute('CREATE TEMP TABLE pose_recovery_claims(candidate TEXT PRIMARY KEY,observation TEXT UNIQUE,owner TEXT,proof TEXT)')
     try:
         rows = db.execute('SELECT o.*,c.id AS candidate FROM candidates c JOIN observations o ON o.id=' +
             observation_sql('c') + " WHERE c.policy=? AND c.status='withheld' AND o.rejected IS NULL ORDER BY o.id", (policy,))
@@ -155,8 +155,13 @@ def _recover(durable, database, config, external, *, appearance, relaxed=False, 
             'JOIN observations o ON o.id=' + observation_sql('c') +
             f" WHERE c.policy=? AND c.status='pending' AND json_extract(c.payload,'$.reason')='{prefix}_pending' "
             'ORDER BY o.embedding,o.geometry,o.id', (policy,))
-        supported = eligible(stream, config, key=lambda r:r['person'], prototype=lambda r:r['medoids'],
+        diagnostics = {} if field == 'final_recovery' else None
+        supported = eligible(stream, config, diagnostics=diagnostics, key=lambda r:r['person'], prototype=lambda r:r['medoids'],
                              minimum=lambda owner:max(required.get(owner,2), grouping['view_attach_min_support']))
+        if diagnostics:
+            db.executemany("UPDATE candidates SET payload=json_set(payload,'$.final_recovery.query_votes',json(?)) "
+                           "WHERE id=(SELECT candidate FROM pose_recovery_claims WHERE observation=?)",
+                           ((encoded(details), oid) for oid, details in diagnostics.items() if oid not in supported))
         db.execute(f"UPDATE candidates SET status='accepted',payload=json_set(payload,'$.reason','{prefix}_identity') "
             f"WHERE policy=? AND status='pending' AND json_extract(payload,'$.reason')='{prefix}_pending' "
             'AND ' + observation_sql('candidates') + ' IN (SELECT value FROM json_each(?))', (policy, encoded(sorted(supported))))

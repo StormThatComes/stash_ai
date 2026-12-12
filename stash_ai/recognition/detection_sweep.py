@@ -118,7 +118,7 @@ def _stack(records, paths, scene_id, destination):
     return [width, height]
 
 
-def audit_sweep(source, variants, scene_id, cue_index, directory, services, detector_factory, report, *, mask_options=None):
+def audit_sweep(source, variants, scene_id, cue_index, directory, services, detector_factory, report, *, mask_options=None, evaluate=None):
     from stash_ai.runtime.console import activity
     from .detection_audit import render_frame
     from .progress import WorkProgress
@@ -141,6 +141,8 @@ def audit_sweep(source, variants, scene_id, cue_index, directory, services, dete
                     with prepared_trial(frame,detector) as trial_image, render_frame(
                             trial_image, detector, scene_id, frame.index, frame.cue,
                             mask_options=mask_options) as (annotated, record):
+                        if evaluate:
+                            record['evaluation'] = evaluate(record, detector.frame_people)
                         record.update(metadata, file=filename)
                         path = Path(temporary) / f"{metadata['variant_index']:03d}.png"
                         _png(annotated, path)

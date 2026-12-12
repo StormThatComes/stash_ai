@@ -275,6 +275,17 @@ def _variant(item, metrics, refs):
         metrics.pop('runner')
     reason = item['recorded'].get('reason', 'unknown')
     summary = item['explanation'] if reason == 'body_copresence_conflict' else 'Recorded attempt: '+item['status']
+    if reason == 'final_recovery_insufficient_support':
+        proof = item['recorded'].get('final_recovery') or {}
+        votes = proof.get('query_votes')
+        if votes:
+            summary = (f"Independent query support {votes['independent_support']}/{votes['minimum_query_support']}"
+                       f" · {votes['duplicate_count']} duplicate observations")
+            for duplicate in votes['duplicate_examples']:
+                why = ' + '.join(key for key in ('same_time', 'same_pixels') if duplicate[key])
+                refs.append(dict(kind='face', observation=duplicate['observation'], label='Duplicate · ' + why))
+        else:
+            summary = 'Independent query votes were not recorded for this historical decision.'
     return dict(reason=reason, summary=summary,
                 policy=item['policy'], metrics=metrics, references=refs, merges=[], merge_source=None,
                 previous_attempts=item['recorded'].get('previous_attempts', []),

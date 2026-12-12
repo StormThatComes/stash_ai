@@ -22,14 +22,15 @@ class Candidate(NamedTuple):
 
 class GoalFirst:
     # Bound speculative work and guarantee a turn for older configurations.
-    window = 4
-    initial_scenes = 4
-    maximum_scenes = 8
 
     def __init__(self, db, config, goals, scans, rivals, journal, progress):
         self.db, self.config, self.goals = db, config, goals
         self.scans, self.rivals = scans, rivals
         self.journal, self.progress = journal, progress
+        execution = config.data['execution']
+        self.initial_scenes = execution['solver_initial_scenes']
+        self.maximum_scenes = execution['solver_maximum_scenes']
+        self.window = execution['solver_defer_window']
         self.queue = deque()
         # Keep the panel's snapshot scope alive across previews without exposing
         # its database or fingerprint caches to a full replay.
@@ -37,7 +38,8 @@ class GoalFirst:
         self.panel = self.seed = self.baseline = None
         self.bypass = None
         self.panel_limit = self.initial_scenes
-        self.info = dict(authority='proposal_order_only', scenes=[], local_replays=0,
+        self.info = dict(initial_scenes=self.initial_scenes, maximum_scenes=self.maximum_scenes,
+                         defer_window=self.window, authority='proposal_order_only', scenes=[], local_replays=0,
                          restored_scores=0, deferred=0, revisited=0, released_after_solution=0, pending=0)
 
     def close(self):

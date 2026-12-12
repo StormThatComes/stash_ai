@@ -4,6 +4,8 @@ Recognition is an explicit VTT-based workflow, independent of tagging. It create
 anonymous Stash performers and additive scene links from retained face/body evidence.
 Optional video decoding is used only for portraits. It is never started by `--models all`.
 
+[Compare labelled cues, inspect unassigned results and configure solver trials](recognition/review-tools.md)
+
 ## Run recognition
 
 Install the [CPU or GPU application profile](../constraints/README.md). Both
