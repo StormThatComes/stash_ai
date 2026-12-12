@@ -93,6 +93,9 @@ class SearchReader:
             for raw in db.execute(sql,args):
                 check_cancelled()
                 row=dict(raw);row.pop('proof',None)
+                if row['identity'] is None and row['rejected']:
+                    # The unassigned query can refine a retained aggregate Kim rejection.
+                    row['rejected'] = row['state']
                 yield row
 
     def owner(self, row):

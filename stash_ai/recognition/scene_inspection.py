@@ -29,13 +29,44 @@ def _reason(payload):
             "END END,'unknown_reason')")
 
 
+def _rejection_sql(kind, config):
+    """Refine older aggregate Kim rejections before grouping, filtering and paging.
+
+    selection() restricts the rows to the same scan and body thresholds.
+    Only a stored aggregate rejection needs a look at the retained scores.
+    """
+    from .kim_policy import CAPS, COMPONENT_CAPS, METHOD
+    if kind == 'face':
+        settings, prefix, path = config.data['detection'], 'face', '$.kim_blur'
+    else:
+        settings = config.data['sapiensid']['collection']
+        prefix, path = 'person', '$.quality.kim_blur'
+    active = [key for key in COMPONENT_CAPS if settings.get(key)]
+    if not settings.get('max_kim_blur') or not active:
+        return 'o.rejected', []
+
+    cases = [f"CASE WHEN o.rejected IS NOT '{prefix}_kim_blur' THEN o.rejected",
+             "WHEN NOT json_valid(o.quality) THEN o.rejected",
+             f"WHEN json_extract(o.quality,'{path}.method') IS NOT ? THEN o.rejected",
+             f"WHEN json_extract(o.quality,'{path}.status') IS NOT 'measured' THEN o.rejected"]
+    args = [METHOD]
+    for key in active:
+        channel = CAPS[key]
+        field = f"o.quality,'{path}.{channel}'"
+        cases.append(f"WHEN json_type({field}) IN ('integer','real') AND json_extract({field}) > ? "
+                     f"AND json_extract({field}) <= 1 THEN '{prefix}_kim_{channel}'")
+        args.append(settings[key])
+    return ' '.join(cases) + ' ELSE o.rejected END', args
+
+
 def _unassigned_query(kind, config, scan=None, *, scope=None):
     """Share membership and displayed-state rules between counts and pages."""
     observations, members = TABLES[kind]
     status = ("COALESCE(m.status,'unassigned')" if kind == 'body' else
               "CASE WHEN c.status='withheld' THEN 'withheld' ELSE 'unassigned' END")
     role = "COALESCE(m.role,'unknown')" if kind == 'body' else "'unknown'"
-    state = f"COALESCE(NULLIF(o.rejected,''),CASE WHEN {status}='accepted' THEN {role} ELSE {status} END)"
+    rejection, rejection_args = _rejection_sql(kind, config)
+    state = "COALESCE(NULLIF(rejected,''),CASE WHEN status='accepted' THEN role ELSE status END)"
     current, args = selection(config, kind)
     evidence = ''
     decision_args = []
@@ -53,11 +84,12 @@ def _unassigned_query(kind, config, scan=None, *, scope=None):
     else:
         location, location_args = 'o.scan=?', [scan['id']]
         scan_fields = ''
-    return (f"SELECT '{kind}' AS kind,o.id,s.scene,o.cue,o.seconds,{scan_fields}"
-            f'{status} AS status,{role} AS role,o.rejected,{state} AS state,{reason} AS reason FROM {observations} o '
+    return (f"SELECT u.*,{state} AS state FROM ("
+            f"SELECT '{kind}' AS kind,o.id,s.scene,o.cue,o.seconds,{scan_fields}"
+            f'{status} AS status,{role} AS role,{rejection} AS rejected,{reason} AS reason FROM {observations} o '
             f'JOIN scans s ON s.id=o.scan LEFT JOIN {members} m ON m.observation=o.id '
-            + evidence + f'WHERE {location} AND NOT ({_accepted(kind)}) AND ' + current,
-            [*decision_args, *location_args, *args])
+            + evidence + f'WHERE {location} AND NOT ({_accepted(kind)}) AND ' + current + ') u',
+            [*rejection_args, *decision_args, *location_args, *args])
 
 
 class SceneReader:
@@ -158,7 +190,7 @@ class UnassignedReader:
             observations, _ = TABLES[kind]
             query, args = _unassigned_query(kind, self.config, self.scan)
             body_fields = ',o.face,o.contract' if kind == 'body' else ''
-            row = db.execute(f'SELECT u.state,o.scan,o.cue,o.seconds,o.quality,o.geometry,o.rejected{body_fields} '
+            row = db.execute(f'SELECT u.state,o.scan,o.cue,o.seconds,o.quality,o.geometry,u.rejected{body_fields} '
                              f'FROM ({query}) u JOIN {observations} o ON o.id=u.id WHERE u.id=?',
                              (*args, address)).fetchone()
             if row is None:
