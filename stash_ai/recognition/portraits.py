@@ -472,16 +472,27 @@ def _current_prior(database, prior, client, config, scope, target, visibility, e
     try:
         reason, *_ = observation_identity(database, row, groups, target, config, context)
         from .portrait_admission import reason as anchor_reason
-        reason=reason or anchor_reason(json.loads(row['quality']),config) or anchor_reason(metadata.get('quality',{}),config)
+        from .portrait_admission import measurement_quality
+        current = measurement_quality(json.loads(row['quality']), config)
+        reason = reason or anchor_reason(current, config)
         fit_cached_bytes(prior['image'], prior['digest'], config, dict(metadata))
     except (KeyError, TypeError, OSError, ValueError):
         return None
     from .portrait_precedence import refresh_category
     prior = None if reason else refresh_category(database, prior, config)
     policy = config.data['portraits']
-    if prior is None or not policy['weights'].get('face_isolation'):
-        return prior
+    if prior is None:
+        return None
     metadata = json.loads(prior['metadata'])
+    # Keep portrait-only measurements, but prefer current observation evidence.
+    from .portrait_admission import ranking_quality
+    quality = dict(metadata['quality'], **current)
+    if 'portrait_sharpness' not in current:
+        quality.pop('portrait_sharpness', None)
+    quality = ranking_quality(measurement_quality(quality, config), config)
+    if not policy['weights'].get('face_isolation'):
+        score_metadata(metadata, quality, policy)
+        return dict(prior, metadata=encoded(metadata))
     crop = metadata['crop']
     if metadata['source_type'] == 'recognition_crop':
         from .portrait_availability import retained_face_geometry
@@ -494,7 +505,7 @@ def _current_prior(database, prior, client, config, scope, target, visibility, e
     elif metadata['source_type'] == 'person_crop':
         left, top, *_ = metadata['person_crop_bounds']
         crop = (left + crop[0], top + crop[1], left + crop[2], top + crop[3])
-    quality = dict(metadata['quality'], **cue_measure(database.connection, row['scan'], row['cue'], row['id'], crop))
+    quality = dict(quality, **cue_measure(database.connection, row['scan'], row['cue'], row['id'], crop))
     score_metadata(metadata, quality, policy)
     return dict(prior, metadata=encoded(metadata))
 

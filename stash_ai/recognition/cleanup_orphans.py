@@ -49,7 +49,7 @@ def _delete_orphan(database, client, report, scope, row, expected):
     def delete():
         with before_dispatch():
             current = client.lookup_performer(performer)
-            if current is None or tokens(current) != expected:
+            if current is None or tokens(checked_id(current, performer)) != expected:
                 raise PendingRecognition('Orphan ownership changed immediately before deletion.')
         if client.delete_person(performer) is not True:
             raise PendingRecognition('Stash performer deletion was not acknowledged.')
@@ -113,6 +113,13 @@ def execute(args, config, *, services=None):
                             original = tokens(row)
                             if not original:
                                 counts['ignored'] += 1
+                                continue
+                            owners = {token.split(':')[1] for token in original}
+                            if owners != {database.installation}:
+                                counts['protected_foreign_or_mixed'] += 1
+                                if not apply:
+                                    for owner in sorted(owners):
+                                        counts['protected_installation_' + owner] += 1
                                 continue
                             if performer in bound_ids or original & known_tokens:
                                 counts['protected'] += 1

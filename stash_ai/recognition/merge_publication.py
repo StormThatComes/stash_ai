@@ -42,13 +42,18 @@ def _reconcile(database, client, previous):
     payload = json.loads(previous['payload'])
     expected = json.loads(previous['precondition'])
     checked_token(database, previous['person'], expected['source_token'])
-    destination = database.connection.execute('SELECT id FROM people WHERE scope=? AND token=?',
+    destination = database.connection.execute('SELECT id,performer FROM people WHERE scope=? AND token=?',
                                                (previous['scope'], expected['destination_token'])).fetchone()
     if destination is None:
         raise PendingRecognition('Earlier performer merge destination ownership is unavailable.')
     checked_token(database, destination['id'], expected['destination_token'])
     matches = client.find_token(payload['marker'])
-    if (len(matches) != 1 or not owns(matches[0], expected['source_token'])
+    if (len(matches) != 1 or not previous['target']
+            or previous['target'] != payload.get('destination')
+            or destination['performer'] != previous['target']
+            or matches[0].get('id') != previous['target']
+            or not owns(matches[0], payload['marker'])
+            or not owns(matches[0], expected['source_token'])
             or not owns(matches[0], expected['destination_token'])
             or client.lookup_performer(payload['source']) is not None):
         raise PendingRecognition('Earlier performer merge is unresolved; no blind merge retry.')

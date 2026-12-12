@@ -215,9 +215,12 @@ class DeltaCheckpoints(base.Checkpoints):
             base._sync_directory(self.directory)
             manifest=dict(owner=self.owner,generation=path.name,checksum=stamp)
             base._exclusive_json(stage,manifest);base._check_cancel();self._owned()
-            if self.manifest is None:os.link(stage,self.current);stage.unlink()
+            if self.manifest is None:os.link(stage,self.current)
             else:os.replace(stage,self.current)
-            published=True;self.manifest=manifest;self.manifest_lease=base._lease(self.current)
+            published = True
+            if self.manifest is None:
+                stage.unlink()
+            self.manifest=manifest;self.manifest_lease=base._lease(self.current)
             base._sync_directory(self.directory)
             self.chain=([] if compact else self.chain)+[(path,header,base._lease(path))]
             self.saved_cursor=cursor;self.valid=True
@@ -227,4 +230,4 @@ class DeltaCheckpoints(base.Checkpoints):
             if compact:self._prune()
         finally:
             stage.unlink(missing_ok=True)
-            if not published:path.unlink(missing_ok=True)
+            if not published and not base.points_to(self.current,path):path.unlink(missing_ok=True)

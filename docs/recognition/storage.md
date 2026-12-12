@@ -248,10 +248,10 @@ python stash_ai.py recognition cleanup --faces-db faces_state.sqlite3 --apply
 This separate command never loads recognizer models, never scans scenes and
 never runs implicitly on `recognition run`. The existing SQLite file is required:
 a missing path does **not** create an empty database that might make every
-profile appear orphaned. The inventory includes recognizer-owned profiles from
-any installation represented by a valid recognition ownership token on this
-Stash instance. Use the complete database for that instance: another independent
-recognition installation will otherwise look orphaned. Profiles with manual or
+profile appear orphaned. Only profiles whose ownership tokens all belong to the selected database's
+installation are deletion candidates. The preview groups protected profiles by
+installation. Mixed ownership always prevents deletion. Use the latest complete
+database even for the same installation, since older copies can lack new people. Profiles with manual or
 unrecognized details, or with *any* identity token / performer binding still in
 that database, are protected. Cleanup records the deletion intent, then checks
 the current Stash ownership tokens once more. If this check fails before the
