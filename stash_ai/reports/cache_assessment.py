@@ -39,14 +39,16 @@ def inspect_output(app, config, kind, record, index, refresh, checkpoint, error)
         return result('inconsistent', 'Evidence and completion index disagree; run --db-check.')
 
     threshold = config.scene_threshold if kind == 'scene' else config.marker_threshold
-    needed = (threshold * app.TEMPORAL_POLICY.scene_support_ratio
-              if kind == 'scene' else marker_floor(app.TEMPORAL_POLICY, threshold))
+    limits = app.TEMPORAL_POLICY.limits(config.source.key, 'scene' if kind == 'scene' else 'marker')
+    lowest = min([threshold, *limits.values()])
+    needed = (lowest * app.TEMPORAL_POLICY.scene_support_ratio
+              if kind == 'scene' else marker_floor(app.TEMPORAL_POLICY, lowest))
     requested = getattr(config, 'scene_cache_floor' if kind == 'scene' else 'marker_cache_floor')
     required_floor = min(needed, requested) if requested is not None else needed
     try:
         meta = record['meta']
         if kind == 'scene':
-            validate_scene(app, record, threshold, has_frames=record['has_frames'])
+            validate_scene(app, record, lowest, has_frames=record['has_frames'])
             floor, saved = meta['scene_score_floor'], scene_threshold(record)
         else:
             if record['mode'] != 'frames':
@@ -88,7 +90,8 @@ def publication_dependencies(app, evidence, selected):
             if kind == 'markers':
                 validate_marker_cache(context, {model: record})
             else:
-                threshold = scene_threshold(record)
+                limits = app.TEMPORAL_POLICY.limits(model, 'scene')
+                threshold = min([scene_threshold(record), *limits.values()])
                 validate_scene(app, record, threshold, has_frames=record['has_frames'])
         except (KeyError, TypeError, ValueError) as exc:
             dependencies.append(dict(model=model, kind=kind, reason=safe_error(exc, getattr(app, 'STASH_API_KEY', ''))[:1000],

@@ -8,11 +8,6 @@ from functools import wraps
 
 @dataclass(frozen=True)
 class TemporalPolicy:
-    label_thresholds: dict | None = None
-
-    def limits(self, model, kind):
-        return (self.label_thresholds or {}).get(model, {}).get(kind, {})
-
     shared_marker_frames: bool = True
     shared_marker_extras: bool = True
     short_marker_extras: bool = True
@@ -30,6 +25,10 @@ class TemporalPolicy:
     scene_repeat_run: int = 3
     scene_repeat_fraction: float = 0.10
     scene_strong_margin: float = 0.50
+    label_thresholds: dict | None = None
+
+    def limits(self, model, kind):
+        return (self.label_thresholds or {}).get(model, {}).get(kind, {})
 
     @classmethod
     def from_snapshot(cls, values):

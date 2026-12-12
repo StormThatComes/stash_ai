@@ -93,3 +93,22 @@ def test_protected_marker_blocks_update_delete_and_duplicate(monkeypatch):
     plan = MergeSyncPlan({}, set(), set(), set())
     merged_markers.plan_markers(app, None, resolved, None, plan, report=None)
     assert not plan.deletes and not plan.updates and not plan.creates
+
+
+def test_cache_report_lists_only_scenes_below_label_coverage(tmp_path, monkeypatch):
+    from tests.test_cache_report import app, issue, pair, report, seed
+    policy = TemporalPolicy(label_thresholds={'wd': {'scene': {'common': .2}, 'marker': {'common': .3}}})
+    monkeypatch.setattr(app, 'TEMPORAL_POLICY', policy)
+    path = tmp_path / 'state.sqlite3'
+    for scene, scene_floor, marker_floor in [('1', .25, .6), ('2', .1, .2)]:
+        outputs = pair()
+        outputs['scene']['meta']['scene_score_floor'] = scene_floor
+        outputs['markers']['meta']['marker_score_floor'] = marker_floor
+        seed(path, scene=scene, outputs=outputs)
+    data = report(path)
+    assert data['label_thresholds'] == policy.label_thresholds
+    assert data['totals']['fully_ready_scenes'] == 1
+    assert data['totals']['inference_pairs'] == 1
+    result = issue(data, '1')['outputs']
+    assert result['scene']['required_floor'] == pytest.approx(.17)
+    assert result['markers']['required_floor'] == pytest.approx(.255)
