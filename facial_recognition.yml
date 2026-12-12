@@ -43,7 +43,8 @@ face:
     min_face_pixels: 35
     # Minimum shorter face-box side in source thumbnail pixels. Range: 8..4096.
     measure_kim_blur: true
-    # Collect sharp, motion and defocus scores from natural RGB even when all Kim limits are zero.
+    # Require a complete Kim measurement even with all maxima at zero. Skip unavailable non-Kim
+    # scores. Every measured score selected by sharpness_mode must still meet its enabled limit.
     max_kim_blur: 0.0
     # Maximum mean motion + defocus probability (0..1). 0 disables this filter in every sharpness mode.
     max_kim_motion: 0.0
@@ -56,8 +57,8 @@ face:
     # Recalibrate former Laplacian thresholds.
     sharpness_mode: legacy
     # Legacy uses min_sharpness. Detail supports Directional, frontal Regional and face fine texture.
-    # At least one enabled, applicable metric must have a score. Each measured score must meet its floor.
-    # With all applicable floors off, no sharpness measurement is required.
+    # Each supported score must meet its floor. With Kim off, at least one active score is required.
+    # With all applicable floors off, no detail score is required.
     # Split uses focus/motion when reliable and min_sharpness otherwise.
     # split_with_retry also accepts a reliable four-direction masked face retry.
     min_focus_sharpness: 0.0
@@ -70,7 +71,7 @@ face:
     # Profiles skip Regional. 0 disables the floor.
     min_texture_sharpness: 0.0
     # Fine texture in visible eye, nose and mouth regions (0..100). Detail mode skips this comparison
-    # when fewer than two regions are measurable. Another enabled metric can supply the required score.
+    # when fewer than two regions are measurable. Kim or another enabled metric can supply the required score.
     min_motion_sharpness: 0.0
     # Minimum estimated directional-detail score (0..100, higher is sharper). Used only in split mode. Both
     # components can fail together. 0 disables this component.
@@ -395,7 +396,8 @@ body:
     min_person_pixels: 100
     # Minimum shorter body-crop side in source thumbnail pixels. Range: 1..8192.
     measure_kim_blur: true
-    # Collect sharp, motion and defocus scores from natural RGB even when all Kim limits are zero.
+    # Require a complete Kim measurement even with all maxima at zero. Skip unavailable non-Kim
+    # scores. Every measured score selected by sharpness_mode must still meet its enabled limit.
     max_kim_blur: 0.0
     # Maximum mean motion + defocus probability (0..1). 0 disables this filter in every sharpness mode.
     max_kim_motion: 0.0
@@ -409,7 +411,7 @@ body:
     # mask outlines. 0 disables this gate. Recalibrate former Laplacian thresholds.
     sharpness_mode: legacy
     # edge_width uses max_edge_width_px on measured foreground edges. Smaller widths are sharper.
-    # In detail mode only a positive Directional floor requires a measurement. min_sharpness is ignored.
+    # Detail ignores min_sharpness. A positive Directional floor requires a score only with Kim off.
     # Legacy uses min_sharpness. Split uses focus/motion when reliable and min_sharpness otherwise.
     min_focus_sharpness: 0.0
     # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.
@@ -461,8 +463,8 @@ matching:
         # an active face visibility floor. Null adds no floor. Must be at least face.quality.min_sharpness.
         sharpness_mode: legacy
         # Legacy uses min_sharpness. Detail supports Directional, frontal Regional and face fine texture.
-        # At least one enabled, applicable metric must have a score. Each measured score must meet its floor.
-        # With all applicable floors off, no sharpness measurement is required.
+        # Each supported score must meet its floor. With Kim off, at least one active score is required.
+        # With all applicable floors off, no detail score is required.
         # Split uses focus/motion when reliable and min_sharpness otherwise.
         # split_with_retry also accepts a reliable four-direction masked face retry.
         min_focus_sharpness: 0.0
@@ -505,8 +507,8 @@ matching:
         # visibility floor. Null adds no anchor floor. Must be at least face.quality.min_sharpness.
         sharpness_mode: legacy
         # Legacy uses min_sharpness. Detail supports Directional, frontal Regional and face fine texture.
-        # At least one enabled, applicable metric must have a score. Each measured score must meet its floor.
-        # With all applicable floors off, no sharpness measurement is required.
+        # Each supported score must meet its floor. With Kim off, at least one active score is required.
+        # With all applicable floors off, no detail score is required.
         # Split uses focus/motion when reliable and min_sharpness otherwise.
         # split_with_retry also accepts a reliable four-direction masked face retry.
         min_focus_sharpness: 0.0
@@ -654,7 +656,7 @@ matching:
       # masked or full-crop measurement. Missing required masks cannot qualify. 0 disables this floor.
       sharpness_mode: legacy
       # edge_width uses max_edge_width_px on measured foreground edges. Smaller widths are sharper.
-      # In detail mode only a positive Directional floor requires a measurement. min_sharpness is ignored.
+      # Detail ignores min_sharpness. A positive Directional floor requires a score only with Kim off.
       # Legacy uses min_sharpness. Split uses focus/motion when reliable and min_sharpness otherwise.
       min_focus_sharpness: 0.0
       # Minimum estimated isotropic-detail score (0..100, higher is sharper). Used only in split mode.

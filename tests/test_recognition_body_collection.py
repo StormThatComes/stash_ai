@@ -21,7 +21,7 @@ def settings(tmp_path):
     d['sapiensid']['enabled']=True
     d['sapiensid']['pose']['backend']='pmpose'
     d['sapiensid']['pose']['refinement']['enabled']=True
-    d['sapiensid']['collection'].update(enabled=True,min_sharpness=0,max_overlap=1)
+    d['sapiensid']['collection'].update(enabled=True,min_sharpness=0,max_overlap=1,measure_kim_blur=False)
     d['sapiensid']['execution']['batch_size']=2
     return replace(c,data=d)
 

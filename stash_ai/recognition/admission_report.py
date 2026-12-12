@@ -109,8 +109,18 @@ class Policies:
 
 
 def kim_checks(quality, settings, path, *, current=None):
-    from .kim_policy import CAPS, score
+    from .kim_policy import CAPS, measured as kim_measured, score
     rows = []
+    if settings.get('measure_kim_blur') or current and current.get('measure_kim_blur'):
+        required = settings.get('measure_kim_blur', False)
+        available = kim_measured(quality.get('kim_blur'))
+        row = check(path + 'measure_kim_blur', available, required, '==', enabled=required,
+                    note='Kim requires complete scores even when all three maxima are zero.')
+        row.update(sharpness_metric='kim_measurement', sharpness_source='kim')
+        if current is not None and current.get('measure_kim_blur', False) != required:
+            now = current.get('measure_kim_blur', False)
+            row.update(current_threshold=now, current_status=('pass' if available else 'fail') if now else 'disabled')
+        rows.append(row)
     for key, channel in CAPS.items():
         if key not in settings:
             continue
@@ -128,16 +138,19 @@ def kim_checks(quality, settings, path, *, current=None):
 
 
 def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness'):
-    from .sharpness_gates import SPLIT_MODES, SUPPORTED_SCORES, detail_evidence, detail_metrics, floors, gate_quality, interior_width, policy
+    from .sharpness_gates import (SPLIT_MODES, SUPPORTED_SCORES, detail_evidence, detail_metrics, floors,
+                                  gate_quality, interior_width, legacy_score, allows_missing_sharpness, policy)
     selected = dict(settings) if not prefix else policy(settings, prefix, legacy)
     note = gate_note(quality, selected)
     mode = selected.get('sharpness_mode', 'legacy')
     effective = gate_quality(quality, mode)
+    optional = allows_missing_sharpness(quality, selected)
     rows = []
     if mode == 'detail':
         count = detail_evidence(quality, selected)
         metrics = detail_metrics(selected, quality.get('face_profile') is True)
-        row = check(path+prefix+'sharpness_mode', count, int(bool(metrics)), enabled=bool(metrics), note=note)
+        required = bool(metrics) and not optional
+        row = check(path+prefix+'sharpness_mode', count, int(required), enabled=required, note=note)
         row.update(sharpness_metric='detail_evidence', sharpness_source='detail', sharpness_role=prefix.rstrip('_'),
                    parameter_requirement=None, metrics=list(metrics))
         rows.append(row)
@@ -165,8 +178,11 @@ def sharpness_checks(quality, settings, path, prefix='', legacy='min_sharpness')
                 row['angle'] = quality.get('directional_sharpness_angle')
                 row['tiles'] = quality.get('directional_sharpness_tiles')
         else:
-            measured = effective.get(metric)
-            row = check(path+parameter, measured, floor, enabled=bool(floor), note=note)
+            measured = legacy_score(effective, selected) if metric == 'sharpness' else effective.get(metric)
+            skipped = measured is None and optional
+            row = check(path+parameter, measured, floor, enabled=bool(floor) and not skipped, note=note)
+        if floor and measured is None and optional:
+            row['note'] = 'Comparison skipped. Kim is required and this score is unavailable.'
         row.update(sharpness_metric=metric, sharpness_source=source)
         if prefix:
             row['sharpness_role'] = prefix.rstrip('_')
@@ -285,10 +301,13 @@ def person(metadata, config, policies, fingerprint, *, independent=False, face_e
         groups.append(group('independent_person_collection', checks, source=source,
             note='An ambiguous face/person association can also reject the observation.'))
     else:
-        groups.append(group('face_person_association', [check('unique_face_person_association',
-            bool(person) if 'person' in metadata else None, True, '=='),
-            *kim_checks(quality, settings['collection'], 'sapiensid.collection.', current=config.data['sapiensid']['collection'])], source=source,
-            note='Face-associated evidence inherits face admission and applies the configured body Kim maxima.'))
+        collection = settings['collection']
+        checks = [check('unique_face_person_association', bool(person) if 'person' in metadata else None, True, '==')]
+        if collection.get('measure_kim_blur'):
+            checks.extend(sharpness_checks(quality, collection, 'sapiensid.collection.'))
+        checks.extend(kim_checks(quality, collection, 'sapiensid.collection.', current=config.data['sapiensid']['collection']))
+        groups.append(group('face_person_association', checks, source=source,
+            note='Face-associated evidence inherits face admission. With body Kim enabled, measured body sharpness limits also apply.'))
     identity = config.data['sapiensid']['identities']
     from .person_anchor import anchor_gate
     gate = anchor_gate(metadata, identity, face_evidence=face_evidence)

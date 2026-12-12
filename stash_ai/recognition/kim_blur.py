@@ -67,7 +67,7 @@ class Estimator:
             x = x.to(device=self.device, dtype=torch.float32, memory_format=torch.channels_last)
             prob = self.model(x)[0, :, top:top+h, left:left+w].cpu().numpy()
         if not np.isfinite(prob).all():
-            raise ValueError('Kim blur returned non-finite class probabilities.')
+            return unavailable('invalid_probabilities', region)
         weighted = prob * weights
         scores = (weighted.sum(axis=(1, 2), dtype=np.float64) / area).clip(0, 1)
         from .kim_preview import pack

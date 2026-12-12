@@ -1,7 +1,7 @@
 """One decision rule for scans, retained evidence, SQL replay and inspection."""
 import math
 
-from . import sharpness_recovery as recovery
+from . import kim_policy, sharpness_recovery as recovery
 
 BODY_EDGE_METHOD = 'body-edge-width-10-90-v1'
 
@@ -31,6 +31,23 @@ def texture_enabled(settings, prefix=''):
 
 def valid(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def allows_missing_sharpness(quality, settings):
+    """Scan/collection check Kim separately. Matching inherits verified scan evidence."""
+    if 'measure_kim_blur' in settings:
+        return settings['measure_kim_blur']
+    return quality.get('_kim_measured') is True or kim_policy.measured(quality.get('kim_blur'))
+
+
+def legacy_score(quality, settings):
+    # A missing mask or empty interior produces a placeholder zero. Flat crops
+    # with supported pixels have a real zero and still fail positive floors.
+    unavailable = quality.get('sharpness_pixels') == 0 or quality.get('sharpness_method') == 'unavailable'
+    if unavailable and allows_missing_sharpness(quality, settings):
+        return None
+    value = quality.get('sharpness')
+    return value if valid(value) else None
 
 
 def estimated(quality):
@@ -148,13 +165,24 @@ def failure(quality, settings):
         cap = settings.get('max_edge_width_px', 0)
         width = interior_width(quality)
         return 'edge_width_px' if cap and width is not None and width > cap else None
-    if settings.get('sharpness_mode') == 'detail' and detail_evidence(quality, settings) == 0:
+    if (settings.get('sharpness_mode') == 'detail' and detail_evidence(quality, settings) == 0
+            and not allows_missing_sharpness(quality, settings)):
         return 'detail_evidence_missing'
     quality = gate_quality(quality, settings.get('sharpness_mode'))
     for key, metric, floor in floors(quality, settings):
-        if metric in SUPPORTED_SCORES and SUPPORTED_SCORES[metric](quality) is None:
+        if not floor:
             continue
-        if floor and (not valid(quality.get(metric)) or quality[metric] < floor):
+        if metric in SUPPORTED_SCORES:
+            value = SUPPORTED_SCORES[metric](quality)
+            if value is None:
+                continue
+        elif metric == 'sharpness':
+            value = legacy_score(quality, settings)
+            if value is None and allows_missing_sharpness(quality, settings):
+                continue
+        else:
+            value = quality.get(metric)
+        if not valid(value) or value < floor:
             return metric
     return None
 
@@ -204,6 +232,8 @@ def sql(alias, settings):
         frontal, profile = any_supported(False), any_supported(True)
         base = frontal if profile == frontal else (f"CASE WHEN json_type({alias}.quality,'$.face_profile')='true' "
                                                    f"THEN ({profile}) ELSE ({frontal}) END")
+        if base != '1=1':
+            base = f'CASE WHEN ({base}) THEN 1 ELSE {_optional_sql(alias, settings)} END'
     else:
         base = _base_sql(alias, settings)
     for _, metric, floor in supported_floors(settings):
@@ -232,13 +262,24 @@ def _supported_sql(alias, metric):
             f"AND {score} BETWEEN 0 AND 100 AND {support}),0)")
 
 
+def _optional_sql(alias, settings):
+    if 'measure_kim_blur' in settings:
+        return '1' if settings['measure_kim_blur'] else '0'
+    return kim_policy.measured_sql(alias)
+
+
 def _base_sql(alias, settings):
-    def minimum(metric, floor):
-        if not floor:
-            return '1=1'
+    def supported(metric, floor):
         return (f"COALESCE(json_type({alias}.quality,'$.{metric}') IN ('integer','real') AND "
                 f"json_extract({alias}.quality,'$.{metric}') BETWEEN {floor!r} AND 1.7976931348623157e308,0)")
+    def minimum(metric, floor):
+        return supported(metric, floor) if floor else '1=1'
     legacy = minimum('sharpness', settings.get('min_sharpness') or 0)
+    if legacy != '1=1':
+        missing = (f"json_extract({alias}.quality,'$.sharpness_pixels')=0 OR "
+                   f"json_extract({alias}.quality,'$.sharpness_method')='unavailable' OR "
+                   f"NOT {supported('sharpness', 0.)}")
+        legacy = f"CASE WHEN {legacy} THEN 1 WHEN {missing} THEN {_optional_sql(alias, settings)} ELSE 0 END"
     if settings.get('sharpness_mode') not in SPLIT_MODES:
         return legacy
     ready = ' AND '.join(f"COALESCE(json_type({alias}.quality,'$.{key}') IN ('integer','real') AND "

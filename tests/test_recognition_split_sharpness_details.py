@@ -147,7 +147,7 @@ def test_body_summary_distinguishes_missing_scores_disabled_floors_and_close_fai
     from tests.test_recognition_identity_inspector import advice_admission
 
     config = SimpleNamespace(data=defaults(), document_version=2)
-    config.data['sapiensid']['collection'].update(sharpness_mode='detail', min_directional_sharpness=20.)
+    config.data['sapiensid']['collection'].update(measure_kim_blur=False, sharpness_mode='detail', min_directional_sharpness=20.)
     config.data['sapiensid']['identities'].update(anchor_sharpness_mode='legacy', anchor_min_sharpness=0.)
     admission = advice_admission(config, 'body', directional_sharpness=measured, directional_sharpness_angle=0,
                                  directional_sharpness_tiles=3, sharpness=0.)

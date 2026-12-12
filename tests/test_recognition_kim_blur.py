@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import replace
 import json
+import sqlite3
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,14 +10,13 @@ from PIL import Image
 import pytest
 
 from stash_ai.recognition import kim_blur, kim_policy, kim_preview
-from stash_ai.recognition.admission_report import kim_checks
+from stash_ai.recognition.admission_report import kim_checks, sharpness_checks
 from stash_ai.recognition.sharpness_details import comparison, kim_lines
 from tests.helpers.recognition import Backend, FACE, MediaClient
 
 
 def record(**values):
-    return dict(method=kim_policy.METHOD, status='measured',
-                **({'sharp': .5, 'motion': .375, 'defocus': .125, 'blur': .5} | values))
+    return dict(method=kim_policy.METHOD, status='measured', sharp=.5, motion=.375, defocus=.125, blur=.5) | values
 
 
 class FixedEstimator:
@@ -66,6 +66,13 @@ def test_checkpoint_policy_and_yaml_migration(tmp_path):
     assert body_observations.contract(old) == body_observations.contract(current, legacy_kim=True)
     assert person_signal.contract(old) == person_signal.contract(off) != person_signal.contract(current)
     assert body_observations.contract(old) in body_observations.compatible_contracts(current)[1:]
+    previous = body_observations.contract(current, previous_kim_admission=True)
+    assert previous != body_observations.contract(current)
+    assert previous in body_observations.compatible_contracts(current)[1:]
+    assert person_signal.contract(current, previous_kim_admission=True) != person_signal.contract(current)
+    original = person_signal.contract(current)
+    data['sapiensid']['collection']['min_sharpness'] += 1
+    assert person_signal.contract(current) != original
     before = body_observations.contract(current)
     data['sapiensid']['collection']['max_kim_motion'] = .3
     assert body_observations.contract(current) != before
@@ -76,6 +83,143 @@ def test_checkpoint_policy_and_yaml_migration(tmp_path):
     yaml.write_text('version: 2\nface:\n  quality:\n    measure_kim_blur: false\n    max_kim_motion: 0.4\n')
     with pytest.raises(ValueError, match='measure_kim_blur'):
         load(yaml)
+
+
+@pytest.mark.parametrize('sample', [None, {}, record(status='empty_region'), record(method='stale'),
+                                    record(motion=None), record(defocus=float('nan')), record(blur=True),
+                                    record(sharp=1.1)])
+def test_kim_requires_complete_measurement_even_without_caps(sample):
+    settings = kim_policy.DEFAULTS
+    assert kim_policy.failure(sample, settings) == 'kim_blur_unavailable'
+    assert kim_policy.failure(sample, dict(settings, measure_kim_blur=False)) is None
+    required, *caps = kim_checks({'kim_blur': sample}, settings, 'detection.')
+    assert required['status'] == 'fail' and 'unavailable' in comparison(required)
+    assert all(row['status'] == 'disabled' for row in caps)
+
+
+@pytest.mark.parametrize('mode,extra,reason', [
+    ('legacy', {}, None),
+    ('legacy', dict(sharpness=0, sharpness_pixels=0), None),
+    ('legacy', dict(sharpness=0, sharpness_method='unavailable'), None),
+    ('legacy', dict(sharpness=0, sharpness_pixels=150), 'sharpness'),
+    ('legacy', dict(sharpness=10), None),
+    ('split', dict(sharpness=9), 'sharpness'),
+    ('split', dict(sharpness_confidence=0), None),
+    ('split', dict(sharpness_confidence=.8, focus_sharpness=15, motion_sharpness=9), 'motion_sharpness'),
+    ('split_with_retry', dict(sharpness=0, sharpness_pixels=0), None),
+    ('detail', dict(sharpness=0), None),
+    ('detail', dict(texture_sharpness=0, texture_sharpness_regions=1), None),
+    ('detail', dict(texture_sharpness=9, texture_sharpness_regions=2), 'texture_sharpness'),
+    ('detail', dict(regional_sharpness=9, regional_sharpness_regions=2), 'regional_sharpness'),
+    ('detail', dict(face_profile=True, regional_sharpness=9, regional_sharpness_regions=2), None),
+    ('detail', dict(directional_sharpness=0, directional_sharpness_tiles=2, directional_sharpness_angle=0),
+     'directional_sharpness'),
+])
+def test_kim_only_skips_unavailable_scores_in_scan_inspect_and_matching(mode, extra, reason):
+    from stash_ai.recognition import sharpness_gates as gates
+    from stash_ai.recognition.pose_policy import compact_quality
+    quality = dict(kim_blur=record(), **extra)
+    settings = dict(sharpness_mode=mode, min_sharpness=10, min_focus_sharpness=10, min_motion_sharpness=10,
+                    min_texture_sharpness=10, min_regional_sharpness=10, min_directional_sharpness=10)
+    scan = dict(settings, measure_kim_blur=True)
+    assert gates.failure(quality, scan) == reason
+    raw = json.dumps(quality)
+    with sqlite3.connect(':memory:') as db:
+        for sample in (raw, compact_quality(raw)):
+            q = json.loads(sample)
+            assert gates.failure(q, settings) == reason
+            for policy in (settings, scan):
+                passed, = db.execute('SELECT '+gates.sql('o', policy)+' FROM (SELECT ? AS quality) o',
+                                     (sample,)).fetchone()
+                assert bool(passed) is (reason is None)
+                rows = sharpness_checks(q, policy, 'detection.')
+                assert [r['sharpness_metric'] for r in rows if r['status'] == 'fail'] == ([reason] if reason else [])
+                assert all('requires a score' not in comparison(r) for r in rows)
+
+
+@pytest.mark.parametrize('enabled,available,reason', [
+    (True, True, None), (True, False, 'face_kim_blur_unavailable'), (False, True, 'face_detail_evidence_missing'),
+])
+def test_face_scan_requires_kim_instead_of_missing_texture(tmp_path, enabled, available, reason):
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.media import SpriteInput
+    from stash_ai.recognition.scanning import scan_scene
+    from stash_ai.recognition.sharpness_preview import pack_mask
+    from tests.helpers.recognition import Visibility
+    from tests.test_recognition_detection_quality import settings
+
+    class MaskedVisibility(Visibility):
+        def measure(self, image, face):
+            preview = dict(matrix=[[1, 0, -16], [0, 1, -16]], support=pack_mask(np.ones((112, 112), bool)))
+            return dict(super().measure(image, face), sharpness_method='faceocc_mask', sharpness_preview=preview)
+
+    cfg = settings(tmp_path, measure_kim_blur=enabled, sharpness_mode='detail', min_texture_sharpness=5.)
+    backend, media = Backend(), MediaClient(count=1)
+    backend.kim_blur = FixedEstimator() if available else None
+    with FaceDatabase(cfg.database) as state, SpriteInput(media, media.scene, cfg) as source:
+        scan_scene(state, 'scope', media.scene, cfg, 'ns', source, lambda: backend, visibility=MaskedVisibility())
+        row, = state.connection.execute('SELECT rejected, embedding, quality FROM observations')
+        assert row['rejected'] == reason and bool(row['embedding']) == (reason is None)
+        quality = json.loads(row['quality'])
+        assert quality['texture_sharpness'] is None
+        assert ('kim_blur' in quality) == enabled
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'split', 'detail'])
+def test_body_anchor_requires_kim_and_still_checks_measured_floors(mode):
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.person_anchor import anchor_gate
+    body = defaults()['sapiensid']
+    identity = dict(body['identities'], anchor_sharpness_mode=mode, anchor_min_sharpness=10,
+                    anchor_min_directional_sharpness=10)
+    collection = dict(body['collection'], sharpness_mode=mode, min_sharpness=5, min_directional_sharpness=5)
+    quality = dict(width=220, height=220, keypoints=17, sharpness=0, sharpness_pixels=0)
+
+    def gate():
+        return anchor_gate(dict(quality=quality), identity, collection=collection)
+
+    assert gate()['reason'] == 'person_kim_blur_unavailable'
+    quality['kim_blur'] = record()
+    assert gate()['eligible'] and gate()['sharpness'] is None
+    quality.update(sharpness_pixels=100, sharpness=7, directional_sharpness=7,
+                   directional_sharpness_tiles=3, directional_sharpness_angle=0)
+    metric = 'directional_sharpness' if mode == 'detail' else 'sharpness'
+    assert gate()['reason'] == 'body_anchor_' + metric
+    quality[metric] = 4
+    assert gate()['reason'] == 'person_' + metric
+
+
+def test_non_finite_model_output_rejects_the_sample():
+    torch = pytest.importorskip('torch')
+    runtime = kim_blur.Estimator(None)
+    runtime.device = torch.device('cpu')
+    runtime.model = lambda rgb: torch.full_like(rgb, float('nan'))
+    result = runtime.measure(np.zeros((8, 8, 3), np.uint8), None, 'person_crop')
+    assert kim_policy.failure(result, kim_policy.DEFAULTS) == 'kim_blur_unavailable'
+    assert 'invalid class probabilities' in kim_lines(dict(kim_blur=result))[0]
+
+
+def test_rebuild_cache_depends_on_kim_validity_and_legacy_support(tmp_path):
+    from benchmarks.benchmark_recognition_replay import fixture
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.rebuild_cache import input_context
+    from tests.test_recognition_clustering import setup
+    cfg = setup(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        selected = fixture(state, 1, dimensions=4)
+        def digest():
+            return input_context(db, selected, 'scope', 'ns', cfg)
+        original = digest()
+        db.execute("UPDATE observations SET quality=json_set(quality, '$.kim_blur', json(?))", (json.dumps(record()),))
+        complete = digest()
+        assert complete != original
+        db.execute("UPDATE observations SET quality=json_remove(quality, '$.kim_blur.defocus')")
+        assert digest() != complete
+        db.execute("UPDATE observations SET quality=json_set(quality, '$.kim_blur.defocus', 0.125)")
+        assert digest() == complete
+        db.execute("UPDATE observations SET quality=json_set(quality, '$.sharpness_pixels', 0)")
+        assert digest() != complete
 
 
 def test_soft_scores_resize_mask_and_padding():
@@ -121,7 +265,7 @@ def test_face_scan_measures_at_zero_and_applies_positive_cap_before_embedding(tm
     from stash_ai.recognition.config import plain
     cfg = config(tmp_path)
     cfg = replace(cfg, data=plain(cfg.data))
-    cfg.data['detection'].update(max_kim_blur=blur, max_kim_motion=motion, max_kim_defocus=defocus)
+    cfg.data['detection'].update(measure_kim_blur=True, max_kim_blur=blur, max_kim_motion=motion, max_kim_defocus=defocus)
     backend, media = Backend(), MediaClient(count=1)
     backend.kim_blur = FixedEstimator()
     with FaceDatabase(cfg.database) as state, SpriteInput(media, media.scene, cfg) as source:
@@ -153,11 +297,14 @@ def test_faceocc_projects_only_measured_support_onto_natural_source_rgb():
 
 @pytest.mark.parametrize('caps,reason', [
     ({}, None),
+    (dict(sharpness_mode='detail', min_directional_sharpness=10), None),
+    (dict(sharpness_mode='legacy', min_sharpness=10), 'person_sharpness'),
+    (dict(sharpness_mode='split', min_sharpness=10), None),
     (dict(max_kim_blur=.49), 'person_kim_blur'),
     (dict(max_kim_blur=.49, max_kim_motion=.374), 'person_kim_motion'),
     (dict(max_kim_blur=.49, max_kim_defocus=.124), 'person_kim_defocus'),
 ])
-def test_body_collection_and_hybrid_apply_same_cap_and_keep_scores(tmp_path, caps, reason):
+def test_body_collection_and_hybrid_apply_same_cap_and_keep_scores(tmp_path, caps, reason, monkeypatch):
     from stash_ai.recognition import body_collection
     from stash_ai.recognition.sapiensid_backend import SapiensIDFaces
     from stash_ai.recognition.body_observations import save_records
@@ -167,7 +314,13 @@ def test_body_collection_and_hybrid_apply_same_cap_and_keep_scores(tmp_path, cap
     from tests.test_recognition_body_collection import settings
     from tests.test_recognition_body_mask_overlap import person
     cfg, media = settings(tmp_path), MediaClient(count=1)
-    cfg.data['sapiensid']['collection'].update(min_keypoints=0, min_person_pixels=1, **caps)
+    if 'sharpness_mode' in caps:
+        from stash_ai.recognition import model_input_quality
+        measure = model_input_quality.body
+        monkeypatch.setattr(model_input_quality, 'body', lambda *args: dict(
+            measure(*args), directional_sharpness=None, sharpness=0., sharpness_confidence=0.,
+            sharpness_pixels=0 if caps['sharpness_mode'] == 'split' else 200))
+    cfg.data['sapiensid']['collection'].update(measure_kim_blur=True, min_keypoints=0, min_person_pixels=1, **caps)
     cfg.data['sapiensid']['storage']['retain_body_masks'] = False
     pixels = np.indices((30, 40))[1] < 15
     p = person([10, 20, 50, 50], pixels)
@@ -197,11 +350,12 @@ def test_missing_required_mask_and_intentional_box_mode(tmp_path):
     from stash_ai.recognition.body_collection import kim_quality
     cfg = settings(tmp_path)
     policy = cfg.data['sapiensid']['collection']
+    policy['measure_kim_blur'] = True
     model = SimpleNamespace(kim_blur=FixedEstimator())
     p = dict(bounds=[0, 0, 10, 10])
     with Image.new('RGB', (10, 10)) as image:
         q, reason = kim_quality(model, image, p, cfg, {})
-        assert reason is None and q['kim_blur']['status'] == 'mask_unavailable'
+        assert reason == 'person_kim_blur_unavailable' and q['kim_blur']['status'] == 'mask_unavailable'
         policy['max_kim_defocus'] = .5
         assert kim_quality(model, image, p, cfg, {})[1] == 'person_kim_blur_unavailable'
         cfg.data['sapiensid']['pose']['refinement']['enabled'] = False
@@ -247,7 +401,7 @@ def test_scan_records_faceocc_for_earlier_rejection_without_changing_reason(tmp_
     from tests.test_recognition_scanning import config
     cfg = config(tmp_path)
     cfg = replace(cfg, data=plain(cfg.data))
-    cfg.data['detection'].update(min_visible_face_fraction=.01, min_face_pixels=140, max_kim_motion=.3)
+    cfg.data['detection'].update(measure_kim_blur=True, min_visible_face_fraction=.01, min_face_pixels=140, max_kim_motion=.3)
     class MaskedVisibility(Visibility):
         def measure(self, image, face):
             details = super().measure(image, face)

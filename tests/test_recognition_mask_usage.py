@@ -154,7 +154,7 @@ def test_body_admission_switch_does_not_bypass_mask_validity():
     from tests.test_recognition_body_mask_overlap import person
     item = person([0,0,32,32], np.ones((32,32),bool), mask_conflict=True)
     data = defaults()
-    data['sapiensid']['collection'].update(min_person_pixels=1,min_keypoints=1,min_sharpness=0)
+    data['sapiensid']['collection'].update(measure_kim_blur=False,min_person_pixels=1,min_keypoints=1,min_sharpness=0)
     for active, rejection in [(True,'person_mask_conflict'),(False,None)]:
         item['mask_usage'] = dict(body_admission=active, sharpness=False)
         assert foreground_mask(item) is None

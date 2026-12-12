@@ -73,9 +73,16 @@ class MediaClient:
         return Response(self.data[url])
 
 
+class SyntheticKim:
+    def measure(self, rgb, mask, region):
+        from stash_ai.recognition.kim_policy import METHOD
+        return dict(method=METHOD, status='measured', region=region, sharp=1., motion=0., defocus=0., blur=0.)
+
+
 class Backend:
     dimensions = 4
     device = 'cpu'
+    kim_blur = SyntheticKim()
 
     def __init__(self, *, fail_at=None, vector=(1., 0., 0., 0.)):
         self.calls = 0

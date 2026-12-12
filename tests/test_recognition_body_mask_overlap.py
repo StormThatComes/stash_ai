@@ -30,7 +30,7 @@ def test_disjoint_masks_survive_identical_boxes_and_the_actual_collection_gate()
     people = split_people()
     data = defaults()
     data['execution']['scan_cpu_workers'] = 1
-    data['sapiensid']['collection'].update(min_person_pixels=1, min_sharpness=0, min_keypoints=1)
+    data['sapiensid']['collection'].update(measure_kim_blur=False, min_person_pixels=1, min_sharpness=0, min_keypoints=1)
     items = []
     model = SimpleNamespace(frame_people=people, face_matches=[], person_geometry=lambda *a:('input',))
     pipeline = SimpleNamespace(collect_items=lambda db,image,rows:items.extend(rows))

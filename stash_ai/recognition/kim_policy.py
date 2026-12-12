@@ -3,6 +3,7 @@ import math
 from collections.abc import Mapping
 
 METHOD = 'kim-2018-native-subject-rgb-256-v1'
+ADMISSION = 'required-kim-v1'
 CHANNELS = ('sharp', 'motion', 'defocus')
 CAPS = {'max_kim_blur': 'blur', 'max_kim_motion': 'motion', 'max_kim_defocus': 'defocus'}
 # CAPS order is part of the persisted body contract. Select the reason separately.
@@ -31,7 +32,24 @@ def score(record, channel):
     return None
 
 
+def measured(record):
+    return all(score(record, channel) is not None for channel in (*CHANNELS, 'blur'))
+
+
+def measured_sql(alias):
+    """Match measured() on full observations and the validated compact replay flag."""
+    fields = [f"json_extract({alias}.quality,'$.kim_blur.method')='{METHOD}'",
+              f"json_extract({alias}.quality,'$.kim_blur.status')='measured'"]
+    for channel in (*CHANNELS, 'blur'):
+        field = f"{alias}.quality,'$.kim_blur.{channel}'"
+        fields.extend((f"json_type({field}) IN ('integer','real')", f"json_extract({field}) BETWEEN 0 AND 1"))
+    return (f"CASE WHEN json_type({alias}.quality,'$._kim_measured')='true' THEN 1 "
+            f"ELSE COALESCE(({' AND '.join(fields)}),0) END")
+
+
 def failure(record, settings):
+    if settings.get('measure_kim_blur') and not measured(record):
+        return 'kim_blur_unavailable'
     for key in (*COMPONENT_CAPS, 'max_kim_blur'):
         channel = CAPS[key]
         cap = settings.get(key, 0.)
@@ -44,7 +62,10 @@ def failure(record, settings):
     return None
 
 
-def contract(settings):
+def contract(settings, *, previous=False):
     if settings.get('measure_kim_blur'):
-        return [METHOD, *(settings.get(key, 0.) for key in CAPS)]
+        stamp = [METHOD, *(settings.get(key, 0.) for key in CAPS)]
+        if not previous:
+            stamp.append(ADMISSION)
+        return stamp
     return None

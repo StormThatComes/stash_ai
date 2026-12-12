@@ -817,11 +817,11 @@ def advice_fixture(tmp_path):
     from stash_ai.recognition.config import plain
     config, _, _ = seed(tmp_path, 1)
     data = plain(config.data)
-    data['detection'].update(min_visible_face_fraction=.5, max_pose_deviation=None)
+    data['detection'].update(measure_kim_blur=False, min_visible_face_fraction=.5, max_pose_deviation=None)
     data['sapiensid']['enabled'] = True
     data['sapiensid']['pose']['backend'] = 'pmpose'
     data['sapiensid']['pose']['refinement']['enabled'] = True
-    data['sapiensid']['collection']['enabled'] = True
+    data['sapiensid']['collection'].update(enabled=True, measure_kim_blur=False)
     data['sapiensid']['identities']['enabled'] = True
     return replace(config, data=data, document_version=2)
 

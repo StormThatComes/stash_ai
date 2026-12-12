@@ -46,6 +46,7 @@ def scan_identity(config, namespace):
     from . import kim_policy
     if detection.pop('measure_kim_blur', False):
         detection['kim_method'] = kim_policy.METHOD
+        detection['kim_admission'] = kim_policy.ADMISSION
     else:
         for key in kim_policy.CAPS:
             detection.pop(key, None)

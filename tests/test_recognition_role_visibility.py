@@ -106,7 +106,7 @@ def test_scan_measures_role_visibility_when_global_gate_is_disabled(tmp_path):
     from stash_ai.recognition.scanning import scan_scene
     from stash_ai.recognition.models import asset_selection
     from tests.helpers.recognition import MediaClient,Backend
-    config=configured(tmp_path);client=MediaClient('1',3)
+    config=changed(configured(tmp_path),detection={'measure_kim_blur':False});client=MediaClient('1',3)
     class Visibility:
         calls=0
         def measure(self,*args):
@@ -117,6 +117,7 @@ def test_scan_measures_role_visibility_when_global_gate_is_disabled(tmp_path):
     with FaceDatabase(config.database) as db,SpriteInput(client,client.scene,config) as source:
         sid,_=scan_scene(db,'scope',client.scene,config,'ns',source,Backend,visibility=visibility)
         assert visibility.calls==3
+        assert db.connection.execute('SELECT COUNT(*) FROM observations WHERE rejected IS NULL').fetchone()[0] == 3
         assert all(json.loads(r[0])['visible_face_fraction']==.65 for r in db.connection.execute('SELECT quality FROM observations'))
         rebuild_selected(db,[dict(scene='1',scan=sid)],config)
         assert not db.connection.execute('SELECT 1 FROM members').fetchone()

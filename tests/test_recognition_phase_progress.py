@@ -97,7 +97,9 @@ def test_input_catalogue_advances_during_each_observation_pass(tmp_path, monkeyp
     from benchmarks.benchmark_recognition_replay import fixture
     from stash_ai.recognition import rebuild_cache
     from tests.test_recognition_clustering import setup
-    config = changed(setup(tmp_path), clustering={'anchor_view_matching': assignments})
+    # Keep the pre-Kim digest for this historical replay fixture.
+    config = changed(setup(tmp_path), detection={'measure_kim_blur': False},
+                     clustering={'anchor_view_matching': assignments})
     bars, owners = terminal
     labels = ['Validate rebuild face observations']
     if assignments:

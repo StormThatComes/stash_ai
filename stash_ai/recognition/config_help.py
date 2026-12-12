@@ -403,10 +403,10 @@ HELP.update({
 for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum',
                'matching.face.anchors.quality', 'matching.body.anchors'):
     HELP[_scope+'.min_sharpness'] += ' Ignored in detail mode.'
-    detail_help = ('In detail mode a positive Directional floor requires a supported measurement. Zero disables the gate. '
+    detail_help = ('Detail compares Directional when available. With Kim off, a positive floor requires a score. '
                    if _scope in ('body.collection', 'matching.body.anchors') else
                    'Detail uses Directional, Fine texture and frontal Regional. A zero floor disables its measurement requirement. '
-                   'With any applicable floors enabled, at least one must be measured and every measured floor must pass. ')
+                   'Every supported score must pass. With Kim off, at least one applicable enabled floor needs a score. ')
     HELP[_scope+'.sharpness_mode'] = ('Legacy uses min_sharpness. '+detail_help+
         'Split replaces the legacy floor with both component floors '
         'when the local blur fit is reliable; otherwise min_sharpness remains the fallback. '
@@ -416,7 +416,7 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
         '0 disables it.')
     HELP[_scope+'.min_directional_sharpness'] = ('Minimum weakest supported directional detail (0..100) in detail or split_with_retry mode. '
         'Uses the primary input even after a face retry. A direction needs two informative 32px tiles. '
-        'Missing Directional evidence cannot satisfy detail admission. 0 disables it.')
+        'A complete Kim measurement allows missing Directional evidence. 0 disables this floor.')
     HELP[_scope+'.min_focus_sharpness'] = ('Minimum estimated isotropic-detail score (0..100, higher is sharper). '
         'Used only in split mode. Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.')
     HELP[_scope+'.min_motion_sharpness'] = ('Minimum estimated directional-detail score (0..100, higher is sharper). '
@@ -426,7 +426,7 @@ for _scope in ('face.quality', 'matching.face.samples.minimum', 'matching.face.a
     HELP[_scope+'.sharpness_mode'] += ' split_with_retry also accepts a reliable four-direction masked face retry.'
     HELP[_scope+'.min_texture_sharpness'] = ('Minimum fine spatial-frequency detail across visible eye, nose and mouth regions '
         'on the 112px face. Detail mode compares the score when at least two regions are measurable. '
-        'Otherwise another enabled detail metric must supply a score. 0 disables this check.')
+        'Otherwise Kim or another enabled detail metric can supply the required evidence. 0 disables this check.')
 
 for _scope in ('body.collection', 'matching.body.anchors'):
     HELP[_scope+'.sharpness_mode'] += ' edge_width uses max_edge_width_px on supported foreground transitions.'
@@ -437,8 +437,9 @@ for _scope in ('body.collection', 'matching.body.anchors'):
 
 
 for _scope in ('face.quality', 'body.collection'):
-    HELP[_scope+'.measure_kim_blur'] = ('Collect the Kim sharp, motion and defocus scores on natural RGB for Inspect. '
-                                         'Scores are measured even with all Kim limits at zero.')
+    HELP[_scope+'.measure_kim_blur'] = ('Require a complete Kim measurement on natural RGB even when all maxima are zero. '
+                                         'Skip unavailable scores from sharpness_mode. Measured scores still have to pass '
+                                         'their enabled limits, including during matching.')
     for _field, _component in (('max_kim_blur', 'combined motion and defocus'),
                                ('max_kim_motion', 'motion'), ('max_kim_defocus', 'defocus')):
         HELP[_scope+'.'+_field] = (f'Maximum mean Kim {_component} probability (0..1). '

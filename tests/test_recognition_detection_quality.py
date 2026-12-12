@@ -21,13 +21,13 @@ from tests.test_recognition_vtt_portraits import setup
 
 def settings(tmp_path, **detection):
     path = tmp_path / 'face.yml'
-    path.write_text(yaml.safe_dump({'version': 1, 'detection': {'min_sharpness': 0, **detection}}))
+    path.write_text(yaml.safe_dump({'version': 1, 'detection': {'min_sharpness': 0, 'measure_kim_blur': False, **detection}}))
     return load(path)
 
 
 def enabled(config, **changes):
     data = plain(config.data)
-    data['detection'].update(defaults()['detection'], min_sharpness=0, **changes)
+    data['detection'].update(defaults()['detection'], min_sharpness=0, measure_kim_blur=False, **changes)
     return replace(config, data=data)
 
 

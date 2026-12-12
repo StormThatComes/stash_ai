@@ -39,6 +39,7 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
             quality.update(sharpness=sharpness, **split)
             if not split:
                 # Recreate an observation recorded before the detail estimators.
+                quality.pop('kim_blur', None)
                 for key in DETAIL_FIELDS | {'regional_detail', 'face_texture', 'detail_sharpness_tiles', 'detail_sharpness_method'}:
                     quality.pop(key, None)
             database.connection.execute('UPDATE observations SET quality=? WHERE id=?',
@@ -55,8 +56,9 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
                 compact = json.loads(row['quality'])
                 original_quality = json.loads(source['quality'])
                 detail_fields = DETAIL_FIELDS if split else set()
+                kim_fields = {'_kim_measured'} if split else set()
                 retained_split = {key: value for key, value in split.items() if value is not None}
-                assert set(compact) == BASE_FIELDS | set(retained_split) | detail_fields
+                assert set(compact) == BASE_FIELDS | set(retained_split) | detail_fields | kim_fields
                 for key in detail_fields:
                     assert compact[key] == original_quality[key]
                 if split:
@@ -103,7 +105,7 @@ def test_pose_aware_replay_retains_only_pose_not_full_quality(tmp_path):
             rows = replay.execute('SELECT quality,crop FROM observations').fetchall()
             assert rows
             assert all(json.loads(row['quality'])['pose_deviation'] == 0.0
-                       and set(json.loads(row['quality'])) == BASE_FIELDS | DETAIL_FIELDS | {'sharpness_confidence'}
+                       and set(json.loads(row['quality'])) == BASE_FIELDS | DETAIL_FIELDS | {'sharpness_confidence', '_kim_measured'}
                        and row['crop'] is None for row in rows)
 
 

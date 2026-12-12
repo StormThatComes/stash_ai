@@ -31,6 +31,8 @@ def fixture(root, case):
     config = load(path, database=root/'faces.sqlite3')
     data = plain(config.data)
     data['sapiensid']['enabled'] = case not in ('face','quality')
+    # This synthetic corpus predates Kim and contains no model measurements.
+    data['sapiensid']['collection']['measure_kim_blur'] = False
     data['sapiensid']['pose']['backend'] = 'pmpose'
     data['sapiensid']['pose']['refinement']['enabled'] = True
     data['sapiensid']['matching'].update(face_floor=.8,person_threshold=.99,min_support=4)

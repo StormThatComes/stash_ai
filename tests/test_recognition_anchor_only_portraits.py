@@ -24,6 +24,7 @@ WEIGHTS=dict(frontal=0,sharpness=1,resolution=0,exposure=0,visibility=0,
 
 def configured(config,**clustering):
     data=yaml.safe_load(config.source_path.read_text())
+    data['detection']['measure_kim_blur'] = False  # Visibility fixture supplies fractions only.
     data['clustering']={'max_anchor_pose_deviation':.2,**clustering}
     data['portraits'].update(enabled=False,weights=WEIGHTS)
     config.source_path.write_text(yaml.safe_dump(data))
