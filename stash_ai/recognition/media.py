@@ -75,7 +75,12 @@ def bounded_media(client, url, limit, timeout, *, cache=None,verify_only=False):
                     if 'no-store' in response.headers.get('Cache-Control','').lower():cache.discard(url)
                     if limit is not None and len(data)>limit:raise ValueError('Recognition media exceeds its byte budget.')
                     return data
-                response.raise_for_status()
+                from requests import HTTPError
+                try:
+                    response.raise_for_status()
+                except HTTPError as error:
+                    error.recognition_status = response.status_code
+                    raise
 
                 def body():
                     chunks, size = [], 0
@@ -95,7 +100,35 @@ def bounded_media(client, url, limit, timeout, *, cache=None,verify_only=False):
                 return data
         raise ValueError('Too many recognition media redirects.')
 
-    return call_with_deadline(pipeline_bind(acquire), deadline)
+    def read():
+        import requests
+        from stash_ai.runtime.cancellation import current
+        retries = getattr(client, 'http_retries', 0)
+        for attempt in range(retries + 1):
+            token = current()
+            if token:
+                token.check()
+            try:
+                return acquire()
+            except requests.HTTPError as error:
+                if getattr(error, 'recognition_status', None) not in (429, 500, 502, 503, 504):
+                    raise
+                if attempt == retries:
+                    raise
+            except requests.exceptions.SSLError:
+                raise
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
+                if attempt == retries:
+                    raise
+            delay = min(.1 * 2 ** min(attempt, 4), 1.)
+            if time.monotonic() + delay >= deadline:
+                raise TimeoutError('Recognition media deadline exceeded.')
+            if token:
+                token.event.wait(delay)
+            else:
+                time.sleep(delay)
+
+    return call_with_deadline(pipeline_bind(read), deadline)
 
 
 class SpriteInput:

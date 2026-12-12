@@ -257,7 +257,8 @@ def validate_tables(db, schema, tables, actual_tables):
             raise ValueError(f'Invalid facial recognition schema shape: {table}.')
         if _foreign_keys(db, table) != foreign_keys:
             raise ValueError(f'Invalid facial recognition foreign-key constraints: {table}.')
-        if not unique_keys <= _unique_keys(db, table):
+        if (unique_keys != _unique_keys(db, table)
+                or any(item[2] and item[4] for item in db.execute(f'PRAGMA index_list({table})'))):
             raise ValueError(f'Invalid facial recognition unique constraints: {table}.')
         if _checks(db, table) != checks:
             raise ValueError(f'Invalid facial recognition CHECK constraints: {table}.')

@@ -32,7 +32,7 @@ def test_full_rebuild_recovers_pair_independent_of_scene_order(tmp_path,angles):
         assert actual[first]==actual[second]!=actual[other]
         rebuild_selected(db,selected,config)
         assert partition()==actual
-        db.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%'")
+        db.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%' OR key LIKE 'identity-rebuild-cache:%'")
         db.connection.commit()
         rebuild_selected(db,selected,config)
         assert partition()==actual

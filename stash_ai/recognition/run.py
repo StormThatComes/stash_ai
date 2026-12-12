@@ -205,7 +205,8 @@ def _execute(args, config, *, services, display):
             with activity(report, 'Open recognition database'):
                 database = resources_stack.enter_context(FaceDatabase(config.database))
             client = services.client(url=url, api_key=key, timeout=config.data['execution']['timeout_seconds'])
-            resources_stack.enter_context(closing(client, report=report, name='close recognition HTTP'))
+            http = resources_stack.enter_context(ExitStack())
+            http.enter_context(closing(client, report=report, name='close recognition HTTP'))
         from .live_resources import ConsoleResources, monitor
         resources = ConsoleResources(config, budget=disk_budget) if args.progress_style != 'off' else None
         with monitor(resources.meter if resources else None):
@@ -291,6 +292,8 @@ def _execute(args, config, *, services, display):
                     display.prefetch = inputs
                     if resources:
                         resources.prefetch = inputs
+                    from stash_ai.runtime.shutdown import require_idle
+                    require_idle()
                     inputs.fill(ordered[:config.data['execution']['prefetch_scene_depth']])
                     selected = _scan_scenes(database, config, scope, model_namespace, ordered, inputs, backend,
                                             visibility, person_collector, display, gpu, ui, run, key)
@@ -426,6 +429,12 @@ def _execute(args, config, *, services, display):
                     if outcome in ('success', 'partial'):
                         outcome, failure = 'failed', safe_error(error, key)[:1000]
                 finally:
+                    try:
+                        cleanup([('finish recognition HTTP', http.close)], report=report, primary=resource_error)
+                    except BaseException as error:
+                        resource_error = error
+                        if outcome in ('success', 'partial'):
+                            outcome, failure = 'failed', safe_error(error, key)[:1000]
                     if report.counts['cleanup_failures'] > before_cleanup and outcome == 'success':
                         outcome, failure = 'failed', 'Recognition resource cleanup failed.'
                     display.recognition = outcome
@@ -488,6 +497,8 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
         batches=Batches(ordered,batch_size,release_faces,release_all)
         with closing(batches.events(),name='close scene batches') as events:
             for pass_kind,position,identifier in events:
+                from stash_ai.runtime.shutdown import require_idle
+                require_idle()
                 if pass_kind != 'combined':
                     offset = position % batch_size
                     total = min(batch_size, len(ordered) - position + offset)
@@ -581,6 +592,9 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
                     scene_work = True
                     raise
                 except Exception as error:
+                    from stash_ai.runtime.shutdown import ShutdownIncomplete, busy
+                    if isinstance(error, ShutdownIncomplete) or busy():
+                        raise
                     if pass_kind == 'recovery':
                         report.optional('release_failed_recovery', release_faces)
                     scene_work = True

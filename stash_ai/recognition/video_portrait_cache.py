@@ -8,17 +8,26 @@ from .diagnostics import metadata as safe_metadata
 
 def reuse(database, config, scope, target, observation, scene, seconds, namespace, identifier, policy_sha, selection):
     policy, db = config.data['portraits'], database.connection
-    old = db.execute('''SELECT * FROM portraits WHERE scope=? AND person=? AND scene=? AND image IS NOT NULL
-      AND json_extract(metadata,'$.source_type')='video' AND json_extract(metadata,'$.namespace')=?
+    candidates = db.execute('''SELECT * FROM portraits WHERE scope=? AND person=? AND scene=? AND image IS NOT NULL
+      AND CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.source_type')='video' AND json_extract(metadata,'$.namespace')=?
       AND json_extract(metadata,'$.scan')=? AND json_extract(metadata,'$.observation')=?
       AND json_extract(metadata,'$.requested_seconds')=?
       AND json_extract(metadata,'$.policy.margin') IS ?
       AND json_extract(metadata,'$.policy.aspect_ratio') IS ?
-      AND json_extract(metadata,'$.policy.jpeg_quality') IS ? ORDER BY rowid DESC LIMIT 1''',
+      AND json_extract(metadata,'$.policy.jpeg_quality') IS ? ELSE 0 END ORDER BY rowid DESC LIMIT 8''',
       (scope, target['person'], scene, namespace, observation['scan'], observation['id'], seconds,
-       policy['margin'], policy['aspect_ratio'], policy['jpeg_quality'])).fetchone()
-    if old is None:
-        return None
+       policy['margin'], policy['aspect_ratio'], policy['jpeg_quality']))
+    for old in candidates:
+        try:
+            result = _reuse_candidate(old, db, policy, config, target, policy_sha, selection, identifier, scope, scene)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if result is not None:
+            return result
+    return None
+
+
+def _reuse_candidate(old, db, policy, config, target, policy_sha, selection, identifier, scope, scene):
     metadata = safe_metadata(json.loads(old['metadata']))
     if metadata.get('faceocc_logit_threshold', DEFAULT_FACEOCC_LOGIT_THRESHOLD) != config.data['detection']['faceocc_logit_threshold']:
         return None

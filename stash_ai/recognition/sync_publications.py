@@ -31,13 +31,14 @@ def execute(args,config,*,services=None):
         entries=plan(db,scope,model_namespace,config,getattr(args,'scene_id',()) or ())
         document=dict(format=1,kind='recognition_publication_sync',scope=scope,namespace=model_namespace,
                       counts=inventory(db,scope,model_namespace,config),scenes=entries)
+        document['counts']['invalid_queue_entries'] = sum(e['scene'] is None for e in entries)
     if not args.apply:
         print(json.dumps(document,indent=2,sort_keys=True));return 0
     from tqdm import tqdm
     report=RunReport(args.progress_style=='verbose',tqdm.write);counts=Counter()
     client_factory=getattr(services,'client',RecognitionStash)
     with FaceDatabase(path) as database:
-        run=database.start_run(scope,[e['scene'] for e in entries],
+        run=database.start_run(scope,[e['scene'] for e in entries if e['scene'] is not None],
             {**config.snapshot(),'invocation':{'command':'sync-identities','apply':True}})
         outcome='success';failure=None
         try:

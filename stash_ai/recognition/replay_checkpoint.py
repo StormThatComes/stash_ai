@@ -585,10 +585,11 @@ class Checkpoints:
             self._owned()
             if self.manifest is None:
                 os.link(stage, self.current)  # Exclusive first publication.
-                stage.unlink()
             else:
                 os.replace(stage, self.current)
             published = True
+            if self.manifest is None:
+                stage.unlink()
             self.manifest, self.manifest_lease = manifest, _lease(self.current)
             _sync_directory(self.directory)
             self.saved_cursor = cursor
@@ -598,4 +599,17 @@ class Checkpoints:
         finally:
             # A failed staged generation cannot invalidate the previous pointer.
             cleanup([('remove checkpoint manifest stage', lambda: stage.unlink(missing_ok=True) if stage_created else None),
-                     ('remove failed checkpoint generation', lambda: path.unlink(missing_ok=True) if not published else None)])
+                     ('remove failed checkpoint generation', lambda: path.unlink(missing_ok=True) if not published and not points_to(self.current, path) else None)])
+
+
+def points_to(current, path):
+    """Cover unwinding between publishing a manifest and setting the flag."""
+    try:
+        if not stat.S_ISREG(current.lstat().st_mode):
+            return True
+        with current.open('rb') as stream:
+            return json.loads(stream.read(65536)).get('generation') == path.name
+    except FileNotFoundError:
+        return False
+    except (ValueError, AttributeError, OSError):
+        return True  # Leave ambiguous generations for normal owned pruning.

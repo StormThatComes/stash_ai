@@ -22,7 +22,7 @@ from stash_ai.runtime.cleanup import cleanup
 def scene_timing(log, requested):
     """Input -ss seeks relative to the demuxer start; copyts preserves raw PTS."""
     origin = re.search(rb'(?m)^\s*Duration:[^\r\n]*?\bstart:\s*([-+0-9.eE]+)(?:,|\s|$)', log)
-    times = re.findall(rb'pts_time:([-+0-9.eE]+)', log)
+    times = re.findall(rb'(?m)^\s*\[(?:Parsed_)?showinfo(?:_\d+)?(?: @ [^\]]+)?\]\s+n:\s*\d+\s+pts:\s*-?\d+\s+pts_time:([-+0-9.eE]+)', log)
     if origin is None or not times:
         raise ValueError('Decoder did not report the source timeline origin and frame presentation time.')
     start, raw = float(origin[1]), float(times[0])

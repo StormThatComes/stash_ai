@@ -20,20 +20,20 @@ def estimate(db,config,*,scenes=10000,cues=300,positive_fraction=.7,faces=2.,bod
                 current_complete_scans=len(current),components={})
     totals=[]
     for table,kind,per_frame in [('observations','faces',faces),('body_observations','bodies',bodies)]:
-        if table not in tables:continue
+        if table not in tables and per_frame and positive_fraction:continue
         crop=length_sql('o.crop') if available(db) else 'length(o.crop)'
         mask="COALESCE((SELECT length(mask) FROM body_quality_masks WHERE observation=o.id),0)" if kind=='bodies' and 'body_quality_masks' in tables else '0'
         fields=['COALESCE(length(o.embedding),0)',f'COALESCE({crop},0)',mask,
                 'length(CAST(o.geometry AS BLOB))+length(CAST(o.quality AS BLOB))']
         rows=[]
-        for scan,_ in selected:
+        for scan,_ in selected if table in tables else ():
             rows.extend(db.execute(f'SELECT {",".join(fields)} FROM {table} o WHERE scan=? ORDER BY cue,id LIMIT 1000',(scan,)))
         count=math.ceil(target_frames*positive_fraction*per_frame)
         parts={name:sum(r[i] for r in rows)/len(rows) for i,name in enumerate(('embedding','crop','mask','metadata'))} if rows else None
         mean=sum(parts.values()) if parts else None
-        projected=math.ceil(count*mean*overhead) if mean is not None else None
+        projected=0 if not count else math.ceil(count*mean*overhead) if mean is not None else None
         report['components'][kind]=dict(sample_rows=len(rows),target_rows=count,mean_payload_bytes=parts,
-            projected_bytes=projected,projected_at_largest_sample_bytes=math.ceil(count*max(map(sum,rows))*overhead) if rows else None)
+            projected_bytes=projected,projected_at_largest_sample_bytes=0 if not count else math.ceil(count*max(map(sum,rows))*overhead) if rows else None)
         if projected is not None:totals.append(projected)
     complete=db.execute("SELECT COUNT(*) FROM scans WHERE status='complete' AND namespace=?",(selected_namespace,)).fetchone()[0]
     history=max(1.,complete/max(1,len(current)))

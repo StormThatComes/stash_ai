@@ -41,7 +41,7 @@ def test_lookahead_matches_serial_decisions_and_keeps_writes_on_owner(tmp_path):
         expected=rebuild_selected(state,selected,config)
         members=[tuple(r) for r in state.connection.execute('SELECT * FROM members ORDER BY observation')]
         candidates=[tuple(r) for r in state.connection.execute('SELECT * FROM candidates ORDER BY id')]
-        state.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%'")
+        state.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%' OR key LIKE 'identity-rebuild-cache:%'")
         state.connection.commit()
         owner=threading.get_ident()
         writes=[]

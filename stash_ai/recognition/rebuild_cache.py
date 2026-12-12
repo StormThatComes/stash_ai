@@ -179,20 +179,16 @@ def _binding_context(db,scope,namespace):
 
 
 def lookup(db,scope,namespace,fingerprint):
-    prefix='identity-rebuild:'+digest([scope,namespace])
-    latest=db.execute('SELECT value FROM metadata WHERE key=?',(prefix,)).fetchone()
-    if latest is None:
-        return None
-    try:
-        state=json.loads(latest[0])
-        if isinstance(state,dict) and state.get('fingerprint')==fingerprint:
+    suffix = digest([scope, namespace])
+    for key in ('identity-rebuild:' + suffix, 'identity-rebuild-cache:' + suffix + ':' + fingerprint):
+        row = db.execute('SELECT value FROM metadata WHERE key=?', (key,)).fetchone()
+        try:
+            state = json.loads(row[0]) if row else None
+        except (ValueError, TypeError):
+            continue
+        if isinstance(state, dict) and state.get('fingerprint') == fingerprint:
             return state
-        row=db.execute('SELECT value FROM metadata WHERE key=?',
-            ('identity-rebuild-cache:'+digest([scope,namespace])+':'+fingerprint,)).fetchone()
-        state=json.loads(row[0]) if row else None
-        return state if isinstance(state,dict) and state.get('fingerprint')==fingerprint else None
-    except (ValueError,TypeError):
-        return None
+    return None
 
 
 def save(db,scope,namespace,state):

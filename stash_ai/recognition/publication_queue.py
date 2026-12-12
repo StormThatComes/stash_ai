@@ -17,20 +17,41 @@ from .scan_heads import predicate as current_scan
 PREFIX='identity-publication:'
 
 
+def _requests(db):
+    for row in db.execute('SELECT key,value FROM metadata WHERE key LIKE ? ORDER BY key', (PREFIX+'%',)):
+        try:
+            item = json.loads(row['value'])
+            scene = item['scene']
+            if (isinstance(scene, str) and scene.isascii() and scene.isdecimal() and len(scene) <= 32
+                    and row['key'] == key(item['scope'], item['namespace'], scene)
+                    and isinstance(item.get('scope'), str) and isinstance(item.get('namespace'), str)):
+                yield row['key'], item
+                continue
+        except (TypeError, ValueError, KeyError, RecursionError):
+            pass
+        yield row['key'], None
+
+
 def debt(db,scope,namespace,selected=(),*,limit=50):
     """Cheap, bounded inventory of durable requests; no evidence reads or HTTP."""
     chosen=set(selected);inside=outside=0;examples=[]
-    for row in db.execute('SELECT value FROM metadata WHERE key LIKE ? ORDER BY key',(PREFIX+'%',)):
-        value=json.loads(row[0])
+    invalid = 0
+    errors = []
+    for identifier, value in _requests(db):
+        if value is None:
+            invalid += 1
+            if len(errors) < limit:
+                errors.append(identifier)
+            continue
         if value.get('scope')!=scope or value.get('namespace')!=namespace:continue
         scene=value.get('scene')
         if scene in chosen:inside+=1
         else:
             outside+=1
             if len(examples)<limit:examples.append(scene)
-    return dict(pending_selected=inside,pending_outside_selection=outside,
+    return dict(**(dict(invalid_count=invalid, invalid_keys=errors) if invalid else {}), pending_selected=inside,pending_outside_selection=outside,
                 outside_scene_ids=sorted(examples,key=int),truncated=outside>len(examples),
-                next_step='recognition sync-identities' if inside+outside else None,
+                next_step='recognition sync-identities' if inside+outside+invalid else None,
                 source='durable_publication_queue')
 
 
@@ -42,7 +63,7 @@ def current(db,scope,namespace,scene):
     row=db.execute('SELECT value FROM metadata WHERE key=?',(key(scope,namespace,scene),)).fetchone()
     if row is None:return None
     value=json.loads(row[0])
-    if (value.get('format')!=1 or [value.get(k) for k in ('scope','namespace','scene')]!=[scope,namespace,scene]
+    if (not isinstance(value,dict) or value.get('format')!=1 or [value.get(k) for k in ('scope','namespace','scene')]!=[scope,namespace,scene]
         or not isinstance(value.get('revision'),str)):
         raise ValueError('Invalid recognition publication queue entry.')
     return value
@@ -142,15 +163,18 @@ def snapshot(db,scope,namespace,scene,config=None):
 
 def plan(db,scope,namespace,config,scenes=()):
     chosen=set(scenes);items=[]
-    for row in db.execute('SELECT key,value FROM metadata WHERE key LIKE ? ORDER BY key',(PREFIX+'%',)):
-        value=json.loads(row['value'])
+    for identifier, value in _requests(db):
+        if value is None:
+            items.append(dict(scene=None, key=identifier, status='blocked', origin='queue',
+                              reason='Invalid publication queue entry: ' + identifier))
+            continue
         if value.get('scope')!=scope or value.get('namespace')!=namespace:continue
         scene=value.get('scene')
         if chosen and scene not in chosen:continue
         entry=dict(scene=scene,revision=value.get('revision'),reasons=value.get('reasons',[]),status='blocked',origin='queue')
         try:
             queued=current(db,scope,namespace,scene)
-            if row['key']!=key(scope,namespace,scene):raise ValueError('Publication queue key is inconsistent.')
+            if identifier!=key(scope,namespace,scene):raise ValueError('Publication queue key is inconsistent.')
             if queued['policy']!=matching_policy(config):
                 raise ValueError('Publication policy changed; run recognition for this scene first.')
             if queued.get('body')!=body_policy(config):
@@ -158,7 +182,7 @@ def plan(db,scope,namespace,config,scenes=()):
             item,people,signature=snapshot(db,scope,namespace,scene,config)
             if item['scan']!=queued['scan']:raise ValueError('Scene scan changed; run recognition first.')
             entry.update(status='ready',scan=item['scan'],people=people,signature=signature)
-        except (ValueError,TypeError,KeyError) as error:
+        except (ValueError,TypeError,KeyError,AttributeError) as error:
             entry['reason']=str(error)
         items.append(entry)
     queued={e['scene'] for e in items}
@@ -170,7 +194,7 @@ def plan(db,scope,namespace,config,scenes=()):
             entry.update(status='ready',scan=item['scan'],people=people,signature=signature)
         except (ValueError,TypeError,KeyError) as error:entry['reason']=str(error)
         items.append(entry)
-    return sorted(items,key=lambda e:int(e['scene']))
+    return sorted(items,key=lambda e:int(e['scene'] or 0))
 
 
 def discover(db,scope,namespace):

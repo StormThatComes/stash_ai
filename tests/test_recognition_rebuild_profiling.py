@@ -22,7 +22,7 @@ def test_profile_preserves_cold_replay_and_borrowed_sql_trace(tmp_path):
         selected = [dict(scene='1', scan=first), dict(scene='2', scan=second)]
         expected = rebuild_selected(state, selected, config)
         members = [tuple(row) for row in state.connection.execute('SELECT * FROM members ORDER BY observation')]
-        state.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%'")
+        state.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%' OR key LIKE 'identity-rebuild-cache:%'")
         state.connection.commit()
         trace, raw = [], state.connection
         raw.set_trace_callback(trace.append)

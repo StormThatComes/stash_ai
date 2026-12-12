@@ -200,9 +200,9 @@ def test_missing_nonfinite_and_inconsistent_timestamps_are_rejected(log):
 
 
 def test_negative_timeline_origin_and_only_rounding_at_zero_are_supported():
-    timing = scene_timing(b'  Duration: N/A, start: -2.0, bitrate: N/A\npts_time:-1.5', .5)
+    timing = scene_timing(b'  Duration: N/A, start: -2.0, bitrate: N/A\n[Parsed_showinfo_0 @ 0xabc] n:0 pts:-15 pts_time:-1.5', .5)
     assert timing['actual_seconds'] == .5 and timing['timeline_origin_seconds'] == -2
-    assert scene_timing(b'Duration: N/A, start: 0.000001, bitrate: N/A\npts_time:0', 0)[
+    assert scene_timing(b'Duration: N/A, start: 0.000001, bitrate: N/A\n[Parsed_showinfo_0] n:0 pts:0 pts_time:0', 0)[
         'actual_seconds'] == 0
 
 
