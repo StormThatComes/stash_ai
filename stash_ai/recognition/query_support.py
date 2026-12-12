@@ -39,7 +39,7 @@ class _Votes:
         self.prototypes.add(prototype)
 
 
-def cohorts(rows, config, *, key, prototype, minimum=None):
+def cohorts(rows, config, *, key, prototype, minimum=None, diagnostics=None):
     """Yield disjoint accepted IDs, with all original query voters in proof.
 
     Rows must be replayable, or a factory returning a fresh canonical stream.
@@ -89,6 +89,9 @@ def cohorts(rows, config, *, key, prototype, minimum=None):
             if len(votes.times) >= required(family):
                 output.append(QuerySupport(family, tuple(votes.ids), tuple(votes.ids),
                                            tuple(sorted(votes.prototypes)), len(votes.times)))
+        if diagnostics is not None:
+            for values in unfinished.values():
+                _diagnose(diagnostics, [r for r, _, _ in values], required(family))
         combined = Votes()
         for votes in exact.values():
             combined.update(votes.times)
@@ -150,6 +153,8 @@ def cohorts(rows, config, *, key, prototype, minimum=None):
                     votes.add(witness, prototype(witness))
                     if len(votes.times) >= required(family):
                         break
+            if diagnostics is not None and len(votes.times) < required(family):
+                _diagnose(diagnostics, [r for r, _ in targets], required(family), votes)
             if len(votes.times) >= required(family):
                 identifiers = tuple(r['id'] for r, _ in targets)
                 output.append(QuerySupport(family, identifiers, tuple(votes.ids),
@@ -163,6 +168,26 @@ def cohorts(rows, config, *, key, prototype, minimum=None):
     yield from output
 
 
-def eligible(rows, config, *, key, prototype, minimum=None):
-    return {i for cohort in cohorts(rows, config, key=key, prototype=prototype, minimum=minimum)
+def _diagnose(output, rows, minimum, votes=None):
+    from .independent_evidence import representatives, stamp, unit
+    chosen = representatives(rows)
+    kept = {row['id'] for row in chosen}
+    times = {stamp(row) for row in chosen}
+    pixels = {unit(row) for row in chosen}
+    count = len(votes.times) if votes else len(chosen)
+    dropped = []
+    for row in rows:
+        if row['id'] not in kept and len(dropped) < 8:
+            pixel = unit(row)
+            dropped.append(dict(observation=row['id'], same_time=stamp(row) in times,
+                                same_pixels=pixel in pixels and pixel[1] != 'time'))
+    evidence = dict(independent_support=count, minimum_query_support=minimum,
+                    duplicate_examples=dropped, duplicate_count=len(rows)-len(chosen))
+    for row in rows:
+        if output.get(row['id'], {}).get('independent_support', -1) < count:
+            output[row['id']] = evidence
+
+
+def eligible(rows, config, *, key, prototype, minimum=None, diagnostics=None):
+    return {i for cohort in cohorts(rows, config, key=key, prototype=prototype, minimum=minimum, diagnostics=diagnostics)
             for i in cohort.observations}

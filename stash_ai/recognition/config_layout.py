@@ -123,7 +123,8 @@ _GROUPS = (
     ('execution.rebuild.face', 'clustering', 'reference_mb=max_reference_bytes'),
     ('execution.rebuild.body', 'sapiensid.execution',
      'max_candidate_pairs max_witness_comparisons reference_mb=reference_bytes witness_cache_mb=witness_cache_bytes plan_mb=plan_bytes'),
-    ('execution.solver', 'execution', 'strict=solver_strict stop_on_stagnation=solver_stop_on_stagnation compare_scene_strategies=solver_compare_scene_strategies'),
+    ('execution.solver', 'execution', 'initial_scenes=solver_initial_scenes maximum_scenes=solver_maximum_scenes '
+     'defer_window=solver_defer_window strict=solver_strict stop_on_stagnation=solver_stop_on_stagnation compare_scene_strategies=solver_compare_scene_strategies'),
     ('execution.portraits', 'execution',
      'cpu_threads=portrait_cpu_threads faceocc_batch_size=portrait_faceocc_batch_size '
      'ranking_cache_mb=portrait_ranking_cache_bytes prefetch=prefetch_portraits'),

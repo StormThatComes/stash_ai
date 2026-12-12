@@ -68,6 +68,7 @@ def defaults():
                                  'face_isolation': 5., 'neutral_expression': 0., 'closed_mouth': 0., 'open_mouth': 0., 'open_eyes': 0.}},
         'execution': {'host_memory_bytes': 0, 'pmpose_precision': 'fp32', 'sam_precision': 'fp32', 'profile_cuda_every': 0, 'sam_frame_batch_size': 4, 'sam_prompt_batch_size': 8, 'refinement_queue_bytes': 134217728, 'pmpose_fused_flip': True, 'retained_memory_bytes': 17179869184, 'model_bytes_cache_bytes': 536870912, 'solver_compare_scene_strategies': False, 'solver_strict': True, 'solver_stop_on_stagnation': False, 'cpu_residency_bytes': 0, 'disk_total_bytes': 0, 'disk_free_bytes': 0, 'rebuild_storage': 'disk', 'rebuild_sqlite_cache_bytes': 67108864, 'rebuild_scratch_bytes': 274877906944, 'rebuild_scratch_directory': None, 'rfdetr_precision': 'fp32', 'vitpose_precision': 'fp32', 'vitpose_device_decode': False, 'sapiens_precision': 'fp32', 'sapiens_device_decode': False, 'sapiens_coco17_head': False, 'sequential_scene_batch_size': 1, 'gpu_model_policy': 'phase', 'log_vram': True,
                       'rebuild_parallel_scenes': True, 'rebuild_nomination_device': 'cpu', 'rebuild_cohort_backend': 'threads', 'rebuild_workers': 1, 'rebuild_native_threads': 1,
+                      'solver_initial_scenes': 4, 'solver_maximum_scenes': 8, 'solver_defer_window': 4,
                       'rebuild_queue_bytes': 67108864,
                       'detector_batch_size': 1, 'scan_cpu_workers': 4, 'scan_queue_bytes': 268435456, 'recognizer_batch_size': 1, 'kim_batch_size': 1,
                       'inference_cache_bytes': 0, 'sprite_cache_bytes': 1073741824, 'media_cache_bytes': 1073741824, 'portrait_ranking_cache_bytes': 16777216, 'prefetch_scene_depth': 3,
@@ -275,6 +276,12 @@ def validate(data, *, detection_preview=False):
         _number(data['clustering'][name], 'clustering.' + name, 0, 1)
     if type(data['clustering']['auxiliary_matching']) is not bool:
         raise ValueError('clustering.auxiliary_matching must be boolean.')
+    for key in ('solver_initial_scenes', 'solver_maximum_scenes', 'solver_defer_window'):
+        value = data['execution'][key]
+        if type(value) is not int or not 1 <= value <= 256:
+            raise ValueError(f'execution.{key} must be an integer in 1..256.')
+    if data['execution']['solver_initial_scenes'] > data['execution']['solver_maximum_scenes']:
+        raise ValueError('execution.solver_initial_scenes exceeds execution.solver_maximum_scenes.')
     if type(data['execution']['solver_strict']) is not bool:
         raise ValueError('execution.solver_strict must be boolean.')
     if type(data['execution']['solver_stop_on_stagnation']) is not bool:

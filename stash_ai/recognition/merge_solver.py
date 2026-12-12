@@ -200,7 +200,10 @@ def solve(config, goals, db, *, maximum=500, progress=None, checkpoint=None, res
                         search=dict(executed=0, attempted=0, restored_trials=0, failed_trials=0, max_trials=maximum,
                     stop_reason='strict_config_budget'))
     with file_stage('Validate solver checkpoint', boundary=True), heartbeat('initialization', progress, 'Validate solver checkpoint'):
-        journal = Journal(checkpoint, fingerprint(input_config,goals,db,dict(maximum=maximum,strict=strict,stop_on_stagnation=stop_on_stagnation,goal_first=goal_first,sampler=sampler_metadata,yaml_mode=yaml_mode,outside_limits=outside_limits,feasibility_trials=feasibility_trials,targeted_trials=targeted_trials,compare_anchor_rules=compare_anchor_rules,**({'scene_strategies':3} if compare_scene_strategies else {}),execution=runtime.signature() if runtime else None)),
+        journal = Journal(checkpoint, fingerprint(input_config,goals,db,dict(maximum=maximum,strict=strict,stop_on_stagnation=stop_on_stagnation,goal_first=goal_first,
+                    goal_first_limits=([input_config.data['execution']['solver_'+k] for k in
+                        ('initial_scenes','maximum_scenes','defer_window')] if goal_first else None),
+                    sampler=sampler_metadata,yaml_mode=yaml_mode,outside_limits=outside_limits,feasibility_trials=feasibility_trials,targeted_trials=targeted_trials,compare_anchor_rules=compare_anchor_rules,**({'scene_strategies':3} if compare_scene_strategies else {}),execution=runtime.signature() if runtime else None)),
                           resume=resume,winner=winner_writer) if checkpoint else None
     budget_history = journal.budgets if journal else (maximum,)
     initial_budget = budget_history[0] - int(compare_input)

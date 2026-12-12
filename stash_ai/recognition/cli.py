@@ -299,6 +299,8 @@ def parser(*, parser_class=RecognitionParser):
         help='Browse original VTT cues and run face/pose detection on demand in a desktop window.')
     desktop.add_argument('--scene-id', type=stash_id, help='Optional initial scene to preview.')
     desktop.add_argument('--face-config', type=Path, help='Recognition YAML; default facial_recognition.yml.')
+    desktop.add_argument('--labelled-cues', type=Path, help='Run a labelled A/B comparison using this JSON list.')
+    desktop.add_argument('--comparison-dir', type=Path, help='New private directory for A/B panels and scores.')
     desktop.add_argument('--compare-config', type=Path, help='Open Configuration B from a second YAML.')
     desktop.add_argument('--device', choices=('cuda', 'cpu', 'auto'), help='Override detector execution device.')
     portraits = commands.add_parser('portraits', allow_abbrev=False,
@@ -526,6 +528,9 @@ def _execute(args, config, services):
         from .detection_audit import execute
         return execute(args, config, services=services)
     if args.command == 'tune-detection':
+        if args.labelled_cues or args.comparison_dir:
+            from .detection_comparison import execute
+            return execute(args, config, services=services)
         try:
             from .tune_window import execute
         except ImportError as error:

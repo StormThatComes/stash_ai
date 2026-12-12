@@ -36,6 +36,13 @@ def test_resume_preserves_deferred_order_and_only_full_trials_can_win(tmp_path, 
     with _open_readonly(config.database) as db:
         initial = solve(config, goals, db, progress=interrupt, **options)
         assert initial['interrupted']
+        from dataclasses import replace
+        from stash_ai.recognition.config import plain
+        for key in ('initial_scenes', 'maximum_scenes', 'defer_window'):
+            data = plain(config.data)
+            data['execution']['solver_' + key] += 1
+            with pytest.raises(ValueError, match='incompatible'):
+                solve(replace(config, data=data), goals, db, resume=True, **options)
         resumed = solve(config, goals, db, resume=True, **options)
         repeated = solve(config, goals, db, resume=True, **options)
         with pytest.raises(ValueError, match='incompatible'):

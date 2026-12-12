@@ -8,7 +8,15 @@ version: 2
 # Recognition YAML layout. Use 2 for this schema.
 
 execution:
-  # Model locations, concurrency and resource budgets by stage.
+  # Override resource budgets and goal screening for solver runs.
+  solver:
+    # Optional local screening before full replays.
+    initial_scenes: 4
+    # Number of scenes in the first local panel, up to maximum_scenes.
+    maximum_scenes: 8
+    # Largest local panel before a full trial. Range 1..256.
+    defer_window: 4
+    # Revisit pending configurations within this many trials. Range 1..256.
   rebuild:
     # Identity rebuild workers, checkpoints and working memory.
     workers: 1

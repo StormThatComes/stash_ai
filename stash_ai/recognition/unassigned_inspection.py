@@ -12,7 +12,18 @@ from .scene_inspection import UnassignedReader, _unassigned_query
 
 
 class ScopeUnassignedReader:
-    def __init__(self, config, scope=None):
+    def __init__(self, config, scope=None, *, scene='', minimum=None, metric='', max_gap=None):
+        import math
+        if scene and (not scene.isascii() or not scene.isdecimal()):
+            raise ValueError('Enter one numeric scene ID.')
+        if metric not in ('', 'motion', 'defocus', 'blur', 'missing'):
+            raise ValueError('Unknown Kim metric.')
+        for limit in (minimum, max_gap):
+            if limit is not None and (not math.isfinite(limit) or limit < 0):
+                raise ValueError('Limits must be finite and nonnegative.')
+        if max_gap is not None and (metric in ('', 'missing') or max_gap > 1):
+            raise ValueError('Choose a Kim metric and enter a maximum excess in 0..1.')
+        self.scene, self.minimum, self.metric, self.max_gap = scene, minimum, metric, max_gap
         self.config, self.scope = config, scope
         self.namespace = namespace(config)
         self._scene_counts = None
@@ -30,11 +41,59 @@ class ScopeUnassignedReader:
         queries, args = [], []
         for kind in kinds:
             query, params = _unassigned_query(kind, self.config, scope=scope)
+            if self.minimum is not None or self.metric:
+                query, params = self._quality(kind, query, params)
+            if self.scene:
+                query = 'SELECT * FROM (' + query + ') WHERE scene=?'
+                params.append(self.scene)
             queries.append(query)
             args.extend(params)
         observations = ' UNION ALL '.join(queries)
         return ("SELECT u.*, CASE WHEN state='withheld' THEN reason END AS withheld_reason "
                 'FROM (' + observations + ') u'), args
+
+    def _quality(self, kind, query, params):
+        from .kim_policy import METHOD
+        table = TABLES[kind][0]
+        path = '$' if kind == 'face' else '$.quality'
+        settings = self.config.data['detection'] if kind == 'face' else self.config.data['sapiensid']['collection']
+        def number(name):
+            field = f"q.quality,'{path}.{name}'"
+            return f"CASE WHEN json_valid(q.quality) THEN CASE WHEN json_type({field}) IN ('real','integer') THEN json_extract({field}) END END"
+        columns = number('sharpness') + ' AS sharpness'
+        checks = []
+        values = []
+        if self.minimum is not None:
+            checks.append('sharpness >= ?')
+            values.append(self.minimum)
+        if self.metric:
+            value = number('kim_blur.' + ('blur' if self.metric == 'missing' else self.metric))
+            complete = ' AND '.join(f"({number('kim_blur.' + name)}) BETWEEN 0 AND 1"
+                                    for name in ('sharp', 'motion', 'defocus', 'blur'))
+            columns += (f", CASE WHEN json_valid(q.quality) THEN CASE WHEN json_extract(q.quality,'{path}.kim_blur.method')=? "
+                        f"AND json_extract(q.quality,'{path}.kim_blur.status')='measured' AND {complete} "
+                        f"THEN ({value}) END END AS measured")
+            params = [METHOD, *params]
+            if self.metric == 'missing':
+                checks.append('measured IS NULL')
+            else:
+                cap = settings.get('max_kim_' + self.metric, 0)
+                columns += f', ({value}) - ? AS gap'
+                params.insert(1, cap)
+                # Compare the selected excess only. Prefer rows with no other
+                # active Kim failure before sorting on that single score.
+                others = [name for name in ('motion', 'defocus', 'blur')
+                          if name != self.metric and settings.get('max_kim_' + name)]
+                more = ' OR '.join(f"({number('kim_blur.' + name)}) > ?" for name in others) or '0'
+                columns += f', ({more}) AS other_kim_failure'
+                params[2:2] = [settings['max_kim_' + name] for name in others]
+                checks.append('measured IS NOT NULL AND ? > 0 AND gap > 0')
+                values.append(cap)
+                if self.max_gap is not None:
+                    checks.append('gap <= ?')
+                    values.append(self.max_gap)
+        sql = f'SELECT * FROM (SELECT base.*, {columns} FROM ({query}) base JOIN {table} q ON q.id=base.id)'
+        return sql + ' WHERE ' + ' AND '.join(checks), [*params, *values]
 
     def _counts(self, db, revision):
         # Both the counts and the rows on a page must describe the same snapshot.
@@ -74,6 +133,17 @@ class ScopeUnassignedReader:
         revision = stamp(self.config.database)
         with closing(open_readonly(self.config.database)) as db:
             scope, kinds, counts = self._counts(db, revision)
+            if self.metric or self.minimum is not None:
+                query, args = self._query(scope, (kind,) if kind in kinds else kinds)
+                query = 'SELECT * FROM (' + query + ') WHERE 1'
+                for column, value in (('kind', kind), ('state', state), ('withheld_reason', reason)):
+                    if value is not None:
+                        query += ' AND ' + column + '=?'
+                        args.append(value)
+                order = 'other_kim_failure,gap,' if self.metric and self.metric != 'missing' else ''
+                rows = db.execute(query + ' ORDER BY ' + order + 'sharpness DESC,length(scene),scene,cue,kind,id LIMIT ? OFFSET ?',
+                                  (*args, PAGE_SIZE + 1, offset)).fetchall()
+                return [dict(row) for row in rows[:PAGE_SIZE]], len(rows) > PAGE_SIZE
             # Skip whole scenes using their counts. Only sort observations in
             # the scenes that contribute to this page (including its lookahead).
             scenes, size = [], 0

@@ -17,6 +17,13 @@ class BuilderParser(RecognitionParser):
 
 
 OPTIONS = {
+    'goal-policy': 'Goal policy', 'physical-pair': 'Pairs FACE:BODY (space separated)',
+    'include-performer-track': 'Tracks PERFORMER:BODY (spaces)',
+    'solver-validation': 'Holdout validation JSON',
+    'max-outside-coverage-loss': 'Max outside coverage loss',
+    'max-outside-split-pairs': 'Max outside split pairs',
+    'max-outside-joined-pairs': 'Max outside joined pairs',
+    'max-new-outsider-observations': 'Max new outside observations',
     'max-trials': 'Total trial budget', 'solver-cpus': 'CPU budget', 'solver-trials': 'Parallel trials',
     'solver-memory-mb': 'Memory budget (MiB)', 'checkpoint': 'Checkpoint', 'output': 'JSON report',
     'yaml-output': 'Output YAML', 'yaml-mode': 'YAML export mode',
@@ -154,7 +161,11 @@ class Plan:
             args.extend(('--complete-cast-scenes', self.complete_cast_scenes))
         for key, value in self.options.items():
             if value:
-                args.extend(('--' + key, value))
+                repeat = key in ('physical-pair', 'include-performer-track')
+                for item in value.split() if repeat else [value]:
+                    if repeat and (item.count(':') != 1 or not all(item.split(':'))):
+                        raise ValueError(f'Expected two identifiers separated by a colon for {key}.')
+                    args.extend(('--' + key, item))
         if self.goal_first:
             args.append('--solver-goal-first')
         if self.resume:
