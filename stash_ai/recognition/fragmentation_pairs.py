@@ -1,0 +1,286 @@
+"""Measure manual links and counterexamples against one frozen catalogue."""
+from collections import Counter, defaultdict
+from itertools import combinations, product
+
+from . import body_global, global_views, hybrid_evidence
+from .clustering import _groups, core_floor, matching_policy
+from .fragmentation_records import numbers, numeric, obs, person
+from .fragmentation_report import _local_pair, _strict_scene_counts
+from .inspection_runtime import check_cancelled
+from .merge_report_policy import _planner_config
+from .pose_policy import restricted
+from .reference_compatibility import fallback_sql
+from .reference_usage import ReferenceUsage
+from .resource_errors import ResourceLimit
+from .scanning import scan_identity
+from .solver_measurement_budget import measure
+from .strict_partition import summary_views
+
+
+def component(row):
+    rival = row.get('nearest_rival')
+    if isinstance(rival, dict):
+        rival = dict(identity=person(rival.get('identity')), rival=person(rival.get('rival')),
+                     **numbers(rival, ('gap', 'score', 'internal_score')))
+    elif not numeric(rival) or rival == -1:
+        rival = None
+    return dict(people=[person(p) for p in row['people']], outcome=row['outcome'], nearest_rival=rival,
+                blockers=row.get('blockers') or ([row['blocker']] if row.get('blocker') else []),
+                **numbers(row, ('ambiguity_margin', 'minimum_supported_degree', 'required_degree')))
+
+
+def index_views(views):
+    result = defaultdict(list)
+    for view in views:
+        result[view.group.identifier].append(view)
+    return result
+
+
+def strongest_other_groups(cores, focus):
+    """Mean of cross-cosines equals dot product of unnormalised sample means."""
+    import numpy as np
+    ids = sorted(set(cores).intersection(focus))
+    if len({focus[p] for p in ids}) < 2:
+        return set()
+    centres = np.stack([np.mean(cores[p][0].examples, axis=0, dtype='float64') for p in ids])
+    labels = np.array([focus[p] for p in ids])
+    pairs = set()
+    for i, owner in enumerate(ids):
+        check_cancelled()
+        scores = centres @ centres[i]
+        scores[labels == labels[i]] = -np.inf
+        pairs.add(tuple(sorted((owner, ids[int(scores.argmax())]))))
+    return pairs
+
+
+def extremes(x, y):
+    """Keep the two witness pairs that bound a strict comparison, without vectors."""
+    import numpy as np
+    left = list(zip(x.support, x.examples, strict=True))
+    right = list(zip(y.support, y.examples, strict=True))
+    low, high = None, None
+    for (a, first), (b, second) in product(left, right):
+        entry = float(np.dot(first, second)), a, b
+        low = min(entry, low or entry)
+        high = max(entry, high or entry)
+    return {name: dict(score=score, observations=[obs(a), obs(b)])
+            for name, (score, a, b) in (('weakest', low), ('strongest', high))}
+
+
+class Comparisons:
+    def __init__(self, db, config, scope, namespace, focus):
+        self.db, self.config, self.focus = db, config, focus
+        self.coverage, self.components, self.membership = {}, {}, {}
+        self.local_counts = {}
+        self.policy = matching_policy(config)
+        self.cores, self.views, self.hybrid, self.body = {}, {}, {}, {}
+        if not focus:
+            return
+
+        clustering = config.data['clustering']
+        scan_policy = scan_identity(config, namespace)
+        usage = ReferenceUsage(clustering['max_reference_bytes'])
+
+        def strict():
+            groups = _groups(db, scope, namespace, clustering, usage=usage, scan_policy=scan_policy,
+                             compatibility=fallback_sql(db, config, namespace))
+            return summary_views(groups, usage)
+
+        def views():
+            return global_views.catalogue(db, config, scope, namespace, usage=usage,
+                                          scan_policy=scan_policy, complete=True)
+
+        enabled = clustering['anchor_view_matching'] and restricted(clustering)
+
+        def prepare(name, load):
+            try:
+                bank = load()
+            except ValueError as error:
+                # ReferenceUsage predates the solver's typed budget exceptions.
+                if usage.resident > usage.limit:
+                    raise ResourceLimit('Face reference budget exceeded.') from error
+                raise
+            plans = global_views.consolidation_plan(db, bank, _planner_config(config, name),
+                        focus=focus, subcomponents=name != 'strict_core') if enabled else ()
+            self.register(name, plans)
+            return index_views(v for v in bank if v.group.identifier in focus)
+
+        for name, load in (('strict_core', strict), ('confirmed_views', views)):
+            check_cancelled()
+            if name == 'confirmed_views' and not enabled:
+                self.coverage[name] = dict(enabled=False)
+                continue
+            result = self.optional(name, lambda: prepare(name, load))
+            self.coverage[name]['planner_enabled'] = enabled
+            if name == 'strict_core':
+                self.cores = result
+            else:
+                self.views = result
+
+        for name, report in (('hybrid', hybrid_evidence.report), ('body_global', body_global.report)):
+            check_cancelled()
+            if name == 'hybrid' and not self.coverage['strict_core']['complete']:
+                self.coverage[name] = dict(enabled=config.data['sapiensid']['enabled'], complete=False,
+                                           reason='strict_references_unavailable')
+                continue
+            result = self.optional(name, lambda: report(db, config, scope, namespace, focus=focus))
+            if not result.get('enabled'):
+                if self.coverage[name]['complete']:
+                    self.coverage[name] = dict(enabled=False)
+                continue
+            self.register(name, result['decisions'])
+            for row in result['pairs']:
+                a, b = row['people'] if name == 'body_global' else (row['left'], row['right'])
+                if a not in focus or b not in focus:
+                    continue
+                pair = tuple(sorted((a, b)))
+                support = row['support'] if a < b else row['support'][::-1]
+                hybrid = config.data['sapiensid']['matching']
+                item = dict(support=support, blockers=row['blockers'], face_floor=hybrid['face_floor'])
+                if name == 'body_global':
+                    policy = config.data['sapiensid']['global_matching']
+                    item.update(numbers(row, ('score', 'minimum', 'face_minimum')))
+                    item.update(numbers(policy, ('min_support', 'match_threshold', 'cohesion_threshold', 'ambiguity_margin')))
+                    if 'score' in item:
+                        item['match_margin'] = item['score'] - policy['match_threshold']
+                    if 'minimum' in item:
+                        item['cohesion_margin'] = item['minimum'] - policy['cohesion_threshold']
+                    self.body[pair] = item
+                else:
+                    item.update(numbers(hybrid, ('min_support', 'person_threshold', 'ambiguity_margin')))
+                    item.update(cooccurring=row['cooccurring'], face=numbers(row['face'] or {}, ('mean', 'minimum')),
+                                body=numbers(row['person'] or {}, ('mean', 'minimum')))
+                    for kind, floor in (('face', 'face_floor'), ('body', 'person_threshold')):
+                        if 'minimum' in item[kind]:
+                            item[kind]['margin'] = item[kind]['minimum'] - hybrid[floor]
+                    self.hybrid[pair] = item
+
+    def optional(self, name, load):
+        status = {}
+        result = measure(load, {}, status)
+        self.coverage[name] = dict(enabled=True, complete=status['complete'])
+        if not status['complete']:
+            self.coverage[name]['reason'] = 'diagnostic_resource_limit'
+        return result
+
+    def register(self, name, plans):
+        self.components[name] = []
+        self.membership[name] = defaultdict(list)
+        for row in plans:
+            targets = self.focus.keys() & set(row['people'])
+            if not targets:
+                continue
+            index = len(self.components[name])
+            self.components[name].append(component(row))
+            for p in targets:
+                self.membership[name][p].append(index)
+
+    def references(self):
+        return {person(p): dict(strict=[obs(i) for v in self.cores.get(p, ()) for i in v.support],
+                    views=[dict(medoid=obs(v.medoid), support=v.support_count,
+                                witnesses=[obs(i) for i in v.support]) for v in self.views.get(p, ())])
+                for p in self.focus}
+
+    def face_pair(self, a, b, *, strict):
+        bank = self.cores if strict else self.views
+        left, right = bank.get(a, ()), bank.get(b, ())
+        if not left or not right:
+            return dict(blockers=['no_eligible_references'], references=[len(left), len(right)])
+        clustering = self.config.data['clustering']
+        settings = self.config.data['recognition']
+        cohesion = clustering['cohesion_threshold' if strict else 'view_cohesion_threshold']
+        def evidence():
+            for x, y in product(left, right):
+                check_cancelled()
+                proof = global_views.cohort_evidence(self.db, x, y, self.config)
+                yield proof, x, y
+        proof, x, y = min(evidence(), key=lambda p: (len(p[0]['blockers']), -p[0]['match_score'], p[0]['medoids']))
+        minimum, mean, threshold = (proof[k] for k in ('minimum_cross_similarity', 'mean_cross_similarity', 'threshold'))
+        result = dict(comparisons=len(left)*len(right), medoids=[obs(i) for i in proof['medoids']],
+                      support=proof['support'], required_support=1 if strict else settings['min_merge_support'],
+                      score=proof['match_score'], minimum=minimum, mean=mean, match_threshold=threshold,
+                      cohesion_threshold=cohesion, match_margin=proof['match_score']-threshold,
+                      mean_margin=mean-threshold, cohesion_margin=minimum-cohesion,
+                      cooccurring=proof['cooccurring'], blockers=proof['blockers'])
+        if min(len(x.examples), len(y.examples)) >= 2 and clustering['anchor_view_matching']:
+            result['internal_floor'] = min(core_floor(v.examples, threshold) for v in (x, y))
+        if proof['cooccurring']:
+            result['copresence_floor'] = max(threshold, settings['cooccurrence_merge_threshold'])
+        if strict:
+            result.update(extremes(x, y))
+        return result
+
+    def compare(self, a, b, relation, scenes):
+        check_cancelled()
+        a, b = sorted((a, b))
+        common = sorted(scenes[a].keys() & scenes[b].keys(), key=int)
+        result = dict(people=[person(a), person(b)], groups=[self.focus[a], self.focus[b]],
+                      relation=relation, shared_scenes=common,
+                      scene_relation=('missing_current_members' if not scenes[a] or not scenes[b] else
+                                      'same_scene' if common else 'cross_scene_only'))
+        for name, coverage in self.coverage.items():
+            if not coverage['enabled'] or not coverage['complete']:
+                continue
+            if name in ('strict_core', 'confirmed_views'):
+                proof = self.face_pair(a, b, strict=name == 'strict_core')
+            else:
+                proof = (self.body if name == 'body_global' else self.hybrid).get((a, b))
+            index = self.membership[name]
+            shared = sorted(set(index[a]) & set(index[b]))
+            decisions = [self.components[name][i] for i in shared]
+            result[name] = dict(proof or dict(measurement='not_retained_or_not_nominated'),
+                                shared_components=shared,
+                                component_blockers=sorted({b for d in decisions for b in d['blockers']}),
+                                planned_merge=any(d['outcome']=='merge' for d in decisions)
+                                if coverage.get('planner_enabled', True) else None)
+        core = result.get('strict_core', {})
+        if common and 'mean' in core:
+            pair = dict(cross_mean=core['mean'], cross_minimum=core['minimum'], co_present_observed=core['cooccurring'])
+            local = {}
+            for scene in common:
+                if scene not in self.local_counts:
+                    self.local_counts[scene] = _strict_scene_counts(self.db, scenes[a][scene], self.policy,
+                                                                   self.config.data['clustering'])
+                check = _local_pair(pair, a, b, self.config, self.local_counts[scene])
+                check.pop('note')
+                local[scene] = check
+            result['local_screen'] = local
+        return result
+
+    def rows(self, scenes):
+        by_group = defaultdict(list)
+        for p, label in self.focus.items():
+            by_group[label].append(p)
+        for members in by_group.values():
+            for a, b in combinations(members, 2):
+                yield self.compare(a, b, 'same_person_goal', scenes)
+        controls = strongest_other_groups(self.cores, self.focus)
+        for pairs, score in ((self.body, lambda p: p.get('score')),
+                             (self.hybrid, lambda p: p['body'].get('mean'))):
+            nearest = {}
+            for (a, b), proof in pairs.items():
+                value = score(proof)
+                if self.focus[a] != self.focus[b] and value is not None:
+                    for p in (a, b):
+                        nearest[p] = max(nearest.get(p, (-float('inf'), ())), (value, (a, b)))
+            controls.update(pair for _, pair in nearest.values())
+        for a, b in sorted(controls):
+            yield self.compare(a, b, 'different_group_control', scenes)
+
+
+def pair_counts(summary, affected, row):
+    counts = summary.setdefault(row['relation'], Counter())
+    counts['pairs'] += 1
+    counts[row['scene_relation']] += 1
+    for route in ('strict_core', 'confirmed_views', 'hybrid', 'body_global'):
+        if route in row:
+            proof = row[route]
+            for reason in set(proof.get('blockers', ())).union(proof['component_blockers']):
+                key = route+'.'+reason
+                counts[key] += 1
+                if row['relation'] == 'same_person_goal':
+                    affected[key].add(row['groups'][0])
+            if proof.get('planned_merge'):
+                counts[route+'.planned_merge'] += 1
+            if proof.get('measurement'):
+                counts[route+'.unmeasured'] += 1

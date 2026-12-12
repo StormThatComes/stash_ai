@@ -91,6 +91,7 @@ measure changes in actual assignments.
 | Refresh portraits, change crop policy or apply names | [Portraits and names](recognition/portraits.md) |
 | Export identity evidence or inspect fragmentation | [Reports and exports](recognition/reports.md) |
 | Tune parameters against explicit performer sets | [Solver](recognition/solver.md) · [JSON report](recognition/solver-report.md) |
+| Review manual groups and recognition decisions without images | [Fragmentation ZIP](recognition/reports.md#review-builder-groups-against-recognition-runs) |
 | Run concurrent solver trials | [Parallel solver](recognition/solver-parallel.md) |
 | Inspect, prune or compact the recognition database | [State and maintenance](recognition/storage.md) |
 | Diagnose slow runs, memory or recovery | [Execution](recognition/performance.md) · [Portrait performance](recognition/portrait-performance.md) |

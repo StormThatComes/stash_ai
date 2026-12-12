@@ -72,6 +72,8 @@ Enable **Show body masks** above the samples to highlight the selected person's 
 
 **Settings…** controls the trial and resource budgets, goal-first screening, checkpoint/resume, report path and full or diff YAML export. **Save draft…** stores the editable goals and settings in a JSON file for the current catalogue. You can save a split while still picking its examples. **Copy command** checks the goals against retained evidence and copies the command for PowerShell or Bash. Run it from the repository directory when ready.
 
+Choose **Export fragmentation…** to review your merge groups against retained run decisions before running the solver. The [text-only ZIP](reports.md#review-builder-groups-against-recognition-runs) includes the current plan, even if you have unsaved edits. With no merge or split goals the button reads **Export latest run…** and exports the last retained rebuild without labels.
+
 ## Split a performer containing different people
 
 Use `--split-performer` when an existing Stash performer groups observations
