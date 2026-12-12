@@ -72,3 +72,63 @@ def test_batch_order_oom_and_cache_reuse(tmp_path):
     with inference_cache.scope(cfg):
         assert model.measure_many(entries) == first
     assert not calls
+
+
+def test_benchmark_checks_masks_order_and_thresholds(tmp_path):
+    torch = pytest.importorskip('torch')
+    from benchmarks.benchmark_kim_batches import compare
+    from stash_ai.recognition import kim_blur
+    from stash_ai.recognition.config import load
+    path = tmp_path / 'fixture.yml'
+    path.write_text('version: 2\n')
+    config = load(path, device='cpu')
+    model = kim_blur.Estimator(config)
+    model.device = 'cpu'
+    model.model = lambda x: x / 255.
+    report = compare(model, 4, 1)
+    assert report['geometry_changes'] == report['configured_decision_changes'] == 0
+    assert report['boundary_decision_changes'] == report['max_absolute_drift'] == 0
+    assert report['grouped']['peak_allocated_bytes'] is None
+    assert model.config is config
+
+
+def test_changed_caps_replay_agrees_with_a_fresh_scan_in_both_directions(tmp_path):
+    torch = pytest.importorskip('torch')
+    from tests.helpers.recognition import Backend, MediaClient
+    from tests.test_recognition_scanning import config
+    from stash_ai.recognition import inference_cache, kim_blur
+    from stash_ai.recognition.media import SpriteInput
+    from stash_ai.recognition.scanning import scan_scene
+    base = config(tmp_path)
+    media = MediaClient(count=1)
+    forwards = []
+
+    def infer(rgb):
+        forwards.append(len(rgb))
+        return torch.full_like(rgb, .25)
+
+    def scan(name, cap):
+        cfg = replace(base, database=tmp_path / name, data=plain(base.data))
+        cfg.data['execution']['inference_cache_bytes'] = 2**20
+        cfg.data['models']['device'] = 'cpu'
+        cfg.data['detection'].update(measure_kim_blur=True, max_kim_motion=cap)
+        backend = Backend()
+        model = backend.kim_blur = kim_blur.Estimator(cfg)
+        model.device, model.model = torch.device('cpu'), infer
+        with FaceDatabase(cfg.database) as state, SpriteInput(media, media.scene, cfg) as source, inference_cache.scope(cfg):
+            identifier, reused = scan_scene(state, 'scope', media.scene, cfg, 'ns', source, lambda: backend)
+            assert not reused
+            row = state.connection.execute('SELECT rejected, embedding, quality FROM observations WHERE scan=?',
+                                           (identifier,)).fetchone()
+            return row['rejected'], row['embedding'], json.loads(row['quality'])['kim_blur'], backend.calls
+
+    assert scan('warm.db', .4)[3] == 1
+    assert forwards == [1]
+    strict = scan('warm.db', .2)
+    loose = scan('warm.db', .3)
+    assert forwards == [1]
+    assert strict[0] == 'face_kim_motion' and strict[3] == 0
+    assert loose[0] is None and loose[1] and loose[3] == 1
+    assert strict == scan('strict.db', .2)
+    assert loose == scan('loose.db', .3)
+    assert forwards == [1, 1, 1]

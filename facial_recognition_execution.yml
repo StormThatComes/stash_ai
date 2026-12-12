@@ -87,8 +87,9 @@ execution:
     # Face detection microbatch; native batching only for compatible dynamic ONNX models, otherwise serial.
     # Range: 1..16.
     recognizer_batch_size: 8
-    kim_batch_size: 4  # 1..16, equal padded shapes only
     # Face embedding microbatch size (1..32); static ONNX models still run one at a time.
+    kim_batch_size: 1
+    # Maximum equal-shape Kim crops per forward pass, 1..16. Set to 1 for serial inference.
     prefetch_frames: 16
     # Decoded CPU frames queued ahead of inference; 0 disables frame prefetch. Range: 0..128.
     prefetch_scenes: true
