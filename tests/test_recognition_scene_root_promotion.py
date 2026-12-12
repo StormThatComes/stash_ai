@@ -51,7 +51,7 @@ def test_one_strict_look_with_two_source_scenes_can_promote_once(tmp_path):
         # The newly recovered 88-degree look cannot train a second generation.
         assert all(float(v.group.samples[0]@appearance(65))>.999 for v in promoted(db,config))
         before=dict(db.connection.execute('SELECT observation,person FROM members'))
-        db.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%'");db.connection.commit()
+        db.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%' OR key LIKE 'identity-rebuild-cache:%'");db.connection.commit()
         rebuild_selected(db,selected,config)
         assert dict(db.connection.execute('SELECT observation,person FROM members'))==before
         assert all(v.promotion['generation']==1 for v in promoted(db,config))

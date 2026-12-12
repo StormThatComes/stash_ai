@@ -36,7 +36,7 @@ def test_supported_strict_appearance_recovers_queries_and_replays(tmp_path,enabl
             assert all(r[2]['reference_role']=='attachment' for r in rows)
             assert all(r[2].get('strict_appearance',r[2].get('shared_reference'))['threshold']==config.data['recognition']['match_threshold'] for r in rows)
             before=[r[:2] for r in rows]
-            db.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%'");db.connection.commit()
+            db.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%' OR key LIKE 'identity-rebuild-cache:%'");db.connection.commit()
             rebuild_selected(db,selected,config)
             assert [r[:2] for r in candidates(db,second,config)]==before
 

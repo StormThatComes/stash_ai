@@ -30,7 +30,7 @@ def test_boundary_recovery_requires_independent_queries(tmp_path,count,same_time
             assert all(r[2]['reason']=='pose_uncertain_identity' and r[2]['reference_role']=='attachment' for r in rows)
             assert all(r[2]['pose_recovery']['minimum_query_support']==2 for r in rows)
         before=[(r[0],r[1]) for r in rows]
-        db.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%'")
+        db.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%' OR key LIKE 'identity-rebuild-cache:%'")
         db.connection.commit()
         rebuild_selected(db,selected,config)
         assert [(r[0],r[1]) for r in candidates(db,second,config)]==before

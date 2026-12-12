@@ -40,7 +40,8 @@ def test_increased_capacity_reuses_but_reduction_and_semantic_change_replay(tmp_
         assert matching_policy(changed(config,max_samples_per_person=4))!=matching_policy(config)
 
 
-def test_multiple_selection_descriptors_require_current_exact_candidates(tmp_path,monkeypatch):
+@pytest.mark.parametrize('pointer', ['other', 'missing', 'malformed'])
+def test_multiple_selection_descriptors_require_current_exact_candidates(tmp_path,monkeypatch,pointer):
     from stash_ai.recognition import rebuild
     config=setup(tmp_path)
     with FaceDatabase(config.database) as state:
@@ -50,6 +51,11 @@ def test_multiple_selection_descriptors_require_current_exact_candidates(tmp_pat
             selected.append(dict(scene=str(i+1),scan=identifier))
         expected=rebuild_selected(state,selected,config)
         rebuild_selected(state,selected[:1],config)
+        if pointer == 'missing':
+            state.connection.execute("DELETE FROM metadata WHERE key LIKE 'identity-rebuild:%'")
+        elif pointer == 'malformed':
+            state.connection.execute("UPDATE metadata SET value='{' WHERE key LIKE 'identity-rebuild:%'")
+        state.connection.commit()
         with monkeypatch.context() as patch:
             patch.setattr(rebuild,'cluster_scene',lambda *a,**k:pytest.fail('valid earlier selection replayed'))
             assert rebuild_selected(state,selected,config)==expected
