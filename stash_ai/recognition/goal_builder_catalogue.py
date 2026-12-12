@@ -9,6 +9,7 @@ from .complete_cast import freeze as freeze_cast
 from .goal_builder_plan import command_parser
 from .identity_inspection import _image
 from .identity_report import _select
+from .inspection_overlays import _json, paste_body_mask
 from .inspection_policy import selection
 from .inspection_runtime import open_readonly, check_cancelled
 from .merge_goals import resolve as resolve_goals
@@ -129,7 +130,7 @@ class Catalogue:
                     members, args = self._members(db, person=person, scene=scene)
                     row = db.execute('SELECT kind,id FROM ('+members+') WHERE has_crop LIMIT 1', args).fetchone()
                     if row:
-                        image = self._crop(db, *row)
+                        image, _ = self._crop(db, *row)
                 cards.append((performer, 'Performer '+performer, image))
             return cards, len(rows) > PAGE
 
@@ -144,16 +145,41 @@ class Catalogue:
                          "ORDER BY (b.crop IS NOT NULL) DESC,b.id LIMIT 1", (face, contract)).fetchone()
         return row[0] if row else None
 
-    def _crop(self, db, kind, oid, size=(104, 100), linked=None):
+    def _crop(self, db, kind, oid, size=(104, 100), linked=None, *, masks=False):
         scope = dict(scope=self.scope, namespace=self.ns)
-        image, _ = _image(db, scope, kind, oid)
-        if image is None and linked:
-            image, _ = _image(db, scope, 'body', linked)
-        if image is not None:
+        body = oid if kind == 'body' else linked
+        mask = None
+        if masks and body and db.execute('PRAGMA user_version').fetchone()[0] >= 18:
+            mask = db.execute('SELECT m.mask,b.geometry FROM body_quality_masks m '
+                              'JOIN body_observations b ON b.id=m.observation JOIN scans s ON s.id=b.scan '
+                              'WHERE b.id=? AND s.scope=? AND s.namespace=?', (body, self.scope, self.ns)).fetchone()
+        sources = [(kind, oid)]
+        if linked:
+            sources.append(('body', linked))
+            if mask:
+                # Show the entire masked person without changing the physical sample's face ID.
+                sources.reverse()
+        fallback = None
+        for source, address in sources:
+            image, _ = _image(db, scope, source, address)
+            if image is None:
+                continue
             image.thumbnail(size, Image.Resampling.LANCZOS)
-        return image
+            if mask:
+                bounds = _json(mask['geometry'], {}).get('bounds')
+                viewport = bounds
+                if source == 'face':
+                    quality = db.execute('SELECT quality FROM observations WHERE id=?', (address,)).fetchone()[0]
+                    viewport = _json(quality, {}).get('crop_bounds')
+                if paste_body_mask(image, mask['mask'], bounds, viewport):
+                    return image, True
+                # If the mask is unusable, keep the usual face-first preference.
+                fallback, mask = image, None
+                continue
+            return image, False
+        return fallback, False
 
-    def samples(self, performer, scene='', offset=0):
+    def samples(self, performer, scene='', offset=0, *, masks=False):
         with closing(open_readonly(self.config.database)) as db:
             _, person = _select(db, self.ns, None, performer, self.scope)
             members, args = self._members(db, person=person['id'], scene=scene, physical=True)
@@ -165,18 +191,23 @@ class Catalogue:
                 check_cancelled()
                 linked = self._linked_body(db, row['id'], contract) if row['kind'] == 'face' else None
                 kind = 'face + body' if linked else row['kind']
-                caption = f"Scene {row['scene']} · {row['seconds']:.1f}s\n{kind} · cue {row['cue']}"
-                cards.append((row['id'], caption, self._crop(db, row['kind'], row['id'], linked=linked)))
+                image, masked = self._crop(db, row['kind'], row['id'], linked=linked, masks=masks)
+                if masks and image is not None:
+                    status = 'mask' if masked else 'no mask'
+                    caption = f"#{row['scene']} · {row['seconds']:.1f}s · cue {row['cue']}\n{kind} · {status}"
+                else:
+                    caption = f"Scene {row['scene']} · {row['seconds']:.1f}s\n{kind} · cue {row['cue']}"
+                cards.append((row['id'], caption, image))
             return cards, len(rows) > PAGE
 
-    def zoom(self, observation):
+    def zoom(self, observation, *, masks=False):
         with closing(open_readonly(self.config.database)) as db:
             contract = observation_contract(db, self.config)
             for kind in ('face', 'body'):
                 if kind == 'body' and contract is None:
                     continue
                 linked = self._linked_body(db, observation, contract) if kind == 'face' else None
-                image = self._crop(db, kind, observation, (960, 720), linked)
+                image, _ = self._crop(db, kind, observation, (960, 720), linked, masks=masks)
                 if image is not None:
                     return image
         raise ValueError('No retained crop for this observation.')

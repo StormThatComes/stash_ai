@@ -115,8 +115,30 @@ def _read_masks(database, shapes):
         return {address: (mask, method, replay) for address, mask, method, replay in rows}
 
 
-def _draw_mask(image, data, record, transform):
+def paste_body_mask(image, payload, bounds, viewport):
+    """Tint a preview in place. Return whether pixels were covered, or None for invalid input."""
     from .retained_body_masks import mask_image
+    if not _numbers(bounds, 4) or not _numbers(viewport, 4):
+        return None
+    x, y, right, bottom = bounds
+    left, top, end_x, end_y = viewport
+    if not (0 <= left < end_x and 0 <= top < end_y and x < right and y < bottom):
+        return None
+    if max(x, left) >= min(right, end_x) or max(y, top) >= min(bottom, end_y):
+        return False
+    transform = ((end_x-left)/image.width, 0, left-x, 0, (end_y-top)/image.height, top-y)
+    try:
+        with mask_image(payload, round(right-x), round(bottom-y)) as mask:
+            with mask.transform(image.size, Image.Transform.AFFINE, transform) as alpha:
+                if alpha.getbbox() is None:
+                    return False
+                image.paste(COLORS['body'], (0, 0, *image.size), alpha)
+    except (ValueError, TypeError, OverflowError, zlib.error):
+        return None
+    return True
+
+
+def _draw_mask(image, data, record, viewport):
     payload, method, replay = record
     if payload is None:
         if method == 'unavailable':
@@ -128,12 +150,7 @@ def _draw_mask(image, data, record, transform):
         if method == 'sam_mask' and (data.get('pose_refinement') or {}).get('prompt_points'):
             return 'Mask not retained · rerun recognition for this scene with storage.retain_body_masks enabled'
         return 'Mask not retained'
-    x, y, right, bottom = data['bounds']
-    try:
-        with mask_image(payload, round(right-x), round(bottom-y)) as mask:
-            with mask.transform(image.size, Image.Transform.AFFINE, transform) as alpha:
-                image.paste(COLORS['body'], (0, 0, *image.size), alpha)
-    except (ValueError, TypeError, OverflowError, zlib.error):
+    if paste_body_mask(image, payload, data['bounds'], viewport) is None:
         return 'Stored mask unreadable'
     return 'Replayed quality mask' if replay == 'verified' else 'Recorded quality mask'
 
@@ -183,8 +200,7 @@ def render(image, geometry, layers=None, *, database=None):
         if kind == 'face' and points == [[-1., -1.]] * 5:
             mask_label = ' · landmarks unavailable'
         if kind == 'body' and (layers.get('masks') or (probe_body and shape.get('id') == probe_body)):
-            transform = (1/sx, 0, left-box[0], 0, 1/sy, top-box[1])
-            mask_label = ' · ' + _draw_mask(annotated, data, masks.get(shape.get('id'), (None, None, None)), transform)
+            mask_label = ' · ' + _draw_mask(annotated, data, masks.get(shape.get('id'), (None, None, None)), bounds)
         if kind == 'body' and len(mapped) == 17 and layers.get('skeleton'):
             for a,b in SKELETON:
                 if mapped[a] is not None and mapped[b] is not None:

@@ -240,8 +240,9 @@ def test_builder_groups_scenes_and_copies_cast_and_performer_exclusions(tmp_path
             raise
         pytest.skip('No graphical desktop')
     from stash_ai.recognition.goal_builder_window import Catalogue, GoalBuilder, simpledialog
-    from tests.test_recognition_observation_exclusions import linked_fixture
-    config, _, _, _ = linked_fixture(tmp_path)
+    from tests.test_recognition_goal_builder import masked_fixture
+    from PIL import ImageTk
+    config, _, bodies, _ = masked_fixture(tmp_path)
     builder = GoalBuilder(root, Catalogue(config))
     gallery = builder.gallery
 
@@ -255,6 +256,7 @@ def test_builder_groups_scenes_and_copies_cast_and_performer_exclusions(tmp_path
     try:
         wait(lambda: len(gallery.portrait_tiles) == 3)
         assert not gallery.grouped.get()
+        assert not gallery.mask_button.winfo_manager()
         gallery.grouped.set(True)
         gallery.reload_groups()
         wait(lambda: set(gallery.portrait_tiles) == {'900'})
@@ -286,10 +288,27 @@ def test_builder_groups_scenes_and_copies_cast_and_performer_exclusions(tmp_path
         gallery.activate('901')
         wait(lambda: gallery.group_scene == '2' and len(gallery.tiles.winfo_children()) == 3)
         assert gallery.groups_list.get(0, 'end') == ('✓ 2',)
+        assert gallery.mask_button.winfo_manager() and not gallery.show_masks.get()
+        gallery.tiles.winfo_children()[0].invoke()
+        gallery.mask_button.invoke()
+        wait(lambda: len(gallery.photos) == 3)
+        assert gallery.group_scene == '2' and list(gallery.selected_samples) == [bodies[1][0]]
+        assert gallery.photos[0][0].get()
+        assert ImageTk.getimage(gallery.photos[0][1]).getpixel((0, 0))[1] > 0
+        gallery.activate(bodies[1][0])
+        wait(lambda: any(isinstance(w, tk.Toplevel) for w in gallery.winfo_children()))
+        preview = next(w for w in gallery.winfo_children() if isinstance(w, tk.Toplevel))
+        assert ImageTk.getimage(preview.winfo_children()[0].image).getpixel((0, 0))[1] > 0
+        preview.destroy()
+        gallery.mask_button.invoke()
+        wait(lambda: len(gallery.photos) == 3)
+        assert gallery.photos[0][0].get()
+        assert ImageTk.getimage(gallery.photos[0][1]).getpixel((0, 0))[1] == 0
         gallery.cast_button.invoke()
         assert gallery.groups_list.get(0, 'end') == ('2',)
         gallery.browse(None)
         wait(lambda: gallery.group_scene == '2' and set(gallery.portrait_tiles) == {'901'})
+        assert not gallery.mask_button.winfo_manager()
         assert gallery.groups_list.get(0, 'end') == ('✓ 1', '2', '✓ 3')
         gallery.grouped.set(False)
         gallery.reload_groups()

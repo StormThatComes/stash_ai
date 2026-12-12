@@ -41,8 +41,13 @@ class Gallery(ttk.Frame):
         ttk.Button(bar, text='Filter', command=self.apply_filters).pack(side='left')
         self.grouped = tk.BooleanVar(self, False)
         ttk.Checkbutton(bar, text='Group by scene', variable=self.grouped, command=self.reload_groups).pack(side='left')
-        self.title = ttk.Label(self)
-        self.title.pack(anchor='w', pady=4)
+        heading = ttk.Frame(self)
+        heading.pack(fill='x', pady=4)
+        self.show_masks = tk.BooleanVar(self, False)
+        self.mask_button = ttk.Checkbutton(heading, text='Show body masks', variable=self.show_masks,
+                                           command=lambda: self.load(self.offset))
+        self.title = ttk.Label(heading)
+        self.title.pack(side='left')
         body = ttk.Frame(self)
         body.pack(fill='both', expand=True)
         self.groups_box = ttk.LabelFrame(body, text='Scenes')
@@ -103,6 +108,10 @@ class Gallery(ttk.Frame):
         self.performer = performer
         self.selected_samples = dict.fromkeys(observations)
         self.back.state(['!disabled' if performer else 'disabled'])
+        if performer:
+            self.mask_button.pack(side='right', before=self.title)
+        else:
+            self.mask_button.pack_forget()
         self.event_generate('<<SolverPerformerSelection>>')
         self.reload_groups()
 
@@ -182,7 +191,7 @@ class Gallery(ttk.Frame):
                 return
             scene = self.group_scene
         if self.performer:
-            read = partial(self.catalogue.samples, self.performer, scene, self.offset)
+            read = partial(self.catalogue.samples, self.performer, scene, self.offset, masks=self.show_masks.get())
         else:
             read = partial(self.catalogue.portraits, search, scene, self.offset)
         self.worker.request(read, self.show, self.failed)
@@ -192,7 +201,7 @@ class Gallery(ttk.Frame):
         self.status(str(error))
 
     def tip(self):
-        text = (f'Performer {self.performer} · select samples · double-click to enlarge' if self.performer else
+        text = (f'Performer {self.performer} · double-click to enlarge' if self.performer else
                 'Select performers · double-click a portrait to inspect samples')
         if self.group_scene:
             text = f'Scene {self.group_scene} · ' + text
@@ -254,7 +263,7 @@ class Gallery(ttk.Frame):
 
     def activate(self, key):
         if self.performer:
-            self.zoom_worker.request(partial(self.catalogue.zoom, key), self.zoom, self.failed)
+            self.zoom_worker.request(partial(self.catalogue.zoom, key, masks=self.show_masks.get()), self.zoom, self.failed)
         else:
             self.browse(key)
         return 'break'

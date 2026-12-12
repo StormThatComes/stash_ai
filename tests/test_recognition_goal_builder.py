@@ -1,7 +1,9 @@
 import json
 import shlex
+import zlib
 from io import BytesIO
 
+import numpy as np
 from PIL import Image
 import pytest
 
@@ -10,6 +12,69 @@ from stash_ai.recognition.database import FaceDatabase
 from stash_ai.recognition.goal_builder_catalogue import Catalogue, PAGE
 from stash_ai.recognition.goal_builder_plan import Group, Plan, command, command_parser
 from tests.test_recognition_observation_exclusions import linked_fixture
+
+
+def masked_fixture(tmp_path):
+    config, faces, bodies, people = linked_fixture(tmp_path)
+    face, body = BytesIO(), BytesIO()
+    Image.new('RGB', (40, 40), 'red').save(face, 'PNG')
+    Image.new('RGB', (120, 240), 'blue').save(body, 'PNG')
+    bits = np.zeros((240, 120), dtype=bool)
+    bits[:, :60] = True
+    mask = zlib.compress(np.packbits(bits).tobytes())
+    with FaceDatabase(config.database) as state, state.connection as db:
+        db.execute("UPDATE observations SET crop=?,quality=json_set(quality,'$.crop_bounds',json('[150,210,190,250]'))",
+                   (face.getvalue(),))
+        db.execute('UPDATE body_observations SET crop=?,geometry=?',
+                   (body.getvalue(), json.dumps(dict(bounds=[100, 200, 220, 440]))))
+        db.execute('UPDATE body_observations SET crop=NULL WHERE id=?', (bodies[0][1],))
+        db.executemany('INSERT INTO body_quality_masks VALUES (?,?)',
+                       [(oid, mask) for oid in [*bodies[0][:2], bodies[1][0]]])
+        db.execute('INSERT INTO body_quality_masks VALUES (?,?)', (bodies[1][1], b'broken'))
+    return config, faces, bodies, people
+
+
+def test_masks_follow_the_physical_sample_in_tiles_and_zoom(tmp_path):
+    config, faces, bodies, _ = masked_fixture(tmp_path)
+    before = config.database.read_bytes()
+    catalogue = Catalogue(config)
+    plain, _ = catalogue.samples('900')
+    masked, _ = catalogue.samples('900', masks=True)
+    assert [card[0] for card in masked] == faces
+    assert plain[0][2].size == (40, 40)
+    assert masked[0][2].size == (50, 100)
+    for performer, oid in [('900', faces[0]), ('901', bodies[1][0])]:
+        tile = catalogue.samples(performer, masks=True)[0][0][2]
+        zoom = catalogue.zoom(oid, masks=True)
+        assert zoom.size == (120, 240)
+        for image in (tile, zoom):
+            assert image.getpixel((0, 0))[1] > 0
+            assert image.getpixel((image.width-1, 0)) == (0, 0, 255)
+    # Only the first 10 pixels of the retained face crop overlap the foreground.
+    for image in (masked[1][2], catalogue.zoom(faces[1], masks=True)):
+        assert image.getpixel((9, 0))[1] > 0
+        assert image.getpixel((10, 0)) == (255, 0, 0)
+    assert catalogue.zoom(faces[0]).tobytes() == plain[0][2].tobytes()
+    assert config.database.read_bytes() == before
+
+
+def test_missing_corrupt_or_other_owners_masks_leave_crops_clean(tmp_path):
+    config, faces, bodies, people = masked_fixture(tmp_path)
+    with FaceDatabase(config.database) as state, state.connection as db:
+        db.execute('UPDATE body_members SET person=? WHERE observation=?', (people[2], bodies[0][0]))
+        db.execute("UPDATE observations SET quality=json_set(quality,'$.crop_bounds',json('[170,210,210,250]')) "
+                   "WHERE id=?", (faces[1],))  # The face crop misses the mask foreground.
+        db.execute('INSERT INTO body_quality_masks VALUES (?,?)', (bodies[0][2], b'broken'))
+    catalogue = Catalogue(config)
+    for performer, indices in [('900', (0, 1, 2)), ('901', (1, 2))]:
+        plain, _ = catalogue.samples(performer)
+        masked, _ = catalogue.samples(performer, masks=True)
+        for index in indices:
+            oid, caption, image = masked[index]
+            assert 'no mask' in caption
+            assert image.tobytes() == plain[index][2].tobytes()
+            assert catalogue.zoom(oid, masks=True).tobytes() == catalogue.zoom(oid).tobytes()
+    assert catalogue.zoom(faces[0], masks=True).getpixel((0, 0)) == (255, 0, 0)
 
 
 def test_draft_round_trip_and_command_tokens(tmp_path):
