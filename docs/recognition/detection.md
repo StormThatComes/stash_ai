@@ -662,3 +662,23 @@ each missing face can be recovered on its own head crop even if the neighbour
 is visible. The usual recognition quality gates apply to each recovered face.
 This review also runs with `face.detector.pose_guided_rotation: false`; rerun
 recognition on the affected scenes to see the recorded decisions in Inspect Scene.
+
+### Kim tuning and reuse
+
+The configured section in benchmarks.calibrate_sharpness applies the same Kim
+requirement and caps as detection. The kim section fits joint upper limits on
+training rows and evaluates them on separate holdout scenes. A null fit warns
+that even disabled caps exceed the sharp rejection budget. The named classical
+alternatives remain independent comparisons.
+
+Set execution.scan.kim_batch_size to 1 for single-crop inference, or up to 16
+to group subjects with identical padded dimensions in one frame. CUDA free
+memory and allocation failures can reduce this automatically. Check threshold
+decisions on representative data when changing device or batch size.
+
+With the execution inference cache enabled, Kim reuses raw measurements across
+threshold changes by exact prepared pixels, support mask, geometry, method,
+weights and device. Detection, pose and embedding stages use their own keys.
+The scan still verifies input and runs admission again. Newly eligible crops,
+missing entries and evictions can require model execution. Earlier caches
+without Kim measurements require an initial pass.

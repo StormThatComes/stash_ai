@@ -317,6 +317,7 @@ HELP = {
     'execution.scan.timeout_seconds': 'Stash API/media request timeout in seconds; not a whole-run time limit. Range: 1..600.',
     'execution.scan.cpu_workers': 'CPU workers for face quality, alignment and JPEG work; inference has one owner. Range: 1..32.',
     'execution.scan.queue_mb': 'Budget in MB for in-flight scan CPU work; oversized work runs serially. Range: 0.0625..4096 MB; fractions allowed.',
+    'execution.scan.kim_batch_size': 'Maximum equal-shape Kim crops per inference (1..16). CUDA can reduce this automatically.',
     'execution.scan.recognizer_batch_size': 'Face embedding microbatch size (1..32); static ONNX models still run one at a time.',
     'execution.scan.prefetch_frames': 'Decoded CPU frames queued ahead of inference; 0 disables frame prefetch. Range: 0..128.',
     'execution.scan.prefetch_scenes': 'Download/verify upcoming scenes while scanning; depth is set by prefetch_scene_depth.',

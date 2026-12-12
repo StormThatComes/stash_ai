@@ -110,7 +110,7 @@ _GROUPS = (
     ('execution.gpu', 'execution', 'model_policy=gpu_model_policy log_vram cpu_residency_mb=cpu_residency_bytes sequential_scene_batch_size sam_frame_batch_size sam_prompt_batch_size refinement_queue_mb=refinement_queue_bytes pmpose_fused_flip pmpose_precision sam_precision profile_every_n_batches=profile_cuda_every rfdetr_precision vitpose_precision vitpose_device_decode sapiens_precision sapiens_device_decode sapiens_coco17_head'),
     ('execution.scan', 'execution',
      'retained_memory_mb=retained_memory_bytes max_cues checkpoint_cues timeout_seconds cpu_workers=scan_cpu_workers queue_mb=scan_queue_bytes '
-     'detector_batch_size recognizer_batch_size prefetch_frames prefetch_scenes prefetch_scene_depth media_cache_mb=media_cache_bytes '
+     'detector_batch_size recognizer_batch_size kim_batch_size prefetch_frames prefetch_scenes prefetch_scene_depth media_cache_mb=media_cache_bytes '
      'sprite_cache_mb=sprite_cache_bytes inference_cache_mb=inference_cache_bytes'),
     ('execution.rebuild', 'execution',
      'disk_total_mb=disk_total_bytes disk_free_mb=disk_free_bytes sqlite_cache_mb=rebuild_sqlite_cache_bytes scratch_mb=rebuild_scratch_bytes scratch_directory=rebuild_scratch_directory '

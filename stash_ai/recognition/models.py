@@ -475,7 +475,14 @@ class OpenCVFaces(YuNetDetector):
         return normalized_embedding(self.recognizer.feature(aligned), self.dimensions)
 
     def embed_prepared_many(self, tensors):
-        return [self._embed_prepared(tensor) for tensor in tensors]
+        from .inference_cache import many, current
+        def compute(values):
+            return [self._embed_prepared(tensor) for tensor in values]
+        if current() is None or not hasattr(self, 'config'):
+            return compute(tensors)
+        model = self.config.data['models']['recognizer']
+        return many('face_embedding', ['aligned-sface-v1', model, ASSETS[model].sha256,
+                                       getattr(self, 'provenance', {})], tensors, compute)
 
     def embed(self, image, detection):
         return self._embed_prepared(self.prepare_embedding(image, detection))

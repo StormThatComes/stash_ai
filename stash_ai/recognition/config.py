@@ -69,7 +69,7 @@ def defaults():
         'execution': {'host_memory_bytes': 0, 'pmpose_precision': 'fp32', 'sam_precision': 'fp32', 'profile_cuda_every': 0, 'sam_frame_batch_size': 4, 'sam_prompt_batch_size': 8, 'refinement_queue_bytes': 134217728, 'pmpose_fused_flip': True, 'retained_memory_bytes': 17179869184, 'model_bytes_cache_bytes': 536870912, 'solver_compare_scene_strategies': False, 'solver_strict': True, 'solver_stop_on_stagnation': False, 'cpu_residency_bytes': 0, 'disk_total_bytes': 0, 'disk_free_bytes': 0, 'rebuild_storage': 'disk', 'rebuild_sqlite_cache_bytes': 67108864, 'rebuild_scratch_bytes': 274877906944, 'rebuild_scratch_directory': None, 'rfdetr_precision': 'fp32', 'vitpose_precision': 'fp32', 'vitpose_device_decode': False, 'sapiens_precision': 'fp32', 'sapiens_device_decode': False, 'sapiens_coco17_head': False, 'sequential_scene_batch_size': 1, 'gpu_model_policy': 'phase', 'log_vram': True,
                       'rebuild_parallel_scenes': True, 'rebuild_nomination_device': 'cpu', 'rebuild_cohort_backend': 'threads', 'rebuild_workers': 1, 'rebuild_native_threads': 1,
                       'rebuild_queue_bytes': 67108864,
-                      'detector_batch_size': 1, 'scan_cpu_workers': 4, 'scan_queue_bytes': 268435456, 'recognizer_batch_size': 1,
+                      'detector_batch_size': 1, 'scan_cpu_workers': 4, 'scan_queue_bytes': 268435456, 'recognizer_batch_size': 1, 'kim_batch_size': 1,
                       'inference_cache_bytes': 0, 'sprite_cache_bytes': 1073741824, 'media_cache_bytes': 1073741824, 'portrait_ranking_cache_bytes': 16777216, 'prefetch_scene_depth': 3,
                       'derived_cache_bytes': 4294967296, 'pixel_index_bytes': 4294967296, 'rebuild_cache_bytes': 1073741824, 'rebuild_matrix_cache_bytes': 536870912,
                       'max_cues': 0, 'checkpoint_cues': 32, 'timeout_seconds': 120.,
@@ -335,7 +335,7 @@ def validate(data, *, detection_preview=False):
                        'max_samples_per_person': (2, 128), 'max_people_per_lookup': (1, 100000)},
         'portraits': {'min_face_pixels': (0, 4096), 'max_candidates': (1, 64), 'jpeg_quality': (1, 100)},
         'execution': {'profile_cuda_every': (0,10000), 'sam_frame_batch_size': (1,16), 'sam_prompt_batch_size': (1,64), 'rebuild_workers': (0,256), 'rebuild_native_threads': (1,16),
-                      'sequential_scene_batch_size': (1,16), 'scan_cpu_workers': (1,32), 'detector_batch_size': (1,16), 'recognizer_batch_size': (1,32),
+                      'sequential_scene_batch_size': (1,16), 'scan_cpu_workers': (1,32), 'detector_batch_size': (1,16), 'recognizer_batch_size': (1,32), 'kim_batch_size': (1,16),
                       'prefetch_scene_depth': (1,16),
                       'rebuild_checkpoint_scenes': (0,1000000), 'portrait_cpu_threads': (0,16), 'portrait_faceocc_batch_size': (1,8), 'max_cues': (0, 10000), 'checkpoint_cues': (1, 1000), 'prefetch_frames': (0, 128)},
     }
