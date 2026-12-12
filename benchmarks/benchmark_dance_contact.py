@@ -216,6 +216,11 @@ def evaluate(config, edits, photos, overlays=None):
                     if overlays is not None:
                         save_overlay(image, backend.frame_people, capture, overlays / f'{name}.png')
             frames[name] = {'counts': counts, 'missing': reasons, 'rejected_candidates': rejected_masks}
+            if adjusted.data['sapiensid']['pose']['refinement'].get('rf_mask_first'):
+                rows = [p.get('pose_refinement', {}) for p in backend.frame_people]
+                frames[name]['rf_recovery'] = [
+                    {k: v for k, v in row.items() if k.startswith('rf_') or k == 'mask_instance'}
+                    for row in rows]
             if name in contours:
                 frames[name]['limb_contours'] = contour_pixels(photo, backend.frame_people, contours[name])
             for key, value in counts.items():
@@ -283,6 +288,8 @@ def run(config, profiles, photos, overlays=None):
             sam_encoder_forwards=stats['stages'].get('sam_image_embedding', {}).get('calls',0),
             sam_decoder_forwards=stats['counts'].get('sam_decoder_forwards',
                 stats['stages'].get('sam_mask_prediction', {}).get('calls',0)))
+        result['runtime']['rf_counters'] = {k: v for k, v in stats['counts'].items()
+                                           if k.startswith('rf_') or '_rf_' in k}
         result['coverage'] = coverage(result['frames'])
         if directory:
             result['overlay_directory'] = directory.name

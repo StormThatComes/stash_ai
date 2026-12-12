@@ -32,8 +32,11 @@ def _checked_result(image, row, config, points, raw, score):
     recorded = metadata['quality']
     details = person['pose_refinement']
     settings = config.data['sapiensid']
+    policy = settings['pose']['refinement']
+    if details.get('rf_sam'):
+        policy = dict(policy, min_mask_score=policy['rf_sam_score'])
     mask, box, _ = check_mask(raw, score, points, (), details['detector_bounds'],
-                              settings['pose']['refinement'], image.size, replay=details.get('component_edits', ()),
+                              policy, image.size, replay=details.get('component_edits', ()),
                               replay_cuts=details.get('bridge_cuts', ()))
     bounds = person['bounds']
     if (mask is None or int(mask.sum()) != details['mask_pixels'] or
@@ -71,7 +74,9 @@ def _restore_cue(collector, db, image, rows, attempt):
         results = []
         for row, (points, negative) in zip(rows, prompts):
             details = json.loads(row['geometry'])['pose_refinement']
-            if 'mask_instance' in details:
+            if callable(getattr(segmenter, 'predict_record', None)):
+                prediction = segmenter.predict_record(details, points, negative)
+            elif 'mask_instance' in details:
                 replay = getattr(segmenter, 'predict_instance', None)
                 prediction = replay(details['mask_instance']) if callable(replay) else None
             elif details.get('retry_mask_choices') and callable(getattr(segmenter, 'predict_options', None)):

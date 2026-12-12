@@ -1,0 +1,126 @@
+"""Adapt precomputed RF instances to the existing prompt, cleanup and pair checks."""
+
+import numpy as np
+
+from . import rf_instances as instances
+from .mask_cleanup import inside
+from .refinement_budget import budget
+
+
+def finish(state, owner, image, bounds, prediction):
+    plan = owner._plan(bounds, prediction, image)
+    _, records, cores, jobs = plan
+    planned = {i for i, *_ in jobs}
+    for i, record in enumerate(records):
+        index = state.indices[i]
+        record['rf_pose'] = state.trace[index]
+        if state.roi:
+            record['rf_roi'] = state.roi
+        target = state.matches.get(index)
+        if target is None or index not in state.active or i in planned or record['reason'] == 'no_overlap':
+            continue
+        # A geometric seed checks only mask connectivity. It is never a measured joint.
+        import cv2
+
+        l, t, r, b = bounds[i]
+        mask = instances.owned_mask(target, state.others(index), owner.settings)[t:b, l:r]
+        if not mask.any():
+            continue
+        depth = cv2.distanceTransform(np.pad(mask.astype(np.uint8), 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
+        y, x = np.unravel_index(depth.argmax(), depth.shape)
+        record.update(
+            rf_seed=[int(l + x), int(t + y)],
+            separated=False,
+            mask_usage=dict(
+                record['mask_usage'],
+                body_admission=False,
+                contact_confirmation=False,
+                body_encoder_input=False,
+                pose_refinement=False,
+            ),
+        )
+        peers = [prediction[0][j, ks] for j, ks in enumerate(cores) if j != i]
+        foreign = np.concatenate(peers) if peers else np.empty((0, 2))
+        jobs.append((i, np.empty(0, dtype=np.intp), foreign))
+    selected = owner.candidates(image, bounds, prediction, plan, None, decoder=Decoder(state))
+    return owner.refine(image, bounds, prediction, plan=plan, selected=selected)
+
+
+class Decoder:
+    def __init__(self, state):
+        self.state, self.size = state, state.size
+
+    def iter_instances(self):
+        for proposal in self.pool:
+            mask = instances.owned_mask(proposal, self.others, self.state.settings)
+            yield proposal.query, (mask, proposal.score)
+
+    def select(self, i, assess, positive, negative, record):
+        from .instance_mask_candidates import select_instances
+
+        state = self.state
+        index = state.indices[i]
+        target = state.matches.get(index)
+        self.others = state.others(index)
+        reserved = {p.query for p in self.others}
+        self.pool = [target] if target else [p for p in state.pool if p.query not in reserved]
+        record['rf_peers'] = sorted(map(int, reserved))
+        variants, assessments, count = select_instances(self, assess, positive, negative)
+        s = state.settings
+        conflict = record.pop('rf_retry_conflict', False)
+        if (
+            s['rf_sam_fallback']
+            and 'rf_seed' not in record
+            and not record.get('rf_fallback')
+            and (conflict or all(a[3] for a in assessments))
+        ):
+            if not budget(state.image, s).admit('rf_sam', record=record):
+                record['rf_fallback'] = dict(reason='shared_retry_budget')
+                return variants, assessments, count
+            variant = state.workflow.prompted(state.image, positive, negative)
+            rank, mask, box, reason, edits = assess(variant, sam=True)
+            if reason is None and (
+                variant[1] < s['rf_sam_score']
+                or inside(mask, negative).any()
+                or not inside(mask, positive).any()
+            ):
+                reason = 'sam_support_or_score'
+            if reason is None and any(
+                instances.shared(instances.Proposal(-1, mask, variant[1]), p) > 0.15 for p in self.others
+            ):
+                reason = 'shared_mask_pixels'
+            record['rf_fallback'] = dict(
+                reason=reason,
+                score=float(variant[1]),
+                rf_reason='shared_mask_pixels' if conflict else assessments[0][3],
+            )
+            if not reason:
+                return [variant], [(rank, mask, box, None, dict(edits, rf_sam=True))], count + 1
+        return variants, assessments, count
+
+
+class Replay:
+    """Rebuild the selected local/full instance and its competing pixels from query IDs."""
+
+    def __init__(self, workflow, image):
+        self.workflow, self.image = workflow, image
+        self.roi, self.pool = None, None
+
+    def predict_record(self, details, points, negative):
+        from .rf_workflow import extract
+
+        if details.get('rf_sam'):
+            return self.workflow.prompted(self.image, points, negative)
+        if 'rf_pose' not in details:
+            with self.workflow.refined.segmenter.frame(self.image) as source:
+                return source.predict_instance(details.get('mask_instance'))
+        roi = details.get('rf_roi')
+        if self.pool is None or self.roi != roi:
+            self.pool = {p.query: p for p in extract(self.workflow, self.image, roi)}
+            self.roi = roi
+        target = self.pool.get(details.get('mask_instance'))
+        rivals = details.get('rf_peers', ())
+        if target is None or any(k not in self.pool for k in rivals):
+            return None
+        peers = [self.pool[k] for k in rivals]
+        return instances.owned_mask(target, peers, self.workflow.settings), target.score

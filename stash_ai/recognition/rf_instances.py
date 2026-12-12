@@ -1,0 +1,154 @@
+"""One-to-one detector/instance matching and temporary contact mattes."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .profiling import pipeline_stage
+
+
+@dataclass
+class Proposal:
+    query: int
+    mask: np.ndarray
+    score: float
+    probability: np.ndarray | None = None
+
+    def extent(self):
+        y, x = np.where(self.mask)
+        return (int(x.min()), int(y.min()), int(x.max() + 1), int(y.max() + 1))
+
+
+def proposals(source, size, roi, limit):
+    """Expand local predictions into source coordinates, without retaining any GPU features."""
+
+    def restore(plane):
+        if roi is None:
+            return plane
+        l, t, r, b = roi
+        full = np.zeros(size[::-1], plane.dtype)
+        full[t:b, l:r] = plane
+        return full
+
+    result = []
+    for query, (mask, score) in source.iter_instances():
+        if mask.any():
+            probability = source.probabilities.get(query)
+            result.append(
+                Proposal(
+                    query,
+                    restore(mask),
+                    float(score),
+                    restore(probability) if probability is not None else None,
+                )
+            )
+            if len(result) >= limit:
+                break
+    return result
+
+
+def iou(a, b):
+    x, y = max(a[0], b[0]), max(a[1], b[1])
+    area = max(0, min(a[2], b[2]) - x) * max(0, min(a[3], b[3]) - y)
+    return area / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - area)
+
+
+def assignment(scores, margin):
+    """Measure the cost of forbidding each chosen edge, with private no-match columns."""
+    from scipy.optimize import linear_sum_assignment
+
+    table = np.pad(scores, ((0, 0), (0, len(scores))))
+    rows, cols = linear_sum_assignment(table, maximize=True)
+    total = table[rows, cols].sum()
+    for i, j in zip(rows, cols):
+        if table[i, j] <= 0:
+            continue
+        alt = table.copy()
+        alt[i, j] = -1
+        advantage = float(total - alt[linear_sum_assignment(alt, maximize=True)].sum())
+        if advantage > max(margin, 1.0e-8):
+            yield int(i), int(j), advantage
+
+
+@pipeline_stage('rf_box_assignment')
+def match(bounds, pool, settings, faces=(), evidence=None):
+    from .mask_cleanup import inside
+
+    counts = np.zeros(pool[0].mask.shape, dtype=np.uint16) if pool else None
+    for l, t, r, b in bounds:
+        if counts is not None:
+            counts[t:b, l:r] += 1
+    scores = np.zeros((len(bounds), len(pool)))
+    for j, candidate in enumerate(pool):
+        extent = candidate.extent()
+        mask = candidate.mask
+        pixels = mask.sum()
+        if pixels < settings['min_island_pixels']:
+            continue
+        for i, box in enumerate(bounds):
+            l, t, r, b = box
+            part = mask[t:b, l:r]
+            coverage = part.sum() / pixels
+            overlap = iou(box, extent)
+            if coverage < settings['rf_min_coverage'] or overlap < 1 / settings['max_box_area_ratio']:
+                continue
+            exclusive = np.count_nonzero(part & (counts[t:b, l:r] == 1)) / pixels
+            face_support = 0
+            for face in faces:
+                x, y, w, h = face.box
+                x, y = int(x + w / 2), int(y + h / 2)
+                if l <= x < r and t <= y < b and counts[y, x] == 1 and mask[y, x]:
+                    face_support = 1
+            support = 0.0
+            if evidence and i in evidence:
+                xy = evidence[i]
+                valid = (xy >= 0).all(axis=1)
+                if valid.sum() >= 3:
+                    support = 2 * inside(mask, xy[valid]).mean() - 1
+            scores[i, j] = (
+                0.45 * overlap + 0.3 * coverage + 0.15 * exclusive + 0.1 * face_support + 0.25 * support
+            )
+    matches, margins = {}, {}
+    for i, j, margin in assignment(scores, settings['rf_match_margin']):
+        matches[i] = pool[j]
+        margins[i] = margin
+    return matches, margins
+
+
+def shared(one, two):
+    return np.count_nonzero(one.mask & two.mask) / max(1, min(one.mask.sum(), two.mask.sum()))
+
+
+def separate(matches):
+    """Only independent raw silhouettes may prevent duplicate suppression."""
+    return {i: p for i, p in matches.items() if all(j == i or shared(p, q) <= 0.15 for j, q in matches.items())}
+
+
+def owned_mask(target, others, settings):
+    mask = target.mask.copy()
+    if settings['rf_soft_masks'] and target.probability is not None:
+        delta = settings['rf_pixel_margin'] * 255
+        for peer in others:
+            if peer.probability is not None:
+                shared_pixels = mask & peer.mask
+                mask[shared_pixels] &= (
+                    target.probability[shared_pixels].astype(np.int16) - peer.probability[shared_pixels] > delta
+                )
+    return mask
+
+
+def condition(rgb, target, others, settings):
+    """Never use a rival rectangle to erase a person. Keep uncertain contact at background gain."""
+    own = owned_mask(target, others, settings)
+    gain = np.full(own.shape, settings['rf_background'], np.float32)
+    for peer in others:
+        gain[peer.mask & ~target.mask] = settings['rf_rival']
+    gain[own] = 1.0
+    return np.rint(rgb * gain[..., None]).astype(np.uint8)
+
+
+def roi_for(bounds, size, fraction):
+    l, t = np.min(np.asarray(bounds)[:, :2], axis=0)
+    r, b = np.max(np.asarray(bounds)[:, 2:], axis=0)
+    dx, dy = round((r - l) * fraction), round((b - t) * fraction)
+    return [int(x) for x in (max(0, l - dx), max(0, t - dy), min(size[0], r + dx), min(size[1], b + dy))]

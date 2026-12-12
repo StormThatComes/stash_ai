@@ -57,7 +57,8 @@ class PoseMasks(RefinedPMPose):
         frames = list(frames)
         from .refinement_budget import begin
         begin(frames,self.settings)
-        values = self.pose.predict_many(frames)
+        from .rf_workflow import first_pass
+        values = first_pass(self.pose, frames)
         predictions = [value if len(value)==3 else
                        (value[0],value[1],dict(presence=value[1].copy(),visibility=value[1].copy())) for value in values]
         return self.refine_many(frames,predictions)
@@ -86,5 +87,8 @@ def wrap(pose, config, device):
             queue_bytes=config.data['execution']['refinement_queue_bytes'])
     if settings['deduplication']['enabled']:
         from .pose_deduplication import DeduplicatedPMPose
-        return DeduplicatedPMPose(pose,settings['deduplication'],refined)
-    return refined or pose
+        pipeline = DeduplicatedPMPose(pose, settings['deduplication'], refined)
+    else:
+        pipeline = refined or pose
+    from .rf_workflow import wrap as mask_first
+    return mask_first(pipeline, refined, config, device)

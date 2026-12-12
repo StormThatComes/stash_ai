@@ -35,7 +35,7 @@ class Pose:
         from .inference_contracts import pose
         self.model=model;self.contract=pose(config),str(device)
         refinement = config.data['sapiensid']['pose'].get('refinement', {})
-        self.face_prompts = refinement.get('enabled') and refinement.get('recover_prompt_points')
+        self.face_prompts = refinement.get('enabled') and (refinement.get('recover_prompt_points') or refinement.get('rf_mask_first'))
         self.refinement_settings=refinement
     def __getattr__(self,name):return getattr(self.model,name)
     def predict(self,image,bounds):return self.predict_many([(image,bounds)])[0]

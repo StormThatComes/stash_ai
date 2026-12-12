@@ -9,7 +9,7 @@ import pytest
 from stash_ai.recognition.config import load, plain
 
 
-@pytest.mark.parametrize('backend', ['hq_sam2_large','rfdetr_seg_large','sam3'])
+@pytest.mark.parametrize('backend', ['hq_sam2_large','rfdetr_seg_large','rfdetr_seg_xlarge','rfdetr_seg_2xlarge','sam3'])
 def test_pretrained_mask_backend(tmp_path, backend):
     if os.getenv('STASH_AI_MASK_BACKEND_SMOKE') != backend:
         pytest.skip('Set STASH_AI_MASK_BACKEND_SMOKE to the backend to download/run real weights')

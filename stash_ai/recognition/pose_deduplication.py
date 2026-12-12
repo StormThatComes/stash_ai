@@ -79,7 +79,7 @@ def _compare(a, b, boxes, points, valid, settings):
 
 
 @pipeline_stage('pmpose_pose_deduplication')
-def select(bounds, prediction, settings, *, audit=False, reserves=None, confirmed=()):
+def select(bounds, prediction, settings, *, audit=False, reserves=None, confirmed=(), independent=()):
     boxes, valid, quality = _measurements(bounds, prediction, settings)
     points = prediction[0]
     order = sorted(range(len(boxes)), key=lambda i: (-quality[i], -int(valid[i].sum()), i))
@@ -95,7 +95,7 @@ def select(bounds, prediction, settings, *, audit=False, reserves=None, confirme
             if primary not in kept:
                 continue
             reason, detail = _compare(primary,candidate,boxes,points,valid,settings)
-            if candidate not in confirmed and reason not in ('distinct_heads','distinct_torsos'):
+            if not (primary in independent and candidate in independent) and candidate not in confirmed and reason not in ('distinct_heads','distinct_torsos'):
                 suppressed[candidate] = primary
                 reasons['unconfirmed_reserve'] += 1
                 if audit:
@@ -107,6 +107,8 @@ def select(bounds, prediction, settings, *, audit=False, reserves=None, confirme
             if total > MAX_COMPARISONS:
                 raise ValueError('PMPose deduplication comparison budget exceeded; reduce pose.max_people_per_frame.')
             reason, comparison = _compare(representative, candidate, boxes, points, valid, settings)
+            if reason == 'duplicate_core' and candidate in independent and representative in independent:
+                reason = 'distinct_masks'
             reasons[reason] += 1
             duplicate = reason == 'duplicate_core'
             # Always keep suppression evidence; cap overlapping pairs kept as
@@ -175,7 +177,8 @@ class DeduplicatedPMPose:
         from .refinement_budget import begin
         begin(frames,self.refined.settings if self.refined else self.settings)
         with pipeline_timing('pmpose_first_pass'):
-            predictions = self.pose.predict_many(frames)
+            from .rf_workflow import first_pass
+            predictions = first_pass(self.pose, frames)
         if len(predictions) != len(frames):
             raise ValueError('PMPose returned an invalid deduplication frame count.')
         selected_frames, selected_predictions, reports, fallbacks = [], [], [], []
@@ -209,8 +212,11 @@ class DeduplicatedPMPose:
                         # slot which would otherwise use maskless fallback.
                         fallback = owner,(reserve if owner==primary else primary),recovered
             fallbacks.append(fallback)
+            state = getattr(image, '_rf_state', None)
             report = select(bounds, prediction, self.settings, audit=active(image), reserves=reserves,
-                            confirmed=confirmed)
+                            confirmed=confirmed, independent=state.independent if state else ())
+            if state:
+                state.indices = report['kept_indices']
             if recovery:
                 report['collision_recovery'] = recovery
                 if 'audit' in report:

@@ -206,14 +206,56 @@ pose:
     enabled: true
     # Generate instance masks for supported COCO17 estimators. Applications are controlled by apply_to.
     backend: sam3
-    # Instance masks: sam_pose2seg (default), sam3, hq_sam2_large or rfdetr_seg_large. Models download on first
-    # use; SAM 3 requires Hugging Face access.
+    # Instance masks: sam_pose2seg (default), sam3, hq_sam2_large or RF-DETR-Seg (rfdetr_seg_large,
+    # rfdetr_seg_xlarge, rfdetr_seg_2xlarge). Models download on first use; SAM 3 requires Hugging Face access.
     directory: ''
     # Optional mask asset folder; empty uses execution.models.directory/<mask backend>/<pinned revision>.
     mode: all
     # all also repairs isolated tight boxes; overlap limits SAM to overlapping people.
     overlap_threshold: 0.2
     # Minimum intersection / smaller-box area in overlap mode. Range: 0..1.
+    rf_mask_first: false
+    # Experimental RF-DETR-Seg workflow for top-down pose. Match instances before estimating joints. Enables the
+    # rf_ settings below.
+    rf_soft_masks: true
+    # Use temporary pixel probabilities for conditioning and exclude ambiguous contact pixels from the selected
+    # mask.
+    rf_match_margin: 0.08
+    # Required advantage over the next global box assignment. Ties stay unresolved.
+    rf_min_coverage: 0.65
+    # Minimum fraction of a proposed instance inside its detector box.
+    rf_pixel_margin: 0.15
+    # Minimum probability advantage over another matched foreground at a shared pixel.
+    rf_background: 0.75
+    # Fraction of source brightness kept outside the target silhouette.
+    rf_rival: 0.15
+    # Brightness retained on another confirmed person. Cannot exceed rf_background.
+    rf_mask_dedup: true
+    # Protect independent silhouettes from suppression when pose estimates coincide.
+    rf_rotation: adaptive
+    # Retry difficult crops. quarter tries both sideways views and inversion. adaptive also estimates the body
+    # axis. all adds diagonal views. off disables rotations.
+    rf_min_joints: 6
+    # Fewer supported joints trigger recovery. Conflicts can also trigger it.
+    rf_local_retry: true
+    # Retry segmentation on a padded crop of an unresolved contact group.
+    rf_roi_padding: 0.12
+    # Local segmentation margin as a fraction of crop size on each side.
+    rf_keypoint_check: false
+    # Consult a separate RF-DETR Keypoint Preview model on difficult frames. Downloads verified weights on first
+    # use.
+    rf_min_score: 0.5
+    # Minimum person and joint confidence for the independent Keypoint Preview check.
+    rf_sam_fallback: false
+    # Try SAM-pose2seg on rejected or conflicting RF masks with reliable pose prompts. Downloads separate assets
+    # on first use.
+    rf_sam_score: 0.7
+    # Minimum predicted quality for SAM fallback, independent of RF person confidence.
+    rf_temporal_limbs: false
+    # Use verified neighbouring raw poses to resolve limb alternatives in continuous shots.
+    rf_max_instances: 12
+    # Maximum instance candidates for early matching per image. Crowded frames above this limit retain ordinary
+    # inference.
     max_retry_jobs_per_cue: 16
     # Shared maximum person jobs for contact recovery, SAM decoder retries and masked second passes (1-1024).
     max_retry_jobs_per_scene: 4096

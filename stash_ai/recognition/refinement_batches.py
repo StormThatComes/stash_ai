@@ -3,6 +3,9 @@ from .profiling import pipeline_timing, pipeline_count, pipeline_max
 
 
 def refine_many(owner, frames, predictions):
+    if len(frames) == 1 and (state := getattr(frames[0][0], '_rf_state', None)) is not None:
+        from .rf_selection import finish
+        return [finish(state, owner, *frames[0], predictions[0])]
     if len(frames) != len(predictions):
         raise ValueError('PMPose refinement requires one prediction per frame.')
     if not callable(getattr(owner.segmenter, 'predict_frames', None)):

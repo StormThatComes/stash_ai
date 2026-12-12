@@ -4,6 +4,7 @@ import tkinter as tk
 import yaml
 from tkinter import ttk
 
+from .mask_backends import BACKENDS
 from .config import defaults
 from .config_help import HELP
 from .encoder_resize import DOWNSCALE, UPSCALE
@@ -27,7 +28,8 @@ CHOICES = {
     'pose.estimator.first_pass.upscale': UPSCALE,
     'pose.estimator.first_pass.downscale': DOWNSCALE,
     'pose.estimator.sapiens.variant': ('0.3b', '0.6b', '1b'),
-    'pose.mask.backend': ('sam_pose2seg', 'sam3', 'hq_sam2_large', 'rfdetr_seg_large'),
+    'pose.mask.backend': BACKENDS,
+    'pose.mask.rf_rotation': ('off', 'quarter', 'adaptive', 'all'),
     'pose.mask.mode': ('all', 'overlap'),
 }
 
