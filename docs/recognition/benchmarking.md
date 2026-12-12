@@ -368,3 +368,49 @@ The following options are opt-in until validated on held-out VTT cues:
 Contact windows use cue indices, never assumed seconds between VTT thumbnails.
 Raw face membership is preserved during contact body-link correction. Face-anchor
 quarantine remains attachment-only; it is not a general automatic face demotion.
+
+## Synthetic worker comparison
+
+Linux, Python 3.12.16, nine logical CPUs available, OpenBLAS limited to one
+thread. Each scene has three cues with one synthetic 128-dimensional face per
+cue and six identities across the selection. Times are medians over three
+repeats. RSS is the largest reported process peak in each group, including
+earlier allocations in that process.
+
+| Scenes | Workers | Full ms | Full peak MiB | Reuse ms | Reuse peak MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 1 | 156.1 | 77.0 | 8.5 | 77.0 |
+| 8 | 8 | 140.3 | 77.2 | 7.9 | 77.2 |
+| 8 | 16 | 135.7 | 77.4 | 8.5 | 77.4 |
+| 8 | 20 | 135.2 | 77.5 | 8.0 | 77.5 |
+| 64 | 1 | 606.9 | 83.1 | 8.9 | 83.1 |
+| 64 | 8 | 648.0 | 83.3 | 9.3 | 83.3 |
+| 64 | 16 | 646.8 | 83.6 | 8.7 | 83.6 |
+| 64 | 20 | 641.1 | 83.6 | 9.3 | 83.6 |
+
+All 24 runs per selection returned the same decision digest. The smallest
+full-rebuild median for 64 scenes used one worker. Keep the serial default
+until the retained benchmark shows a repeatable gain on the target machine.
+These small face-only fixtures do not predict large hybrid workloads.
+
+To repeat from a development checkout set `OPENBLAS_NUM_THREADS=1` before
+starting Python, then run the following in the repository root.
+
+```python
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from benchmarks.benchmark_recognition_replay import fixture
+from benchmarks.benchmark_recognition_retained import run
+from stash_ai.recognition.database import FaceDatabase
+from tests.test_recognition_clustering import setup
+
+for size in (8, 64):
+    with TemporaryDirectory() as directory:
+        config = setup(Path(directory))
+        with FaceDatabase(config.database) as state:
+            fixture(state, size, 128, 6)
+        result = run(config, all_scenes=True, namespace="ns",
+                     workers=(1, 8, 16, 20), repeats=3)
+        print(json.dumps(result))
+```
