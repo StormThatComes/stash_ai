@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image
 
 from . import detection_phases as phases
+from . import limb_selection
 from .mask_cleanup import inside
 from .profiling import pipeline_count, pipeline_stage
 from .refinement_budget import budget
@@ -196,7 +197,7 @@ def quality(candidate, box, mask, rivals, ref, settings, temporal, i):
     agreement = disagreement = 0
     if ref is not None:
         measured = valid & (ref >= 0).all(axis=1)
-        close = np.linalg.norm(ref - xy, axis=1) < 0.08 * diagonal
+        close = np.linalg.norm(ref - xy, axis=1) < limb_selection.REFERENCE_FRACTION * diagonal
         agreement, disagreement = int((measured & close).sum()), int((measured & ~close).sum())
     temporal_hits = temporal_support(*temporal, i, xy, support & ~foreign)
     core = int(support[list(TORSO)].sum())
@@ -258,6 +259,7 @@ def choose(pose, image, view, box, i, raw, target, others, reference, settings, 
     mask = target.mask if target else None
     baseline = trace['variants'][0]
     best, result = baseline, raw
+    views = {0: limb_selection.View(raw, adjacent=tuple(baseline['adjacent_limbs']))}
     for angle, candidate in trials:
         stats, _ = quality(candidate, box, mask, others, reference, settings, temporal, i)
         trace['variants'].append(dict(angle=angle, **stats))
@@ -266,11 +268,20 @@ def choose(pose, image, view, box, i, raw, target, others, reference, settings, 
         )
         # A single point or a cluster entirely on a rival cannot establish orientation.
         independent = stats['supported'] - (stats['foreign'] if mask is None else 0)
-        if (
-            stats['quality'] > best['quality']
-            and stats['core'] >= baseline['core']
-            and stats['foreign'] <= baseline['foreign']
-            and independent >= 2
-        ):
+        if stats['core'] < baseline['core'] or stats['foreign'] > baseline['foreign'] or independent < 2:
+            continue
+        views[angle] = limb_selection.View(candidate, adjacent=tuple(stats['adjacent_limbs']))
+        if stats['quality'] > best['quality']:
             best, result, trace['angle'] = stats, candidate, angle
-    return result
+    overrides = limb_selection.select(views, trace['angle'], box, mask, settings, rivals=others, reference=reference)
+    if not overrides:
+        return result
+    # Keep the scored trials intact for replay, including cached first-pass data.
+    points, scores, meta = result
+    mixed = points.copy(), scores.copy(), {key: values.copy() for key, values in meta.items()}
+    row = mixed[0][0], mixed[1][0], {key: values[0] for key, values in mixed[2].items()}
+    for angle, joints in overrides.values():
+        views[angle].copy_into(row, joints)
+    trace['limb_angles'] = {limb: angle for limb, (angle, _) in overrides.items()}
+    trace['selected'] = quality(mixed, box, mask, others, reference, settings, temporal, i)[0]
+    return mixed

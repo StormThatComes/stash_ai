@@ -317,12 +317,20 @@ class RefinedPMPose:
                     retain_quality_mask(record, mask, old)
                 continue
             from .limb_ownership import fuse
+            from .limb_selection import View, select
+            first = View(original, i)
+            overrides = select({0: first, 1: View(refined, offset)}, 1, box, mask, self.joint_quality,
+                               detector_box=old)
+            preferred = sorted(k for _, limb_joints in overrides.values() for k in limb_joints)
             if self.mask_usage['keypoint_filtering']:
-                joints, confidence, evidence, restored = fuse(i, offset, original, refined, mask, box, self.joint_quality)
+                joints, confidence, evidence, restored = fuse(
+                    i, offset, original, refined, mask, box, self.joint_quality, prefer_first=preferred)
             else:
                 joints, confidence = new_points[offset].copy(), new_scores[offset].copy()
                 evidence = {k: v[offset].copy() for k, v in probabilities.items()}
-                restored = []
+                restored = preferred
+                if restored:
+                    first.copy_into((joints, confidence, evidence), restored)
             if restored:
                 records[i]['restored_first_pass_joints'] = restored
             # Quality needs the validated mask even when encoder masking is off.

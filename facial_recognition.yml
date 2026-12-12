@@ -271,13 +271,18 @@ pose:
     joint_limb_ownership: true
     # Jointly withhold ambiguous endpoints across contacting people. Experimental.
     max_limb_length_ratio: 3.0
-    # Maximum distal/proximal limb ratio for resolving rival chains. Range: 1..10.
+    # Maximum distal/proximal ratio for rival chains. Also compares segment lengths when a limb moves between
+    # pose passes. Range: 1..10.
     max_decoder_attempts: 3
     # Maximum SAM attempts per person, including the first. Range: 1..8.
+    limb_drift_fraction: 0.08
+    # Recheck an arm or leg when its elbow or knee moves more than this fraction of the box diagonal after
+    # rotation or a masked second pass. Range: 0..1. Zero disables this check.
     limb_peer_distance_fraction: 0.035
-    # Rival endpoint tolerance as a box diagonal fraction. Range: 0.001..0.2.
+    # Tolerance for rival joints and matching hips or shoulders across passes, as a fraction of the box
+    # diagonal. Range: 0.001..0.2.
     limb_peer_min_pixels: 2.0
-    # Minimum rival endpoint tolerance in source pixels. Range: 0..32.
+    # Minimum joint matching tolerance in source pixels. Range: 0..32.
     limb_contact_reach_ratio: 5.0
     # Short shared-contact limb reach in multiples of endpoint tolerance. Range: 1..10.
     min_keypoint_score: 0.5
@@ -325,8 +330,8 @@ pose:
     # Maximum removable lobe plus bridge area relative to the largest opened lobe of the same island. 0 disables
     # bridge pruning. Range: 0..1.
     min_limb_path_coverage: 0.75
-    # Minimum fraction of the sampled elbow-to-wrist or knee-to-ankle path on foreground to rescue a tiny tip.
-    # Range: 0..1.
+    # Minimum foreground fraction along a sampled limb segment for tip recovery and comparisons across pose
+    # passes. Range: 0..1.
     min_limb_foreign_distance_pixels: 3.0
     # Rescue a tiny limb tip only if the nearest reliable foreign core point is farther than this many source
     # pixels. Range: 0..1000000.
@@ -349,7 +354,7 @@ pose:
       # defaults to true, other estimators to generic_second_pass.
       keypoint_filtering: false
       # Apply mask ownership, joint fusion/filtering and maskless ownership fallback. False preserves the
-      # selected pose pass scores and points before ordinary output filters.
+      # selected limbs before ordinary output filters.
       box_expansion: true
       # Expand the person box to the admitted mask bounds; never shrink. False preserves the original box.
       overlap: true

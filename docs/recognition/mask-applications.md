@@ -61,6 +61,11 @@ Pose refinement falls back to the preceding pose when its mask or second pass
 cannot be admitted. Disabling `body_admission` never makes an invalid mask valid
 for another consumer.
 
+An accepted second pass can keep a better supported arm or leg from the
+earlier pose. The same [limb comparison](pose-backends.md#rf-mask-first-recovery)
+applies to RF rotation retries. It runs before optional joint filtering.
+Set `pose.mask.limb_drift_fraction` to `0` to disable the comparison independently.
+
 `contact_confirmation` defaults to `true` and is independent of both `overlap`
 and `body_admission`. It does not alter pose points, sharpness or encoder input.
 Masks must still be generated and valid, and original pose evidence must support
@@ -68,8 +73,8 @@ the face/body link. Missing masks, competing ownership and temporal identity
 conflicts remain blockers. This switch controls confirmation after association;
 it does not make landmarks inside a mask sufficient for initial face/body pairing.
 
-For unchanged pose geometry, disable `pose_refinement`, `keypoint_filtering`
-and `box_expansion`. Existing estimator score/presence/visibility filters and
+For unchanged pose geometry, disable `pose.mask.rf_mask_first`, `pose_refinement`,
+`keypoint_filtering` and `box_expansion`. Existing estimator score/presence/visibility filters and
 ordinary deduplication still apply. Expanding boxes or changing a pose can
 indirectly change face/body association and encoder inputs. There is no direct
 mask-pixel face-association switch.

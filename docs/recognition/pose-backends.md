@@ -975,6 +975,27 @@ to source coordinates and ranked using joint evidence, limb geometry, spatial
 spread and ownership. Acceptance requires at least two supported joints, a higher score, no loss of supported
 torso points and no increase in foreign hits. Ties keep the earlier pose.
 
+After a rotation wins or a masked second pass is accepted, the estimator
+compares each arm and leg with the preceding pose. A knee or elbow
+moving more than `pose.mask.limb_drift_fraction` of the box diagonal
+(default `0.08`) triggers this check. Set it to `0` to disable the check.
+It reuses the measured poses and adds no model calls.
+
+The hip or shoulder must agree within the configured limb peer tolerance.
+The comparison checks joint confidence, available mask coverage along each
+segment, competing limbs and changes in projected length. It allows bent
+limbs and points newly visible outside the original box. A large move costs
+more unless a verifier or adjacent cue supports it. A better score on an
+unrelated joint cannot decide which knee to use. When both passes miss the
+ankle, the visible hip and knee can still be compared.
+Motion of the ankle or wrist alone leaves the selected limb unchanged.
+
+Tune Detection shows the winning roll and any limbs taken from another
+angle. The trace stores those exceptions in `rf_pose.limb_angles` and the
+combined scores in `rf_pose.selected`. A masked retry records restored
+indices in `restored_first_pass_joints`. Rerun `recognition run` for affected
+scenes to refresh stored predictions after changing the setting.
+
 Three extra features default to disabled. Enable each separately in Tune
 Detection when testing its cost and quality.
 

@@ -346,5 +346,7 @@ class Frame:
                 self.settings, temporal, self.trace[i], trials=trials
             )
             angle = self.trace[i]['angle']
-            phases.pose(self.image, f'RF selected D{i} · {angle}°', [box], raw[i], indices=[i])
+            limbs = self.trace[i].get('limb_angles', {})
+            detail = ''.join(f' · {name} {source}°' for name, source in limbs.items())
+            phases.pose(self.image, f'RF selected D{i} · {angle}°{detail}', [box], raw[i], indices=[i])
         return combine(raw)

@@ -292,7 +292,11 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
         # must not make previously collected contracts impossible to identify.
         for mask in (evidence.get('pose_mask', {}), evidence.get('pose_refiner', {}).get('refinement', {})):
             mask.pop('mask_contact_confirmation', None)
-    if not pre_sharpness:
+    if pre_sharpness:
+        for mask in (evidence.get('pose_mask', {}), evidence.get('pose_refiner', {}).get('refinement', {})):
+            mask.pop('limb_drift_fraction', None)
+            mask.pop('limb_selection', None)
+    else:
         from .sharpness_policy import ALGORITHM
         evidence['sharpness_algorithm'] = ALGORITHM
         if not legacy_input_sharpness:

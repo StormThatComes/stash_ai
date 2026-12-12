@@ -131,10 +131,13 @@ def _details(person, record):
         note += f" | roll={trace.get('angle', 0)}°"
         if 'margin' in trace:
             note += f" | RF margin={trace['margin']:.3f}"
-        for trial in trace.get('variants', ()):
-            if trial['angle'] == trace.get('angle'):
-                note += (f" | supported={trial['supported']} foreign={trial['foreign']}"
-                         f" verified={trial['verified']} adjacent={len(trial['adjacent_limbs'])}")
+        for limb, angle in trace.get('limb_angles', {}).items():
+            note += f" | {limb}={angle}°"
+        trial = trace.get('selected') or next(
+            (v for v in trace.get('variants', ()) if v['angle'] == trace.get('angle')), None)
+        if trial:
+            note += (f" | supported={trial['supported']} foreign={trial['foreign']}"
+                     f" verified={trial['verified']} adjacent={len(trial['adjacent_limbs'])}")
         if record.get('rf_roi'):
             note += " | local RF crop"
         if record.get('rf_sam'):

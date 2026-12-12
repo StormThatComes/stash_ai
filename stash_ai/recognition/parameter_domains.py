@@ -40,6 +40,7 @@ MASK = {
     'max_retry_jobs_per_cue': NumericDomain(1, 1024, int),
     'max_retry_jobs_per_scene': NumericDomain(1, 1000000, int),
     'max_limb_length_ratio': NumericDomain(1, 10),
+    'limb_drift_fraction': PROBABILITY,
     'max_decoder_attempts': NumericDomain(1, 8, int),
     'limb_peer_distance_fraction': NumericDomain(.001, .2),
     'limb_peer_min_pixels': NumericDomain(0, 32),
