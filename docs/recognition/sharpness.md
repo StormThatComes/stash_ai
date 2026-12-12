@@ -24,6 +24,11 @@ every enabled maximum along with its other admission gates. Existing YAML files
 receive the defaults above. To opt out of inference, set `measure_kim_blur: false`
 with all three maxima at zero in the corresponding section.
 
+Inspect gives motion priority over defocus when both exceed their limits.
+The combined blur state appears only when neither component exceeds an
+enabled limit. Decision details show all failed limits. Inspect uses saved
+scores to apply this priority to existing scenes without rescanning.
+
 The detector reads natural RGB at source resolution up to a 256 px long side.
 It averages the per-pixel probabilities over the subject. Faces use visible
 FaceOcc support when visibility is active, or the fitted face ellipse otherwise.

@@ -5,6 +5,8 @@ from collections.abc import Mapping
 METHOD = 'kim-2018-native-subject-rgb-256-v1'
 CHANNELS = ('sharp', 'motion', 'defocus')
 CAPS = {'max_kim_blur': 'blur', 'max_kim_motion': 'motion', 'max_kim_defocus': 'defocus'}
+# CAPS order is part of the persisted body contract. Select the reason separately.
+COMPONENT_CAPS = ('max_kim_motion', 'max_kim_defocus')
 DEFAULTS = {'measure_kim_blur': True, **dict.fromkeys(CAPS, 0.)}
 
 
@@ -30,7 +32,8 @@ def score(record, channel):
 
 
 def failure(record, settings):
-    for key, channel in CAPS.items():
+    for key in (*COMPONENT_CAPS, 'max_kim_blur'):
+        channel = CAPS[key]
         cap = settings.get(key, 0.)
         if cap:
             value = score(record, channel)

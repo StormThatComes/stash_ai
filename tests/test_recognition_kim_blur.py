@@ -104,8 +104,16 @@ def test_soft_scores_resize_mask_and_padding():
         kim_preview.render(dict(size=[65, 1], data=''))
 
 
-@pytest.mark.parametrize('cap,reason', [(0., None), (.375, None), (.374, 'face_kim_motion')])
-def test_face_scan_measures_at_zero_and_applies_positive_cap_before_embedding(tmp_path, cap, reason):
+@pytest.mark.parametrize('blur,motion,defocus,reason', [
+    (0., 0., 0., None),
+    (.5, .375, .125, None),
+    (0., .374, 0., 'face_kim_motion'),
+    (.49, .375, .125, 'face_kim_blur'),
+    (.49, .374, .125, 'face_kim_motion'),
+    (.49, .375, .124, 'face_kim_defocus'),
+    (.49, .374, .124, 'face_kim_motion'),
+])
+def test_face_scan_measures_at_zero_and_applies_positive_cap_before_embedding(tmp_path, blur, motion, defocus, reason):
     from stash_ai.recognition.database import FaceDatabase
     from stash_ai.recognition.media import SpriteInput
     from stash_ai.recognition.scanning import scan_scene
@@ -113,7 +121,7 @@ def test_face_scan_measures_at_zero_and_applies_positive_cap_before_embedding(tm
     from stash_ai.recognition.config import plain
     cfg = config(tmp_path)
     cfg = replace(cfg, data=plain(cfg.data))
-    cfg.data['detection']['max_kim_motion'] = cap
+    cfg.data['detection'].update(max_kim_blur=blur, max_kim_motion=motion, max_kim_defocus=defocus)
     backend, media = Backend(), MediaClient(count=1)
     backend.kim_blur = FixedEstimator()
     with FaceDatabase(cfg.database) as state, SpriteInput(media, media.scene, cfg) as source:
@@ -143,8 +151,13 @@ def test_faceocc_projects_only_measured_support_onto_natural_source_rgb():
     assert mask.sum() == 400
 
 
-@pytest.mark.parametrize('cap,reason', [(0., None), (.49, 'person_kim_blur')])
-def test_body_collection_and_hybrid_apply_same_cap_and_keep_scores(tmp_path, cap, reason):
+@pytest.mark.parametrize('caps,reason', [
+    ({}, None),
+    (dict(max_kim_blur=.49), 'person_kim_blur'),
+    (dict(max_kim_blur=.49, max_kim_motion=.374), 'person_kim_motion'),
+    (dict(max_kim_blur=.49, max_kim_defocus=.124), 'person_kim_defocus'),
+])
+def test_body_collection_and_hybrid_apply_same_cap_and_keep_scores(tmp_path, caps, reason):
     from stash_ai.recognition import body_collection
     from stash_ai.recognition.sapiensid_backend import SapiensIDFaces
     from stash_ai.recognition.body_observations import save_records
@@ -154,7 +167,7 @@ def test_body_collection_and_hybrid_apply_same_cap_and_keep_scores(tmp_path, cap
     from tests.test_recognition_body_collection import settings
     from tests.test_recognition_body_mask_overlap import person
     cfg, media = settings(tmp_path), MediaClient(count=1)
-    cfg.data['sapiensid']['collection'].update(min_keypoints=0, min_person_pixels=1, max_kim_blur=cap)
+    cfg.data['sapiensid']['collection'].update(min_keypoints=0, min_person_pixels=1, **caps)
     cfg.data['sapiensid']['storage']['retain_body_masks'] = False
     pixels = np.indices((30, 40))[1] < 15
     p = person([10, 20, 50, 50], pixels)
@@ -247,3 +260,59 @@ def test_scan_records_faceocc_for_earlier_rejection_without_changing_reason(tmp_
         rejected, quality = state.connection.execute('SELECT rejected,quality FROM observations').fetchone()
         assert rejected == 'face_too_small' and json.loads(quality)['kim_blur']['region'] == 'faceocc_mask'
     assert len(backend.kim_blur.calls) == 1
+
+
+def test_inspect_groups_retained_combined_rejections_before_filtering(tmp_path):
+    from stash_ai.recognition.body_observations import contract
+    from stash_ai.recognition.config import plain
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.inspection_search import SearchReader
+    from stash_ai.recognition.models import namespace
+    from stash_ai.recognition.scanning import scan_identity
+    from stash_ai.recognition.scene_inspection import SceneReader, UnassignedReader
+    from stash_ai.recognition.unassigned_inspection import ScopeUnassignedReader
+    from tests.test_recognition_identity_inspector import scene_fixture
+
+    config, _ = scene_fixture(tmp_path)
+    config = replace(config, data=plain(config.data))
+    config.data['detection'].update(max_kim_blur=.3, max_kim_motion=.35, max_kim_defocus=.1)
+    config.data['sapiensid']['collection'].update(max_kim_blur=.49, max_kim_motion=.375, max_kim_defocus=.1)
+    with FaceDatabase(config.database) as state, state.connection as db:
+        db.execute('UPDATE scans SET policy_sha=?', (scan_identity(config, namespace(config)),))
+        db.execute('UPDATE body_observations SET contract=?', (contract(config),))
+        db.execute("UPDATE observations SET rejected='face_kim_blur',quality=? WHERE id='rejected-face'",
+                   (json.dumps(dict(kim_blur=record())),))
+        aggregate = record(sharp=.65, motion=.25, defocus=.1, blur=.35)
+        db.execute("UPDATE observations SET rejected='face_kim_blur',quality=? WHERE id='unmatched-face'",
+                   (json.dumps(dict(kim_blur=aggregate)),))
+        db.execute("UPDATE body_observations SET rejected='person_kim_blur',quality=? WHERE id='rejected-body'",
+                   (json.dumps(dict(quality=dict(kim_blur=record()))),))
+    before = config.database.read_bytes()
+    scene = SceneReader(config, '2')
+    catalogue = scene.catalogue()
+    reader = UnassignedReader(config, catalogue['scan'])
+    scope = ScopeUnassignedReader(config)
+    for groups in (catalogue['unassigned_groups'], scope.groups()[1]):
+        counts = {g['state']: g['count'] for g in groups}
+        assert counts['face_kim_motion'] == counts['person_kim_defocus'] == 1
+        assert counts['face_kim_blur'] == 1 and 'person_kim_blur' not in counts
+
+    for address, reason, expected in [
+        ('rejected-face', 'face_kim_motion', {'max_kim_blur', 'max_kim_motion', 'max_kim_defocus'}),
+        ('rejected-body', 'person_kim_defocus', {'max_kim_blur', 'max_kim_defocus'}),
+        ('unmatched-face', 'face_kim_blur', {'max_kim_blur'}),
+    ]:
+        scope_page, more = scope.page(state=reason)
+        assert not more and len(scope_page) == 1
+        row = scope_page[0]
+        scene_page, _ = reader.page(state=reason)
+        search_page, _ = SearchReader(scene, dict(state=reason)).page()
+        for page in (scope_page, scene_page, search_page):
+            assert [item['id'] for item in page] == [address]
+            assert page[0]['state'] == page[0]['rejected'] == reason
+        detail = scope.owner(row).detail(row['kind'], address, pixels=False)
+        assert detail['rejection'] == reason
+        failed = {check['parameter'].split('.')[-1] for group in detail['admission']['groups']
+                  for check in group['checks'] if check.get('sharpness_source') == 'kim' and check['status'] == 'fail'}
+        assert failed == expected
+    assert config.database.read_bytes() == before
