@@ -88,7 +88,21 @@ def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, lega
 
 def compatible_contracts(config):
     from .person_association import previous_version
-    current = [contract(config), *_previous_contracts(config)]
+    current = [contract(config)]
+    # Frozen rivals predate per-limb selection. Keep the new collection hash
+    # first and reconstruct old hashes without changing the live config.
+    body = config.data['sapiensid']
+    pose = body['pose']
+    mask = pose.get('refinement', {})
+    if mask.get('enabled') and mask.get('limb_drift_fraction'):
+        from types import SimpleNamespace
+        previous = dict(pose, refinement=dict(mask, limb_drift_fraction=0))
+        old = SimpleNamespace(data=dict(config.data, sapiensid=dict(body, pose=previous)))
+        prior = contract(old)
+        if prior != current[0]:
+            current.extend((prior, *_previous_contracts(config)))
+            config = old
+    current.extend(_previous_contracts(config))
     for version in ('contact-head-ownership-v16', 'contact-head-ownership-v15', 'contact-head-ownership-v14', 'contact-head-ownership-v13', 'contact-head-ownership-v12', 'contact-head-ownership-v11', 'contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
         with previous_version(version):
             current.extend((contract(config), *_previous_contracts(config)))

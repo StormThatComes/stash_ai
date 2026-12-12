@@ -24,7 +24,7 @@ def defaults():
                 max_retry_jobs_per_cue=16, max_retry_jobs_per_scene=4096,
                 min_keypoint_score=.5, min_presence=.5, min_visibility=.5,
                 max_mask_combinations=256, bidirectional_prompts=False, negative_limb_prompts=False, joint_limb_ownership=False, max_limb_length_ratio=3.,
-                max_decoder_attempts=3, limb_peer_distance_fraction=.035, limb_peer_min_pixels=2., limb_contact_reach_ratio=5.,
+                max_decoder_attempts=3, limb_drift_fraction=.08, limb_peer_distance_fraction=.035, limb_peer_min_pixels=2., limb_contact_reach_ratio=5.,
                 min_recovery_mask_score=None, adaptive_decoder_retries=False, recover_prompt_points=False, min_prompt_points=2, max_prompt_points=3, max_negative_prompt_points_per_neighbor=1, min_mask_score=.5,
                 min_prompt_coverage=1., max_foreign_coverage=0., **LEGACY_CLEANUP, **RF_DEFAULTS,
                 masked_identity_crop=False, expand_boxes=True, max_box_area_ratio=2., max_side_expansion=.5)
@@ -95,6 +95,12 @@ def contract(settings, *, generic=False):
             active['rf_keypoint_weights'] = SHA256
     active['pose_second_pass'] = applications(settings, generic=generic)['pose_refinement']
     active.pop('generic_second_pass', None)
+    # Keep old pose and body cache keys when there is no competing view.
+    rotations = active.get('rf_mask_first') and active['rf_rotation'] != 'off'
+    if not active.get('limb_drift_fraction') or not (rotations or active['pose_second_pass']):
+        active.pop('limb_drift_fraction', None)
+    else:
+        active['limb_selection'] = 'anchored-chains-v1'
     backend = active.pop('backend', 'sam_pose2seg')
     if backend != 'sam_pose2seg':
         from .mask_backends import model_contract
@@ -114,6 +120,9 @@ def contract(settings, *, generic=False):
 def generic_contract(config):
     """Version masked poses and downstream observations with the SAM execution precision."""
     from .inference_precision import contract as precision_contract
-    settings = config.data['sapiensid']['pose']['refinement']
+    pose = config.data['sapiensid']['pose']
     precision = precision_contract(config).get('inference_precision', {})
-    return dict(contract(settings, generic=True), sam_precision=precision.get('sam_precision', 'fp32'))
+    result = contract(pose['refinement'], generic=True)
+    if result.get('limb_selection') and result['pose_second_pass']:
+        result['limb_min_score'] = pose['keypoint_score_threshold']
+    return dict(result, sam_precision=precision.get('sam_precision', 'fp32'))

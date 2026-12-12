@@ -7,7 +7,7 @@ PARENT = {7: 5, 8: 6, 9: 7, 10: 8, 13: 11, 14: 12, 15: 13, 16: 14}
 OPPOSITE = {7: 8, 8: 7, 9: 10, 10: 9, 13: 14, 14: 13, 15: 16, 16: 15}
 
 
-def fuse(i, offset, original, refined, mask, box, settings):
+def fuse(i, offset, original, refined, mask, box, settings, *, prefer_first=()):
     raw_xy, raw_scores, raw_probs = original
     new_xy, new_scores, new_probs = refined
     joints = new_xy[offset].copy()
@@ -71,7 +71,8 @@ def fuse(i, offset, original, refined, mask, box, settings):
         masked = {k:v[offset,joint] for k,v in new_probs.items()}
         first = {k:v[i,joint] for k,v in raw_probs.items()}
         contested = (joint in PARENT and rival_chain(original,i,joint,joints[joint],tolerance) <= tolerance)
-        own_first = (contested and np.linalg.norm(raw_xy[i,joint]-joints[joint]) > tolerance
+        own_first = ((joint in prefer_first or
+                      (contested and np.linalg.norm(raw_xy[i,joint]-joints[joint]) > tolerance))
                      and rival_chain(original,i,joint,raw_xy[i,joint],tolerance) > tolerance
                      and qualifies(raw_xy[i,joint],raw_scores[i,joint],first,joint,'first'))
         if contested and not own_first:
