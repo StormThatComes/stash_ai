@@ -14,6 +14,11 @@ def compact_quality(raw):
         selected={}
         for key in ('query_only','transition_verified','face_profile'):
             if type(record.get(key)) is bool:selected[key]=record[key]
+        from .kim_policy import measured
+        if measured(record.get('kim_blur')) or record.get('_kim_measured') is True:
+            selected['_kim_measured'] = True
+            if record.get('sharpness_pixels') == 0 or record.get('sharpness_method') == 'unavailable':
+                selected['sharpness_pixels'] = 0
         if record.get('_inspection_auxiliary_only'):
             selected['_inspection_auxiliary_only'] = True
         for key in ('texture_sharpness','texture_sharpness_regions','regional_sharpness','regional_sharpness_regions','detail_sharpness','directional_sharpness','directional_sharpness_angle','directional_sharpness_tiles','focus_sharpness','motion_sharpness','sharpness_confidence','pixels','sharpness','pose_deviation','roll_deviation',

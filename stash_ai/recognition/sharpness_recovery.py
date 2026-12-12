@@ -60,7 +60,12 @@ def fingerprint_fields(config):
     grouping = config.data['clustering']
     modes = (config.data['detection'].get('sharpness_mode'), grouping.get('anchor_sharpness_mode'),
              grouping.get('auxiliary_sharpness_mode'))
-    fields = ",'$.detail_sharpness'" if 'detail' in modes else ''
+    fields = ''
+    if config.data['detection'].get('measure_kim_blur'):
+        fields += ",'$.sharpness_pixels','$.sharpness_method','$.kim_blur.method','$.kim_blur.status'"
+        fields += ",'$.kim_blur.sharp','$.kim_blur.motion','$.kim_blur.defocus','$.kim_blur.blur'"
+    if 'detail' in modes:
+        fields += ",'$.detail_sharpness'"
     if 'detail' in modes or MODE in modes:
         fields += ", '$.regional_sharpness', '$.regional_sharpness_regions', '$.face_profile'"
         fields += ", '$.directional_sharpness', '$.directional_sharpness_tiles', '$.directional_sharpness_angle'"

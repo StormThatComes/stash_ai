@@ -10,7 +10,9 @@ import sqlite3
 import numpy as np
 
 from stash_ai.recognition.config import load
-from stash_ai.recognition.sharpness_gates import estimated, failure, gate_quality, interior_width, requires_pixels, directional_score, regional_score, detail_evidence, texture_score, valid
+from stash_ai.recognition.sharpness_gates import (allows_missing_sharpness, detail_evidence, directional_score,
+                                                  estimated, failure, gate_quality, interior_width, legacy_score,
+                                                  regional_score, requires_pixels, texture_score, valid)
 from stash_ai.recognition.sharpness_policy import INPUT_SPACE
 from stash_ai.recognition.sharpness_recovery import COMPONENTS, MODE
 
@@ -104,7 +106,7 @@ def fit_detail(rows, kind, max_sharp_reject_rate, *, texture=False):
     for label, quality in rows:
         d = directional_score(quality)
         enabled = directional > 0
-        measured = enabled & (d is not None)
+        measured = (enabled & (d is not None)) | allows_missing_sharpness(quality, {})
         above_floors = directional <= (100 if d is None else d)
         if kind == 'face' and quality.get('face_profile') is not True:
             r = regional_score(quality)
@@ -159,7 +161,8 @@ def score(rows, settings, kind):
     texture_support = Counter()
     for label, quality in rows:
         counts[label]['total'] += 1
-        missing_body_interior = kind == 'body' and quality['sharpness_pixels'] == 0 and requires_pixels(settings)
+        missing_body_interior = (kind == 'body' and quality['sharpness_pixels'] == 0 and requires_pixels(settings)
+                                 and not allows_missing_sharpness(quality, settings))
         counts[label]['rejected'] += int(missing_body_interior or failure(quality, settings) is not None)
         if settings['sharpness_mode'] == 'detail':
             count = detail_evidence(quality, settings)
@@ -200,7 +203,8 @@ def calibrate(groups, data, max_sharp_reject_rate):
                 source, scores = measurements(quality, mode)
                 if source in ('primary', 'retry'):
                     split.append((label, scores))
-                elif not (quality.get('face_profile') and baseline.get('profile_min_sharpness') is not None):
+                elif legacy_score(quality, baseline) is not None and not (
+                        quality.get('face_profile') and baseline.get('profile_min_sharpness') is not None):
                     overall.append((label, scores))
             candidate = dict(baseline, sharpness_mode=mode)
             fitted = {}

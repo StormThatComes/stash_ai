@@ -85,8 +85,9 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         measured['source_pixel_digest'] = source_pixel_digest
     from .sharpness_gates import failure, requires_pixels
     blur_failure = failure(sharp, settings)
+    missing_pixels = not sharp.get('sharpness_pixels') and requires_pixels(settings) and not settings.get('measure_kim_blur')
     reason=('person_pixels' if min(right-left,bottom-top)<settings['min_person_pixels'] else
-            'person_sharpness_mask_unavailable' if requires_pixels(settings) and not sharp['sharpness_pixels'] else
+            'person_sharpness_mask_unavailable' if missing_pixels else
             'person_'+blur_failure if blur_failure else
             'person_keypoints' if points<settings['min_keypoints'] else
             'person_overlap' if overlap is not None and overlap>settings['max_overlap'] else None)

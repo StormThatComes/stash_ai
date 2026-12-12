@@ -13,16 +13,28 @@ Body settings also apply to face-associated body evidence.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `measure_kim_blur` | `true` | Record scores and a class map during recognition, including when every Kim maximum is zero. |
+| `measure_kim_blur` | `true` | Require a complete Kim measurement and record its scores even when every Kim maximum is zero. |
 | `max_kim_blur` | `0.0` | Upper bound on mean motion + defocus probability. |
 | `max_kim_motion` | `0.0` | Upper bound on mean motion-blur probability. |
 | `max_kim_defocus` | `0.0` | Upper bound on mean defocus probability. |
 
-All three maxima use the range 0–1. Zero turns off that comparison. For a
-positive maximum, equality passes and a missing score fails. A crop must pass
-every enabled maximum along with its other admission gates. Existing YAML files
-receive the defaults above. To opt out of inference, set `measure_kim_blur: false`
-with all three maxima at zero in the corresponding section.
+With Kim enabled, a missing or incomplete result rejects the sample as
+`face_kim_blur_unavailable` or `person_kim_blur_unavailable`. All three maxima
+use the range 0–1. Zero turns off that comparison only. Equality passes.
+
+The selected `sharpness_mode` still determines which other scores to compare.
+Skip unavailable scores, including when none of the active detail metrics
+have enough support. Every available score must meet its enabled limit.
+For example, with `min_texture_sharpness: 10`, missing texture is allowed
+with complete Kim scores, while a measured 9 rejects the face. A legacy zero
+with no interior pixels is unavailable. A measured zero on a flat crop with
+supported pixels still fails a positive floor.
+
+The same rule applies to query and anchor floors on observations with a
+complete Kim measurement. Other checks such as visibility and crop size
+remain independent. Rerun recognition on affected scenes to apply this policy.
+To restore the previous non-Kim evidence requirements, set
+`measure_kim_blur: false` and all three maxima to zero in the corresponding section.
 
 Inspect gives motion priority over defocus when both exceed their limits.
 The combined blur state appears only when neither component exceeds an
@@ -159,18 +171,18 @@ Set `sharpness_mode: detail` independently in `face.quality`,
 `matching.face.samples.minimum`, `matching.face.anchors.quality`,
 `body.collection` and `matching.body.anchors`. Bodies use Directional. Faces can
 use Directional and Fine texture. Frontal faces can also use Regional.
-If any applicable floors are positive,
-at least one of those metrics must have a supported measurement and every
-measured metric with a positive floor must meet it. Equality passes. For
+Every measured metric with a positive floor must meet it. With Kim off,
+at least one applicable positive floor must have a score if any are enabled.
+Equality passes. For
 example, with Directional 8, Regional 15 and Fine texture 10, a frontal face
 with only a Regional score of 15 passes. A measured Fine texture score of 9 rejects the same face.
 
 A zero floor disables both the comparison and its measurement requirement. If
-all applicable floors are zero, the observation passes the sharpness gate even
-when all scores are missing. For example, with only Regional enabled at 15,
+all applicable floors are zero, the observation passes the detail gate even
+when all detail scores are missing. With Kim off and only Regional enabled at 15,
 a frontal face needs a Regional score of at least 15. A profile skips this check.
-An observation with enabled applicable floors and no supported score for any
-of them fails with `detail_evidence_missing`.
+With Kim off, an observation with enabled applicable floors and no supported
+score for any of them fails with `detail_evidence_missing`.
 The scalar `min_sharpness` and face scan override `profile_min_sharpness` have
 no effect in this mode. Inspect shows which measurements could qualify, their
 count, and the comparisons made. Rescan to apply new face or body collection
@@ -260,8 +272,9 @@ higher is sharper). Sparse or old evidence cannot supply a Regional measurement.
 Set `min_texture_sharpness` under `face.quality`, `matching.face.samples.minimum`
 or `matching.face.anchors.quality` with `sharpness_mode: detail` at that stage.
 Zero disables this floor. When fewer than two regions are measurable, the
-texture comparison is skipped. Another enabled detail metric can supply the
-required measurement. If none can, scan admission records `face_detail_evidence_missing`.
+texture comparison is skipped. Kim or another enabled detail metric can supply
+the required measurement. With Kim off and no other score, scan admission records
+`face_detail_evidence_missing`.
 A measured texture score below its positive floor gives `face_texture_sharpness`.
 
 On the aligned 112×112 encoder luminance, sample 8×8 patches every two pixels
@@ -304,8 +317,9 @@ axis. The reported count is the number of informative tiles on that axis.
 
 Inspect Scene and Inspect Performer show the score, angle and tile count. When
 every direction has insufficient support or an older observation lacks this
-measurement, Directional cannot supply evidence for detail admission. For profiles
-and bodies a positive Directional floor requires this measurement. In split_with_retry the extra check is skipped. Rescan the scene to record directional
+measurement, Directional cannot supply evidence for detail admission. With Kim
+off, a body with a positive Directional floor requires this measurement. In
+split_with_retry the extra check is skipped. Rescan the scene to record directional
 evidence for older observations. Calibrate on several scenes including clear
 small faces and profiles as well as examples of motion blur.
 

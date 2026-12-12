@@ -162,7 +162,7 @@ def test_drift_keeps_only_owned_quality_mask_and_applies_directional_overlap(bat
     model.config = config
     model.owner = get_ident()
     collection = config.data['sapiensid']['collection']
-    collection.update(min_person_pixels=1, min_sharpness=1, min_keypoints=1, max_overlap=.65)
+    collection.update(min_person_pixels=1, min_sharpness=1, min_keypoints=1, max_overlap=.65, measure_kim_blur=False)
     scan = '00000000-0000-0000-0000-000000000001'
     rng = np.random.default_rng(11)
     # Preserve sharp foreground structure; white noise is no longer sharpness evidence.

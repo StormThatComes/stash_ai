@@ -54,7 +54,12 @@ def _quality(config, title, groups, *, next_action=REBUILD):
                     failures += 1
                     notes.append(row['note'])
                 continue
-            if row.get('sharpness_metric') in ('directional_sharpness', 'regional_sharpness', 'texture_sharpness', 'edge_width_px') and row['measured'] is None:
+            if row.get('sharpness_metric') == 'kim_measurement':
+                if row.get('current_status', row['status']) == 'fail':
+                    failures += 1
+                    notes.append('Kim measurement is required. Check the subject mask and rescan to collect complete scores.')
+                continue
+            if row.get('sharpness_metric') and row['status'] == 'disabled' and row['measured'] is None:
                 continue  # A missing score has no numeric boundary to suggest.
             path, measured, operator = row['parameter'], row['measured'], row['operator']
             try:

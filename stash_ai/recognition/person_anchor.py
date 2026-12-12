@@ -42,7 +42,7 @@ def body_gate(row, settings, *, collection=None):
 
 def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
     """Measured pose and sharpness must qualify every body reference route."""
-    from .sharpness_gates import failure, interior_width, policy
+    from .sharpness_gates import failure, interior_width, legacy_score, allows_missing_sharpness, policy
     gate=pixel_gate(metadata,settings)
     mode = settings.get('anchor_sharpness_mode')
     from .pose_anchor_rules import evaluate
@@ -52,7 +52,8 @@ def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
         record=json.loads(metadata) if isinstance(metadata,str) else metadata
         quality=record.get('quality') or {}
         points=quality.get('keypoints')
-        sharpness = None if mode == 'detail' else quality.get('sharpness')
+        anchor_policy = policy(settings, 'anchor_', 'anchor_min_sharpness')
+        sharpness = None if mode == 'detail' else legacy_score(quality, anchor_policy)
         if mode == 'edge_width':
             gate['edge_width_px'] = interior_width(quality)
             sharpness = None
@@ -92,11 +93,12 @@ def anchor_gate(metadata,settings,*,collection=None,face_evidence=None):
                     'person_keypoints' if valid(points) and points<collection['min_keypoints'] else
                     'person_overlap' if valid(overlap) and overlap>collection['max_overlap'] else None)
         if reason is None:
-            blur_failure = failure(quality, policy(settings, 'anchor_', 'anchor_min_sharpness'))
+            blur_failure = failure(quality, anchor_policy)
             reason=('body_anchor_keypoints_missing' if not valid(points) else
                     'body_anchor_keypoints' if points<settings['anchor_min_keypoints'] else
                     regional['reason'] if not regional['eligible'] else
-                    'body_anchor_sharpness_missing' if not valid(sharpness) and mode not in ('detail', 'edge_width') else
+                    'body_anchor_sharpness_missing' if sharpness is None and mode not in ('detail', 'edge_width')
+                    and not allows_missing_sharpness(quality, anchor_policy) else
                     'body_anchor_'+blur_failure if blur_failure else None)
     except (ValueError,TypeError,AttributeError,KeyError,OverflowError):
         points=sharpness=None;reason='body_anchor_quality_missing'

@@ -192,7 +192,7 @@ def test_public_face_floors_apply_independently_and_refresh_old_scans(tmp_path):
     from stash_ai.recognition.scanning import scan_identity
     from stash_ai.recognition.sharpness_recovery import fingerprint_fields
     path = tmp_path/'quality.yml'
-    path.write_text('version: 2\nface:\n  quality: {sharpness_mode: detail, min_texture_sharpness: 5}\n'
+    path.write_text('version: 2\nface:\n  quality: {measure_kim_blur: false, sharpness_mode: detail, min_texture_sharpness: 5}\n'
                     'matching:\n  face:\n    samples:\n      minimum: {sharpness_mode: detail, min_texture_sharpness: 8}\n'
                     '    anchors:\n      quality: {sharpness_mode: detail, min_texture_sharpness: 12}\n')
     config = load(path)

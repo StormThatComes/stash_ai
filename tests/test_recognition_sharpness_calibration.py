@@ -123,6 +123,12 @@ def test_detail_calibration_uses_supported_metrics_and_budgets_for_missing_evide
     if kind == 'face':
         disabled['min_regional_sharpness'] = 0
     assert fit_detail([*rows, missing], kind, 0) == disabled
+    from tests.helpers.recognition import SyntheticKim
+    kim = SyntheticKim().measure(None, None, 'test')
+    with_kim = ('sharp', dict(missing[1], kim_blur=kim, sharpness=0))
+    assert fit_detail([*rows, with_kim], kind, 0) == fitted
+    for policy in (dict(sharpness_mode='legacy', min_sharpness=10), dict(sharpness_mode='detail', **fitted)):
+        assert score([with_kim], policy, kind)['labels']['sharp']['rejected'] == 0
     off = score([missing], dict(sharpness_mode='detail', **disabled), kind)
     assert off['labels']['sharp']['rejected'] == 0
     assert off['measurements'] == {'detail_disabled':1}

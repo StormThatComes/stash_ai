@@ -94,7 +94,7 @@ def test_face_scan_query_and_anchor_use_their_own_detail_floors():
     from stash_ai.recognition.pose_policy import quality_allows, quality_sql
     from stash_ai.recognition.quality import blur_rejection
     config = defaults()
-    config['detection'].update(sharpness_mode='detail', min_sharpness=100, min_directional_sharpness=8)
+    config['detection'].update(measure_kim_blur=False, sharpness_mode='detail', min_sharpness=100, min_directional_sharpness=8)
     grouping = config['clustering']
     grouping.update(auxiliary_sharpness_mode='detail', auxiliary_min_directional_sharpness=8,
                     anchor_sharpness_mode='detail', anchor_min_directional_sharpness=15,

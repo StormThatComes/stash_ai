@@ -297,7 +297,7 @@ def quality_feedback(db, config, goals, *, priorities=None):
     import json
     from .visibility import cached
     from .sharpness_gates import (DETAIL_MODES, SPLIT_MODES, SUPPORTED_SCORES, detail_evidence, estimated,
-                                  gate_quality, policy, supported_floors)
+                                  gate_quality, legacy_score, allows_missing_sharpness, policy, supported_floors)
     ids = [r['id'] for g in goals['groups'] for m in g['members'] for r in m['observations']
            if priorities is None or priorities.get(r['id'], 0) > 0]
     entries, joint = [], {}
@@ -309,17 +309,18 @@ def quality_feedback(db, config, goals, *, priorities=None):
             continue
         patch, missing = {}, []
         for role in ('anchor', 'auxiliary'):
-            mode = config.data['clustering'].get(role+'_sharpness_mode')
+            settings = policy(config.data['clustering'], role+'_', 'min_'+role+'_sharpness')
+            mode = settings['sharpness_mode']
+            optional = allows_missing_sharpness(quality, settings)
             selected = gate_quality(quality, mode)
             fields = [('clustering.min_'+role+'_face_pixels','pixels'),
                       ('clustering.min_'+role+'_visible_face_fraction','visible_face_fraction')]
             if mode in SPLIT_MODES and estimated(selected):
                 fields.extend(('clustering.'+role+'_min_'+field,field) for field in ('focus_sharpness','motion_sharpness'))
-            elif mode != 'detail':
+            elif mode != 'detail' and (not optional or legacy_score(quality, settings) is not None):
                 fields.append(('clustering.min_'+role+'_sharpness','sharpness'))
             if mode in DETAIL_MODES:
-                settings = policy(config.data['clustering'], role+'_', 'min_'+role+'_sharpness')
-                if mode == 'detail' and detail_evidence(quality, settings) == 0:
+                if mode == 'detail' and not optional and detail_evidence(quality, settings) == 0:
                     missing.append('detail_evidence_missing')
                 fields.extend(('clustering.'+role+'_'+key, metric)
                               for key, metric, _ in supported_floors(settings)

@@ -402,6 +402,10 @@ class SapiensIDFaces(YuNetDetector):
             settings = self.config.data['sapiensid']['collection']
             measured, _ = quality(image, person, self.frame_people, settings, self.resize)
             measured, reason = kim_quality(self, image, person, self.config, measured)
+            if reason is None and settings.get('measure_kim_blur'):
+                from .sharpness_gates import failure
+                if metric := failure(measured, settings):
+                    reason = 'person_' + metric
         return {'identity_input': input_contract(self.config), 'person': public_person(person),
                 'quality': inspection_quality(measured, self.config), 'identity_rejection': reason}
 

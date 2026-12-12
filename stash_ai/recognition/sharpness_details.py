@@ -1,7 +1,8 @@
 """Readable retained blur measurements, separate from admission/advice gates."""
 from itertools import groupby
 
-from .sharpness_gates import SPLIT_MODES, detail_metrics, directional_score, estimated, gate_quality, valid
+from .sharpness_gates import (SPLIT_MODES, allows_missing_sharpness, detail_metrics, directional_score,
+                              estimated, gate_quality, legacy_score, valid)
 from .sharpness_recovery import MODE, usable
 from .split_blur import METHOD
 
@@ -42,7 +43,7 @@ def reason(quality):
 
 
 def value(quality, key, precision=2):
-    measured = quality.get(key)
+    measured = legacy_score(quality, {}) if key == 'sharpness' else quality.get(key)
     return f'{measured:.{precision}f}' if valid(measured) else 'unavailable'
 
 
@@ -55,6 +56,8 @@ def gate_note(quality, settings):
         return 'Interior 10–90% edge width in encoder pixels. Smaller is sharper. Missing support skips this check. Outline is diagnostic only.'
     if mode == 'detail':
         metrics = detail_metrics(settings, quality.get('face_profile') is True)
+        if metrics and allows_missing_sharpness(quality, settings):
+            return 'Kim is required. Compare each supported detail score and skip missing scores.'
         if metrics:
             return 'Requires at least one measured score from '+', '.join(metrics)+'.'
         return 'All applicable detail floors are off. No measurement is required.'
@@ -138,7 +141,8 @@ def kim_lines(quality):
               'sam_mask': 'person mask', 'person_crop': 'person box'}.get(record.get('region'), 'unavailable')
     if record.get('status') != 'measured':
         reasons = {'empty_region': 'empty subject region', 'mask_unavailable': 'required mask unavailable',
-                   'invalid_landmarks': 'invalid face landmarks', 'model_unavailable': 'model unavailable'}
+                   'invalid_landmarks': 'invalid face landmarks', 'model_unavailable': 'model unavailable',
+                   'invalid_probabilities': 'invalid class probabilities'}
         return [f"Kim blur unavailable · {reasons.get(record.get('status'), 'unknown reason')} · region {region}"]
     def number(channel):
         v = score(record, channel)
@@ -238,8 +242,12 @@ STAGES = {'face_person_association': 'Face-associated body', 'face_detection': '
 
 
 def comparison(row):
-    metric = METRICS[row['sharpness_metric']]
     score, floor = row['measured'], row['threshold']
+    if row['sharpness_metric'] == 'kim_measurement':
+        if not floor:
+            return 'Kim measurement off'
+        return 'Complete Kim measurement' if score else 'Required Kim measurement unavailable or incomplete'
+    metric = METRICS[row['sharpness_metric']]
     if row.get('sharpness_source') == 'kim':
         measured = 'unavailable' if score is None else f'{score:.6f}'
         if not floor:
@@ -272,6 +280,8 @@ def comparison(row):
             metric += f" ({row['regions']} supported regions)"
         else:
             metric += f" ({row['angle']}°, {row['tiles']} informative tiles)"
+    if score is None and floor and row['status'] == 'disabled':
+        return f'{metric} unavailable (comparison skipped, minimum {floor:g})'
     if row['status'] == 'disabled':
         measured = f'{score:.4g}' if score is not None else 'unavailable'
         return f'{metric} {measured} (threshold off)'
@@ -303,7 +313,7 @@ def gate_summary(admission, *, parameters=False):
             if checks[0]['parameter'].endswith('.profile_min_sharpness'):
                 label += ' (profile floor)'
             def status(row):
-                if row['sharpness_metric'] == 'edge_width_px' and row['threshold'] and row['measured'] is None:
+                if row['status'] == 'disabled' and row['threshold'] and row['measured'] is None:
                     return 'SKIPPED'
                 return row['status'].upper()
             scores = ' · '.join(f"[{status(r)}] {comparison(r)}" for r in checks)
