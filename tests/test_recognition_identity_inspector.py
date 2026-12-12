@@ -1464,10 +1464,18 @@ def test_native_unassigned_view_filters_across_scenes_and_opens_source(tmp_path)
         ui = scene.open_unassigned()
         wait_for(lambda: ui.detail_data)
         assert [ui.listing.heading(col, 'text') for col in ui.listing['columns']] == [
-            'Scene', 'Cue', 'Kind', 'State', 'Decision reason', 'Observation ID']
+            'Scene', 'Cue', 'Kind', 'State', 'Decision reason', 'Kim excess', 'Observation ID']
         assert {r['scene'] for r in ui.rows.values()} == {'2', '10'}
         assert {r['state'] for r in ui.rows.values()} == {
             'unassigned', 'withheld', 'provisional', 'blurred', 'person_blurred'}
+        assert ui.group.get() == 'All unassigned (16)'
+        ui.scene_id.insert(0, '10')
+        ui.search()
+        wait_for(lambda: ui.detail_data)
+        assert {r['scene'] for r in ui.rows.values()} == {'10'}
+        ui.scene_id.delete(0, 'end')
+        ui.search()
+        wait_for(lambda: ui.detail_data)
         assert ui.group.get() == 'All unassigned (16)'
         ui.group.current(ui.group_filters.index(dict(state='withheld')))
         ui.select_group()
