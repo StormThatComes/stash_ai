@@ -17,6 +17,7 @@ class RuntimeSettings:
     """Own one invocation's settings; evidence workers use this data-only context."""
 
     INSTALL_ROOT: Path = INSTALL_ROOT
+    SCENE_OVERRIDES: dict = field(default_factory=dict)
     DEFAULT_RESUME: bool = True
     CHECKPOINT_BATCHES: int = 8
     PREFETCH_BATCHES: int = 4

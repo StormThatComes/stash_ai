@@ -32,3 +32,9 @@ scene_repeat_fraction: 0.10
 scene_strong_margin: 0.50
 
 # Visual inputs are exclusively Stash VTT/sprites served over HTTP(S).
+
+# Optional per-model, per-label thresholds over retained scores.
+# label_thresholds:
+#   wd:
+#     scene: {example_label: 0.62}
+#     marker: {example_label: 0.75}

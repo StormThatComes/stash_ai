@@ -47,7 +47,14 @@ def eligible(tags, floor, exclusions=(), limit=0, *, validate=False, memo=None, 
     return list(values[:limit] if limit else values)
 
 
-def selections(tags, high, floor, cores=(), tags_excluded=(), limit=0, *, validate=False, memo=None, source=None):
+def selections(tags, high, floor, cores=(), tags_excluded=(), limit=0, *, validate=False, memo=None, source=None,
+               policy=None):
+    if policy and (limits := policy.limits(source, 'marker')):
+        ordered = eligible(tags, 0, tags_excluded, validate=validate, memo=memo, source=source)
+        primary = [(t, s) for t, s in ordered if t not in cores
+                   and s >= limits.get(t, high) * policy.marker_continue_ratio]
+        extras = [(t, s) for t, s in ordered if s >= limits.get(t, high)]
+        return (primary[:limit], extras[:limit]) if limit else (primary, extras)
     ordered = eligible(tags, min(high, floor), tags_excluded, validate=validate, memo=memo, source=source)
     primary = [(tag, score) for tag, score in ordered if score >= floor and tag not in cores]
     extras = [(tag, score) for tag, score in ordered if score >= high]

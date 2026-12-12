@@ -43,6 +43,11 @@ def policies(app, args, *, hierarchy_only, cleanup_only):
     app.TEMPORAL_POLICY = (
         load_policy(args.temporal_policy)
         if not hierarchy_only else TemporalPolicy())
+    from stash_ai.config import load_model_configuration
+    from stash_ai.publication.overrides import scene_rules
+    path = getattr(args, 'model_config', None)
+    if path and path.expanduser().is_file() and not hierarchy_only:
+        app.SCENE_OVERRIDES = scene_rules(load_model_configuration(path.expanduser()).get('scene_overrides', {}))
     app.services.validate_config(scene_work=not hierarchy_only and not cleanup_only and not args.explain_tag)
     empty_policies = {name: frozenset() for name in SOURCES}
     core_policies = (
@@ -73,3 +78,21 @@ def catalogs(app, settings, args, scene_policies):
     if merged_hierarchy:
         write(f"AI: {len(merged_hierarchy.leaf_parents):,} unique labels; {len(merged_hierarchy.category_parents)} shared categories.")
     return catalogs, merged_hierarchy
+
+
+def with_label_floors(app, settings):
+    if app.TEMPORAL_POLICY.label_thresholds:
+        from dataclasses import replace
+        widened = []
+        for config in settings:
+            floors = {}
+            for kind, ratio in [('scene', app.TEMPORAL_POLICY.scene_support_ratio),
+                                ('marker', app.TEMPORAL_POLICY.marker_continue_ratio)]:
+                limits = app.TEMPORAL_POLICY.limits(config.source.key, kind)
+                if limits:
+                    name = kind + '_cache_floor'
+                    prior = getattr(config, name)
+                    floors[name] = min(min(limits.values()) * ratio, 1. if prior is None else prior)
+            widened.append(replace(config, **floors))
+        settings = widened
+    return settings

@@ -209,7 +209,7 @@ class HistoryStore:
             (scope, str(scene), model, kind, signature)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def decisions(self, scope, *, limit=1, scenes=None, models=None, command=None, status=None):
+    def decisions(self, scope, *, corruption=None, limit=1, scenes=None, models=None, command=None, status=None):
         if not self.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reuse_decisions'").fetchone():
             return []
         conditions, params = ['r.scope=?'], [scope]
@@ -232,7 +232,20 @@ class HistoryStore:
             'WHERE r.id IN (SELECT id FROM selected)' + suffix + ' ORDER BY r.started_at DESC,r.id DESC,d.scene,d.model',
             [*params, *decision_params, limit, *decision_params])
         names = [column[0] for column in cursor.description]
-        return [dict(zip(names, (*row[:5], json.loads(row[5]), json.loads(row[6]), *row[7:]))) for row in cursor]
+        result = []
+        for row in cursor:
+            try:
+                reasons, details = json.loads(row[5]), json.loads(row[6])
+                if not isinstance(reasons, list) or not all(isinstance(s, str) for s in reasons) or not isinstance(details, dict):
+                    raise ValueError('Invalid reuse decision')
+            except (TypeError, ValueError, RecursionError):
+                if corruption is not None:
+                    corruption['count'] += 1
+                    if len(corruption['examples']) < 10:
+                        corruption['examples'].append(dict(zip(names[:3], row[:3])))
+                continue
+            result.append(dict(zip(names, (*row[:5], reasons, details, *row[7:]))))
+        return result
 
     def __enter__(self):
         return self

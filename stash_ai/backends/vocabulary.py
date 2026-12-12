@@ -66,7 +66,7 @@ def load_vocabulary(settings: models.ModelSettings) -> models.Vocabulary:
             encoding="utf-8-sig").splitlines() if line.strip()]
     elif source.key == "wd":
         with (settings.model_dir / "selected_tags.csv").open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(stream)
+            reader = _dictionary(stream)
             if not {"name", "category"} <= set(reader.fieldnames or []):
                 raise ValueError("WD selected_tags.csv requires name and category columns.")
             rows = list(reader)
@@ -126,7 +126,7 @@ def load_oppai_vocabulary(settings: models.ModelSettings) -> models.Vocabulary:
         if preprocessing.get(key) != value:
             raise ValueError(f"Unsupported OppaiOracle preprocessing.{key}; use the V1.1_onnx files.")
     with (settings.model_dir / "selected_tags.csv").open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream)
+        reader = _dictionary(stream)
         if not {"name", "category"} <= set(reader.fieldnames or []):
             raise ValueError("OppaiOracle selected_tags.csv requires name and category columns.")
         rows = list(reader)
@@ -138,3 +138,11 @@ def load_oppai_vocabulary(settings: models.ModelSettings) -> models.Vocabulary:
     categories = {all_labels[i]: CATEGORY_NAMES.get(int(rows[i]["category"]), f"Category {rows[i]['category']}")
                   for i in indices}
     return models.Vocabulary(labels, categories, 448, len(all_labels), indices)
+
+
+def _dictionary(stream):
+    reader = csv.DictReader(stream)
+    names = reader.fieldnames or []
+    if len(set(names)) != len(names):
+        raise ValueError('Duplicate columns in selected_tags.csv.')
+    return reader

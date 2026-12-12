@@ -121,3 +121,18 @@ python .\stash_ai.py --prune-empty-tags-only --dry-run
 
 Pruning removes only verified unused leaves and respects
 managed marker groups.
+
+## Local edits and model thresholds
+
+In tagger_models.yml set scene_overrides keyed by quoted scene ID. The optional
+mute_tags list contains raw generated scene labels. Manual links remain intact.
+Use protect_marker_ids for corrected markers. They are excluded from updates
+and deletes, and overlapping proposals with the same primary tag are suppressed.
+Protection switches global cleanup to per-scene evaluation. Removing an override
+and running --merge-only restores normal handling using retained predictions.
+
+In temporal_policy.yml use label_thresholds keyed by model, then scene or
+marker, then raw label. See both YAML files for examples. The override replaces
+the default high threshold for that label. Normal inference widens retained
+floors as needed. A cache below the required coverage fails closed for that
+scene. Re-run inference with --restart to repopulate the affected evidence.

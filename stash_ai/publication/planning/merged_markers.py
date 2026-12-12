@@ -44,6 +44,15 @@ def plan_markers(app, store, resolved, catalog, plan, *, report):
             app, scene_id, markers, catalog, blocked_names)
         plan.wanted_markers = wanted
         current_markers = scene.get("scene_markers", [])
+        from stash_ai.publication.overrides import rule
+        protected = set(rule(app, scene_id).get('protect_marker_ids', ()))
+        if protected:
+            locked = [m for m in current_markers if str(m['id']) in protected]
+            current_markers = [m for m in current_markers if str(m['id']) not in protected]
+            index = MarkerIntervalIndex(locked)
+            wanted = [(payload, interval) for payload, interval in wanted if not index.overlapping(
+                payload['primary_tag_id'], interval, app.MARKER_MATCH_TOLERANCE_SECONDS)]
+            plan.wanted_markers = wanted
         owned = [marker for marker in current_markers if marker_ops.owned_marker(marker, merge_labels.AI)]
         existing = MarkerIntervalIndex(owned if wanted else [])
         available = {str(marker["id"]): marker for marker in owned}

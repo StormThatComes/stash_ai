@@ -68,7 +68,7 @@ def load_exclusion_policy(path: Path, key: str) -> dict[str, frozenset[str]]:
 def load_model_configuration(path: Path, *, assets_only=False):
     data = load_unique_yaml(path, "Model configuration")
     allowed = {"version", "enabled_models", "device", "download_missing", "checkpoint_batches", "prefetch_batches", "result_prefetch_batches",
-               "prepare_workers", "merge_workers", "model_report_workers", *SOURCES}
+               "prepare_workers", "merge_workers", "model_report_workers", "scene_overrides", *SOURCES}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("Unknown model configuration keys.")
     if type(data.get("version")) is not int or data["version"] != 1:
