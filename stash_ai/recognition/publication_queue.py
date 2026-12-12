@@ -24,7 +24,7 @@ def _requests(db):
             scene = item['scene']
             if (isinstance(scene, str) and scene.isascii() and scene.isdecimal() and len(scene) <= 32
                     and row['key'] == key(item['scope'], item['namespace'], scene)
-                    and item.get('format') == 1 and isinstance(item.get('revision'), str)):
+                    and isinstance(item.get('scope'), str) and isinstance(item.get('namespace'), str)):
                 yield row['key'], item
                 continue
         except (TypeError, ValueError, KeyError, RecursionError):
@@ -182,7 +182,7 @@ def plan(db,scope,namespace,config,scenes=()):
             item,people,signature=snapshot(db,scope,namespace,scene,config)
             if item['scan']!=queued['scan']:raise ValueError('Scene scan changed; run recognition first.')
             entry.update(status='ready',scan=item['scan'],people=people,signature=signature)
-        except (ValueError,TypeError,KeyError) as error:
+        except (ValueError,TypeError,KeyError,AttributeError) as error:
             entry['reason']=str(error)
         items.append(entry)
     queued={e['scene'] for e in items}
