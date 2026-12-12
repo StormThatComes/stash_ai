@@ -246,7 +246,12 @@ def pipeline_scope(enabled, *, cuda_sample_every=0):
             if capture is not None:
                 with state.lock:
                     counts = {key: value for key, value in state.counts.items()
-                              if key.startswith(('sapiens_pose_', 'inference_raw_sapiens_'))}
+                              if key == 'cuda_oom_retries' or key.startswith((
+                                  'sapiens_pose_', 'inference_raw_sapiens_', 'sapiensid_batch_',
+                                  'pmpose_batch_', 'vitpose_batch_', 'rf_', 'refinement_retry_jobs_rf_',
+                                  'refinement_budget_skipped_rf_', 'inference_raw_pmpose_', 'inference_pose_',
+                                  'inference_body_embedding_', 'inference_kim_measurement_',
+                                  'inference_person_detection_'))}
                 capture.inference_profile = dict(counts=counts)
                 if state.cuda_sample_every:
                     try:

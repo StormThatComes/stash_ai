@@ -34,9 +34,24 @@ class Pose:
     def __init__(self,model,config,device):
         from .inference_contracts import pose
         self.model=model;self.contract=pose(config),str(device)
-        refinement = config.data['sapiensid']['pose'].get('refinement', {})
+        from .mask_backends import RF_BACKENDS
+        from .mask_usage import applications
+        settings = config.data['sapiensid']['pose']
+        refinement = settings.get('refinement', {})
         self.face_prompts = refinement.get('enabled') and (refinement.get('recover_prompt_points') or refinement.get('rf_mask_first'))
         self.refinement_settings=refinement
+        # A face prompt is already part of the key. Only neighbouring cues
+        # require ordered replay when the RF mask decision is otherwise local.
+        self.local_rf = (
+            self.face_prompts and refinement.get('backend') in RF_BACKENDS
+            and settings['backend'] in ('pmpose', 'vitpose_plus_large', 'sapiens')
+            and not (refinement.get('rf_mask_first') and refinement.get('rf_temporal_limbs'))
+            and not (refinement.get('recover_prompt_points')
+                     and applications(refinement, generic=settings['backend'] != 'pmpose')['pose_refinement'])
+        )
+        if self.local_rf:
+            # Generic estimators also use this floor during joint ownership.
+            self.contract = self.contract, 'local-rf-v1', settings['keypoint_score_threshold']
     def __getattr__(self,name):return getattr(self.model,name)
     def predict(self,image,bounds):return self.predict_many([(image,bounds)])[0]
     def _calculate(self, frames):
@@ -48,11 +63,13 @@ class Pose:
     def predict_many(self,frames):
         frames = list(frames)
         from .detection_phases import active
-        if any(active(frame[0]) is not None for frame in frames):
+        from .pose_deduplication_audit import active as auditing
+        if any(active(image) is not None or auditing(image) or hasattr(image, '_tuner_mask_replay')
+               for image, _ in frames):
             # Cached final poses have no intermediate history. Raw model caches
             # remain reusable; replay the decision pipeline to capture real stages.
             return self._calculate(frames)
-        if self.face_prompts and any(hasattr(f[0], '_recognition_scan') for f in frames):
+        if self.face_prompts and not self.local_rf and any(hasattr(f[0], '_recognition_scan') for f in frames):
             # Raw inference remains cached. The temporal mask plan consumes cues in order.
             return self._calculate(frames)
         from .inference_cache import fingerprint
