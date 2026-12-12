@@ -29,6 +29,10 @@ BODY_SHARPNESS = NumericDomain(0, 1000000, slider_max=100)
 POINTS = dict.fromkeys(('min_keypoint_score', 'min_presence', 'min_visibility'), PROBABILITY)
 MASK = {
     **POINTS,
+    **dict.fromkeys(('rf_match_margin', 'rf_min_coverage', 'rf_pixel_margin', 'rf_background',
+                     'rf_rival', 'rf_roi_padding', 'rf_min_score', 'rf_sam_score'), PROBABILITY),
+    'rf_min_joints': NumericDomain(1, 17, int),
+    'rf_max_instances': NumericDomain(2, 64, int),
     **dict.fromkeys(('overlap_threshold', 'min_mask_score', 'min_recovery_mask_score',
                      'min_prompt_coverage', 'max_foreign_coverage', 'min_island_fraction',
                      'max_island_gap_fraction', 'max_bridge_lobe_fraction', 'min_limb_path_coverage'), PROBABILITY),

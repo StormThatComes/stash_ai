@@ -23,9 +23,10 @@ class MaskSample:
     foreign: np.ndarray
     limbs: np.ndarray
     attempt_key: tuple | None = None
+    sam_fallback: bool = False
 
 
-def record(history, raw, score, title, box, prompts, own, foreign, limbs, attempt_key):
+def record(history, raw, score, title, box, prompts, own, foreign, limbs, attempt_key, *, sam_fallback=False):
     arrays = [np.asarray(a).reshape(shape) for a, shape in
               ((prompts, (-1, 2)), (own, (-1, 2)), (foreign, (-1, 2)), (limbs, (-1, 2, 2)))]
     from .detection_phases import MAX_BYTES
@@ -35,7 +36,7 @@ def record(history, raw, score, title, box, prompts, own, foreign, limbs, attemp
         return
     history.bytes += charge
     history.samples.append(MaskSample(title, raw.shape, np.packbits(raw, axis=None).tobytes(), float(score),
-                                      tuple(box), *(a.copy() for a in arrays), attempt_key))
+                                      tuple(box), *(a.copy() for a in arrays), attempt_key, sam_fallback))
     return history.samples[-1]
 
 
@@ -45,6 +46,8 @@ def preview(source, sample, settings, view):
 
     raw = np.unpackbits(np.frombuffer(sample.bits, np.uint8), count=math.prod(sample.shape)).reshape(
         sample.shape).view(bool)
+    if sample.sam_fallback:
+        settings = dict(settings, min_mask_score=settings['rf_sam_score'])
     stages, details = {}, {}
     _, _, failure = check_mask(raw, sample.score, sample.prompts, sample.foreign, sample.box, settings,
                                source.size, own=sample.own, limbs=sample.limbs, details=details,

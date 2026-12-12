@@ -103,6 +103,14 @@ and RF-DETR-Seg reuses the current cue's proposals. Changing its confidence thre
 or editing a panel whose model was released runs full detection again. Model/backend
 changes still use the explicit Run detection button.
 
+With [RF mask-first recovery](pose-backends.md#rf-mask-first-recovery), edits to
+the prompt plan rerun detection because mask assignment precedes the first pose.
+The timeline shows the assigned instance, its margin over the next assignment,
+the rotated trials projected onto the source image, and the selected angle.
+The result note reports how many points the mask supports, how many hit a
+competing instance, and which extra sources contributed. A geometric seed
+marks a quality-only mask with no trustworthy pose prompts.
+
 Enable **Compare A/B** to show two copies of the same cue. Select **B** under
 **Configuration / phases**, use **Copy A to B** or enter a second file path and choose
 **Load YAML**. You can also start with both files:

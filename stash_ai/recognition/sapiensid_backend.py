@@ -291,6 +291,8 @@ class SapiensIDFaces(YuNetDetector):
             kps[~usable] = -1
             if refinements is not None:
                 details['pose_refinement'] = refinements[index]
+                if 'rf_seed' in refinements[index]:
+                    details['mask_usage'] = refinements[index]['mask_usage']
             from .joint_evidence import states
             details['keypoint_states']=states(usable,details,refinements[index] if refinements else {})
             if deduplication is not None:

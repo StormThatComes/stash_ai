@@ -8,6 +8,15 @@ LEGACY_CLEANUP = dict(min_island_pixels=4, min_island_fraction=.001,
                       min_limb_foreign_distance_pixels=3., min_foreign_island_points=2)
 
 
+RF_DEFAULTS = dict(
+    rf_mask_first=False, rf_soft_masks=True, rf_match_margin=.08, rf_min_coverage=.65,
+    rf_pixel_margin=.15, rf_background=.75, rf_rival=.15, rf_mask_dedup=True,
+    rf_rotation='adaptive', rf_min_joints=6, rf_local_retry=True, rf_roi_padding=.12,
+    rf_keypoint_check=False, rf_min_score=.5, rf_sam_fallback=False, rf_sam_score=.7,
+    rf_temporal_limbs=False, rf_max_instances=12,
+)
+
+
 def defaults():
     return dict(enabled=False, backend='sam_pose2seg', directory='', mode='all', overlap_threshold=.2, generic_second_pass=False,
                 pose_second_pass=None, mask_sharpness=True, mask_keypoint_filtering=True,
@@ -17,7 +26,7 @@ def defaults():
                 max_mask_combinations=256, bidirectional_prompts=False, negative_limb_prompts=False, joint_limb_ownership=False, max_limb_length_ratio=3.,
                 max_decoder_attempts=3, limb_peer_distance_fraction=.035, limb_peer_min_pixels=2., limb_contact_reach_ratio=5.,
                 min_recovery_mask_score=None, adaptive_decoder_retries=False, recover_prompt_points=False, min_prompt_points=2, max_prompt_points=3, max_negative_prompt_points_per_neighbor=1, min_mask_score=.5,
-                min_prompt_coverage=1., max_foreign_coverage=0., **LEGACY_CLEANUP,
+                min_prompt_coverage=1., max_foreign_coverage=0., **LEGACY_CLEANUP, **RF_DEFAULTS,
                 masked_identity_crop=False, expand_boxes=True, max_box_area_ratio=2., max_side_expansion=.5)
 
 
@@ -29,6 +38,17 @@ def validate(pose):
         raise ValueError(prefix + 'enabled must be boolean.')
     if type(settings.get('mask_contact_confirmation', True)) is not bool:
         raise ValueError(prefix + 'mask_contact_confirmation must be boolean.')
+    from .mask_backends import RF_BACKENDS
+    for name, value in RF_DEFAULTS.items():
+        if isinstance(value, bool) and type(settings[name]) is not bool:
+            raise ValueError(prefix + name + ' must be boolean.')
+    if settings['rf_rotation'] not in ('off', 'quarter', 'adaptive', 'all'):
+        raise ValueError(prefix + 'rf_rotation must be off, quarter, adaptive or all.')
+    if settings['enabled'] and settings['rf_mask_first']:
+        if settings['backend'] not in RF_BACKENDS or pose['backend'] not in ('pmpose','sapiens','vitpose_plus_large'):
+            raise ValueError('pose.mask.rf_mask_first requires RF-DETR-Seg and a top-down pose estimator.')
+        if settings['rf_rival'] > settings['rf_background']:
+            raise ValueError('pose.mask.rf_rival cannot exceed rf_background.')
     if not settings['enabled']:
         return
     from .mask_usage import applications, FIELDS
@@ -65,6 +85,14 @@ def contract(settings, *, generic=False):
     from . import sam_pose2seg_registry as registry
     active = {k: v for k, v in settings.items() if k != 'directory' and k not in LEGACY_CLEANUP}
     from .mask_usage import applications
+    if not settings.get('rf_mask_first'):
+        for name in RF_DEFAULTS:
+            active.pop(name, None)
+    else:
+        active['rf_pipeline'] = 1
+        if settings['rf_keypoint_check']:
+            from .rf_keypoints import SHA256
+            active['rf_keypoint_weights'] = SHA256
     active['pose_second_pass'] = applications(settings, generic=generic)['pose_refinement']
     active.pop('generic_second_pass', None)
     backend = active.pop('backend', 'sam_pose2seg')

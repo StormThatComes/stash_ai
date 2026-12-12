@@ -82,7 +82,8 @@ class RefinedPMPose:
         from .refinement_budget import begin
         begin(frames,self.settings)
         with pipeline_timing('pmpose_first_pass'):
-            predictions = self.pose.predict_many(frames)
+            from .rf_workflow import first_pass
+            predictions = first_pass(self.pose, frames)
         if len(predictions) != len(frames):
             raise ValueError('PMPose returned an invalid refinement frame count.')
         return self.refine_many(frames, predictions)
@@ -221,6 +222,11 @@ class RefinedPMPose:
             selected = self.candidates(image, bounds, prediction, plan, masks)
         reliable = None
         for position, candidate in enumerate(selected):
+            index = candidate[0]
+            if 'rf_seed' in records[index]:
+                records[index]['separated'] = False
+                self._mask_only(image, [candidate], result, records, prediction)
+                continue
             if getattr(self,'requires_second_pass',True):
                 # The mask selector finishes shared prompt retries before yielding its first mask.
                 if position == 0 and all(record.get('mask_attempts', 0) == 1 for record in records):

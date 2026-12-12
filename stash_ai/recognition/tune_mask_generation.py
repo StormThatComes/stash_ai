@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from copy import copy, deepcopy
 
+from .mask_backends import RF_BACKENDS
 from .tune_mask_candidate import LOCAL_PATHS
 
 PROMPT_PATHS = frozenset('pose.mask.' + key for key in (
@@ -13,8 +14,10 @@ LIVE_PATHS = LOCAL_PATHS | PROMPT_PATHS
 
 
 def requires_mask_generation(path, settings):
+    if path in ('pose.mask.max_box_area_ratio', 'pose.mask.min_island_pixels'):
+        return settings.value('pose.mask.rf_mask_first')
     return (path in PROMPT_PATHS or
-            path == 'pose.mask.min_mask_score' and settings.value('pose.mask.backend') == 'rfdetr_seg_large')
+            path == 'pose.mask.min_mask_score' and settings.value('pose.mask.backend') in RF_BACKENDS)
 
 
 def generate_edited(detector, frame, token, base, edits):
@@ -58,11 +61,13 @@ class MaskReplay:
             return False
         settings = config.data['sapiensid']['pose']['refinement']
         old = self.owner.settings
+        if old.get("rf_mask_first"):
+            return False  # Recompute ownership before pose when settings change.
         allowed = {path.rpartition('.')[2] for path in LIVE_PATHS}
         if any(old.get(key) != settings.get(key) for key in old.keys() | settings.keys() if key not in allowed):
             return False
         # RF-DETR removes proposals below its confidence floor during encoding.
-        return settings['backend'] != 'rfdetr_seg_large' or settings['min_mask_score'] == old['min_mask_score']
+        return settings['backend'] not in RF_BACKENDS or settings['min_mask_score'] == old['min_mask_score']
 
     def generate(self, config):
         from .detection_phases import capture

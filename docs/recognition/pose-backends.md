@@ -874,13 +874,15 @@ box detector and pose estimator. The default remains `sam_pose2seg`.
 | --- | --- | --- |
 | `sam3` | SAM 3 visual segmentation (Transformers `Sam3TrackerModel`) | Pinned `facebook/sam3` safetensors and processor; Transformers >=5.19. Requires approved Hugging Face access and `hf auth login` or `HF_TOKEN`. |
 | `hq_sam2_large` | HQ-SAM 2 Hiera Large | Public checkpoint and SHA256-pinned inference source subset, downloaded automatically. No extra SAM package, Git installation or compiled CUDA extension required. |
-| `rfdetr_seg_large` | RF-DETR-Seg Large | Public SHA256-pinned checkpoint; uses the existing rfdetr==1.11.2 runtime. |
+| `rfdetr_seg_large` | RF-DETR-Seg Large, 504 px | Public SHA256-pinned checkpoint using rfdetr==1.11.2. |
+| `rfdetr_seg_xlarge` | RF-DETR-Seg XL, 624 px | Separate pinned checkpoint using the same runtime. |
+| `rfdetr_seg_2xlarge` | RF-DETR-Seg 2XL, 768 px | Separate pinned checkpoint using the same runtime. |
 
 Merge into an existing v2 configuration:
 
 ```yaml
 pose:
-  refinement:
+  mask:
     enabled: true
     backend: hq_sam2_large
     mode: all
@@ -888,7 +890,7 @@ pose:
 
 Install either `requirements-cpu.txt` or `requirements-gpu.txt`. Assets download
 on first inference into `execution.models.directory/<backend>/<revision>`;
-`pose.refinement.directory` overrides that directory. Existing assets are
+`pose.mask.directory` overrides that directory. Existing assets are
 verified before loading. `execution.models.download_missing: false` prevents
 all downloads and requires the complete assets locally. SAM 3 access must be
 approved at https://huggingface.co/facebook/sam3 before its automatic download
@@ -930,3 +932,77 @@ For an opt-in pretrained CPU integration smoke (including downloads), set
 `STASH_AI_MASK_DIRECTORY` can point to existing assets. SAM 3 still requires
 approved model access. The test checks loading, masks, alternatives and batched
 API geometry on a synthetic image; use real audit cues for accuracy comparisons.
+
+## RF mask-first recovery
+
+For PMPose, ViTPose++ Large or Sapiens with an RF-DETR-Seg mask backend,
+merge these keys into your existing `pose` section. The detector and estimator
+can stay unchanged. Omitting `rf_mask_first` preserves the old inference contract.
+
+```yaml
+pose:
+  mask:
+    enabled: true
+    backend: rfdetr_seg_large
+    rf_mask_first: true
+    rf_rotation: adaptive
+```
+
+The first segmentation runs on the whole cue. A global one-to-one assignment
+uses box IoU, mask coverage, exclusive pixels, unambiguous face centers and,
+when available, independently located joints. Each box can remain unmatched.
+`rf_match_margin` compares the winning total with the best assignment excluding
+that edge. Unresolved pairs can trigger one padded local segmentation retry
+(`rf_local_retry`, `rf_roi_padding`). The crop must add distinct matches without
+losing existing ones. Detector boxes keep their original coordinates.
+
+For a matched person the first crop preserves foreground brightness, dims
+background to `rf_background`, and dims exclusive rival pixels to `rf_rival`.
+`rf_soft_masks` uses temporary uint8 probabilities where two masks overlap.
+A margin below `rf_pixel_margin` excludes uncertain pixels from both retained
+masks and consequently from masked sharpness. Only binary masks are persisted.
+A distinct pair with little raw overlap can protect a duplicate-looking pose
+from suppression (`rf_mask_dedup`). The normal negative prompt, cleanup and
+cross-person checks still run. If a distinct mask has no reliable prompts, a
+geometric interior point can validate a quality mask under the sparse recovery
+score gate. It supplies no joint, masked second pass, encoder crop or contact
+confirmation.
+
+`rf_rotation` accepts `'off'`, `quarter` (90°, 270°, 180°), `adaptive` (also
+tries the torso or silhouette axis) and `all` (adds ±45°). Weak, conflicting,
+copied, horizontal and inverted poses trigger retries. Trials are mapped back
+to source coordinates and ranked using joint evidence, limb geometry, spatial
+spread and ownership. Acceptance requires at least two supported joints, a higher score, no loss of supported
+torso points and no increase in foreign hits. Ties keep the earlier pose.
+
+Three extra features default to disabled. Enable each separately in Tune
+Detection when testing its cost and quality.
+
+| Key under `pose.mask` | Effect |
+| --- | --- |
+| `rf_keypoint_check` | Runs RF-DETR Keypoint Preview on the full cue, matches COCO17 observations one-to-one and scores agreement. `rf_min_score` gates people and joints. The primary estimator still supplies the final points. |
+| `rf_sam_fallback` | Tries SAM-pose2seg once for a rejected or conflicting RF mask with real prompts. `rf_sam_score` gates this candidate independently. Prompt and pair checks still apply. |
+| `rf_temporal_limbs` | Scores limb hypotheses using adjacent cues in the same scan and shot with an unambiguous torso match. With keypoint filtering, a current PMPose secondary peak can replace a foreign limb. No coordinates are copied across cues. Requires a VTT source. |
+
+The verifier and fallback download their pinned models under the normal
+model root on first use and honor the download policy. Their weights can
+increase peak VRAM. Mask-first mode processes one cue at a time and batches
+the people in that cue. Retries share `max_retry_jobs_per_cue` and
+`max_retry_jobs_per_scene`. `rf_max_instances` bounds the early proposal pool.
+The ordinary path handles excess detector boxes or frames where the dense
+proposal budget (width × height × limit) exceeds 32 MiB for one-byte planes.
+Temporary probabilities have a separate 16 MiB limit per encoding.
+
+To reproduce the still-image comparison, start with a configuration using
+RF-DETR-XL and RF-DETR-Seg Large. The optional profile file includes the
+larger segmenters, mask-first and an assisted run with both
+`apply_to.pose_refinement` and `apply_to.keypoint_filtering` enabled.
+
+```sh
+python -m benchmarks.benchmark_dance_contact --config facial_recognition.yml --profiles benchmarks/data/dance_contact/rf_recovery.yml --output rf-results.json
+```
+
+Inspect per-photo `rf_recovery`, runtime counters, clean masks, correct joints,
+partner-joint hits and missed people. Static photos cannot measure temporal
+ownership. Compare adjacent VTT cues separately before changing a production
+configuration. Switching the pipeline changes the body evidence fingerprint.

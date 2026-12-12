@@ -127,6 +127,20 @@ def _details(person, record):
     note = record.get('reason') or record.get('status', '')
     if note == 'rejected' and not record.get('reason'):
         note = 'validated candidate'
+    if trace := record.get('rf_pose'):
+        note += f" | roll={trace.get('angle', 0)}°"
+        if 'margin' in trace:
+            note += f" | RF margin={trace['margin']:.3f}"
+        for trial in trace.get('variants', ()):
+            if trial['angle'] == trace.get('angle'):
+                note += (f" | supported={trial['supported']} foreign={trial['foreign']}"
+                         f" verified={trial['verified']} adjacent={len(trial['adjacent_limbs'])}")
+        if record.get('rf_roi'):
+            note += " | local RF crop"
+        if record.get('rf_sam'):
+            note += " | SAM fallback"
+        if 'rf_seed' in record:
+            note += " | mask only, geometric seed"
     if 'mask_score' in record:
         note += f" | mask score={record['mask_score']:.3f}"
     if 'mask_variant' in record:

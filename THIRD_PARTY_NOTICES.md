@@ -112,9 +112,12 @@ SAM 3 uses Hugging Face Transformers' implementation and Meta's gated
 accept the model terms at https://huggingface.co/facebook/sam3. The application
 uses only the visual segmentation tracker on still images.
 
-RF-DETR-Seg Large uses the existing RF-DETR runtime and the official
-`rf-detr-seg-l-ft.pth` checkpoint from Roboflow, verified by SHA256. This is
-independent of the existing RF-DETR-XL box detector.
+RF-DETR-Seg Large, XL and 2XL use Roboflow's `rf-detr-seg-l-ft.pth`,
+`rf-detr-seg-xl-ft.pth` and `rf-detr-seg-2xl-ft.pth` respectively. The optional
+RF-DETR Keypoint Preview verifier uses `rf-detr-keypoint-preview-xlarge.pth`.
+All four checkpoints use the existing RF-DETR runtime. Each download is verified
+against a pinned SHA256 before loading. These assets are separate from the
+RF-DETR-XL box detector and are downloaded only for the selected features.
 
 ### Kim blur detector
 

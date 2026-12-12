@@ -9,9 +9,20 @@ SIZE = 145055866
 SHA256 = 'ca7b7c630ba22496067cc4f034c4e70c8e47fd7adcea04c3a49aa8c1755cbe6b'
 
 
+MODELS = {
+    'rfdetr_seg_large': ('RFDETRSegLargeConfig', 504, NAME, URL, SIZE, SHA256),
+    'rfdetr_seg_xlarge': ('RFDETRSegXLargeConfig', 624, 'rf-detr-seg-xlarge.pt',
+        'https://repo.roboflow.com/rfdetr/rf-detr-seg-xl-ft.pth', 152713150,
+        '77d67f2b8033fbb25e23f29c22c02a8f677b3939687e9a1a5fdde3765f33f423'),
+    'rfdetr_seg_2xlarge': ('RFDETRSeg2XLargeConfig', 768, 'rf-detr-seg-xxlarge.pt',
+        'https://repo.roboflow.com/rfdetr/rf-detr-seg-2xl-ft.pth', 154851262,
+        'f6e06ac5ebafd3f9f6f01c55a7f53b8785a1697037063a6adeb737c4c6ce4838'),
+}
+
+
 def load(config, device):
     try:
-        from rfdetr.config import RFDETRSegLargeConfig
+        from rfdetr import config as architectures
         from rfdetr.models import build_model_from_config
         if version('rfdetr') != VERSION:
             raise ImportError('Unsupported rfdetr version')
@@ -19,17 +30,19 @@ def load(config, device):
         raise RuntimeError('RF-DETR-Seg requires rfdetr==' + VERSION + '; install the CPU/GPU requirements.') from error
     from .mask_backends import checkpoint
     from .sapiensid_inference import load_verified_weights
-    path = checkpoint(config, 'rfdetr_seg_large', SHA256, NAME, URL, SIZE, SHA256)
+    backend = config.data['sapiensid']['pose']['refinement']['backend']
+    constructor, _, name, url, size, digest = MODELS[backend]
+    path = checkpoint(config, backend, digest, name, url, size, digest)
     # Published Large weights contain 300 queries (3900 with group_detr=13),
     # while rfdetr 1.11.2's constructor defaults to 200. Match the checkpoint.
-    architecture = RFDETRSegLargeConfig(pretrain_weights=str(path.resolve()), num_classes=90, num_queries=300, num_select=300, device='cpu')
+    architecture = getattr(architectures, constructor)(pretrain_weights=str(path.resolve()), num_classes=90, num_queries=300, num_select=300, device='cpu')
     model = build_model_from_config(architecture)
     # Detection/segmentation checkpoints predate the optional keypoint buffer.
     if hasattr(model, '_kp_active_mask'):
         if tuple(model._kp_active_mask.shape) != (0, 0):
             raise ValueError('RF-DETR-Seg requires the COCO segmentation architecture.')
         model.register_buffer('_kp_active_mask', model._kp_active_mask, persistent=False)
-    load_verified_weights(model, path, expected_size=SIZE, expected_sha256=SHA256)
+    load_verified_weights(model, path, expected_size=size, expected_sha256=digest)
     return RFDETRMasks(model.float().to(device).eval(), device, config.data['execution']['sam_precision'],
                        config.data['sapiensid']['pose']['refinement']['min_mask_score'],
                        settings=config.data['sapiensid']['pose']['refinement'])
@@ -41,14 +54,17 @@ class RFDETRMasks(FrameSegmenter):
         from .pose_refinement_config import defaults
         self.settings = dict(defaults() if settings is None else settings, min_mask_score=threshold)
         self.threshold = threshold
+        self.resolution = MODELS.get(self.settings.get('backend'), MODELS['rfdetr_seg_large'])[1]
+        self.probabilities = {}
         self.masks = self.scores = self.instance_ids = None
 
     def clear(self):
         super().clear()
+        self.probabilities.clear()
         self.masks = self.scores = self.instance_ids = None
 
     def encode(self, image):
-        replay = getattr(image, '_tuner_mask_replay', None)
+        replay = None if self.settings.get('rf_mask_first') else getattr(image, '_tuner_mask_replay', None)
         if replay is not None and replay.encoded is not None and replay.encoded[0] is self:
             _, self.instance_ids, self.scores, self.masks = replay.encoded
             return
@@ -58,7 +74,7 @@ class RFDETRMasks(FrameSegmenter):
         from torchvision.transforms import functional as T
         with image.convert('RGB') as rgb:
             pixels = T.to_tensor(rgb).to(self.device)
-        pixels = T.resize(pixels, [504, 504], antialias=False)
+        pixels = T.resize(pixels, [self.resolution, self.resolution], antialias=False)
         pixels = T.normalize(pixels, [.485, .456, .406], [.229, .224, .225])
         output = self.model(pixels[None])
         logits, masks = output['pred_logits'], output['pred_masks']
@@ -74,10 +90,13 @@ class RFDETRMasks(FrameSegmenter):
         # Keep packed masks on the CPU, resize one plane at a time to avoid an
         # N-person full-resolution floating point allocation on the GPU.
         self.masks = []
-        for index in indices:
-            mask = F.interpolate(masks[0, index][None, None].float(), size=self.size[::-1],
-                                 mode='bilinear', align_corners=False)[0, 0] > 0
-            self.masks.append(np.packbits(mask.cpu().numpy(), axis=None))
+        soft = self.settings.get('rf_mask_first') and self.settings.get('rf_soft_masks')
+        for query, index in zip(self.instance_ids, indices):
+            plane = F.interpolate(masks[0, index][None, None].float(), size=self.size[::-1],
+                                 mode='bilinear', align_corners=False)[0, 0]
+            self.masks.append(np.packbits((plane > 0).cpu().numpy(), axis=None))
+            if soft and (len(self.probabilities)+1)*plane.numel() <= 16*1024**2:
+                self.probabilities[query] = (plane.sigmoid()*255).round().byte().cpu().numpy()
 
         if replay is not None and sum(bits.nbytes for bits in self.masks) <= 16 * 1024**2:
             replay.encoded = self, self.instance_ids, self.scores, self.masks

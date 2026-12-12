@@ -204,7 +204,7 @@ def _assessment(raw, score, i, indices, positive, foreign, bounds, peers, points
         if holdout and not inside(clean, points[i, holdout]).any():
             reason = 'missing_independent_support'
         outside = clean.sum() != clean[box[1]:box[3], box[0]:box[2]].sum()
-        sparse = (record.get('prompt_minimum', settings['min_prompt_points']) < settings['min_prompt_points']
+        sparse = ('rf_seed' in record or record.get('prompt_minimum', settings['min_prompt_points']) < settings['min_prompt_points']
                   or any(k in (7,8,13,14) for k in indices)
                   or 'face_prompt' in record or any(k in temporal for k in indices))
         # A plausible alternative can stay inside the detector box while following
@@ -343,7 +343,11 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                     kept = [k for k in available if k in record['prompt_indices']]
                     if unused:
                         indices = np.asarray((unused + kept)[:count], dtype=np.intp)
-                positive, peers, negative = owner._prompts(bounds, points, cores, i, indices, leaks.get(i))
+                if 'rf_seed' in record:
+                    positive = np.asarray([record['rf_seed']], dtype=float)
+                    peers, negative = [j for j in range(len(bounds)) if j != i], []
+                else:
+                    positive, peers, negative = owner._prompts(bounds, points, cores, i, indices, leaks.get(i))
                 if adaptive:
                     signature = (tuple(indices), tuple(map(tuple, negative)), attempt > 1)
                     previous = tried.setdefault(i, set())
@@ -354,19 +358,23 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 reliable = np.flatnonzero(valid[i]) if valid is not None else cores[i]
                 limbs = [(points[i,p],points[i,k]) for p,k in ((7,9),(8,10),(13,15),(14,16))
                          if p in reliable and k in reliable]
-                def assess(variant, observe=None):
+                def assess(variant, observe=None, *, sam=False):
+                    policy = dict(settings, min_mask_score=settings['rf_sam_score']) if sam else settings
                     return _assessment(*variant, i, indices, positive, foreign, bounds, peers, points,
-                                       reliable, evidence, record, settings, image.size, limbs, observe)
+                                       reliable, evidence, record, policy, image.size, limbs, observe)
                 if instance_source is not None:
                     if supplied is not None:
                         next(supplied)
-                    if attempt > 1:
+                    if attempt > 1 and not record.get('rf_retry_conflict'):
                         from .refinement_budget import budget
                         if not budget(image, settings).admit('sam_decoder', record=record):
                             exhausted.add(i)
                             continue
                     from .instance_mask_candidates import select_instances
-                    variants, assessed, count_evaluated = select_instances(instance_source, assess, positive, negative)
+                    if callable(getattr(instance_source, 'select', None)):
+                        variants, assessed, count_evaluated = instance_source.select(i, assess, positive, negative, record)
+                    else:
+                        variants, assessed, count_evaluated = select_instances(instance_source, assess, positive, negative)
                     record['mask_candidates_evaluated'] = count_evaluated
                     if attempt > 1:
                         record['retry_mask_choices'] = len(variants)
@@ -398,7 +406,8 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 if history is not None:
                     from .tune_mask_candidate import record as record_sample
                     record_sample(history, raw, score, f'P{i} · attempt {attempt} · candidate {best}',
-                                  bounds[i], positive, evidence[i], foreign, limbs, (i, attempt))
+                                  bounds[i], positive, evidence[i], foreign, limbs, (i, attempt),
+                                  sam_fallback=assessed[best][4].get('rf_sam', False))
                 observer = mask_observer(image, record)
                 rank, mask, box, reason, edits = assessed[best]
                 if observer is not None:
@@ -416,6 +425,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                               mask_variant=best)
                 record.pop('component_edits', None)
                 record.pop('bridge_cuts', None)
+                record.pop('rf_sam', None)
                 record.pop('mask_instance', None)
                 record.update(edits)
                 if peers:
@@ -432,7 +442,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                                     positive=positive, negative=negative, rejected=bool(reason))
                     # Reuse the audit observer: rejected candidates can still
                     # have a cleaned mask even though assessment returns None.
-                    assess(variants[best], observe)
+                    assess(variants[best], observe, sam=record.get('rf_sam', False))
                 if reason:
                     rejected.add(i)
                     # A previously conflicting candidate still blocks its peer until the
@@ -475,9 +485,14 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                                     alternative_samples[i, attempt, v] = sample
             supplied = None
             conflicts = resolve_options(candidates, options_by_person, evidence, settings.get('max_mask_combinations',256)) | blocked
+            if settings.get('rf_sam_fallback') and getattr(image, '_rf_state', None) is not None:
+                for i in conflicts - blocked:
+                    if not records[i].get('rf_fallback') and 'rf_seed' not in records[i]:
+                        records[i]['rf_retry_conflict'] = True
             active = [(i, available, foreign) for i, available, foreign in jobs
                       if i not in blocked and i not in exhausted and (i in rejected or i in conflicts)
-                      and ((adaptive and records[i]['mask_attempts'] < settings.get('max_decoder_attempts',3)) or
+                      and (records[i].get('rf_retry_conflict') or
+                           (adaptive and records[i]['mask_attempts'] < settings.get('max_decoder_attempts',3)) or
                            (not adaptive and len(records[i]['prompt_indices']) < len(available)))]
 
     for i in conflicts:

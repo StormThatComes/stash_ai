@@ -1,7 +1,8 @@
 """Lazy mask backend selection. All backends share pose ownership validation."""
 from contextlib import contextmanager
 
-BACKENDS = ('sam_pose2seg', 'sam3', 'hq_sam2_large', 'rfdetr_seg_large')
+RF_BACKENDS = ('rfdetr_seg_large', 'rfdetr_seg_xlarge', 'rfdetr_seg_2xlarge')
+BACKENDS = ('sam_pose2seg', 'sam3', 'hq_sam2_large', *RF_BACKENDS)
 
 
 def model_contract(backend):
@@ -11,9 +12,9 @@ def model_contract(backend):
     if backend == 'sam3':
         from .sam3_masks import REVISION, FILES
         return dict(backend=backend, revision=REVISION, files=FILES, adapter=1)
-    if backend == 'rfdetr_seg_large':
-        from .rfdetr_masks import SHA256, VERSION
-        return dict(backend=backend, weights=SHA256, version=VERSION, adapter=2)
+    if backend in RF_BACKENDS:
+        from .rfdetr_masks import MODELS, VERSION
+        return dict(backend=backend, weights=MODELS[backend][-1], version=VERSION, adapter=2)
     raise ValueError('Unknown mask backend: ' + str(backend))
 
 
@@ -24,7 +25,7 @@ def load(config, device, backend):
         from .hq_sam2_masks import load
     elif backend == 'sam3':
         from .sam3_masks import load
-    elif backend == 'rfdetr_seg_large':
+    elif backend in RF_BACKENDS:
         from .rfdetr_masks import load
     else:
         raise ValueError('Unknown mask backend: ' + str(backend))

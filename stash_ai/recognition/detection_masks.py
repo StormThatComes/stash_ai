@@ -117,7 +117,10 @@ def _caption(index, record):
     status = record.get('status', 'unavailable')
     validated = 'mask_pixels' in record
     sam = 'conflict' if record.get('mask_conflict') else 'validated' if validated else status
-    text = f'P{index} | SAM {sam} | pose {status}'
+    source = 'RF-DETR' if 'rf_pose' in record and not record.get('rf_sam') else 'SAM'
+    text = f'P{index} | {source} {sam} | pose {status}'
+    if 'rf_seed' in record:
+        text += ' | geometric seed only'
     text += ' | quality mask available' if _available(record) else ' | quality mask unavailable'
     if 'mask_score' in record:
         text += f' | score={record["mask_score"]:.3f}'

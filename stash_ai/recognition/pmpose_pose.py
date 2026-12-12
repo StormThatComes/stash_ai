@@ -98,8 +98,11 @@ def _pipeline(pose, config, device):
     deduplication = config.data['sapiensid']['pose'].get('deduplication', {})
     if deduplication.get('enabled', False):
         from .pose_deduplication import DeduplicatedPMPose
-        return DeduplicatedPMPose(pose, deduplication, refined)
-    return refined or pose
+        pipeline = DeduplicatedPMPose(pose, deduplication, refined)
+    else:
+        pipeline = refined or pose
+    from .rf_workflow import wrap as mask_first
+    return mask_first(pipeline, refined, config, device)
 
 
 class PMPose:

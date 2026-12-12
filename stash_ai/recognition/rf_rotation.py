@@ -1,0 +1,234 @@
+"""Evaluate alternate camera rolls in original image coordinates."""
+
+import math
+
+import numpy as np
+from PIL import Image
+
+from . import detection_phases as phases
+from .mask_cleanup import inside
+from .profiling import pipeline_stage
+from .refinement_budget import budget
+from .rf_instances import assignment
+from .temporal_prompts import TORSO, borrow
+
+CHAINS = ((5, 7), (7, 9), (6, 8), (8, 10), (11, 13), (13, 15), (12, 14), (14, 16))
+LIMBS = [k for _, k in CHAINS]
+
+
+def references(bounds, matches, xy, margin):
+    """Match independent full-image skeletons once. No two people can claim one reference."""
+    costs = np.zeros((len(bounds), len(xy)))
+    for i, (l, t, r, b) in enumerate(bounds):
+        for j, points in enumerate(xy):
+            x, y = points.T
+            valid = (x >= 0) & (y >= 0)
+            hits = valid & (l <= x) & (x < r) & (t <= y) & (y < b)
+            if i in matches:
+                hits &= inside(matches[i].mask, points)
+            if hits.sum() >= 3 and hits[list(TORSO)].any():
+                costs[i, j] = hits.sum() / valid.sum()
+    return {i: xy[j] for i, j, _ in assignment(costs, margin)}
+
+
+def angles(mode, xy, supported, mask):
+    if mode == 'off':
+        return []
+    result = []
+    if mode in ('adaptive', 'all'):
+        shoulders, hips = ([k for k in pair if supported[k]] for pair in (TORSO[:2], TORSO[2:]))
+        if shoulders and hips:
+            vector = xy[hips].mean(axis=0) - xy[shoulders].mean(axis=0)
+            result.append(round(math.degrees(math.atan2(-vector[0], vector[1]))))
+        elif mask is not None:
+            y, x = np.nonzero(mask)
+            if len(x) >= 3:
+                values, vectors = np.linalg.eigh(np.cov([x, y]))
+                if values[1] > 1.5 * values[0]:
+                    u, v = vectors[:, -1]
+                    roll = round(math.degrees(math.atan2(-u, v)))
+                    result.extend([roll, roll + 180])
+    result.extend((90, 270, 180))
+    if mode == 'all':
+        result.extend((45, -45))
+    return list(dict.fromkeys(a % 360 for a in result if a % 360))
+
+
+def transform(w, h, angle):
+    import cv2
+
+    matrix = cv2.getRotationMatrix2D(((w - 1) / 2, (h - 1) / 2), angle, 1)
+    dims = np.ceil(np.abs(matrix[:, :2]) @ [w, h] - 1e-8).astype(int)
+    matrix[:, 2] += (dims - [w, h]) / 2
+    return matrix, tuple(map(int, dims))
+
+
+@pipeline_stage('rf_rotated_pose')
+def rotated(pose, image, box, angle):
+    import cv2
+
+    l, t, r, b = box
+    matrix, size = transform(r - l, b - t, angle)
+    with image.crop(box) as crop:
+        rgb = cv2.warpAffine(np.asarray(crop), matrix, size, borderValue=(255, 255, 255))
+    with Image.fromarray(rgb) as view:
+        xy, scores, meta = pose.predict_many([(view, [(0, 0, *size)])])[0]
+    inverse = cv2.invertAffineTransform(matrix)
+    coords = xy @ inverse[:, :2].T + inverse[:, 2] + [l, t]
+    x, y = coords[0].T
+    valid = (
+        (scores > 0) & (xy >= 0).all(axis=2) & (l - 0.5 <= x) & (x < r - 0.5) & (t - 0.5 <= y) & (y < b - 0.5)
+    )
+    coords = np.clip(coords, [l, t], [r - 1, b - 1])
+    # Secondary peaks are in the rotated heatmap's coordinates and cannot be reused.
+    return (
+        np.where(valid[..., None], coords, -1).astype(xy.dtype),
+        np.where(valid, scores, 0),
+        {k: np.where(valid, v, 0) if not k.startswith('alt_') else np.zeros_like(v) for k, v in meta.items()},
+    )
+
+
+def temporal_support(previous, current, i, points, valid):
+    if not current:
+        return []
+    core = [k for k in TORSO if k in current[1][i][1]]
+    if len(core) < 2:
+        return []
+    supported = []
+    for k in LIMBS:
+        if valid[k]:
+            for neighbour in previous:
+                trace = {}
+                borrow(neighbour, current, i, core, 1, trace, local={k: points[k]})
+                if any(index == k for index, _ in trace.get('temporal_prompts', ())):
+                    supported.append(k)
+                    break
+    return supported
+
+
+def resolve_limbs(raw, temporal, i, mask, others, settings, trace):
+    """Only choose a current heatmap peak corroborated by a unique adjacent torso."""
+    from .limb_ownership import alternate
+
+    if mask is None or temporal[1] is None or 'alt_strength' not in raw[2]:
+        return raw
+    points, scores, meta = raw
+    xy = points[0].copy()
+    possible = np.zeros(17, bool)
+    for k in LIMBS:
+        if scores[0, k] <= 0 or inside(mask, [xy[k]])[0]:
+            continue
+        peak = alternate(raw, 0, k, mask.shape[::-1])
+        if (
+            peak is not None
+            and scores[0, k] * meta['alt_strength'][0, k] > settings['min_keypoint_score']
+            and inside(mask, [peak])[0]
+            and not any(inside(p.mask, [peak])[0] for p in others)
+        ):
+            possible[k], xy[k] = True, peak
+    selected = temporal_support(*temporal, i, xy, possible)
+    if not selected:
+        return raw
+    points, scores, meta = points.copy(), scores.copy(), {k: v.copy() for k, v in meta.items()}
+    points[0, selected] = xy[selected]
+    scores[0, selected] *= meta['alt_strength'][0, selected]
+    meta['alt_strength'][0, selected] = 0
+    trace['adjacent_peak_indices'] = selected
+    return points, scores, meta
+
+
+def quality(candidate, box, mask, rivals, ref, settings, temporal, i):
+    points, scores, prob = candidate
+    xy, score = points[0], scores[0]
+    l, t, r, b = box
+    diagonal = np.hypot(r - l, b - t)
+    x, y = xy.T
+    valid = (
+        (score > settings['min_keypoint_score'])
+        & (prob['presence'][0] > settings['min_presence'])
+        & (prob['visibility'][0] > settings['min_visibility'])
+        & (l <= x)
+        & (x < r)
+        & (t <= y)
+        & (y < b)
+    )
+    if 'flip_agreement' in prob:
+        valid &= prob['flip_agreement'][0] >= 0.5
+    support = valid & inside(mask, xy) if mask is not None else valid
+    foreign = np.zeros(len(x), bool)
+    for rival in rivals:
+        foreign |= valid & inside(rival.mask, xy)
+    conflict = int(foreign.sum())
+    agreement = disagreement = 0
+    if ref is not None:
+        measured = valid & (ref >= 0).all(axis=1)
+        close = np.linalg.norm(ref - xy, axis=1) < 0.08 * diagonal
+        agreement, disagreement = int((measured & close).sum()), int((measured & ~close).sum())
+    temporal_hits = temporal_support(*temporal, i, xy, support & ~foreign)
+    core = int(support[list(TORSO)].sum())
+    anatomy = sum(
+        1 if 0.015 < np.linalg.norm(xy[a] - xy[b]) / diagonal < 0.65 else -2
+        for a, b in CHAINS
+        if support[a] and support[b]
+    )
+    spread = len(set(map(tuple, np.round(xy[support] / max(2, diagonal * 0.025)))))
+    value = (
+        score[support].sum()
+        + 0.5 * core
+        + 0.3 * anatomy
+        - 2 * conflict
+        - (int(support.sum()) - spread)
+        + 0.5 * (agreement - disagreement)
+        + len(temporal_hits)
+    )
+    return dict(
+        quality=round(float(value), 4),
+        supported=int(support.sum()),
+        core=core,
+        foreign=conflict,
+        verified=agreement,
+        disputed=disagreement,
+        adjacent_limbs=temporal_hits,
+    ), support
+
+
+def choose(pose, image, view, box, i, raw, target, others, reference, settings, temporal, trace):
+    mask = target.mask if target else None
+
+    def assess(value):
+        return quality(value, box, mask, others, reference, settings, temporal, i)
+
+    baseline, supported = assess(raw)
+    trace['variants'] = [dict(angle=0, **baseline)]
+    trace['angle'] = 0
+    xy = raw[0][0]
+    inverted = any(supported[a] and supported[b] and xy[a, 1] > xy[b, 1] for a, b in ((5, 11), (6, 12)))
+    if (
+        baseline['supported'] >= settings['rf_min_joints']
+        and not baseline['foreign']
+        and not inverted
+        and not trace.get('copied_core')
+        and baseline['disputed'] <= baseline['verified']
+        and box[2] - box[0] < box[3] - box[1]
+    ):
+        return raw
+    best, result = baseline, raw
+    for angle in angles(settings['rf_rotation'], xy, supported, mask):
+        if not budget(image, settings).admit('rf_rotation', record=trace):
+            break
+        candidate = rotated(pose, view, box, angle)
+        stats, _ = assess(candidate)
+        trace['variants'].append(dict(angle=angle, **stats))
+        phases.pose(
+            image, f'RF pose · D{i} · {angle}° · score {stats["quality"]}', [box], candidate, indices=[i]
+        )
+        # A single point or a cluster entirely on a rival cannot establish orientation.
+        independent = stats['supported'] - (stats['foreign'] if mask is None else 0)
+        if (
+            stats['quality'] > best['quality']
+            and stats['core'] >= baseline['core']
+            and stats['foreign'] <= baseline['foreign']
+            and independent >= 2
+        ):
+            best, result, trace['angle'] = stats, candidate, angle
+    return result

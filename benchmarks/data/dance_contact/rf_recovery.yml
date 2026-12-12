@@ -1,0 +1,18 @@
+# Use an RF-DETR-XL + RF-DETR-Seg Large config for stock. Keep your pose estimator fixed.
+stock: {}
+xl:
+  pose.mask.backend: rfdetr_seg_xlarge
+2xl:
+  pose.mask.backend: rfdetr_seg_2xlarge
+mask_first:
+  pose.mask.backend: rfdetr_seg_large
+  pose.mask.rf_mask_first: true
+assist:
+  pose.mask.backend: rfdetr_seg_large
+  pose.mask.rf_mask_first: true
+  pose.mask.rf_rotation: all
+  pose.mask.rf_keypoint_check: true
+  pose.mask.rf_sam_fallback: true
+  pose.mask.rf_temporal_limbs: true
+  pose.mask.apply_to.pose_refinement: true
+  pose.mask.apply_to.keypoint_filtering: true
