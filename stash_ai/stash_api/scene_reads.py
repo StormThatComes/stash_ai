@@ -135,6 +135,11 @@ class SceneReads:
         }""", {"id": scene_id})["findScene"]
         if not data:
             raise MissingSceneError(f"Scene {scene_id} no longer exists.")
+        received = data.get('id')
+        if str(received) != str(scene_id) and not (
+                isinstance(received, str) and received.isascii() and received.isdecimal()
+                and str(scene_id).isdecimal() and int(received) == int(scene_id)):
+            raise ValueError(f'Stash returned scene {received!r} for requested scene {scene_id}.')
         if reader:
             scenes = self.snapshots([data['id']])
             if scenes is None:

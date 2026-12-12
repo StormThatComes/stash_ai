@@ -33,7 +33,8 @@ def validate_marker_cache(app, records):
         threshold = marker_threshold(segment)
         if not _score(threshold):
             raise ValueError(f'{model}: invalid cached marker threshold; run inference.')
-        needed = marker_floor(app.TEMPORAL_POLICY, threshold)
+        minimum = min([threshold, *app.TEMPORAL_POLICY.limits(model, 'marker').values()])
+        needed = marker_floor(app.TEMPORAL_POLICY, minimum)
         floor = meta['marker_score_floor']
         if not _score(floor) or floor > needed:
             raise ValueError(f'{model}: marker cache floor {floor!r} exceeds required {needed:g}; '

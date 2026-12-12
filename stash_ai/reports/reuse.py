@@ -13,8 +13,9 @@ def run(app, args):
         models = [model for model in models if model == args.run_model]
         if not models:
             raise ValueError('--models and --run-model select no common model.')
+    corruption = dict(count=0, examples=[])
     with report_history(args) as store:
-        decisions = store.decisions(scope_for(app.STASH_URL), limit=args.run_limit,
+        decisions = store.decisions(scope_for(app.STASH_URL), limit=args.run_limit, corruption=corruption,
             scenes=args.scene_id, models=models, command=args.run_command, status=args.run_status)
     summaries = {}
     for item in decisions:
@@ -33,6 +34,9 @@ def run(app, args):
                'Reason counts can overlap; one decision is stored per run/scene/model.',
                'historical_identity_unavailable means earlier runs did not capture a comparable proof.',
                'Diagnostic proofs never authorize reuse and are not needed to resume inference.'])
+    if corruption['count']:
+        report['corrupt_decisions'] = corruption
+        print(f"Incomplete reuse history. Skipped {corruption['count']} invalid records.")
     destination = write_json_report(report, args.reuse_report)
     print(f'Reuse decisions: {len(decisions)}')
     for row in report['models']:

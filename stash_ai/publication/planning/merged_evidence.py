@@ -24,6 +24,11 @@ def prepare_sync_evidence(app, stash, store, scene, scene_hits, spans, *, cleanu
         report.record_counts(marker_contributions=len(spans), union_markers=len(markers),
                              scene_contributions=len(scene_hits))
     scene_labels = {merge_labels.raw_label(hit["tag"]) for hit in scene_hits} if app.APPLY_SCENE_TAGS else set()
+    from stash_ai.publication.overrides import rule
+    muted = set(rule(app, scene_id).get('mute_tags', ()))
+    if muted:
+        scene_labels -= muted
+        scene_hits = [hit for hit in scene_hits if hit['tag'] not in muted]
     if cleanup:
         # Cleanup never restores outputs that the user removed since the last sync.
         scene_labels.intersection_update(tag["name"][len(merge_labels.AI.prefix):] for tag in scene.get("tags", [])

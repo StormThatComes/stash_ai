@@ -53,6 +53,14 @@ def build_report(settings):
                 from stash_ai.backends.vocabulary import load_vocabulary
                 from dataclasses import replace
                 vocabulary = load_vocabulary(replace(setting, download_missing=False))
+                if setting.source.key == 'joytag':
+                    import json
+                    config_path = setting.model_dir / 'config.json'
+                    document = json.loads(config_path.read_text(encoding='utf-8-sig'))
+                    if not isinstance(document, dict):
+                        raise ValueError('JoyTag config must be a JSON object.')
+                    if _file_status(config_path) != records['config.json']:
+                        raise ValueError('JoyTag config changed while reading.')
                 meta_state = 'valid'
                 labels = len(vocabulary.labels)
             except (OSError, ValueError, TypeError, KeyError, UnicodeError) as exc:

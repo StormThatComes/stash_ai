@@ -37,7 +37,7 @@ PUBLICATION_CODE_FILES = (
     'storage/results.py', 'storage/thresholds.py', 'storage/segments.py',
     'storage/merge_checks.py', 'storage/store.py', 'storage/publications.py',
     'storage/snapshots.py', 'storage/preview.py',
-    'cleanup/state.py', 'exclusions.py', 'models.py', 'domain.py',
+    'publication/overrides.py', 'cleanup/state.py', 'exclusions.py', 'models.py', 'domain.py',
     'stash_api/tags.py', 'stash_api/sql.py', 'signatures.py',
 )
 
@@ -57,7 +57,7 @@ def publication_key(app, args, hierarchy, cores, tags):
     code = publication_code()
     from stash_ai.runtime.dependencies import capture
     return digest(dict(code=code, policy=asdict(app.TEMPORAL_POLICY),
-        settings=capture(app, 'publication'),
+        settings=capture(app, 'publication'), scene_overrides=getattr(app, 'SCENE_OVERRIDES', {}),
         cores={s: sorted(v) for s, v in cores.items()}, tags={s: sorted(v) for s, v in tags.items()},
         hierarchy=asdict(hierarchy) if hierarchy else None))
 

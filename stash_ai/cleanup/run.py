@@ -78,6 +78,9 @@ class CleanupRun:
         from stash_ai.cleanup.client import CleanupClient
         self.scene_ids = args.scene_id or None
         strategy = args.cleanup_strategy
+        if any(v.get('protect_marker_ids') for v in getattr(app, 'SCENE_OVERRIDES', {}).values()):
+            self.report.write('Protected markers require per-scene cleanup.')
+            strategy = 'scene'
         client = CleanupClient(self.stash) if strategy in ('auto', 'sql') else None
         if strategy in ('auto', 'sql'):
             from stash_ai.cleanup.sql import SQLCleanup

@@ -33,10 +33,13 @@ def evidence(app, store, scene_id, core_policies, scene_policies, metrics=None, 
         eligible = []
         for entry in segment["items"]:
             label = raw_label(entry["tag"])
-            reason = scene_qualification(entry,
-                                  segment["meta"]["scene_threshold"], app.TEMPORAL_POLICY)
+            meta = segment['meta']
+            threshold = app.TEMPORAL_POLICY.limits(model, 'scene').get(label, meta['scene_threshold'])
+            if threshold != meta['scene_threshold']:
+                meta = dict(meta, scene_threshold=threshold)
+            reason = scene_qualification(entry, threshold, app.TEMPORAL_POLICY)
             if label not in scene_policies[model] and reason:
-                eligible.append({**entry, "source": model, "meta": segment["meta"],
+                eligible.append({**entry, "source": model, "meta": meta,
                                  "qualification": reason})
         scene_hits.extend(eligible)
     records = store.records(scene_id, 'markers', borrow=True) if app.CREATE_MARKERS else {}

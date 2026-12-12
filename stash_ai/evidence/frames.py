@@ -78,12 +78,12 @@ def observations(app, group, core_policies, tag_policies, *, memo=None):
             from .eligibility import selections
             cores, extras = selections(row['tags'], high, floor, core_policies[source],
                                        tag_policies[source], app.MARKER_MAX_TAGS_PER_FRAME,
-                                       validate=True, memo=memo, source=source)
+                                       validate=True, memo=memo, source=source, policy=app.TEMPORAL_POLICY)
             for tag, score in cores:
                 evidence = event["cores"].setdefault(tag, {}).setdefault(source,
                     {"score": score, "strong": False, "signature": signature})
                 evidence["score"] = max(evidence["score"], score)
-                evidence["strong"] |= score >= high
+                evidence["strong"] |= score >= app.TEMPORAL_POLICY.limits(source, 'marker').get(tag, high)
             for tag, score in extras:
                 sources = event["extras"].setdefault(tag, {})
                 sources[source] = max(sources.get(source, score), score)

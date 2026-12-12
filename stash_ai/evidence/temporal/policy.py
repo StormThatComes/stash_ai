@@ -25,9 +25,15 @@ class TemporalPolicy:
     scene_repeat_run: int = 3
     scene_repeat_fraction: float = 0.10
     scene_strong_margin: float = 0.50
+    label_thresholds: dict | None = None
+
+    def limits(self, model, kind):
+        return (self.label_thresholds or {}).get(model, {}).get(kind, {})
 
     @classmethod
     def from_snapshot(cls, values):
+        if isinstance(values, dict) and 'label_thresholds' not in values:
+            values = dict(values, label_thresholds=None)
         if not isinstance(values, dict) or set(values) != {field.name for field in fields(cls)}:
             raise ValueError('Incomplete temporal snapshot policy; run --db-update.')
         policy = cls(**values)
@@ -35,6 +41,21 @@ class TemporalPolicy:
         return policy
 
     def validate(self):
+        if self.label_thresholds is not None:
+            from stash_ai.models import SOURCES
+            from stash_ai.evidence.labels import raw_label
+            if not isinstance(self.label_thresholds, dict) or set(self.label_thresholds) - set(SOURCES):
+                raise ValueError('label_thresholds must map model keys to overrides.')
+            for groups in self.label_thresholds.values():
+                if not isinstance(groups, dict) or set(groups) - {'scene', 'marker'}:
+                    raise ValueError('Use scene and marker keys for label thresholds.')
+                for limits in groups.values():
+                    if not isinstance(limits, dict):
+                        raise ValueError('Expected label to threshold mapping.')
+                    for label, score in limits.items():
+                        raw_label(label)
+                        if type(score) not in (int, float) or not 0 <= score <= 1:
+                            raise ValueError('Label threshold must be in [0,1].')
         for name in ("shared_marker_frames", "shared_marker_extras", "short_marker_extras", "shared_scene_tags", "occurrence_markers"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be true or false.")

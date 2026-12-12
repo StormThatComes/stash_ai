@@ -78,3 +78,9 @@ oppai:
 # Bundled defaults: joytag_hierarchy.yml, wd_hierarchy.yml, dtq_hierarchy.yml,
 # oppai_hierarchy.yml. Override with --hierarchy / --wd-hierarchy /
 # --dtq-hierarchy / --oppai-hierarchy, or disable with --no-hierarchy.
+
+# Scene-local publication rules. Use raw labels and Stash marker IDs.
+# scene_overrides:
+#   "42":
+#     mute_tags: [example_label]
+#     protect_marker_ids: ["123"]

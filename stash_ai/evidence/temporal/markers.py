@@ -18,7 +18,9 @@ def consensus_seeds(records, policies, policy, max_tags=0, *, memo=None):
         high = marker_threshold(segment)
         floor = marker_floor(policy, high)
         for frame in segment["items"]:
-            for tag, score in eligible(frame['tags'], floor, policies[model], max_tags, validate=True, memo=memo, source=model):
+            votes_here, _ = selections(frame['tags'], high, floor, policies[model], limit=max_tags,
+                                       validate=True, memo=memo, source=model, policy=policy)
+            for tag, score in votes_here:
                 votes[(identity, frame["start"], tag)].add(model)
     return {key: tuple(sorted(models)) for key, models in votes.items() if len(models) >= policy.consensus_min_models}
 
@@ -46,14 +48,14 @@ def build_markers(app, frames, core_exclusions, *, threshold, seeds=None, identi
         cue = frame.cue
         cores, extras = selections(frame.tags, high, floor, core_exclusions,
                                    tags_excluded=tag_exclusions, limit=app.MARKER_MAX_TAGS_PER_FRAME,
-                                   validate=validate, memo=memo, source=source)
+                                   validate=validate, memo=memo, source=source, policy=policy)
         if collect_extras:
             extra_frames.append((cue.start, cue.end, extras))
         for tag, score in cores:
             if tag in active and cue.start - active[tag]["end"] > app.MARKER_MERGE_GAP_SECONDS + 0.001:
                 finish(tag)
             support = seeds.get((identity, cue.start, tag), ())
-            strong = score >= high
+            strong = score >= policy.limits(source, 'marker').get(tag, high)
             seed = strong or bool(support)
             if tag not in active:
                 if not seed:

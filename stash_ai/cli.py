@@ -71,6 +71,7 @@ def _execute(app, args):
     with phase(args.report, 'setup'):
         core_policies, scene_policies = bootstrap.policies(
             app, args, hierarchy_only=hierarchy_only, cleanup_only=cleanup_only)
+        settings = bootstrap.with_label_floors(app, settings)
     if cleanup_only:
         from stash_ai.cleanup.run import CleanupRun
         return CleanupRun(app, settings, args, core_policies, scene_policies).run()

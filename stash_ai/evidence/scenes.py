@@ -30,12 +30,13 @@ def _shared_timeline(members, policies, policy):
             event['end'] = max(event['end'], end)
             for label, score in row['tags']:
                 label = raw_label(label)
-                if label in policies[source] or score < threshold * policy.scene_support_ratio:
+                high = policy.limits(source, "scene").get(label, threshold)
+                if label in policies[source] or score < high * policy.scene_support_ratio:
                     continue
                 own = event['tags'].setdefault(label, {}).setdefault(source,
                     dict(max_score=score, high=False, signature=signature, aggregates=[]))
                 own['max_score'] = max(own['max_score'], score)
-                own['high'] |= score >= threshold
+                own['high'] |= score >= high
                 own['aggregates'].extend(aggregates[label])
     return [timeline[position] for position in sorted(timeline)]
 
@@ -85,6 +86,8 @@ def _shared_candidates(group_key, members, scene_context, stats, events,
                     for source in sources}
         meta = next(segment['meta'] for source, segment, signature, *_ in members
                     if source == anchor and signature == evidence[anchor]['signature'])
+        if tag in policy.limits(anchor, 'scene'):
+            meta = dict(meta, scene_threshold=policy.limits(anchor, 'scene')[tag])
         candidates.append(dict(tag=tag, source=anchor, score=evidence[anchor]['score'], meta=meta,
             qualification=reason, derived='shared_scene_frames', source_evidence=evidence,
             support_sources=sources, frame_group=group_key,

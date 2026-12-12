@@ -51,12 +51,16 @@ def _rank(witnesses):
 def _observations(source, segment, signature, qualified, policy):
     meta = segment['meta']
     threshold = meta['scene_threshold']
-    floor = threshold * policy.scene_support_ratio
+    limits = policy.limits(source, 'scene')
     for row in segment['items']:
-        values = [(tag, score, qualified[tag]) for tag, score in row['tags']
-                  if tag in qualified and score >= floor]
-        if values:
-            yield row['start'], source, meta, signature, 'frame', values
+        values = defaultdict(list)
+        for tag, score in row['tags']:
+            high = limits.get(tag, threshold)
+            if tag in qualified and score >= high * policy.scene_support_ratio:
+                values[high].append((tag, score, qualified[tag]))
+        for high, hits in values.items():
+            effective = meta if threshold == high else dict(meta, scene_threshold=high)
+            yield row['start'], source, effective, signature, 'frame', hits
 
 
 def _candidate_streams(hits, records, blocked, policy):

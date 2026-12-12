@@ -135,6 +135,7 @@ def build_report(app, store, scenes, settings, command_context=()):
                                 'include reported unselected dependency models with --models, or resolve DB errors, then regenerate.'),
         **coverage.payload(len(scenes)), plan=plan,
         publication_recovery_scene_ids=sorted(recovery_scenes),
+        label_thresholds=app.TEMPORAL_POLICY.label_thresholds or {},
         targets=[dict(model=config.source.key, scene_threshold=config.scene_threshold,
                       marker_threshold=config.marker_threshold, scene_cache_floor=config.scene_cache_floor,
                       marker_cache_floor=config.marker_cache_floor) for config in settings])

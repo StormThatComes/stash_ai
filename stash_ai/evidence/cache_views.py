@@ -55,9 +55,32 @@ def project(app, segment):
     return result
 
 
+def _label_view(app, source, segment):
+    limits = app.TEMPORAL_POLICY.limits(source, 'scene')
+    if not limits:
+        return project(app, segment)
+    # Independent statistics per overridden label. Keep the aggregate score
+    # and the immutable evidence signature of the original segment.
+    from stash_ai.storage.thresholds import overlay
+    from stash_ai.storage.segments import StoredSegment
+    from stash_ai.evidence.identity import marker_segment_signature
+    baseline = project(app, segment)
+    items = {item['tag']: item for item in baseline['items']}
+    for threshold in sorted(set(limits.values())):
+        validate_scene(app, segment, threshold)
+        changed = project(app, overlay(dict(segment), 'scene', threshold))
+        for item in changed['items']:
+            if limits.get(item['tag']) == threshold:
+                items[item['tag']] = item
+    result = StoredSegment({**baseline, 'items': list(items.values())})
+    result._evidence_digest = marker_segment_signature(segment)
+    result._scene_projected = True
+    return result
+
+
 def views(app, records):
     from stash_ai.evidence.identity import marker_segment_signature
-    return app, {source: project(app, record) for source, record in records.items()}
+    return app, {source: _label_view(app, source, record) for source, record in records.items()}
 
 
 def as_frames(segment):
