@@ -95,6 +95,11 @@ def display(result, *, show_all=False, as_json=False, stream=None):
     if as_json:
         print(json.dumps(dict(result, checks=rows), indent=2, allow_nan=False), file=stream)
         return
+    if 'impact' in result:
+        impact = result['impact']
+        print(f"Estimated stages ({impact['status']}, overlapping counts) " + ', '.join(
+            f'{key}={value}' for key, value in impact['counts'].items()), file=stream)
+        print(impact['assumption'], file=stream)
     counts = result['counts']
     print(f"Recognition config check ({result['config']}, v{result['version']}): "
           f"warnings={counts['warning']}, tuning notes={counts['advice']}, passed={counts['ok']}.", file=stream)

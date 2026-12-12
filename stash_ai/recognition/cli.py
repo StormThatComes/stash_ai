@@ -165,6 +165,9 @@ def parser(*, parser_class=RecognitionParser):
     check = commands.add_parser('check-config', allow_abbrev=False,
         help='Explain interactions between effective recognition YAML thresholds (offline).')
     check.add_argument('--face-config', type=Path, help='Recognition YAML; defaults to facial_recognition.yml.')
+    check.add_argument('--compare-config', type=Path, help='Estimate changes for another YAML against retained scan heads.')
+    check.add_argument('--faces-db', type=Path, help='Read-only source for the change estimate.')
+    check.add_argument('--scope', help='Limit the estimate to a single Stash scope.')
     check.add_argument('--all', dest='show_all', action='store_true', help='Include passing active checks.')
     check.add_argument('--json', action='store_true', help='Print a machine-readable report.')
     from .config_check import DEFAULT_SCORE_GAP
@@ -466,7 +469,12 @@ def main(argv=None, *, services=None):
                   solver_profile=args.command == 'solver-builder' or args.command == 'report-merge' and args.solve)
     if args.command == 'check-config':
         from .config_check import display, report
-        display(report(config, args.min_score_gap), show_all=args.show_all, as_json=args.json)
+        result = report(config, args.min_score_gap)
+        if args.compare_config:
+            from .config_impact import estimate
+            second = load(args.compare_config, database=config.database)
+            result['impact'] = estimate(config, second, scope=args.scope)
+        display(result, show_all=args.show_all, as_json=args.json)
         return 0
     if args.command == 'run' and args.check_config:
         import sys

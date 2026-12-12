@@ -21,6 +21,8 @@ historical implementation notes and measurements.
 
 ## Recognition
 
+[Back up and restore either database, or estimate the impact of a YAML change](recognition/data-tools.md)
+
 | Task | Guide |
 | --- | --- |
 | Set up and run recognition; migrate YAML | [Recognition workflow](facial-recognition.md) |

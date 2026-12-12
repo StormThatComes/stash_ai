@@ -11,6 +11,9 @@ from stash_ai.stash_api.transport import safe_error
 
 def main(argv: list[str] | None = None, *, runtime: RuntimeContext | None = None) -> int:
     selected = sys.argv[1:] if argv is None else argv
+    if selected and selected[0] == 'database':
+        from stash_ai.db.snapshot import main as snapshot
+        return snapshot(selected[1:])
     if selected and selected[0] == 'recognition':
         from stash_ai.recognition.cli import main as recognition_main
         return recognition_main(selected[1:])
