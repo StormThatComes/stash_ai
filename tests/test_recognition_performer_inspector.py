@@ -181,6 +181,15 @@ def test_solver_builder_shares_inspector_goals_and_copies_validated_command(tmp_
         parsed = parser().parse_args(shlex.split(root.clipboard_get())[3:])
         assert parsed.performer_set == [['901','902']]
         assert parsed.split_performer == [('900', tuple(faces[:2]))]
+        from zipfile import ZipFile
+        review = tmp_path / 'fragmentation.zip'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_: str(review))
+        builder.export_button.invoke()
+        assert builder.export_button.instate(['disabled'])
+        wait(lambda: builder.export_button.instate(['!disabled']))
+        assert builder.message.get().startswith('Exported'), builder.message.get()
+        with ZipFile(review) as archive:
+            assert 'goals.json' in archive.namelist()
         draft = tmp_path / 'draft.json'
         monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_: str(draft))
         monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_: str(draft))

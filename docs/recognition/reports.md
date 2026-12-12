@@ -12,6 +12,7 @@ an emitted View or a successful merge. See [mechanism experiments](solver.md#mec
 
 - [Offline identity face export](#offline-identity-face-export)
 - [Two-identity merge parameter report](#two-identity-merge-parameter-report)
+- [Review Builder groups against recognition runs](#review-builder-groups-against-recognition-runs)
 - [Offline scene fragmentation report](#offline-scene-fragmentation-report)
 
 ## Offline identity face export
@@ -183,6 +184,77 @@ rebuild the retained scenes of both identities together; `next_action.scene_ids`
 lists them. Portrait refresh alone cannot merge identities. The report also
 preserves configured person/reference memory budgets rather than silently sampling
 away competing identities.
+
+## Review Builder groups against recognition runs
+
+After `recognition run`, open **Solver Builder** with the same database, scope and
+recognition YAML. Put fragments of one person in one merge group. Keep different
+people in separate groups, including similar-looking people who should stay
+separate. Mark known wrong observations and absent scenes as exclusions. Use
+**Export fragmentation…** before applying any fixes. The export snapshots the
+open plan and writes a new ZIP in the background. You can keep editing the plan.
+
+To repeat the export from the command line, choose **Save draft…** first.
+
+```powershell
+python stash_ai.py recognition report-fragmentation --draft plan.json --face-config facial_recognition.yml --faces-db faces_state.sqlite3 --output fragmentation.zip
+```
+
+For an initial look without labels, choose **Export latest run…** in an empty
+Builder or run the following command.
+
+```powershell
+python stash_ai.py recognition report-fragmentation --latest-run --face-config facial_recognition.yml --faces-db faces_state.sqlite3 --output latest.zip
+```
+
+Add `--scope` for a database with multiple Stash instances. The draft must belong
+to the selected database, YAML, scope and recognizer. Solver trial settings,
+holdout paths and checkpoint paths have no effect. Both modes use a single
+read-only SQLite snapshot. They require no rescan, inference, Stash access,
+solver search or rebuild. Existing output files are preserved.
+
+### Reading the archive
+
+| File | How to use it |
+| --- | --- |
+| `summary.json` | Start with excess fragments and blockers ranked by the number of distinct affected groups. Check policy mismatches, missing run history and measurement coverage before interpreting pair counts. |
+| `goals.json` | Match the zero-based group index to the Builder. Inspect resolved fragments, scenes, independent support, reference roles, splits, physical labels, exclusions and cast limits. |
+| `runs.json` | Compare selected effective settings in the loaded YAML and each relevant rebuild. Keys use internal recognition paths. Check the original selection counts, expanded rebuild size, cache modes and face decision totals. |
+| `scenes.json` | Find where one fragment gives way to another or both appear in a cue. Check gaps, retained identity sizes, scene counts and any unlabelled candidate or rival hints. |
+| `observations.jsonl` | Join by observation and identity keys. Each line contains a face or body, the cue, quality, measured gates, assigned owner, retained decision, witnesses and any matching solver membership. The gate array order is defined in `summary.json`. |
+| `pairs.jsonl` | Inspect each within-group pair, the strongest different-group controls, signed score margins, support, co-presence, component blockers and same-scene checks. Negative margins indicate shortfalls. |
+| `catalogue.json` | Follow the reference keys and zero-based component indices for each route. Look for an outlying witness, a competing identity or an incomplete component. |
+
+The draft selects the scenes touched by its goals, including split samples,
+labels and cast limits. Observation rows cover those scene heads, including
+other people, withheld observations and rejections. A linked face and body
+can describe one physical sample. Counts of observations and independent
+support therefore have different meanings. A group expresses a desired
+identity. Individual historical memberships can contain mistakes.
+
+The report links each scene to the latest retained rebuild containing that
+exact scan. A missing link stays unknown. The unlabelled mode uses the latest
+rebuild with retained scans for this recognizer and scope, skipping portrait
+jobs. It flags superseded scans and omits their observation rows. This mode has
+no labelled pairs. Earlier decisions may have been overwritten. Run totals
+describe their original selection, which can include additional scenes.
+
+Pair diagnostics use the current reference catalogue, including competitors
+outside the plan. For confirmed views the report keeps the comparison with the
+fewest blockers and then the highest score. Controls include the nearest
+available other-group identity per fragment by strict face mean, measured
+global body score and measured hybrid body mean. They are deliberately
+difficult examples. They cannot estimate library-wide false merge rates.
+Each pair can have several blockers, and passing one gate cannot establish
+that a full replay will merge the group. Verify a proposed change with the
+solver and check exclusions and outside impact before applying it.
+
+**Sharing.** The ZIP contains only JSON and JSON Lines. It excludes photos,
+crops, thumbnails, masks, raw vectors, coordinates, names, URLs, paths,
+credentials and full configuration files. Internal keys use stable digests
+for joins. Numeric scene and requested performer IDs, cue times, quality and
+similarity scores remain sensitive. Review the archive before sharing it.
+The draft itself contains local paths and is unnecessary for reviewing the ZIP.
 
 ## Offline scene fragmentation report
 

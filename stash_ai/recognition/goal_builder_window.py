@@ -20,6 +20,7 @@ class GoalBuilder:
         self.plan = Plan()
         self.parser = command_parser()
         self.worker = Worker('solver-goal-validation')
+        self.export_worker = Worker('solver-fragmentation-export')
         self.saved = deepcopy(self.plan)
         self.shell = tk.StringVar(window, 'PowerShell' if os.name == 'nt' else 'Bash')
         self.message = tk.StringVar(window)
@@ -30,6 +31,8 @@ class GoalBuilder:
         for label, action in [('Open draft…', self.open_draft), ('Save draft…', self.save),
                               ('Settings…', self.settings)]:
             ttk.Button(bar, text=label, command=action).pack(side='left', padx=2)
+        self.export_button = ttk.Button(bar, text='Export fragmentation…', command=self.export_review)
+        self.export_button.pack(side='left', padx=2)
         self.source = ttk.Label(bar)
         self.source.pack(side='left', padx=8)
         panes = ttk.Panedwindow(window, orient='horizontal')
@@ -95,6 +98,7 @@ class GoalBuilder:
     def poll(self):
         self.gallery.poll()
         self.worker.poll()
+        self.export_worker.poll()
         self.timer = self.window.after(50, self.poll)
 
     def close(self):
@@ -107,6 +111,7 @@ class GoalBuilder:
             self.window.after_cancel(self.timer)
             self.gallery.close()
             self.worker.close()
+            self.export_worker.close()
 
     def discard(self):
         return self.plan == self.saved or messagebox.askyesno('Solver draft', 'Discard unsaved goal changes?',
@@ -241,6 +246,8 @@ class GoalBuilder:
 
     def refresh(self, *, reveal=None):
         self.worker.invalidate()
+        if not self.export_button.instate(['disabled']):
+            self.export_button.configure(text=self.export_caption())
         ranges = self.plan.cast_ranges
         count = sum(end - start + 1 for start, end in ranges)
         self.cast_summary.configure(text=f"{count} scene{'s' if count != 1 else ''}")
@@ -309,6 +316,33 @@ class GoalBuilder:
                 self.message.set('Copied '+self.shell.get()+' command.')
         self.worker.request(partial(self.catalogue.validate, deepcopy(self.plan), full=copy), done,
                             lambda error: self.message.set(str(error)))
+
+    def export_caption(self):
+        return 'Export fragmentation…' if self.plan.groups or self.plan.splits else 'Export latest run…'
+
+    def export_review(self):
+        from .fragmentation_review import export
+        plan = deepcopy(self.plan) if self.plan.groups or self.plan.splits else None
+        path = filedialog.asksaveasfilename(parent=self.window, title='New text-only fragmentation report',
+            defaultextension='.zip', filetypes=[('Fragmentation report', '*.zip')],
+            initialfile='fragmentation.zip', confirmoverwrite=False)
+        if not path:
+            return
+        self.export_button.state(['disabled'])
+        self.export_button.configure(text='Exporting…')
+        self.message.set('Exporting the current plan and retained decisions…' if plan else
+                         'Exporting the latest recognition rebuild without labels…')
+
+        def finish(message):
+            self.export_button.configure(text=self.export_caption())
+            self.export_button.state(['!disabled'])
+            self.message.set(message)
+
+        def done(summary):
+            finish(f"Exported {Path(path).name} · {summary['groups']} groups · {summary['scenes']} scenes")
+
+        self.export_worker.request(partial(export, self.catalogue.config, self.catalogue.context, plan, path), done,
+                                   lambda error: finish(f'Export failed · {error}'))
 
     def save(self):
         path = filedialog.asksaveasfilename(parent=self.window, defaultextension='.json',

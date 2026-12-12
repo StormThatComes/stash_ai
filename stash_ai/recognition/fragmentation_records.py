@@ -1,0 +1,258 @@
+"""Small, explicitly projected records for a shareable fragmentation review."""
+from collections import Counter
+import hashlib
+import json
+import math
+import re
+
+from . import admission_report, body_identity, body_observations, person_signal
+from .assignment_explanation import (BODY_MEASUREMENTS, references, terminal_body_evidence,
+                                     terminal_body_proof, terminal_face_evidence)
+from .clustering import matching_policy
+from .decision_contexts import unpack_many
+from .face_landmark_fallback import body_face_sql
+from .inspection_runtime import check_cancelled
+from .reference_roles import latest_candidate_rowid, strict_sql
+
+
+def key(kind, value):
+    """Stable joins between reports without publishing internal addresses."""
+    if value is not None:
+        return kind + hashlib.sha256(str(value).encode()).hexdigest()[:20]
+
+
+def obs(value):
+    return key('o', value)
+
+
+def person(value):
+    return key('p', value)
+
+
+def code(value):
+    if isinstance(value, str) and re.fullmatch('[a-z][a-z0-9_]{0,87}', value):
+        return value
+
+
+def numeric(value):
+    return type(value) in (int, float, bool) and math.isfinite(value)
+
+
+def numbers(record, fields):
+    return {k: record[k] for k in fields if numeric(record.get(k))}
+
+
+def settings(data):
+    """Whitelist scalar matching options, including the historical effective YAML."""
+    from .config import defaults
+    model = defaults()
+    result = {}
+    enums = {'metric', 'sharpness_mode', 'anchor_sharpness_mode', 'auxiliary_sharpness_mode',
+             'scene_bonus_mode', 'alignment_filter', 'detector', 'recognizer', 'backend', 'mode',
+             'visibility_region', 'sharpness_metric', 'first_pass_resize', 'first_pass_padding',
+             'variant', 'first_pass_upscale', 'first_pass_downscale', 'upscale', 'downscale'}
+    for path in ('models', 'detection', 'recognition', 'clustering', 'sapiensid', 'sapiensid.pose',
+                 'sapiensid.pose.refinement', 'sapiensid.pose.deduplication', 'sapiensid.collection',
+                 'sapiensid.identities', 'sapiensid.identities.anchor_face_landmark_fallback',
+                 'sapiensid.matching', 'sapiensid.global_matching', 'sapiensid.model', 'sapiensid.execution'):
+        schema, record = model, data
+        for part in path.split('.'):
+            schema = schema[part]
+            record = record.get(part) or {}
+        for name, default in schema.items():
+            if name not in record or isinstance(default, (list, dict)):
+                continue
+            value = record[name]
+            if value is None or numeric(value) or name in enums and code(value):
+                result[path+'.'+name] = value
+    from .pose_anchor_rules import PARAMETER, POINTS, indices, validate
+    rules = data.get('sapiensid', {}).get('identities', {}).get('anchor_keypoint_rules')
+    if rules:
+        try:
+            validate(rules)
+        except ValueError:
+            return result
+        for mode in ('all', 'any'):
+            for index, rule in enumerate(rules.get(mode, ())):
+                result[f'{PARAMETER}.{mode}.{index}'] = dict(min=rule['min'],
+                    points=[POINTS[i] for i in indices(rule)])
+    return result
+
+
+QUALITY = ('pixels', 'width', 'height', 'face_profile', 'pose_deviation', 'visible_face_fraction',
+           'complete', 'alignment_valid', 'alignment_error', 'landmarks_inside', 'query_only',
+           'sharpness', 'sharpness_pixels', 'sharpness_confidence', 'focus_sharpness', 'motion_sharpness',
+           'directional_sharpness', 'regional_sharpness', 'texture_sharpness', 'detail_sharpness',
+           'keypoints', 'overlap', 'box_overlap', 'admission_overlap', 'detected_people')
+MEASUREMENTS = (*BODY_MEASUREMENTS, 'ranking_score', 'minimum_query_support', 'base_view_threshold',
+                'base_view_cohesion_threshold', 'fragment_support', 'support', 'independent_votes',
+                'required', 'votes', 'count', 'measured', 'limit', 'partner_score', 'box_overlap',
+                'overlap', 'detected_people', 'head_error', 'confirmed', 'eligible', 'margin')
+
+
+def quality_record(quality):
+    result = numbers(quality, QUALITY)
+    kim = quality.get('kim_blur')
+    if isinstance(kim, dict):
+        result['kim'] = dict(status=code(kim.get('status')), **numbers(kim, ('blur', 'motion', 'defocus', 'sharp')))
+    if code(quality.get('orientation')):
+        result['orientation'] = quality['orientation']
+    return result
+
+
+def gates(report):
+    """Use Inspect's measured gates and provenance, excluding all free-form notes."""
+    return {group['stage']: dict(source=group['configuration_source'], status=group['status'],
+            checks={row['yaml_parameter']: [row['status'], row['operator'], row['measured'], row['threshold'],
+                                            row['margin']] for row in group['checks']
+                    if row['status'] != 'disabled' and all(v is None or numeric(v) for v in
+                                                          (row['measured'], row['threshold'], row['margin']))})
+            for group in report['groups']}
+
+
+def comparison(record):
+    result = numbers(record, MEASUREMENTS)
+    for field in ('reason', 'stage', 'attachment_blocker', 'full_body_reason', 'mode'):
+        if value := code(record.get(field)):
+            result[field] = value
+    for field in ('rival', 'candidate_owner', 'rival_cluster'):
+        if isinstance(record.get(field), str):
+            result[field] = person(record[field])
+    for field in ('peer', 'rival_observation', 'view_rival_observation'):
+        if isinstance(record.get(field), str):
+            result[field] = obs(record[field])
+    votes = record.get('query_votes')
+    if isinstance(votes, dict):
+        result['query_votes'] = dict(numbers(votes, ('independent_support', 'minimum_query_support', 'duplicate_count')),
+            duplicates=[dict(observation=obs(r.get('observation')), **numbers(r, ('same_time', 'same_pixels')))
+                        for r in votes.get('duplicate_examples', ())[:8]])
+    for field in ('match_gate_range', 'cohesion_gate_range'):
+        values = record.get(field)
+        if isinstance(values, list) and len(values) == 2 and all(map(numeric, values)):
+            result[field] = values
+    return result
+
+
+def decision(row, payload, expected, *, body):
+    if not row['status']:
+        return None
+    if body:
+        proof = terminal_body_proof(payload)
+        metrics, refs = terminal_body_evidence(proof, row['face'])
+        route = proof.get('reason')
+    else:
+        route, proof, metrics = terminal_face_evidence(payload)
+        refs = references(proof, 'face')
+    measured = comparison(metrics)
+    for field in ('stage', 'mode', 'match_gate_range', 'cohesion_gate_range'):
+        if field in proof:
+            measured.update(comparison({field: proof[field]}))
+    result = dict(status=code(row['status']), reason=code(payload.get('reason')), route=code(route),
+                  policy=key('m', row['policy']), policy_matches_current=row['policy'] == expected,
+                  owner=person(row['decision_owner']), measurements=measured,
+                  witness_count=len(refs), witnesses=[obs(r['observation']) for r in refs[:16]])
+    for field in ('track_blocker', 'contact_confirmation', 'cohort_resolution', 'final_recovery',
+                  'strict_partition', 'global_view_merge', 'same_scene_merge', 'strict_appearance',
+                  'pose_recovery', 'hybrid_query', 'cross_scene', 'anchor_view', 'view_prototype'):
+        item = payload.get(field)
+        if isinstance(item, dict):
+            result[field] = comparison(item)
+            for name in ('same_frame', 'crowding', 'temporal'):
+                if isinstance(item.get(name), dict):
+                    result[field][name] = comparison(item[name])
+    if body:
+        result['role'] = code(row['role'])
+        result['track'] = person(proof.get('anonymous_fragment') or proof.get('fragment'))
+        result['scene_fragment'] = person(row['decision_owner'] or proof.get('anonymous_fragment') or row['id'])
+        result['prior_attempts'] = [comparison(a) for a in proof.get('previous_attempts', ())]
+    else:
+        result['reference_role'] = code(payload.get('reference_role'))
+        selected = payload.get('reference_selected')
+        result['reference_selected'] = selected if type(selected) is bool else None
+        for field in ('prior_reason', 'merge_withheld_reason', 'anchor_view_probe', 'auxiliary_view_probe'):
+            if value := code(payload.get(field)):
+                result[field] = value
+    return result
+
+
+class Records:
+    """Stream the terminal decision and the current membership separately."""
+    def __init__(self, db, config, scope, namespace):
+        self.db, self.config = db, config
+        self.policies = admission_report.Policies(db, config, scope, namespace)
+        self.face_policy = matching_policy(config)
+        self.body_policy = body_identity.policy(config)
+        self.contract = body_observations.contract(config)
+        self.has_body = body_identity.available(db)
+        self.associated = (person_signal.contract(config)
+                           if config.data['sapiensid']['enabled'] and person_signal.available(db) else None)
+
+    def faces(self, scan):
+        extra, join, bindings = '', '', []
+        if self.associated:
+            extra = ',e.status AS person_status,e.metadata AS person_metadata'
+            join = ' LEFT JOIN person_evidence e ON e.observation=o.id AND e.contract=?'
+            bindings.append(self.associated)
+        rows = self.db.execute(
+            'SELECT o.id,o.cue,o.seconds,o.quality,o.geometry,o.rejected,m.person,c.person AS decision_owner,'
+            'c.status,c.policy,c.payload,'+strict_sql()+' AS authority'+extra+' FROM observations o '
+            'LEFT JOIN members m ON m.observation=o.id LEFT JOIN candidates c ON c.rowid='+
+            latest_candidate_rowid('o.id')+' AND c.scan=o.scan'+join+' WHERE o.scan=? ORDER BY o.cue,o.id',
+            (*bindings, scan['id']))
+        while batch := rows.fetchmany(128):
+            check_cancelled()
+            payloads = unpack_many(self.db, (r['payload'] or '{}' for r in batch))
+            for row, payload in zip(batch, payloads, strict=True):
+                quality = json.loads(row['quality'])
+                admission = admission_report.face(quality, json.loads(row['geometry']), self.config,
+                                                  self.policies, scan['policy_sha'])
+                item = self.record(row, quality, admission, decision(row, payload, self.face_policy, body=False),
+                                   'face', strict_authority=bool(row['authority']))
+                if self.associated:
+                    metadata = json.loads(row['person_metadata'] or '{}')
+                    item['associated_person'] = dict(status=code(row['person_status']) or 'no_current_record',
+                        reason=code(metadata.get('reason')), quality=quality_record(metadata.get('quality') or {}))
+                yield item
+
+    def bodies(self, scan):
+        if not self.has_body:
+            return
+        anchor = body_face_sql(settings=self.config.data['sapiensid']['identities'])
+        rows = self.db.execute(
+            "SELECT b.id,b.cue,b.seconds,b.quality,b.rejected,b.face,b.contract,m.status,m.role,m.proof,m.policy,"
+            "m.person AS decision_owner,CASE WHEN m.status='accepted' THEN m.person END AS person,"+anchor+
+            ' FROM body_observations b LEFT JOIN body_members m ON m.observation=b.id '
+            'WHERE b.scan=? ORDER BY b.cue,b.id', (scan['id'],))
+        for row in rows:
+            check_cancelled()
+            metadata = json.loads(row['quality'])
+            admission = admission_report.person(metadata, self.config, self.policies, row['contract'],
+                                                 independent=True, face_evidence=row['anchor_face'])
+            recorded = decision(row, json.loads(row['proof'] or '{}'), self.body_policy, body=True)
+            yield self.record(row, metadata.get('quality', {}), admission, recorded, 'body',
+                              face=obs(row['face']), contract_matches_current=row['contract'] == self.contract,
+                              anchor_reason=code(admission['anchor_gate'].get('reason')))
+
+    @staticmethod
+    def record(row, quality, admission, recorded, kind, **extra):
+        return dict(id=obs(row['id']), kind=kind, cue=row['cue'], seconds=row['seconds'],
+                    member=person(row['person']), rejection=code(row['rejected']),
+                    quality=quality_record(quality), gates=gates(admission), decision=recorded, **extra)
+
+
+def tally(counts, record):
+    decision = record['decision'] or {}
+    kind = counts.setdefault(record['kind'], Counter())
+    kind['observations'] += 1
+    kind['memberships'] += int(record['member'] is not None)
+    if record.get('contract_matches_current') is False:
+        kind['other_body_contract'] += 1
+    if record['rejection']:
+        kind['rejected.'+record['rejection']] += 1
+    if decision:
+        kind[decision['status'] or 'unknown'] += 1
+        kind['reason.'+(decision['reason'] or 'unknown')] += 1
+        if not decision['policy_matches_current']:
+            kind['other_matching_policy'] += 1
+    elif not record['rejection']:
+        kind['no_decision'] += 1

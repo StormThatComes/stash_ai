@@ -368,6 +368,15 @@ def parser(*, parser_class=RecognitionParser):
     builder.add_argument('--face-config', type=Path, help='Input recognition YAML.')
     builder.add_argument('--faces-db', type=Path, help='Existing recognition SQLite database.')
     builder.add_argument('--scope', help='Stash scope; required for a multi-scope catalogue.')
+    review = commands.add_parser('report-fragmentation', allow_abbrev=False,
+        help='Export Solver Builder labels and retained recognition decisions as a text-only ZIP, offline.')
+    review.add_argument('--face-config', type=Path, help='Input recognition YAML used by Solver Builder.')
+    review.add_argument('--faces-db', type=Path, help='Existing recognition SQLite database.')
+    review.add_argument('--scope', help='Stash scope for a multi-scope catalogue.')
+    source = review.add_mutually_exclusive_group(required=True)
+    source.add_argument('--draft', type=Path, help='Solver Builder draft for this database, YAML and scope.')
+    source.add_argument('--latest-run', action='store_true', help='Review the latest retained rebuild without labels.')
+    review.add_argument('--output', type=Path, required=True, help='New .zip file for offline analysis.')
     merge_report = commands.add_parser('report-merge', allow_abbrev=False,
         help='Compare two Stash performers or internal identities and propose verified YAML changes for frozen-catalogue consolidation (offline, read-only).')
     merge_report.add_argument('--split-performer', action='append', type=split_performer, default=[],
@@ -466,9 +475,12 @@ def parser(*, parser_class=RecognitionParser):
 
 def main(argv=None, *, services=None):
     args = parser().parse_args(argv)
+    solver_profile = (args.command == 'solver-builder' or
+                      args.command == 'report-fragmentation' and args.draft is not None or
+                      args.command == 'report-merge' and args.solve)
     config = load(args.face_config, database=getattr(args, 'faces_db', None),
                   device=getattr(args, 'device', None), detection_preview=args.command == 'tune-detection',
-                  solver_profile=args.command == 'solver-builder' or args.command == 'report-merge' and args.solve)
+                  solver_profile=solver_profile)
     if args.command == 'check-config':
         from .config_check import display, report
         result = report(config, args.min_score_gap)
@@ -539,6 +551,9 @@ def _execute(args, config, services):
             raise RuntimeError('Install Tkinter and Pillow ImageTk for this Python environment. '
                                'Check Tk with python -m tkinter.') from error
         return execute(args, config, services=services)
+    if args.command == 'report-fragmentation':
+        from .fragmentation_review import execute
+        return execute(args, config)
     if args.command == 'report':
         from .fragmentation_report import execute
         return execute(args, config)
