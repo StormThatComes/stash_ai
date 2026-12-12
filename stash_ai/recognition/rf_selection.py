@@ -43,7 +43,8 @@ def finish(state, owner, image, bounds, prediction):
         foreign = np.concatenate(peers) if peers else np.empty((0, 2))
         jobs.append((i, np.empty(0, dtype=np.intp), foreign))
     selected = owner.candidates(image, bounds, prediction, plan, None, decoder=Decoder(state))
-    return owner.refine(image, bounds, prediction, plan=plan, selected=selected)
+    with state.prompts(selected) as masks:
+        return owner.refine(image, bounds, prediction, plan=plan, selected=masks)
 
 
 class Decoder:

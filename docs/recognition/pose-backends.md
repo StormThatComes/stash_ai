@@ -986,12 +986,44 @@ Detection when testing its cost and quality.
 
 The verifier and fallback download their pinned models under the normal
 model root on first use and honor the download policy. Their weights can
-increase peak VRAM. Mask-first mode processes one cue at a time and batches
-the people in that cue. Retries share `max_retry_jobs_per_cue` and
+increase peak VRAM. Mask-first mode segments one cue at a time. It groups
+initial poses across cues, then batches the admitted rotations in detector
+order. The estimator's crop batch size limits each forward. Increasing the
+batch size does not reduce the number of crops to evaluate. Use
+`rf_rotation: 'off'` to measure the cost of the extra views separately.
+
+Within a detector batch, `execution.gpu.sam_frame_batch_size` limits the
+number of cues held together. Masks, conditioned views and rotation crops
+share `execution.gpu.refinement_queue_mb`. An oversized cue or crop runs
+alone. Bidirectional second-pass prompts keep the single-cue schedule.
+Retries share `max_retry_jobs_per_cue` and
 `max_retry_jobs_per_scene`. `rf_max_instances` bounds the early proposal pool.
 The ordinary path handles excess detector boxes or frames where the dense
 proposal budget (width × height × limit) exceeds 32 MiB for one-byte planes.
 Temporary probabilities have a separate 16 MiB limit per encoding.
+
+With `rf_temporal_limbs`, verified neighbours in the same scan, source,
+shot and batch share one raw pose per cue. The current cue keeps its
+mask-conditioned pose. Missing or uncertain neighbours still go through
+the source reader. With `rf_sam_fallback`, all prompts for one cue share
+a lazy SAM image embedding. The embedding is released before a second
+pose pass.
+
+With the inference cache enabled, a repeated scan can reuse final RF poses
+and masks when all inputs are local to the cue. A change to a Kim blur
+threshold alone can then avoid repeating segmentation. Temporal recovery,
+phase inspection and mask tuning still replay their decisions.
+
+To investigate a slow `Collect SapiensID evidence` phase, enable
+`execution.rebuild.profile` and pass `--profile-json` with a new output path
+to `recognition run`. Compare `rf_rotated_pose` with `body_embedding` in the
+stage timings. Under `inference_profile.counts`, compare
+`refinement_retry_jobs_rf_rotation` (requested crops within budget),
+`rf_rotation_batches` (calls to the pose adapter), the estimator batch
+histogram and `inference_pose_hits` (reused final poses). A cached result
+can skip the neural network even when the adapter was called.
+`rf_neighbour_reuses` counts avoided source lookups, and `rf_sam_encodings`
+counts SAM image encodings during fallback.
 
 To reproduce the still-image comparison, start with a configuration using
 RF-DETR-XL and RF-DETR-Seg Large. The optional profile file includes the

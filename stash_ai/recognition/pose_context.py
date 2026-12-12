@@ -4,8 +4,17 @@ from .temporal_prompts import capture
 from .prompt_recovery import eligible
 
 
-def contexts(owner, frames, predictions):
-    result = {}
+def raw_neighbour(owner, model, image, boxes, raw):
+    settings = model.config.data['sapiensid']['pose']['deduplication']
+    if settings['enabled']:
+        from .pose_deduplication import select, surviving_poses
+        boxes, raw = surviving_poses(boxes, raw, select(boxes, raw, settings), settings)
+    valid, _ = eligible(*raw, boxes, owner.settings)
+    return capture(image, boxes, raw[0], valid)
+
+
+def contexts(owner, frames, predictions, *, neighbours=None):
+    result = dict(neighbours or {})
     for (image, boxes), raw in zip(frames, predictions):
         valid, _ = eligible(*raw, boxes, owner.settings)
         value = capture(image, boxes, raw[0], valid)
@@ -46,12 +55,7 @@ def contexts(owner, frames, predictions):
                     model.detect(neighbour, faces=[], force_pose=True, _defer=deferred)
                     boxes = deferred[0][2]
                     raw = owner.pose.predict_many([(neighbour,boxes)])[0]
-                    settings = model.config.data['sapiensid']['pose']['deduplication']
-                    if settings['enabled']:
-                        from .pose_deduplication import select, surviving_poses
-                        boxes, raw = surviving_poses(boxes, raw, select(boxes, raw, settings), settings)
-                    valid, _ = eligible(*raw, boxes, owner.settings)
-                    result[scan,cue] = capture(neighbour,boxes,raw[0],valid)
+                    result[scan,cue] = raw_neighbour(owner, model, neighbour, boxes, raw)
                 if cue >= max(wanted):
                     break
     return result

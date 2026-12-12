@@ -1,5 +1,6 @@
 """Evaluate alternate camera rolls in original image coordinates."""
 
+from contextlib import ExitStack, closing
 import math
 
 import numpy as np
@@ -7,7 +8,7 @@ from PIL import Image
 
 from . import detection_phases as phases
 from .mask_cleanup import inside
-from .profiling import pipeline_stage
+from .profiling import pipeline_count, pipeline_stage
 from .refinement_budget import budget
 from .rf_instances import assignment
 from .temporal_prompts import TORSO, borrow
@@ -63,16 +64,11 @@ def transform(w, h, angle):
     return matrix, tuple(map(int, dims))
 
 
-@pipeline_stage('rf_rotated_pose')
-def rotated(pose, image, box, angle):
+def _restore(prediction, box, matrix):
     import cv2
 
+    xy, scores, meta = prediction
     l, t, r, b = box
-    matrix, size = transform(r - l, b - t, angle)
-    with image.crop(box) as crop:
-        rgb = cv2.warpAffine(np.asarray(crop), matrix, size, borderValue=(255, 255, 255))
-    with Image.fromarray(rgb) as view:
-        xy, scores, meta = pose.predict_many([(view, [(0, 0, *size)])])[0]
     inverse = cv2.invertAffineTransform(matrix)
     coords = xy @ inverse[:, :2].T + inverse[:, 2] + [l, t]
     x, y = coords[0].T
@@ -86,6 +82,44 @@ def rotated(pose, image, box, angle):
         np.where(valid, scores, 0),
         {k: np.where(valid, v, 0) if not k.startswith('alt_') else np.zeros_like(v) for k, v in meta.items()},
     )
+
+
+@pipeline_stage('rf_rotated_pose')
+def _batch(pose, jobs):
+    import cv2
+
+    with ExitStack() as stack:
+        frames = []
+        for image, box, matrix, size in jobs:
+            with image.crop(box) as crop:
+                rgb = cv2.warpAffine(np.asarray(crop), matrix, size, borderValue=(255, 255, 255))
+            view = stack.enter_context(closing(Image.fromarray(rgb)))
+            frames.append((view, [(0, 0, *size)]))
+        predictions = pose.predict_many(frames)
+        pipeline_count('rf_rotation_batches')
+        return [_restore(row, box, matrix)
+                for row, (_, box, matrix, _) in zip(predictions, jobs, strict=True)]
+
+
+def rotated_many(pose, requests, queue_bytes):
+    """Keep only one estimator batch of expanded RGB crops live at a time."""
+    jobs, results, total = [], [], 0
+    for image, box, angle in requests:
+        l, t, r, b = box
+        matrix, size = transform(r - l, b - t, angle)
+        charge = 4 * size[0] * size[1]  # Pillow's RGB storage
+        if jobs and (len(jobs) >= pose.batch_size or total + charge > queue_bytes):
+            results.extend(_batch(pose, jobs))
+            jobs, total = [], 0
+        jobs.append((image, box, matrix, size))
+        total += charge
+    if jobs:
+        results.extend(_batch(pose, jobs))
+    return results
+
+
+def rotated(pose, image, box, angle):
+    return rotated_many(pose, [(image, box, angle)], 0)[0]
 
 
 def temporal_support(previous, current, i, points, valid):
@@ -192,13 +226,10 @@ def quality(candidate, box, mask, rivals, ref, settings, temporal, i):
     ), support
 
 
-def choose(pose, image, view, box, i, raw, target, others, reference, settings, temporal, trace):
+def plan(image, box, i, raw, target, others, reference, settings, temporal, trace):
+    """Charge retries in detector order, before batching any model work."""
     mask = target.mask if target else None
-
-    def assess(value):
-        return quality(value, box, mask, others, reference, settings, temporal, i)
-
-    baseline, supported = assess(raw)
+    baseline, supported = quality(raw, box, mask, others, reference, settings, temporal, i)
     trace['variants'] = [dict(angle=0, **baseline)]
     trace['angle'] = 0
     xy = raw[0][0]
@@ -211,13 +242,24 @@ def choose(pose, image, view, box, i, raw, target, others, reference, settings, 
         and baseline['disputed'] <= baseline['verified']
         and box[2] - box[0] < box[3] - box[1]
     ):
-        return raw
-    best, result = baseline, raw
+        return []
+    trials = []
     for angle in angles(settings['rf_rotation'], xy, supported, mask):
         if not budget(image, settings).admit('rf_rotation', record=trace):
             break
-        candidate = rotated(pose, view, box, angle)
-        stats, _ = assess(candidate)
+        trials.append(angle)
+    return trials
+
+
+def choose(pose, image, view, box, i, raw, target, others, reference, settings, temporal, trace, *, trials=None):
+    if trials is None:
+        angles = plan(image, box, i, raw, target, others, reference, settings, temporal, trace)
+        trials = ((angle, rotated(pose, view, box, angle)) for angle in angles)
+    mask = target.mask if target else None
+    baseline = trace['variants'][0]
+    best, result = baseline, raw
+    for angle, candidate in trials:
+        stats, _ = quality(candidate, box, mask, others, reference, settings, temporal, i)
         trace['variants'].append(dict(angle=angle, **stats))
         phases.pose(
             image, f'RF pose · D{i} · {angle}° · score {stats["quality"]}', [box], candidate, indices=[i]

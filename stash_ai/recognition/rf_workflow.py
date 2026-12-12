@@ -1,7 +1,8 @@
-"""Opt-in RF-DETR mask-first pipeline, bounded to one cue of dense CPU data."""
+"""Opt-in RF-DETR mask-first pipeline, with bounded pose batches across cues."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
+from itertools import chain
 
 import numpy as np
 from PIL import Image
@@ -21,8 +22,82 @@ def wrap(pipeline, refined, config, device):
 
 
 def first_pass(pose, frames):
-    state = getattr(frames[0][0], '_rf_state', None) if len(frames) == 1 else None
-    return [state.predict(pose)] if state is not None else pose.predict_many(frames)
+    if not frames or getattr(frames[0][0], '_rf_state', None) is None:
+        return pose.predict_many(frames)
+    return _mask_first(pose, [image._rf_state for image, _ in frames])
+
+
+def _view_bytes(image, bounds, limit):
+    # One binary and one probability plane per proposal, plus one Pillow
+    # RGB view per detector box. Leave the remaining space for rotated crops.
+    return image.width * image.height * (2 * limit + 4 * len(bounds))
+
+
+@pipeline_stage('rf_mask_first')
+def _mask_first(pose, states):
+    """Run the initial views together, then batch only the admitted rotations."""
+    with ExitStack() as stack:
+        views = [state.inputs(stack) for state in states]
+        flat = [item for group in views for item in group]
+        raw = list(pose.predict_many(flat))
+        if len(raw) != len(flat):
+            raise ValueError('Unexpected RF conditioned pose count.')
+        pipeline_count('rf_mask_first_cues', len(states))
+        pipeline_count('rf_first_pass_inputs', len(flat))
+        if states[0].settings['rf_temporal_limbs']:
+            _prepare_neighbours(pose, states)
+        requests, plans, offset = [], [], 0
+        remaining = states[0].workflow.refined.queue_bytes
+        for state, group in zip(states, views):
+            plans.append(state.plan(group, raw[offset:offset + len(group)], requests))
+            remaining -= _view_bytes(state.image, state.bounds, state.settings['rf_max_instances'])
+            offset += len(group)
+        outputs = iter(rf_rotation.rotated_many(pose, requests, max(0, remaining)))
+        return [state.select(pose, outputs, *plan) for state, plan in zip(states, plans)]
+
+
+@pipeline_stage('rf_temporal_window')
+def _prepare_neighbours(pose, states):
+    """Use raw detector boxes already available for verified adjacent VTT cues."""
+    from .pose_context import raw_neighbour
+
+    available = {}
+    for state in states:
+        image = state.image
+        signature = getattr(image, '_recognition_cue_signature', None)
+        source = getattr(image, '_recognition_pose_source', None)
+        if signature and source:
+            key = id(source[0]), id(source[1]), image._recognition_scan, signature[0]
+            available[key] = state
+            if budget(image, state.settings).admit('rf_neighbours', 2):
+                state.neighbours = {}
+
+    requested = {}
+    for (source, model, scan, cue), state in available.items():
+        if state.neighbours is None:
+            continue
+        current = state.image._recognition_cue_signature
+        for index in (cue - 1, cue + 1):
+            other = available.get((source, model, scan, index))
+            if other is None:
+                continue
+            adjacent = other.image._recognition_cue_signature
+            later = current if cue > index else adjacent
+            if current[1] is None or adjacent[1] != current[1] or len(later) < 5 or not later[4]:
+                continue  # Let the source reader check cuts and uncertain transitions.
+            requested.setdefault(other, []).append(state)
+
+    if requested:
+        # A conditioned pose could already include feedback from its neighbour.
+        # Evaluate each distinct unconditioned frame once, including normal dedup.
+        rows = pose.predict_many([(other.image, other.bounds) for other in requested])
+        for (other, targets), row in zip(requested.items(), rows, strict=True):
+            image = other.image
+            key = image._recognition_scan, image._recognition_cue_signature[0]
+            value = raw_neighbour(other.workflow.refined, image._recognition_pose_source[1], image, other.bounds, row)
+            for state in targets:
+                state.neighbours[key] = value
+            pipeline_count('rf_neighbour_reuses', len(targets))
 
 
 class Workflow:
@@ -55,6 +130,12 @@ class Workflow:
             pose = dict(body['pose'], refinement=settings)
             data = dict(self.config.data, sapiensid=dict(body, pose=pose))
             self.sam = load(replace(self.config, data=data), self.device)
+        state = getattr(image, '_rf_state', None)
+        if state is not None and state.prompt_stack is not None:
+            if state.decoder is None:
+                state.decoder = state.prompt_stack.enter_context(self.sam.frame(image))
+                pipeline_count('rf_sam_encodings')
+            return state.decoder.predict(positive, list(negative))
         with self.sam.frame(image) as decoder:
             return decoder.predict(positive, list(negative))
 
@@ -72,24 +153,44 @@ class Workflow:
         limit = self.settings['rf_max_instances']
         from .pose_refinement import overlaps
 
+        # Keep fallback frames on their ordinary pipeline. Each RF window owns
+        # only its CPU masks and views. The segmenter still encodes one cue at a time.
+        window, charge, active = [], 0, False
+
+        def flush():
+            if not window:
+                return
+            with ExitStack() as stack:
+                if active:
+                    for image, bounds in window:
+                        image._rf_state = Frame(self, image, bounds)
+                        stack.callback(delattr, image, '_rf_state')
+                results.extend(self.pipeline.predict_many(window))
+            window.clear()
+
+        # Bidirectional prompts require unconditioned neighbouring poses even
+        # when both cues happen to be present in the same detector batch.
+        single = self.refined.requires_second_pass and self.settings['bidirectional_prompts']
         for image, bounds in frames:
-            if self.settings['mode'] == 'overlap' and not any(
+            pixels = image.width * image.height
+            use_rf = len(bounds) > 0 and (self.settings['mode'] != 'overlap' or any(
                 overlaps(a, b, self.settings['overlap_threshold'])
                 for i, a in enumerate(bounds)
                 for b in bounds[:i]
-            ):
-                results.extend(self.pipeline.predict_many([(image, bounds)]))
-                continue
-            if not len(bounds) or len(bounds) > limit or image.width * image.height * limit > 32 * 1024**2:
-                if len(bounds):
-                    pipeline_count('rf_frame_limit', 1)
-                results.extend(self.pipeline.predict_many([(image, bounds)]))
-                continue
-            image._rf_state = Frame(self, image, bounds)
-            try:
-                results.extend(self.pipeline.predict_many([(image, bounds)]))
-            finally:
-                del image._rf_state
+            ))
+            if use_rf and (len(bounds) > limit or pixels * limit > 32 * 1024**2):
+                pipeline_count('rf_frame_limit')
+                use_rf = False
+            amount = _view_bytes(image, bounds, limit) if use_rf else 0
+            if window and (single or active != use_rf or len(window) >= self.refined.frame_batch_size
+                           or charge + amount > self.refined.queue_bytes
+                           or any(previous is image for previous, _ in window)):
+                flush()
+                charge = 0
+            active = use_rf
+            window.append((image, bounds))
+            charge += amount
+        flush()
         return results
 
 
@@ -115,6 +216,20 @@ class Frame:
         self.indices = list(range(len(bounds)))
         self.trace = [{} for _ in bounds]
         self.roi = None
+        self.neighbours = self.prompt_stack = self.decoder = None
+
+    @contextmanager
+    def prompts(self, candidates):
+        # The lazy selector completes all shared retries before yielding the
+        # first mask. Release SAM features and autocast before any masked pose.
+        with closing(candidates):
+            with ExitStack() as stack:
+                self.prompt_stack = stack
+                try:
+                    first = next(candidates, None)
+                finally:
+                    self.prompt_stack = self.decoder = None
+            yield chain((first,), candidates) if first is not None else ()
 
     def others(self, index):
         return [v for k, v in self.matches.items() if k != index]
@@ -148,16 +263,10 @@ class Frame:
     def adjacent(self, raw):
         from .pose_context import contexts
 
-        s, image = self.settings, self.image
-        signature = getattr(image, '_recognition_cue_signature', None)
-        if (
-            s['rf_temporal_limbs']
-            and signature
-            and getattr(image, '_recognition_pose_source', None)
-            and budget(image, s).admit('rf_neighbours', 2)
-        ):
-            context = contexts(self.workflow.refined, [(image, self.bounds)], [raw])
-            scan, cue = image._recognition_scan, signature[0]
+        image = self.image
+        if self.neighbours is not None:
+            context = contexts(self.workflow.refined, [(image, self.bounds)], [raw], neighbours=self.neighbours)
+            scan, cue = image._recognition_scan, image._recognition_cue_signature[0]
             return [context.get((scan, cue + d)) for d in (-1, 1)], context.get((scan, cue))
         return [], None
 
@@ -175,56 +284,67 @@ class Frame:
         shared[i] = False
         return bool((shared.sum(axis=1) >= 3).any())
 
-    @pipeline_stage('rf_mask_first')
-    def predict(self, pose):
+    def inputs(self, stack):
         image, s = self.image, self.settings
-        xy, refs = None, {}
+        xy, self.refs = None, {}
         if s['rf_keypoint_check'] and budget(image, s).admit('rf_keypoint'):
             xy = self.workflow.verify(image)
-            refs = rf_rotation.references(self.bounds, {}, xy, s['rf_match_margin'])
-        self.prepare(refs)
+            self.refs = rf_rotation.references(self.bounds, {}, xy, s['rf_match_margin'])
+        self.prepare(self.refs)
         if xy is not None:
-            refs = rf_rotation.references(self.bounds, self.matches, xy, s['rf_match_margin'])
-        with ExitStack() as stack:
-            rgb = np.asarray(stack.enter_context(image.convert('RGB')))
-            frames = []
+            self.refs = rf_rotation.references(self.bounds, self.matches, xy, s['rf_match_margin'])
+        frames = []
+        with image.convert('RGB') as rgb_image:
+            rgb = np.asarray(rgb_image)
             for i, box in enumerate(self.bounds):
                 view = image
                 target = self.matches.get(i)
                 if target and i in self.active:
                     pixels = instances.condition(rgb, target, self.others(i), s)
-                    view = stack.enter_context(Image.fromarray(pixels))
+                    view = stack.enter_context(closing(Image.fromarray(pixels)))
                     self.trace[i].update(query=int(target.query), margin=self.margins[i])
                 frames.append((view, [box]))
-            raw = list(pose.predict_many(frames))
-            if len(raw) != len(frames):
-                raise ValueError('Unexpected RF conditioned pose count.')
-            prediction = combine(raw)
-            phases.pose(image, 'RF first pass · conditioned poses', self.bounds, prediction, reset=True)
-            temporal = self.adjacent(prediction)
-            for i, (view, (box,)) in enumerate(frames):
-                if i not in self.active:
-                    continue
-                target = self.matches.get(i)
-                if target:
-                    phases.mask(
-                        image,
-                        f'RF instance D{i} · margin {self.margins[i]:.3f}',
-                        i,
-                        instances.owned_mask(target, self.others(i), s),
-                        {},
-                        rejected=False,
-                    )
-                rivals = self.others(i)
-                if self.copied_core(prediction, i, box):
-                    self.trace[i]['copied_core'] = True
-                if self.workflow.refined.mask_usage['keypoint_filtering'] and target:
-                    raw[i] = rf_rotation.resolve_limbs(
-                        raw[i], temporal, i, target.mask, rivals, s, self.trace[i]
-                    )
-                raw[i] = rf_rotation.choose(
-                    pose, image, view, box, i, raw[i], target, rivals, refs.get(i), s, temporal, self.trace[i]
+        return frames
+
+    def plan(self, frames, raw, requests):
+        searches = []
+        prediction = combine(raw)
+        phases.pose(self.image, 'RF first pass · conditioned poses', self.bounds, prediction, reset=True)
+        temporal = self.adjacent(prediction)
+        for i, (view, (box,)) in enumerate(frames):
+            if i not in self.active:
+                continue
+            target, rivals = self.matches.get(i), self.others(i)
+            if self.copied_core(prediction, i, box):
+                self.trace[i]['copied_core'] = True
+            if self.workflow.refined.mask_usage['keypoint_filtering'] and target:
+                raw[i] = rf_rotation.resolve_limbs(
+                    raw[i], temporal, i, target.mask, rivals, self.settings, self.trace[i]
                 )
-                angle = self.trace[i]['angle']
-                phases.pose(image, f'RF selected D{i} · {angle}°', [box], raw[i], indices=[i])
-            return combine(raw)
+            angles = rf_rotation.plan(
+                self.image, box, i, raw[i], target, rivals, self.refs.get(i), self.settings, temporal, self.trace[i]
+            )
+            requests.extend((view, box, angle) for angle in angles)
+            searches.append((i, view, angles))
+        return raw, temporal, searches
+
+    def select(self, pose, outputs, raw, temporal, searches):
+        for i, view, angles in searches:
+            box, target, rivals = self.bounds[i], self.matches.get(i), self.others(i)
+            if target and phases.active(self.image) is not None:
+                phases.mask(
+                    self.image,
+                    f'RF instance D{i} · margin {self.margins[i]:.3f}',
+                    i,
+                    instances.owned_mask(target, rivals, self.settings),
+                    {},
+                    rejected=False,
+                )
+            trials = [(angle, next(outputs)) for angle in angles]
+            raw[i] = rf_rotation.choose(
+                pose, self.image, view, box, i, raw[i], target, rivals, self.refs.get(i),
+                self.settings, temporal, self.trace[i], trials=trials
+            )
+            angle = self.trace[i]['angle']
+            phases.pose(self.image, f'RF selected D{i} · {angle}°', [box], raw[i], indices=[i])
+        return combine(raw)
