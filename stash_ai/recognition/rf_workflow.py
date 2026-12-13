@@ -36,6 +36,8 @@ def _view_bytes(image, bounds, limit):
 @pipeline_stage('rf_mask_first')
 def _mask_first(pose, states):
     """Run the initial views together, then batch only the admitted rotations."""
+    from .rf_seg_batch import prime
+    prime(states)
     with ExitStack() as stack:
         views = [state.inputs(stack) for state in states]
         flat = [item for group in views for item in group]
@@ -154,7 +156,7 @@ class Workflow:
         from .pose_refinement import overlaps
 
         # Keep fallback frames on their ordinary pipeline. Each RF window owns
-        # only its CPU masks and views. The segmenter still encodes one cue at a time.
+        # only its CPU masks and views after the bounded segmentation forward.
         window, charge, active = [], 0, False
 
         def flush():
@@ -216,6 +218,7 @@ class Frame:
         self.settings, self.size = workflow.settings, image.size
         self.indices = list(range(len(bounds)))
         self.trace = [{} for _ in bounds]
+        self.initial_pool = None
         self.roi = None
         self.neighbours = self.prompt_stack = self.decoder = None
 
@@ -241,7 +244,10 @@ class Frame:
         s, image = self.settings, self.image
 
         def match(roi):
-            pool = extract(self.workflow, image, roi)
+            if roi is None and self.initial_pool is not None:
+                pool, self.initial_pool = self.initial_pool, None
+            else:
+                pool = extract(self.workflow, image, roi)
             matches, margins = instances.match(self.bounds, pool, s, faces_for(image), evidence)
             return pool, instances.separate(matches), margins
 

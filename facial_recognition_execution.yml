@@ -33,7 +33,7 @@ execution:
     # Scenes per face/body phase when model_policy is sequential. Inputs share the run sprite budget. Range:
     # 1..16.
     sam_frame_batch_size: 4
-    # Maximum images sharing one SAM encoder forward. Range: 1..16; CUDA OOM halves the effective batch.
+    # Images per SAM or RF mask-first encoder batch. Range: 1..16. CUDA OOM halves the batch.
     sam_prompt_batch_size: 8
     # Maximum equal-length person prompts per SAM decoder forward. Range: 1..64; preserves prompt tokens and
     # order.

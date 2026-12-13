@@ -327,7 +327,7 @@ HELP = {
     'execution.gpu.vitpose_device_decode': 'Use optional compact CUDA DARK decoding for ViTPose; ambiguous heatmaps use the reference processor.',
     'execution.gpu.cigpose_precision': 'CIGPose-L uses fp32 by default. Optional fp16 and bf16 require CUDA. SimCC decoding uses fp32.',
     'execution.gpu.vitpose_precision': 'ViTPose++ forward precision: fp32 (default), fp16 or bf16 (CUDA only). Decoding uses float32. Changing this invalidates body evidence; validate keypoint quality.',
-    'execution.gpu.sam_frame_batch_size': 'Maximum images sharing one SAM encoder forward. Range: 1..16; CUDA OOM halves the effective batch.',
+    'execution.gpu.sam_frame_batch_size': 'Images per SAM or RF mask-first encoder batch. Range: 1..16. CUDA OOM halves the batch.',
     'execution.gpu.sam_prompt_batch_size': 'Maximum equal-length person prompts per SAM decoder forward. Range: 1..64; preserves prompt tokens and order.',
     'execution.gpu.refinement_queue_mb': 'CPU mask window budget for cross-frame refinement. Range: 1..4096 MB; fractions allowed. Oversized frames use the scalar path. Excludes caller-owned images, temporary validation arrays and GPU features.',
     'execution.gpu.pmpose_fused_flip': 'Run original and horizontally flipped crops in one PMPose forward. May double activation memory; adaptive CUDA OOM reduces the crop batch. False uses two forwards.',
