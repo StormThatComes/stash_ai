@@ -1,5 +1,5 @@
 """SapiensID v1 person embeddings anchored to real detected face observations."""
-from .profiling import pipeline_stage, pipeline_timing
+from .profiling import pipeline_count, pipeline_stage, pipeline_timing
 import math
 from threading import get_ident
 
@@ -171,6 +171,11 @@ class SapiensIDFaces(YuNetDetector):
             if original is not image or [tuple(f.row) for f in faces] != [tuple(f.row) for f in expected_faces]:
                 raise ValueError('Prepared pose frame changed before consumption.')
             return self._activate(image, faces, people)
+        # Prepared frames return above. Neighbour lookups use force_pose and
+        # must not inflate the denominator for per-source-frame costs.
+        source_frame = not force_pose and self.config.data['sapiensid']['pose'].get('backend') == 'sapiens'
+        if source_frame:
+            pipeline_count('sapiens_pose_source_frames')
         people = []
         if force_pose or faces or self.config.data['sapiensid']['collection']['enabled']:
             settings = self.config.data['sapiensid']
@@ -197,6 +202,8 @@ class SapiensIDFaces(YuNetDetector):
                     raise ValueError('SapiensID pose detector returned an empty person box.')
                 selected.append(index)
                 bounds.append([left, top, right, bottom])
+            if source_frame:
+                pipeline_count('sapiens_pose_detected_boxes', len(bounds))
             parents = getattr(result, 'reserve_parents', None)
             from . import detection_phases as phases
             phases.boxes(image, bounds)

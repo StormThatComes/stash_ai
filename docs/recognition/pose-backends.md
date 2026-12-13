@@ -1062,10 +1062,12 @@ and masks when all inputs are local to the cue. A change to a Kim blur
 threshold alone can then avoid repeating segmentation. Temporal recovery,
 phase inspection and mask tuning still replay their decisions.
 
-To investigate a slow `Collect SapiensID evidence` phase, enable
-`execution.rebuild.profile` and pass `--profile-json` with a new output path
-to `recognition run`. Compare `rf_rotated_pose` with `body_embedding` in the
-stage timings. Under `inference_profile.counts`, compare
+To investigate a slow `Collect SapiensID evidence` phase, pass
+`--profile-json` with a new output path to `recognition run`. With Sapiens
+Pose, compare [batch utilisation and collection windows](benchmarking.md#sapiens-pose-batch-utilisation)
+before and after the slowdown. For other estimators, enable
+`execution.rebuild.profile` to include inference counters.
+Compare `rf_rotated_pose` with `body_embedding` in the stage timings. Under `inference_profile.counts`, compare
 `refinement_retry_jobs_rf_rotation` (requested crops within budget),
 `rf_rotation_batches` (calls to the pose adapter), the estimator batch
 histogram and `inference_pose_hits` (reused final poses). A cached result
@@ -1079,8 +1081,8 @@ by the torso direction.
 
 `rf_rotation_predict` covers the pose adapter inside `rf_rotated_pose`.
 Sapiens Pose reports heatmap selection and padding separately. Host timings
-can include waits for earlier GPU work. For a short CUDA diagnostic, set
-`execution.gpu.profile_every_n_batches: 1` in the execution YAML to collect
+can include waits for earlier GPU work. For a short CUDA diagnostic, enable
+`execution.rebuild.profile` and set `execution.gpu.profile_every_n_batches: 1` in the execution YAML to collect
 device timings under `inference_profile.cuda.stages`. Nested times overlap.
 
 `rf_neighbour_reuses` counts avoided source lookups, and `rf_sam_encodings`

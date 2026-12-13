@@ -232,27 +232,36 @@ class _Pipeline:
 
 
 @contextmanager
-def pipeline_scope(enabled, *, cuda_sample_every=0):
-    if not enabled:
+def pipeline_scope(enabled, *, cuda_sample_every=0, sapiens_pose_batch_size=None):
+    capture = file_profile.get()
+    pose_report = capture is not None and sapiens_pose_batch_size is not None
+    if not enabled and not pose_report:
         yield
         return
-    state = _Pipeline(cuda_sample_every)
+    # An explicit file profile can collect pose counters without opting the
+    # database into pipeline history or enabling CUDA event sampling.
+    state = _Pipeline(cuda_sample_every if enabled else 0)
+    state.history = enabled
+    if pose_report:
+        from .sapiens_pose_profile import PoseProfile
+        capture.sapiens_pose = PoseProfile(state, sapiens_pose_batch_size)
     token = _pipeline.set(state)
     try:
         yield
     finally:
         try:
-            capture = file_profile.get()
             if capture is not None:
                 with state.lock:
                     counts = {key: value for key, value in state.counts.items()
-                              if key == 'cuda_oom_retries' or key.startswith((
+                              if key in ('cuda_oom_retries', 'refinement_retry_jobs_masked_pose') or key.startswith((
                                   'sapiens_pose_', 'inference_raw_sapiens_', 'sapiensid_batch_',
                                   'pmpose_batch_', 'vitpose_batch_', 'rf_', 'refinement_retry_jobs_rf_',
                                   'refinement_budget_skipped_rf_', 'inference_raw_pmpose_', 'inference_pose_',
                                   'inference_body_embedding_', 'inference_kim_measurement_',
                                   'inference_person_detection_'))}
                 capture.inference_profile = dict(counts=counts)
+                if pose_report:
+                    capture.inference_profile['sapiens_pose'] = capture.sapiens_pose.report(counts)
                 if state.cuda_sample_every:
                     try:
                         capture.inference_profile.update(_cuda_snapshot(state))
@@ -260,6 +269,8 @@ def pipeline_scope(enabled, *, cuda_sample_every=0):
                         # CUDA may have already failed; preserve the original error and host timings.
                         capture.inference_profile['cuda_unavailable'] = True
         finally:
+            if pose_report:
+                capture.sapiens_pose = None
             with state.lock:
                 state.closed = True
             _pipeline.reset(token)
@@ -302,7 +313,7 @@ def pipeline_max(name, value):
 
 def pipeline_snapshot():
     state = _pipeline.get()
-    if state is None:
+    if state is None or not state.history:
         return None
     gpu=_cuda_snapshot(state) if state.cuda_sample_every else {}
     with state.lock:

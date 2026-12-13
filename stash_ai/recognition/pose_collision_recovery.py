@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .pose_crop_policy import wider_context
+from .profiling import pipeline_timing
 
 CORE = np.array([0, 1, 2, 3, 4, 5, 6, 11, 12])
 CHAINS = ((5, 7, 9), (6, 8, 10), (11, 13, 15), (12, 14, 16))
@@ -157,7 +158,7 @@ def recover(pose, image, bounds, prediction, settings):
             extra = (dict(prediction=prediction, peer=peer, own=own, owner=owner, valid=valid)
                      if mode == 'partial_pose' else {})
             retention = settings['box_context_retention'] if settings['box_context_retry'] else 1.
-            with conditioned(image, bounds[owner], retention, **extra) as retry:
+            with conditioned(image, bounds[owner], retention, **extra) as retry, pipeline_timing('pose_collision_retry'):
                 values = pose.predict_many([(retry, [bounds[owner]])])
             if len(values) != 1:
                 raise ValueError('Pose collision recovery returned an invalid frame count.')

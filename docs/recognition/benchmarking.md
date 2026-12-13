@@ -246,6 +246,61 @@ rows are written, with up to 256 labels per table and excess labels grouped as
 `other`. The file includes the command outcome after normal exit, a handled
 failure or Ctrl+C. A forced process kill can prevent publication.
 
+### Sapiens Pose batch utilisation
+
+For a recognition run with SapiensID and the Sapiens Pose estimator enabled,
+`--profile-json` includes the following diagnostics even when
+`execution.rebuild.profile` is false. The file reuses the histogram in
+`inference_profile.counts`. For a configured batch size of four, an example
+with three source frames and five processed crops has these fields.
+
+```json
+{
+  "sapiens_pose_batch_1": 1,
+  "sapiens_pose_batch_2": 0,
+  "sapiens_pose_batch_3": 0,
+  "sapiens_pose_batch_4": 1,
+  "sapiens_pose_batches": 2,
+  "sapiens_pose_people": 5,
+  "sapiens_pose_source_frames": 3
+}
+```
+
+Every bucket from one through `pose.estimator.sapiens.batch_size` counts
+successful Sapiens Pose model calls with exactly that many crops. Their
+sum gives `sapiens_pose_batches`. Weighting each bucket by its size gives
+`sapiens_pose_people`, including repeated views of one person. Cache hits,
+failed CUDA attempts and SapiensID embedding calls do not contribute.
+`sapiens_pose_oom_retries` counts recoverable memory failures separately.
+
+Use `inference_profile.sapiens_pose` to interpret the histogram.
+
+| Field | Meaning |
+| --- | --- |
+| `configured_batch_size`, `settings` | Configured crop limit and selected detector, mask, retry, cache and execution settings. |
+| `mean_detected_boxes_per_frame` | Detector boxes passing the score threshold before pose deduplication. |
+| `mean_requested_crops_per_frame` | Pose inputs reaching the raw estimator cache, including extra views and second passes. Reused final poses bypass these requests. |
+| `mean_processed_crops_per_frame`, `mean_model_calls_per_frame` | Actual processed crops and successful model calls divided by original input frames. Empty frames and cache hits count as input frames. Neighbour lookups and retries add no frames to the denominator. |
+| `mean_crops_per_model_call`, `batch_fill_ratio` | Mean successful batch size and the fraction of the configured capacity used. The example gives 2.5 and 0.625. A zero denominator gives JSON `null`. |
+| `partial_batch_calls`, `by_pass` | Calls below the configured size, with a breakdown by pass. Check `min_effective_batch_limit` and `full_calls_at_reduced_limit` for batches filled up to a smaller CUDA limit. |
+| `collection_windows` | Timings, counters, histogram and sampled resource peaks for successive sections of the Collect SapiensID evidence progress bar. |
+
+Compare windows immediately before and after a slowdown. `collection` numbers
+each collection in order without recording the scene ID. The interval starts
+after `progress_before` and ends at `progress_after`. The profiler targets
+20 cues and waits for a detector batch boundary. It never forces a partial
+forward. The last window includes the final drain and checkpoint. A partial
+run can have an incomplete tail with in-flight work. Runs that collect all
+poses during the combined face scan have no separate collection windows.
+
+Higher requested crops per frame suggest more people or retries. Compare
+processed crops with raw cache hits and misses, then check the fill ratio,
+`body_sqlite_checkpoint`, `rf_mask_extraction` and `pose_estimation` in
+`stage_seconds`. Stage times overlap. Peaks reuse the regular sampler and
+can be absent in short windows. The report retains the first 16 and last
+16 windows across the command. `omitted_windows` counts any gap. Run totals
+include every window.
+
 ## Run pipeline profiling
 
 Set `execution.rebuild.profile: true` in the active v2 YAML and run recognition
