@@ -7,7 +7,7 @@ from .body_observations import contract,compatible_contracts
 from .database import encoded
 from .identity_merges import canonical
 from .memory_size import size
-from .reference_roles import global_body_anchor_sql
+from .reference_roles import global_body_anchor_sql, owner_filter
 from .scan_heads import predicate as current_scan
 
 
@@ -119,8 +119,9 @@ def _banks(db,config,scope,namespace):
     expected_policy = policy(config) if owners else None
     for person,aliases in owners.items():
         def source_rows():
+            predicate, parameter = owner_filter(aliases)
             for raw in db.execute('SELECT b.id,b.scan,b.cue,b.quality,m.policy,m.status,length(b.embedding) AS bytes'+source+
-                'WHERE '+where+' AND m.person IN (SELECT value FROM json_each(?)) ORDER BY b.scan,b.cue,b.id',(*args,encoded(aliases))):
+                'WHERE '+where+f' AND {predicate} ORDER BY b.scan,b.cue,b.id',(*args,parameter)):
                 if raw['bytes']!=16384:raise ValueError('Invalid retained person embedding.')
                 yield dict(raw)
         rows=page_rows(source_rows())

@@ -4,7 +4,7 @@ body_embedding = expression('embedding')
 from .resource_errors import ResourceLimit
 from .person_signal import contract
 from .clustering import reference_admission
-from .reference_roles import strict_sql
+from .reference_roles import owner_filter, strict_sql
 from .reference_compatibility import fallback_sql
 from .scanning import scan_identity
 from .reference_selection import select
@@ -22,15 +22,16 @@ def body_vector(row):
 
 
 def _query(db, config, scope, namespace, owners,ids=None):
+    predicate, parameter = owner_filter(owners, by_observation=ids is not None)
     admission=reference_admission(config.data['clustering'],scan_policy=scan_identity(config,namespace),
                                   compatibility=fallback_sql(db,config,namespace))
     sql=(f"SELECT 'person' AS evidence_kind,m.person AS owner,o.id,o.scan,o.cue,o.seconds,o.geometry,o.quality,s.scene,4096 AS dimensions,{body_embedding} AS embedding,e.metadata AS person_metadata "
         'FROM members m JOIN observations o ON o.id=m.observation JOIN scans s ON s.id=o.scan '
         'JOIN person_evidence e ON e.observation=o.id AND e.contract=? '
-        "WHERE m.person IN (SELECT value FROM json_each(?)) AND s.scope=? AND s.namespace=? AND s.status='complete' "
+        f"WHERE {predicate} AND s.scope=? AND s.namespace=? AND s.status='complete' "
         "AND o.rejected IS NULL AND e.status='ready' AND "+strict_sql()+' AND '+admission+
         ' ORDER BY m.person,CAST(s.scene AS INTEGER),s.scene,o.cue,o.seconds,o.id')
-    args=(contract(config),encoded(list(owners)),scope,namespace)
+    args=(contract(config),parameter,scope,namespace)
     if ids is not None:
         sql=sql.replace(' ORDER BY m.person', ' AND o.id IN (SELECT value FROM json_each(?)) ORDER BY m.person')
         args+= (encoded(ids),)
