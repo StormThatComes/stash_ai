@@ -185,7 +185,9 @@ pose:
     pmpose:
       # PMPose weights, crop batch and output probabilities.
       directory: ''
-      # PMPose-B 1.0.0 weights folder; empty uses execution.models.directory/pmpose_b/<pinned revision>.
+      # PMPose 1.0.0 weights folder. Empty uses execution.models.directory/pmpose_<variant>/<revision>.
+      variant: b
+      # PMPose size is b (Base), l (Large) or h (Huge). Larger models need more GPU memory.
       batch_size: 8
       # Maximum people per PMPose batch (1..16); inference also averages horizontally flipped crops.
       presence_threshold: 0.99

@@ -28,6 +28,7 @@ CHOICES = {
     'pose.estimator.first_pass.padding': ('white', 'model_mean'),
     'pose.estimator.first_pass.upscale': UPSCALE,
     'pose.estimator.first_pass.downscale': DOWNSCALE,
+    'pose.estimator.pmpose.variant': ('b', 'l', 'h'),
     'pose.estimator.sapiens.variant': ('0.3b', '0.6b', '1b'),
     'pose.mask.backend': BACKENDS,
     'pose.mask.rf_rotation': RF_ROTATIONS,

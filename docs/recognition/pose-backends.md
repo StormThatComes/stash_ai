@@ -7,7 +7,7 @@ see [mask applications](mask-applications.md). Legacy `pose.refinement` settings
 
 - [First-pass pose crops](#first-pass-pose-crops)
 - [ViTPose++ Large keypoints](#vitpose-large-keypoints)
-- [PMPose-B keypoints, presence and visibility](#pmpose-b-keypoints-presence-and-visibility)
+- [PMPose keypoints, presence and visibility](#pmpose-keypoints-presence-and-visibility)
 - [SAM-pose2seg masks, second PMPose pass and tight-box recovery](#sam-pose2seg-masks-second-pmpose-pass-and-tight-box-recovery)
 - [Duplicate PMPose detections before SAM](#duplicate-pmpose-detections-before-sam)
 - [Sapiens Pose keypoints](#sapiens-pose-keypoints)
@@ -134,11 +134,14 @@ on CPU, set `STASH_AI_VITPOSE_SMOKE=1` and run
 `python -m pytest -q tests/test_recognition_vitpose_smoke.py` (downloads ~1.8 GB,
 including YOLO; no SapiensID identity checkpoint is needed).
 
-## PMPose-B keypoints, presence and visibility
+## PMPose keypoints, presence and visibility
 
-`pose.estimator.backend: pmpose` selects **PMPose-B 1.0.0** as a standalone
+`pose.estimator.backend: pmpose` selects **PMPose 1.0.0** as a standalone
 pose estimator. It replaces ViTPose/Sapiens keypoints and accepts person boxes
-from YOLO, D-FINE-L, D-FINE-X or RF-DETR-XL:
+from YOLO, D-FINE-L, D-FINE-X or RF-DETR-XL. Choose the size with
+`pose.estimator.pmpose.variant` in YAML or Tune Detection. Existing
+configurations use `b`. All three sizes support RF mask-first, rotations,
+masked retries and the same probability filters.
 
 ```yaml
 version: 2
@@ -148,6 +151,7 @@ pose:
   estimator:
     backend: pmpose
     pmpose:
+      variant: l
       batch_size: 1
       presence_threshold: 0.5
       visibility_threshold: 0.0
@@ -186,36 +190,41 @@ audit JSON retains all three score arrays in COCO order and labels
 person score remains separate. Face association, SapiensID's 22-point input and
 the independent body collection path keep their existing geometry rules.
 
-The first use downloads `PMPose-b-1.0.0.pth` (617,696,116 bytes) from
-[`vrg-prague/BBoxMaskPose`](https://huggingface.co/vrg-prague/BBoxMaskPose/tree/cfc89052cf16655a52889f1f4e1b866e74a6c19c/PMPose).
-SHA256 `23b0c1896a3ba5fd802a1cef635a3dad598e85960de57a29815a5bb3dd3ce5f7`
-is verified before every load, using the same open file for hashing and restricted
-`weights_only=True` deserialization. Training metadata is decoded into inert
-containers; no upstream Python or arbitrary pickle fallback is used. An
-incompatible or corrupt local checkpoint fails instead of being overwritten.
-Only the pinned B variant is supported in this initial integration.
+First use downloads only the selected checkpoint from
+[VRG Prague](https://huggingface.co/vrg-prague/BBoxMaskPose/tree/cfc89052cf16655a52889f1f4e1b866e74a6c19c/PMPose).
 
-The default directory is `execution.models.directory/pmpose_b/<revision>`.
-`pmpose_directory` overrides it relative to the configuration YAML. With
-`execution.models.download_missing: false`, place the matching checkpoint there first.
+| Variant | File | Bytes | SHA256 |
+| --- | --- | ---: | --- |
+| `b` (Base) | `PMPose-b-1.0.0.pth` | 617,696,116 | `23b0c1896a3ba5fd802a1cef635a3dad598e85960de57a29815a5bb3dd3ce5f7` |
+| `l` (Large) | `PMPose-l-1.0.0.pth` | 1,704,836,116 | `931b2f14486c199feee57714d6ab7e162fb904495050efa4d2142306395dc250` |
+| `h` (Huge) | `PMPose-h-1.0.0.pth` | 3,259,992,404 | `ca3e5577839e5ce22390d1d6409241f61526346c80086d3ee1990b503dd93635` |
+
+Every load verifies the size and SHA256 on the same file descriptor used for
+restricted `weights_only=True` deserialization. Training metadata is decoded
+into inert containers. A corrupt local checkpoint fails verification.
+
+The default location is `execution.models.directory/pmpose_<variant>/<revision>`.
+`pose.estimator.pmpose.directory` overrides it relative to the configuration YAML.
+With `execution.models.download_missing: false`, place the matching checkpoint there first.
 The inference adapter uses the existing PyTorch/NumPy/OpenCV dependencies;
 MMCV, MMEngine and MMPose are not runtime requirements. Install the usual
 CPU/GPU profile for your selected detector and identity backend.
 
-Inference follows the pinned upstream architecture in FP32, on `execution.gpu.device`,
+Inference follows the pinned upstream architecture in FP32 by default, on `execution.gpu.device`,
 with 192×256 RGB inputs, horizontal flip averaging and DARK/UDP decoding of the
 first 17 of the checkpoint's 23 outputs. Contextual retries use the upstream
-1.25 crop padding. At most
-`pmpose_batch_size` people are processed per forward pass (1..16), including
-batches spanning several frames; the flipped pass runs separately. This limit
-is independent of the detector's `batch_size` and embedding batches.
+1.25 crop padding. `pose.estimator.pmpose.batch_size` counts people (1..16)
+across frames. With `execution.gpu.pmpose_fused_flip: true`, a single forward
+receives two views per crop. Disable it for two smaller forwards if memory is
+tight. Start with a small batch when testing H.
 
-Selecting PMPose or changing its score/presence/visibility thresholds changes
-person and body evidence contracts; recollect affected evidence before solving.
+Switching sizes changes the pose cache and evidence contracts. Recollect the
+affected evidence before solving. Existing B caches keep their original keys.
 Paths and batch sizes do not change contracts. Existing YOLO, ViTPose and Sapiens
 contracts and the default backend remain unchanged.
 
-An opt-in pretrained CPU smoke test is available with
+Set `STASH_AI_PMPOSE_LH_SMOKE=1` for the L/H CPU smoke tests (~5 GB combined).
+The B reference test runs with
 `STASH_AI_PMPOSE_SMOKE=1 python -m pytest -q tests/test_recognition_pmpose_smoke.py`.
 It downloads the ~618 MB model and a pinned sample image, uses fixed person boxes
 and checks real pose inference against the upstream reference fixture plus audit

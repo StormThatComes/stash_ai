@@ -1,4 +1,4 @@
-"""Optional bbox-only PMPose-B adapter with separate OKS/presence/visibility."""
+"""Optional bbox-only PMPose adapter with separate OKS/presence/visibility."""
 from .profiling import pipeline_stage, pipeline_timing, pipeline_bind
 from . import pmpose_registry as registry
 
@@ -7,12 +7,14 @@ def assets(config):
     from .sapiensid_assets import _require_download
     from .sapiensid_downloads import install
     from .sapiensid_loading import local_path
-    value = config.data['sapiensid']['pose']['pmpose_directory']
-    directory = local_path(config, value) if value else config.model_dir / 'pmpose_b' / registry.REVISION
-    path = directory / registry.NAME
+    settings = config.data['sapiensid']['pose']
+    spec = registry.selected(settings)
+    value = settings['pmpose_directory']
+    directory = local_path(config, value) if value else config.model_dir / f'pmpose_{spec.variant}' / registry.REVISION
+    path = directory / spec.name
     if not path.exists():
         _require_download(config, path)
-        install(registry.URL, path, registry.SIZE, registry.SHA256)
+        install(spec.url, path, spec.size, spec.sha256)
     return path  # Hash and deserialize the same descriptor in load_verified_weights.
 
 
@@ -48,10 +50,11 @@ def _load_model(config, device):
         import torch
     except ImportError as error:
         raise RuntimeError('PMPose requires PyTorch, NumPy and OpenCV in the CPU/GPU environment.') from error
-    from .pmpose_network import PMPoseB
+    from .pmpose_network import PMPoseNetwork
     from .sapiensid_inference import load_verified_weights
     path = assets(config)
-    model = PMPoseB()
+    spec = registry.selected(config.data['sapiensid']['pose'])
+    model = PMPoseNetwork(spec)
     # Restricted weights-only loading of this hash-pinned training checkpoint.
     # NumPy arrays and inert HistoryBuffer metadata are discarded by the loader.
     from numpy._core import multiarray
@@ -61,7 +64,7 @@ def _load_model(config, device):
                (_TrainingHistory, 'mmengine.logging.history_buffer.HistoryBuffer'),
                (_history_attribute, 'builtins.getattr')]
     with torch.serialization.safe_globals(allowed):
-        load_verified_weights(model, path, expected_size=registry.SIZE, expected_sha256=registry.SHA256)
+        load_verified_weights(model, path, expected_size=spec.size, expected_sha256=spec.sha256)
     model = model.float().to(device).eval()
     from .pose_crop_policy import CropPolicy
     settings = config.data['sapiensid']['pose']
@@ -80,7 +83,9 @@ def _pipeline(pose, config, device):
     from .inference_cache import current
     if current() is not None:
         from .pose_crop_policy import CropPolicy
-        pose = RawPMPose(pose, device, first_pass=CropPolicy.from_settings(config.data['sapiensid']['pose']),
+        options = config.data['sapiensid']['pose']
+        pose = RawPMPose(pose, device, variant=registry.selected(options).variant,
+                         first_pass=CropPolicy.from_settings(options),
                          precision=config.data['execution']['pmpose_precision'], check_flip=settings.get('enabled', False))
     refined = None
     if settings.get('enabled', False):
