@@ -63,6 +63,12 @@ class RFDETRMasks(FrameSegmenter):
         self.probabilities.clear()
         self.masks = self.scores = self.instance_ids = None
 
+    def cached_proposals(self, images, calculate, *, limit, roi=None):
+        from .rf_proposal_cache import resolve
+        if type(self) is not RFDETRMasks or not callable(self.model):
+            return calculate(images)
+        return resolve(self, images, calculate, limit=limit, roi=roi)
+
     def encode(self, image):
         replay = None if self.settings.get('rf_mask_first') else getattr(image, '_tuner_mask_replay', None)
         if replay is not None and replay.encoded is not None and replay.encoded[0] is self:
