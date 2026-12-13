@@ -62,6 +62,8 @@ execution:
     # Compute only the 17 COCO output filters of the verified Sapiens Pose model.
     sapiens_device_decode: false
     # Decode Sapiens COCO17 heatmaps on CUDA with reference fallback for unstable peaks. CPU uses the reference decoder.
+    cigpose_precision: fp32
+    # CIGPose-L uses fp32 by default. Optional fp16 and bf16 require CUDA. SimCC decoding uses fp32.
     vitpose_precision: fp32
     # ViTPose++ forward precision: fp32 (default), fp16 or bf16 (CUDA only). Decoding uses float32. Changing
     # this invalidates body evidence; validate keypoint quality.

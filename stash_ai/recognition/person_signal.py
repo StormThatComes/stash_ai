@@ -3,6 +3,7 @@
 This module must remain usable without torch, CUDA or model assets.
 """
 from .config import digest
+from .pose_crop_policy import TOP_DOWN
 from .sapiensid_registry import (POSE_NAME, POSE_SHA256, LEGACY_POSE_SHA256, POSE_INFERENCE,
                                 MODEL_YAML_SHA256, MODELS, WB4M_SHA256, UPSTREAM_COMMIT)
 
@@ -40,6 +41,7 @@ def defaults():
                   first_pass_resize='fit',first_pass_padding='white',
                   first_pass_upscale='bilinear',first_pass_downscale='bilinear',
                   nms_threshold=.7,max_people_per_frame=100,backend='yolo',detector='yolo',dfine_directory='',rfdetr_directory='',
+                  cigpose_directory='',cigpose_batch_size=4,
                   vitpose_directory='',batch_size=4,rtmo_directory='',rtmo_torso_nms=False,
                   sapiens_variant='0.3b',sapiens_directory='',sapiens_batch_size=1,
                   pmpose_directory='',pmpose_batch_size=1,pmpose_presence_threshold=.5,pmpose_visibility_threshold=0.,
@@ -55,8 +57,8 @@ def validate(settings, *, detection_preview=False):
     from .config import _number
     from .parameter_domains import BODY_SHARPNESS, BATCH, MAX_PEOPLE, PROBABILITY
     pose = settings['pose']
-    if pose['backend'] not in ('yolo', 'vitpose_plus_large', 'sapiens', 'pmpose', 'rtmo'):
-        raise ValueError('sapiensid.pose.backend must be yolo, vitpose_plus_large, sapiens, pmpose or rtmo.')
+    if pose['backend'] not in ('yolo', *TOP_DOWN, 'rtmo'):
+        raise ValueError('sapiensid.pose.backend must be yolo, vitpose_plus_large, sapiens, pmpose, cigpose_l or rtmo.')
     if pose['detector'] not in ('yolo', 'dfine_l', 'dfine_x', 'rfdetr_xl', 'rtmo'):
         raise ValueError('sapiensid.pose.detector must be yolo, dfine_l, dfine_x, rfdetr_xl or rtmo.')
     if (pose['detector']=='rtmo') != (pose['backend']=='rtmo'):
@@ -68,8 +70,9 @@ def validate(settings, *, detection_preview=False):
     if type(pose['rtmo_torso_nms']) is not bool:raise ValueError('RTMO torso_nms must be boolean.')
     if pose['detector'] != 'yolo' and pose['backend'] == 'yolo':
         raise ValueError('sapiensid.pose.detector '+str(pose['detector'])+
-                         ' requires pose.backend: sapiens, vitpose_plus_large or pmpose; '
+                         ' requires pose.backend: sapiens, vitpose_plus_large, cigpose_l or pmpose; '
                          'this detector supplies boxes, not keypoints.')
+    BATCH.validate(pose['cigpose_batch_size'], 'sapiensid.pose.cigpose_batch_size')
     BATCH.validate(pose['batch_size'], 'sapiensid.pose.batch_size')
     if pose['sapiens_variant'] not in ('0.3b', '0.6b', '1b'):
         raise ValueError('sapiensid.pose.sapiens_variant must be 0.3b, 0.6b or 1b.')
@@ -182,7 +185,7 @@ def validate(settings, *, detection_preview=False):
     if settings['execution']['batch_size']>16:
         raise ValueError('sapiensid.execution.batch_size must be in [1,16].')
     for section,key in (('model','source_directory'),('model','checkpoint_directory'),('pose','path'),
-                        ('pose','vitpose_directory'),('pose','sapiens_directory'),('pose','dfine_directory'),
+                        ('pose','cigpose_directory'),('pose','vitpose_directory'),('pose','sapiens_directory'),('pose','dfine_directory'),
                         ('pose','pmpose_directory'),('pose','rfdetr_directory'),('pose','rtmo_directory')):
         value=settings[section][key]
         if not isinstance(value,str) or '\x00' in value or value and not value.strip():
@@ -205,6 +208,7 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     evidence=dict(format='sapiensid-person-v3' if legacy_boundaries else CONTRACT,model_yaml=s['model']['model_yaml_sha256'],
         pose={k:(v or POSE_SHA256) if k=='sha256' else v for k,v in s['pose'].items()
               if k not in ('first_pass_resize','first_pass_padding','first_pass_upscale','first_pass_downscale',
+                           'cigpose_directory','cigpose_batch_size',
                            'refinement','deduplication','path','backend','vitpose_directory','batch_size','vitpose_batch_size',
                            'sapiens_variant','sapiens_directory','sapiens_batch_size','detector','dfine_directory','rfdetr_directory','rtmo_directory','rtmo_torso_nms',
                            'pmpose_directory','pmpose_batch_size','pmpose_presence_threshold','pmpose_visibility_threshold')})
@@ -224,6 +228,9 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     if s['pose'].get('backend', 'yolo') == 'vitpose_plus_large':
         from .vitpose_registry import contract as vitpose_contract
         evidence['pose_refiner'] = vitpose_contract(s['pose'])
+    elif s['pose'].get('backend') == 'cigpose_l':
+        from .cigpose_registry import configured_contract
+        evidence['pose_refiner'] = configured_contract(config)
     elif s['pose'].get('backend', 'yolo') == 'sapiens':
         from .sapiens_pose_registry import configured_contract as sapiens_contract
         evidence['pose_refiner'] = sapiens_contract(config)

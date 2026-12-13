@@ -22,6 +22,7 @@ Model weights are not committed to this repository.
 | RetinaFace ResNet-50 detector | [yakhyo/uniface-weights](https://huggingface.co/yakhyo/uniface-weights) (R50 exported from HivisionIDPhotos) | MIT as declared by the weight distributor | `cbe2dcc059a4a4e36b786c30b06975efcc28039b` |
 | SFace face embeddings | [opencv/face_recognition_sface](https://huggingface.co/opencv/face_recognition_sface) | Apache-2.0 | `3d7082438a6e4551e840c9b2bb60b71e8da4b524` |
 | AuraFace recognition (`glintr100.onnx` only) | [fal/AuraFace-v1](https://huggingface.co/fal/AuraFace-v1) | [Apache-2.0 repository notice](https://huggingface.co/fal/AuraFace-v1/blob/af6d057c9b0ec4071d4c49c80e3539258798b609/LICENSE.md) and model card | `af6d057c9b0ec4071d4c49c80e3539258798b609` |
+| CIGPose-L COCO17 (384×288) | [53mins / CIGPose](https://github.com/53mins/CIGPose/tree/7086d7907e93fe15dce3ede7967aabe5af8c88ec) | Apache-2.0 upstream code, see model release for weights | `7086d7907e93fe15dce3ede7967aabe5af8c88ec` |
 | D-FINE-L (Objects365 -> COCO, E25) | [USTC community / dfine-large-obj2coco-e25](https://huggingface.co/ustc-community/dfine-large-obj2coco-e25) | Apache-2.0 model card; see Objects365 note below | `c89de47153e338c07cddc81fc21a776b97cbf75e` |
 | D-FINE-X (Objects365 -> COCO) | [USTC community / dfine-xlarge-obj2coco](https://huggingface.co/ustc-community/dfine-xlarge-obj2coco) | Apache-2.0 model card; see Objects365 note below | `15f18d917eaddcedf9e3ffb082adcfb97a0b2d4d` |
 | PMPose-B 1.0.0 | [VRG Prague / BBoxMaskPose](https://huggingface.co/vrg-prague/BBoxMaskPose) | GPL-3.0 upstream project | `cfc89052cf16655a52889f1f4e1b866e74a6c19c` |
@@ -68,6 +69,13 @@ Copyright (c) Miroslav Purkrabek, ProbPose / BMPv2. All rights reserved.
 The upstream project supplies [GPL-3.0](https://github.com/MiraPurkrabek/BBoxMaskPose/blob/49a070a6f8396147323b1c4959474077dbe2ce8e/LICENSE).
 The inference-only adaptation omits training, mask conditioning and the unused
 error-head forward pass, selects COCO17 and uses the project's verified loader.
+
+CIGPose-L adapts the inference path from [CIGPose](https://github.com/53mins/CIGPose/tree/7086d7907e93fe15dce3ede7967aabe5af8c88ec)
+and the CSPNeXt backbone from [MMDetection v3.3.0](https://github.com/open-mmlab/mmdetection/tree/v3.3.0).
+The implementation uses PyTorch modules for the fixed COCO17 configuration,
+batches both flip views and vectorizes group attention and SimCC decoding.
+Training and runtime registry code are omitted. Copyright (c) OpenMMLab.
+All rights reserved. See the [Apache-2.0 license](LICENSES/Apache-2.0.txt).
 
 The ViT/FFN architecture and DARK/UDP geometry also follow OpenMMLab's
 [MMPreTrain v1.2.0](https://github.com/open-mmlab/mmpretrain/tree/v1.2.0) and

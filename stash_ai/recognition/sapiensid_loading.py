@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from .config import parse_yaml
+from .pose_crop_policy import TOP_DOWN
 from .sapiensid_inference import SapiensIDV1Encoder, load_verified_weights
 
 from .sapiensid_registry import UPSTREAM_COMMIT, MODELS
@@ -135,7 +136,7 @@ def load_pose(config):
         path = Path(temp) / 'pose.pt'
         path.write_bytes(data)
         model = YOLO(str(path), task='pose')
-    if config.data['sapiensid']['pose'].get('backend', 'yolo') in ('vitpose_plus_large', 'sapiens', 'pmpose'):
+    if config.data['sapiensid']['pose'].get('backend', 'yolo') in TOP_DOWN:
         from .person_detector import detection_only
         model = detection_only(model)
     return model

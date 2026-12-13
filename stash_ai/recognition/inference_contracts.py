@@ -40,6 +40,9 @@ def pose(config):
         model=contract(p)
         if config.data['execution'].get('vitpose_device_decode'):
             model = [model,'compact-dark-v1']
+    elif backend=='cigpose_l':
+        from .cigpose_registry import configured_contract
+        model = configured_contract(config)
     elif backend=='sapiens':
         from .sapiens_pose_registry import configured_contract
         model = configured_contract(config)
@@ -60,8 +63,9 @@ def pose(config):
     if backend!='pmpose' and p.get('deduplication',{}).get('enabled'):
         from .pose_deduplication_config import contract
         model=[model,contract(p['deduplication'])]
-    return ['pose-estimator-v1',model,config.data['models']['device'],
-            config.data['execution']['vitpose_precision'] if backend=='vitpose_plus_large' else 'fp32']
+    precision_key = {'vitpose_plus_large': 'vitpose_precision', 'cigpose_l': 'cigpose_precision'}.get(backend)
+    return ['pose-estimator-v1', model, config.data['models']['device'],
+            config.data['execution'].get(precision_key, 'fp32') if precision_key else 'fp32']
 
 
 def body_encoder(config):

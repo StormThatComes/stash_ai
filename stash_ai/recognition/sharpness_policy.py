@@ -1,5 +1,6 @@
 """Reject blur thresholds whose active pipeline cannot produce semantic masks."""
 from .sharpness_gates import SPLIT_MODES, supported_floors
+from .pose_crop_policy import TOP_DOWN
 
 ALGORITHM = 'foreground-directional-reblur-v1'
 INPUT_SPACE = 'encoder-input-sharpness-v1'
@@ -56,7 +57,7 @@ def validate(data):
     if split_active(policy(body['identities'], 'anchor_', 'anchor_min_sharpness')):
         active.append('sapiensid.identities.anchor_min_focus_sharpness')
     pose, refinement = body['pose'], body['pose']['refinement']
-    if active and refinement.get('mask_sharpness', True) and not (pose['backend'] in ('pmpose','vitpose_plus_large','sapiens','rtmo') and refinement['enabled'] and refinement['mode'] == 'all'):
+    if active and refinement.get('mask_sharpness', True) and not (pose['backend'] in (*TOP_DOWN, 'rtmo') and refinement['enabled'] and refinement['mode'] == 'all'):
         raise ValueError(', '.join(active) + ' > 0 requires SAM masks for every person: set '
                          'a supported COCO17 pose backend, sapiensid.pose.refinement.enabled: true and '
                          'sapiensid.pose.refinement.mode: all, or set both sharpness floors to 0.')

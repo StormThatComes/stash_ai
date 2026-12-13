@@ -5,6 +5,7 @@ import yaml
 from tkinter import ttk
 
 from .mask_backends import BACKENDS
+from .pose_crop_policy import TOP_DOWN
 from .pose_refinement_config import RF_ROTATIONS
 from .config import defaults
 from .config_help import HELP
@@ -23,7 +24,7 @@ CHOICES = {
     'body.collection.sharpness_mode': ('legacy', 'detail', 'split', 'edge_width'),
     'face.detector.backend': ('scrfd_10g', 'scrfd_2_5g', 'yunet', 'retinaface_r50'),
     'pose.detector.backend': ('rfdetr_xl', 'dfine_x', 'dfine_l', 'yolo', 'rtmo'),
-    'pose.estimator.backend': ('vitpose_plus_large', 'pmpose', 'sapiens', 'yolo', 'rtmo'),
+    'pose.estimator.backend': (*TOP_DOWN, 'yolo', 'rtmo'),
     'pose.estimator.first_pass.resize': ('fit', 'native'),
     'pose.estimator.first_pass.padding': ('white', 'model_mean'),
     'pose.estimator.first_pass.upscale': UPSCALE,
@@ -55,7 +56,7 @@ class Settings:
 
     def value(self, path):
         path = canonical_path(path)
-        if path in PMPOSE_SWITCHES and self.value('pose.estimator.backend') not in ('pmpose','vitpose_plus_large','sapiens'):
+        if path in PMPOSE_SWITCHES and self.value('pose.estimator.backend') not in TOP_DOWN:
             return False
         return self.edits.get(path, self.base[path])
 
@@ -101,13 +102,10 @@ class Settings:
         allowed = ['face.detector', 'face.quality', 'body.collection', 'pose.detector',
                    'pose.detector.' + ('dfine' if box.startswith('dfine') else box),
                    'pose.estimator', 'pose.estimator.' + estimator]
-        if estimator in ('sapiens', 'vitpose_plus_large', 'pmpose'):
-            allowed.append('pose.estimator.first_pass')
-        if estimator=='rtmo':allowed.extend(('pose.point_quality','pose.mask'))
-        if estimator in ('sapiens','vitpose_plus_large'):
-            allowed.extend(('pose.point_quality','pose.mask','pose.deduplication'))
-        if estimator == 'pmpose':
-            allowed.extend(('pose.point_quality', 'pose.mask', 'pose.deduplication'))
+        if estimator in TOP_DOWN:
+            allowed.extend(('pose.estimator.first_pass', 'pose.point_quality', 'pose.mask', 'pose.deduplication'))
+        elif estimator == 'rtmo':
+            allowed.extend(('pose.point_quality', 'pose.mask'))
         if 'pose.mask' in allowed:
             allowed.append('pose.mask.apply_to')
         available = {key.rpartition('.')[0] for key in self.base}

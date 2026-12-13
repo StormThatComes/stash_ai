@@ -24,8 +24,20 @@ def _history_attribute(obj, name):
     # The pinned checkpoint pickles four HistoryBuffer methods in training
     # metadata. Never allow unrestricted getattr during deserialization.
     if obj is not _TrainingHistory or name not in ('min', 'max', 'current', 'mean'):
-        raise ValueError('Unexpected PMPose training metadata attribute.')
+        raise ValueError('Unexpected OpenMMLab training metadata attribute.')
     return None
+
+
+def checkpoint_globals():
+    """Restricted metadata shared by the pinned PMPose and CIGPose checkpoints."""
+    import numpy as np
+    from numpy._core import multiarray
+    allowed = [(multiarray._reconstruct, 'numpy.core.multiarray._reconstruct'),
+               (multiarray.scalar, 'numpy.core.multiarray.scalar'), np.ndarray, np.dtype,
+               *(type(np.dtype(t)) for t in ('float32', 'float64', 'uint8', 'int64')),
+               (_TrainingHistory, 'mmengine.logging.history_buffer.HistoryBuffer'),
+               (_history_attribute, 'builtins.getattr')]
+    return allowed
 
 
 def load(config, device):
@@ -54,12 +66,7 @@ def _load_model(config, device):
     model = PMPoseB()
     # Restricted weights-only loading of this hash-pinned training checkpoint.
     # NumPy arrays and inert HistoryBuffer metadata are discarded by the loader.
-    from numpy._core import multiarray
-    allowed = [(multiarray._reconstruct, 'numpy.core.multiarray._reconstruct'),
-               (multiarray.scalar, 'numpy.core.multiarray.scalar'), np.ndarray, np.dtype,
-               *(type(np.dtype(t)) for t in ('float32', 'float64', 'uint8', 'int64')),
-               (_TrainingHistory, 'mmengine.logging.history_buffer.HistoryBuffer'),
-               (_history_attribute, 'builtins.getattr')]
+    allowed = checkpoint_globals()
     with torch.serialization.safe_globals(allowed):
         load_verified_weights(model, path, expected_size=registry.SIZE, expected_sha256=registry.SHA256)
     model = model.float().to(device).eval()

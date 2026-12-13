@@ -79,6 +79,7 @@ DETECTION_FIELDS = {
     'pose.detector.max_people_per_frame': MAX_PEOPLE,
     'pose.detector.frame_batch_size': BATCH,
     'pose.estimator.keypoint_score_threshold': PROBABILITY,
+    'pose.estimator.cigpose_l.batch_size': BATCH,
     'pose.estimator.vitpose_plus_large.batch_size': BATCH,
     'pose.estimator.sapiens.batch_size': BATCH,
     'pose.estimator.pmpose.batch_size': BATCH,
