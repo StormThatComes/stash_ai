@@ -12,12 +12,14 @@ _active = ContextVar("recognition_derived_cache", default=None)
 PREFIX = "recognition-derived-v1:"
 
 
-def fingerprint(db, queries, seed):
+def fingerprint(db, queries, seed, *, observe=None):
     digest = hashlib.sha256(encoded(seed).encode())
     for statement, parameters in queries:
         digest.update(b"\xffquery\x00")
         for row in db.execute(statement, parameters):
             _hash_row(digest, row)
+            if observe is not None:
+                observe(row)
     return digest.hexdigest()
 
 

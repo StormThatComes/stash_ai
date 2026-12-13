@@ -13,6 +13,9 @@ class Matrix:
     """Pickle only an immutable file address; workers never copy the full bank."""
     def __init__(self,path,count,owner=None,weights_path=None):
         self.path=str(path);self.shape=(count,4096);self.owner=owner
+        # A spool is immutable for the lifetime of a Matrix. Never key by
+        # filename alone or hold the directory owner alive in the cache.
+        self._generation = object()
         self.weights_path=str(weights_path) if weights_path is not None else None
         self.nbytes=count*4096*4
 
@@ -25,24 +28,43 @@ class Matrix:
             return self[start:start+1][0]
         start,stop,step=index.indices(len(self))
         if step!=1:raise ValueError('Body disk banks require contiguous slices.')
-        with open(self.path,'rb') as source:
-            source.seek(start*4096*4)
-            values=np.fromfile(source,dtype='<f4',count=max(0,stop-start)*4096)
-        if values.size!=max(0,stop-start)*4096:raise ValueError('Incomplete body witness spool.')
-        return values.reshape(-1,4096)
+        return self._block(start, stop, weights=False)
 
     def weights(self,index):
         start,stop,step=index.indices(len(self))
         if step!=1:raise ValueError('Body weights require contiguous slices.')
         if self.weights_path is None:return np.ones(max(0,stop-start),dtype='float64')
-        with open(self.weights_path,'rb') as source:
-            source.seek(start);values=np.fromfile(source,dtype='uint8',count=max(0,stop-start))
-        if values.size!=max(0,stop-start):raise ValueError('Incomplete body weight spool.')
-        return values.astype('float64')
+        return self._block(start, stop, weights=True)
+
+    def _block(self, start, stop, *, weights):
+        from .run_cache import current, MISSING
+        from .profiling import count
+        cache = current()
+        key = ('matrix', 'witness-block', self._generation, weights, start, stop)
+        if cache is not None and cache.matrix_limit:
+            found = cache.get(key)
+            if found is not MISSING:
+                count('witness_block_hits')
+                return found
+        width, dtype = (1, np.dtype('uint8')) if weights else (4096, np.dtype('<f4'))
+        length = max(0, stop - start) * width
+        with open(self.weights_path if weights else self.path, 'rb') as source:
+            source.seek(start * width * dtype.itemsize)
+            values = np.fromfile(source, dtype=dtype, count=length)
+        count('witness_block_reads')
+        count('witness_block_read_bytes', values.nbytes)
+        if values.size != length:
+            raise ValueError('Incomplete body weight spool.' if weights else 'Incomplete body witness spool.')
+        values = values.astype('float64') if weights else values.reshape(-1, 4096)
+        if cache is not None and cache.matrix_limit:
+            values.flags.writeable = False
+            cache.put(key, values, values.nbytes + 384)
+        return values
 
     def __getstate__(self):return self.path,self.shape,self.weights_path
     def __setstate__(self,state):
-        self.path,self.shape,self.weights_path=state;self.owner=None;self.nbytes=self.shape[0]*4096*4
+        path, shape, weights = state
+        self.__init__(path, shape[0], weights_path=weights)
 
 
 def resident_bytes(value):
