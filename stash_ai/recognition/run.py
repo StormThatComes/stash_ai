@@ -414,6 +414,8 @@ def _execute(args, config, *, services, display):
                     if gpu.enabled:
                         summary['gpu_memory'] = gpu.summary()
                     database.finish_run(run, outcome, summary, failure)
+                    from .run_diagnostics import record
+                    report.optional('recognition_profile_export', record, config, database, summary)
                 actions = [('close face visibility model', visibility.close)] if visibility is not None else []
                 stop = [('close recognition input prefetch', inputs.close)] if inputs is not None else []
                 if expression is not None:

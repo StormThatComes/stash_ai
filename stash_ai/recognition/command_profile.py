@@ -72,6 +72,7 @@ class Capture:
         self.closed = False
         self.solver_execution = None
         self.inference_profile = None
+        self.run_diagnostics = None
         self.sapiens_pose = None
 
     @staticmethod
@@ -247,6 +248,8 @@ def execute(args, config, action):
                                ('rebuild_workers', 'rebuild_native_threads', 'rebuild_storage', 'scan_cpu_workers')},
                     stages={name: row.document() for name, row in capture.stages.items()},
                     solver_worker_stages={name: row.document() for name, row in capture.workers.items()})
+                if capture.run_diagnostics is not None:
+                    document['run_diagnostics'] = capture.run_diagnostics
                 if capture.inference_profile is not None:
                     document['inference_profile'] = capture.inference_profile
                     if 'sapiens_pose' in capture.inference_profile:

@@ -469,3 +469,17 @@ for size in (8, 64):
                      workers=(1, 8, 16, 20), repeats=3)
         print(json.dumps(result))
 ```
+
+### Run diagnostics in the portable profile
+
+With `run --profile-json`, the optional `run_diagnostics` section contains
+aggregate outcome counts, known rejection reasons (other values are grouped),
+rebuild modes and SHA-256 fingerprints of effective settings and recognition
+Python sources. With `execution.rebuild.profile` enabled, it also includes
+the coordinator's rebuild profile, including CPU work, SQL execution and
+lazy fetch timings. No SQL statements or per-observation records are exported.
+
+Compare `pixel_wait/*` against `thread/pixel_work/*` and the three hybrid
+subphases against their parent stage. Nested times and I/O deltas overlap.
+With CUDA sampling enabled, `mask_encode` covers the frame segmenter's
+encode interval, including work enqueued around the forward pass.

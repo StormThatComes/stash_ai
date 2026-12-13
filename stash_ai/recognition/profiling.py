@@ -7,7 +7,8 @@ import time
 from threading import Lock, get_ident
 
 _active = ContextVar('recognition_rebuild_profile', default=None)
-_tables = ('candidates', 'observations', 'members', 'people', 'scans',
+_tables = ('body_members', 'body_observations', 'person_evidence',
+           'candidates', 'observations', 'members', 'people', 'scans',
            'merge_support', 'identity_merges', 'origins', 'sample_keys')
 
 

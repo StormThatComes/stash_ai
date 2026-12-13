@@ -217,3 +217,24 @@ def test_private_scratch_probe_uses_real_file_lengths(tmp_path):
     (tmp_path / 'replay' / 'database').write_bytes(b'x' * 8192)
     (tmp_path / 'vectors').write_bytes(b'x' * 1024)
     assert scratch_file_bytes(tmp_path) == 9216
+
+def test_run_diagnostics_export_aggregates_without_private_context(tmp_path, monkeypatch):
+    from tests.test_recognition_run import setup
+    from stash_ai.recognition.run_diagnostics import _reasons
+
+    config, _, services, _ = setup(tmp_path, monkeypatch)
+    with config.source_path.open('a') as source:
+        source.write('execution: {profile_rebuild: true}\n')
+    path = tmp_path / 'run.json'
+    assert main(['run', '--scene-id', '1', '--face-config', str(config.source_path),
+                 '--progress-style', 'off', '--profile-json', str(path)], services=services) == 0
+    data = json.loads(path.read_text())
+    run = data['run_diagnostics']
+    assert run['counts']['scenes_scanned'] == 1
+    assert len(run['config_sha256']) == len(run['recognition_source_sha256']) == 64
+    assert run['rebuild_profile']['sql'] and run['rebuild_profile']['sql_fetch']
+    assert run['rebuild_profile']['environment']['sqlite']
+    assert _reasons({'private-name': 2, 'http://example': 1, 'face_pose': 3}) == {'other': 3, 'face_pose': 3}
+    assert str(tmp_path) not in path.read_text() and 'http://' not in path.read_text()
+    assert any(name.startswith('pixel_wait/') for name in data['stages'])
+    assert path.stat().st_size < 1_000_000

@@ -73,11 +73,11 @@ class FrameSegmenter:
     def frame(self, image):
         import torch
         from .inference_precision import autocast
-        from .profiling import pipeline_timing
+        from .profiling import pipeline_timing, pipeline_cuda_timing
         try:
             with torch.inference_mode(), autocast(self.device, self.precision):
                 self.size = image.size
-                with pipeline_timing('sam_image_embedding'):
+                with pipeline_timing('sam_image_embedding'), pipeline_cuda_timing('mask_encode', self.device):
                     self.encode(image)
                 yield self
         finally:

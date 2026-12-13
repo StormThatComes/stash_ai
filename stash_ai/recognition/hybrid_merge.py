@@ -168,12 +168,16 @@ def rebuild(database,selected,config,ordinary,results):
     births={row[0] for row in db.execute('SELECT id FROM people')}-existing
     with stage('Consolidate hybrid identities'):
         from .hybrid_queries import recover
+        from .profiling import file_stage
         if births and allow('hybrid_query'):
-            recover(database,selected,config,births=births)
+            with file_stage('Hybrid recover births', boundary=True):
+                recover(database,selected,config,births=births)
         if allow('hybrid_merge'):
-            apply(database,selected,config,compact=True)
+            with file_stage('Hybrid merge', boundary=True):
+                apply(database,selected,config,compact=True)
         if allow('hybrid_query'):
-            recover(database,selected,config)
+            with file_stage('Hybrid recover remaining', boundary=True):
+                recover(database,selected,config)
     from .derived_cache import current
     store=current()
     database.hybrid_rebuild_mode=('partial' if store and store.hits.intersection({'hybrid-nominations','hybrid-pair','hybrid-blocks'})
