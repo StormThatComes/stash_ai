@@ -968,9 +968,32 @@ geometric interior point can validate a quality mask under the sparse recovery
 score gate. It supplies no joint, masked second pass, encoder crop or contact
 confirmation.
 
-`rf_rotation` accepts `'off'`, `quarter` (90°, 270°, 180°), `adaptive` (also
-tries the torso or silhouette axis) and `all` (adds ±45°). Weak, conflicting,
-copied, horizontal and inverted poses trigger retries. Trials are mapped back
+Weak, conflicting, copied or inverted poses and boxes at least as wide as
+they are tall can trigger retries. Choose the search with `pose.mask.rf_rotation`.
+
+| Mode | Additional views per candidate |
+| --- | --- |
+| `'off'` | None. Mask-first segmentation still runs. |
+| `targeted` | Up to two, based on the torso, silhouette or detector box. |
+| `quarter` | 90°, 270° and 180°. |
+| `adaptive` (default) | Quarter turns plus the torso or silhouette axis, up to five. |
+| `all` | Adaptive search plus ±45°, up to seven. |
+
+For slower pose estimators, try `rf_rotation: targeted` under `pose.mask`
+with `rf_mask_first: true`. A supported shoulder and hip on the same side
+give a direction. The search skips corrections smaller than 45° and otherwise
+tries the signed correction once. Points on a rival, copied torsos and poses
+disputed by the verifier cannot supply that direction. If both sides are
+available, their directions must agree.
+
+Without a reliable torso, an elongated silhouette suggests two opposite
+directions. The search drops the one close to upright, if any. Without a clear
+axis, it tries both sideways views for a wide or square box and inversion for
+a tall box. This reduces inference work but may miss a better pose or limb
+visible only at an omitted angle. Switching modes changes the evidence
+fingerprint when mask-first is active.
+
+Trials are mapped back
 to source coordinates and ranked using joint evidence, limb geometry, spatial
 spread and ownership. Acceptance requires at least two supported joints, a higher score, no loss of supported
 torso points and no increase in foreign hits. Ties keep the earlier pose.
@@ -1043,6 +1066,19 @@ stage timings. Under `inference_profile.counts`, compare
 `rf_rotation_batches` (calls to the pose adapter), the estimator batch
 histogram and `inference_pose_hits` (reused final poses). A cached result
 can skip the neural network even when the adapter was called.
+`rf_rotation_candidates` counts people meeting the retry criteria.
+`rf_rotation_trigger_*` counts each reason, so one person can appear in
+multiple counters. Compare `rf_rotation_evaluated_people` with
+`rf_rotation_selected_people` to see how often a retry won. Missing counters
+can mean zero events. `rf_rotation_targeted_upright` counts searches avoided
+by the torso direction.
+
+`rf_rotation_predict` covers the pose adapter inside `rf_rotated_pose`.
+Sapiens Pose reports heatmap selection and padding separately. Host timings
+can include waits for earlier GPU work. For a short CUDA diagnostic, set
+`execution.gpu.profile_every_n_batches: 1` in the execution YAML to collect
+device timings under `inference_profile.cuda.stages`. Nested times overlap.
+
 `rf_neighbour_reuses` counts avoided source lookups, and `rf_sam_encodings`
 counts SAM image encodings during fallback.
 

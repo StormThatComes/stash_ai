@@ -108,10 +108,13 @@ class SapiensPose:
         channels = 17 if self.compact_head else 308
         if not isinstance(output, torch.Tensor) or output.shape != (len(crops), channels, height, width):
             raise ValueError('Sapiens Pose returned an invalid Goliath heatmap shape.')
-        maps = (output if self.compact_head else output[:, registry.COCO17_INDICES]).detach().float()
-        del inputs, output
+        # CUDA work submitted by the forward can surface as a host wait here.
+        with pipeline_timing('sapiens_pose_select_maps'):
+            maps = (output if self.compact_head else output[:, registry.COCO17_INDICES]).detach().float()
+            del inputs, output
         from .pose_box_crop import mask_padding
-        maps = mask_padding(maps, [layout for layout, _, _ in crops])
+        with pipeline_timing('sapiens_pose_mask_padding'):
+            maps = mask_padding(maps, [layout for layout, _, _ in crops])
         result = decode_batch(maps, crops, self.device_decode)
         for (layout, _, _), (points, scores) in zip(crops, result):
             if layout is not None:

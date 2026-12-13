@@ -233,8 +233,9 @@ pose:
     rf_mask_dedup: true
     # Protect independent silhouettes from suppression when pose estimates coincide.
     rf_rotation: adaptive
-    # Retry difficult crops. quarter tries both sideways views and inversion. adaptive also estimates the body
-    # axis. all adds diagonal views. off disables rotations.
+    # Retry difficult crops. targeted tries at most two views per person using the torso, mask or box. quarter
+    # tries both sideways views and inversion. adaptive also estimates the body axis. all adds diagonal views.
+    # off disables rotations.
     rf_min_joints: 6
     # Fewer supported joints trigger recovery. Conflicts can also trigger it.
     rf_local_retry: true

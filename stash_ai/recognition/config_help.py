@@ -82,7 +82,7 @@ HELP = {
     'pose.mask.rf_background': 'Fraction of source brightness kept outside the target silhouette.',
     'pose.mask.rf_rival': 'Brightness retained on another confirmed person. Cannot exceed rf_background.',
     'pose.mask.rf_mask_dedup': 'Protect independent silhouettes from suppression when pose estimates coincide.',
-    'pose.mask.rf_rotation': 'Retry difficult crops. quarter tries both sideways views and inversion. adaptive also estimates the body axis. all adds diagonal views. off disables rotations.',
+    'pose.mask.rf_rotation': 'Retry difficult crops. targeted tries at most two views per person using the torso, mask or box. quarter tries both sideways views and inversion. adaptive also estimates the body axis. all adds diagonal views. off disables rotations.',
     'pose.mask.rf_min_joints': 'Fewer supported joints trigger recovery. Conflicts can also trigger it.',
     'pose.mask.rf_local_retry': 'Retry segmentation on a padded crop of an unresolved contact group.',
     'pose.mask.rf_roi_padding': 'Local segmentation margin as a fraction of crop size on each side.',
