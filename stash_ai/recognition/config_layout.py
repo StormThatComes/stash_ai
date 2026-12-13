@@ -29,7 +29,7 @@ _GROUPS = (
     ('pose.estimator.sapiens', 'sapiensid.pose',
      'directory=sapiens_directory variant=sapiens_variant batch_size=sapiens_batch_size'),
     ('pose.estimator.pmpose', 'sapiensid.pose',
-     'directory=pmpose_directory batch_size=pmpose_batch_size '
+     'directory=pmpose_directory variant=pmpose_variant batch_size=pmpose_batch_size '
      'presence_threshold=pmpose_presence_threshold visibility_threshold=pmpose_visibility_threshold'),
     ('pose.mask', 'sapiensid.pose.refinement',
      'enabled backend directory mode overlap_threshold '

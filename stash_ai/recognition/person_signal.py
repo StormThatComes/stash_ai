@@ -42,7 +42,7 @@ def defaults():
                   nms_threshold=.7,max_people_per_frame=100,backend='yolo',detector='yolo',dfine_directory='',rfdetr_directory='',
                   vitpose_directory='',batch_size=4,rtmo_directory='',rtmo_torso_nms=False,
                   sapiens_variant='0.3b',sapiens_directory='',sapiens_batch_size=1,
-                  pmpose_directory='',pmpose_batch_size=1,pmpose_presence_threshold=.5,pmpose_visibility_threshold=0.,
+                  pmpose_variant='b',pmpose_directory='',pmpose_batch_size=1,pmpose_presence_threshold=.5,pmpose_visibility_threshold=0.,
                   refinement=refinement_defaults(), deduplication=deduplication_defaults()),
         matching=dict(face_floor=.4,person_threshold=.85,ambiguity_margin=.1,min_support=3),
         execution=dict(batch_size=1,reference_bytes=134217728,witness_cache_bytes=16*1024**2,plan_bytes=16777216,
@@ -74,6 +74,8 @@ def validate(settings, *, detection_preview=False):
     if pose['sapiens_variant'] not in ('0.3b', '0.6b', '1b'):
         raise ValueError('sapiensid.pose.sapiens_variant must be 0.3b, 0.6b or 1b.')
     BATCH.validate(pose['sapiens_batch_size'], 'sapiensid.pose.sapiens_batch_size')
+    if pose['pmpose_variant'] not in ('b', 'l', 'h'):
+        raise ValueError('sapiensid.pose.pmpose_variant must be b, l or h.')
     BATCH.validate(pose['pmpose_batch_size'], 'sapiensid.pose.pmpose_batch_size')
     for key in ('pmpose_presence_threshold', 'pmpose_visibility_threshold'):
         PROBABILITY.validate(pose[key], 'sapiensid.pose.' + key)
@@ -207,7 +209,7 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
               if k not in ('first_pass_resize','first_pass_padding','first_pass_upscale','first_pass_downscale',
                            'refinement','deduplication','path','backend','vitpose_directory','batch_size','vitpose_batch_size',
                            'sapiens_variant','sapiens_directory','sapiens_batch_size','detector','dfine_directory','rfdetr_directory','rtmo_directory','rtmo_torso_nms',
-                           'pmpose_directory','pmpose_batch_size','pmpose_presence_threshold','pmpose_visibility_threshold')})
+                           'pmpose_variant','pmpose_directory','pmpose_batch_size','pmpose_presence_threshold','pmpose_visibility_threshold')})
     from .encoder_resize import BodyResize
     evidence.update(BodyResize.from_data(config.data).contract())
     if evidence['pose']['sha256'] != LEGACY_POSE_SHA256:

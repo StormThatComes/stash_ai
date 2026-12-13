@@ -89,9 +89,11 @@ class Pose:
 
 class RawPMPose(Pose):
     """Cache raw first and masked passes by their exact pixels, boxes and masks."""
-    def __init__(self,model,device,*,precision='fp32', check_flip=False, first_pass=None):
-        from .pmpose_registry import SHA256,INFERENCE
-        self.model=model;self.contract=[SHA256,INFERENCE,str(device)]
+    def __init__(self,model,device,*,variant='b', precision='fp32', check_flip=False, first_pass=None):
+        from .pmpose_registry import MODELS
+        spec = MODELS[variant]
+        self.model = model
+        self.contract = [spec.sha256, spec.inference, str(device)]
         if check_flip:self.contract.append('flip-alternate-peak-v3-max-views')
         if precision!='fp32':self.contract.append({'precision':precision})
         self.context_contract = self.contract

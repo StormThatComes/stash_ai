@@ -16,13 +16,16 @@ CONTRACT = 'sapiensid-v1-coco17-pose-face-anchor-square384-v4'
 def input_contract(config):
     pose = config.data['sapiensid']['pose']
     if pose.get('detector', 'yolo') != 'yolo':
-        return f"sapiensid-v1-{pose['detector']}-{pose['backend']}-coco17-face-anchor-square384-v1"
+        name = pose['backend']
+        if name == 'pmpose' and pose.get('pmpose_variant', 'b') != 'b':
+            name += '-' + pose['pmpose_variant']
+        return f"sapiensid-v1-{pose['detector']}-{name}-coco17-face-anchor-square384-v1"
     if config.data['sapiensid']['pose'].get('backend', 'yolo') == 'sapiens':
         return 'sapiensid-v1-sapiens-pose-coco17-face-anchor-square384-v1'
     if config.data['sapiensid']['pose'].get('backend', 'yolo') == 'vitpose_plus_large':
         return 'sapiensid-v1-vitpose-plus-large-coco17-face-anchor-square384-v1'
     if pose.get('backend', 'yolo') == 'pmpose':
-        return 'sapiensid-v1-pmpose-b-coco17-face-anchor-square384-v1'
+        return f"sapiensid-v1-pmpose-{pose.get('pmpose_variant', 'b')}-coco17-face-anchor-square384-v1"
     checksum = config.data['sapiensid']['pose']['sha256'] or POSE_SHA256
     if checksum == LEGACY_POSE_SHA256:
         return 'sapiensid-v1-yolov8-pose-face-anchor-square384-v3'

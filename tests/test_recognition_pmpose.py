@@ -54,6 +54,7 @@ def test_pmpose_contract_separates_model_and_probability_thresholds():
 
 
 @pytest.mark.parametrize('field,value', [
+    ('pmpose_variant', 's'), ('pmpose_variant', None), ('pmpose_variant', []),
     ('pmpose_batch_size', 0), ('pmpose_batch_size', 17), ('pmpose_batch_size', True),
     ('pmpose_batch_size', 1.5), ('pmpose_directory', None), ('pmpose_directory', '\0'),
     ('pmpose_directory', ' '), ('pmpose_presence_threshold', -.1),
@@ -159,15 +160,15 @@ def test_loading_checks_hash_strict_weights_and_offline_policy(tmp_path, monkeyp
     config = configuration(tmp_path)
     config.data['sapiensid']['pose']['pmpose_directory'] = 'local/pose'
     config.data['models']['download_missing'] = False
-    monkeypatch.setattr(pmpose_network, 'PMPoseB', lambda: torch.nn.Linear(2, 3))
+    monkeypatch.setattr(pmpose_network, 'PMPoseNetwork', lambda spec: torch.nn.Linear(2, 3))
     with pytest.raises(FileNotFoundError, match='download_missing'):
         pmpose_pose.load(config, 'cpu')
     config.data['models']['download_missing'] = True
     seed = tmp_path / 'seed.pth'
     torch.save({'state_dict': torch.nn.Linear(2, 3).state_dict()}, seed)
     raw = seed.read_bytes()
-    monkeypatch.setattr(registry, 'SIZE', len(raw))
-    monkeypatch.setattr(registry, 'SHA256', hashlib.sha256(raw).hexdigest())
+    spec = replace(registry.MODELS['b'], size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    monkeypatch.setitem(registry.MODELS, 'b', spec)
     calls = []
     def install(url, path, size, checksum):
         calls.append(url)
@@ -175,14 +176,14 @@ def test_loading_checks_hash_strict_weights_and_offline_policy(tmp_path, monkeyp
         path.write_bytes(raw)
     monkeypatch.setattr(sapiensid_downloads, 'install', install)
     refiner = pmpose_pose.load(config, 'cpu')
-    assert calls == [registry.URL] and not refiner.model.training
-    path = tmp_path / 'local/pose' / registry.NAME
+    assert calls == [spec.url] and not refiner.model.training
+    path = tmp_path / 'local/pose' / spec.name
     path.write_bytes(b'x' * len(raw))
     with pytest.raises(ValueError, match='SHA256'):
         pmpose_pose.load(config, 'cpu')
     assert len(calls) == 1
     path.write_bytes(raw)
-    monkeypatch.setattr(pmpose_network, 'PMPoseB', lambda: torch.nn.Linear(2, 4))
+    monkeypatch.setattr(pmpose_network, 'PMPoseNetwork', lambda spec: torch.nn.Linear(2, 4))
     with pytest.raises(RuntimeError, match='size mismatch'):
         pmpose_pose.load(config, 'cpu')
 
@@ -192,3 +193,50 @@ def test_training_metadata_cannot_resolve_arbitrary_attributes():
     for obj, name in ((pmpose_pose._TrainingHistory, '__dict__'), (np, 'load')):
         with pytest.raises(ValueError, match='metadata attribute'):
             pmpose_pose._history_attribute(obj, name)
+
+
+def test_tuner_variant_separates_raw_pose_and_evidence_without_invalidating_b(tmp_path):
+    from stash_ai.recognition.cached_pose import RawPMPose
+    from stash_ai.recognition.inference_contracts import pose, detector
+    from stash_ai.recognition.tune_editor import Settings, CHOICES
+    config = configuration(tmp_path)
+    settings = Settings(config)
+    path = 'pose.estimator.pmpose.variant'
+    assert settings.value(path) == 'b'
+    assert CHOICES[path] == tuple(registry.MODELS)
+    values = []
+    for variant in CHOICES[path]:
+        settings.edit(path, variant)
+        current = settings.effective()
+        assert current.data['sapiensid']['pose']['pmpose_variant'] == variant
+        assert detector(current) == detector(config)
+        values.append([RawPMPose(None, 'cpu', variant=variant).contract, pose(current),
+                       *fingerprints(current.data)])
+    for contracts in zip(*values):
+        assert len(set(map(repr, contracts))) == 3
+    del config.data['sapiensid']['pose']['pmpose_variant']
+    assert [RawPMPose(None, 'cpu').contract, pose(config), *fingerprints(config.data)] == values[0]
+
+
+@pytest.mark.parametrize('variant,width,depth,heads', [('b', 768, 12, 12), ('l', 1024, 24, 16), ('h', 1280, 32, 16)])
+def test_variant_assets_and_network_shapes(tmp_path, monkeypatch, variant, width, depth, heads):
+    torch = pytest.importorskip('torch')
+    from stash_ai.recognition import sapiensid_downloads
+    from stash_ai.recognition.pmpose_network import PMPoseNetwork
+    config = configuration(tmp_path)
+    config.data['sapiensid']['pose']['pmpose_variant'] = variant
+    config.data['models']['download_missing'] = True
+    installs = []
+    monkeypatch.setattr(sapiensid_downloads, 'install', lambda *args: installs.append(args))
+    path = pmpose_pose.assets(config)
+    spec = registry.MODELS[variant]
+    assert path == config.model_dir / f'pmpose_{variant}' / registry.REVISION / f'PMPose-{variant}-1.0.0.pth'
+    assert installs == [(spec.url, path, spec.size, spec.sha256)]
+    assert spec.url.endswith('/PMPose/' + path.name)
+    with torch.device('meta'):
+        model = PMPoseNetwork(spec).eval()
+        assert len(model.backbone.layers) == depth
+        assert model.backbone.layers[0].attn.heads == heads
+        assert model.backbone.pos_embed.shape == (1, 192, width)
+        outputs = model(torch.empty(2, 3, 256, 192))
+        assert [tuple(out.shape) for out in outputs] == [(2, 17, 64, 48)] + [(2, 17)] * 3
