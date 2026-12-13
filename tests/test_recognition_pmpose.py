@@ -127,6 +127,29 @@ def test_invalid_model_outputs_fail_closed(failure):
         pmpose_pose.PMPose(model, device='cpu', batch_size=1).predict(image, [[0, 0, 100, 200]])
 
 
+def test_pmpose_validation_profiles_reduction_and_existing_readback(monkeypatch):
+    from contextlib import contextmanager
+    from stash_ai.recognition import profiling
+    torch = pytest.importorskip('torch')
+    timers = []
+    @contextmanager
+    def observe(name, device):
+        timers.append((name, device))
+        yield
+    monkeypatch.setattr(profiling, 'pipeline_cuda_timing', observe)
+    values = [torch.zeros(1, 17, 64, 48)] + [torch.ones(1, 17) for _ in range(3)]
+    pose = pmpose_pose.PMPose(lambda _: values, device='cpu', batch_size=1)
+    with profiling.pipeline_scope(True):
+        pose._forward([None])
+        values[1][0, 0] = float('inf')
+        with pytest.raises(ValueError, match='non-finite'):
+            pose._forward([None])
+        stages = profiling.pipeline_snapshot()['stages']
+        for key in ('pmpose_output_validation', 'pmpose_validation_readback'):
+            assert stages[key]['calls'] == 2 and stages[key]['errors'] == 1
+    assert timers == [('pmpose_forward', 'cpu'), ('pmpose_validation_reduce', 'cpu')] * 2
+
+
 def test_presence_visibility_and_oks_filter_independently_and_retain_audit_scores():
     from stash_ai.recognition.sapiensid_backend import SapiensIDFaces
     detector = object.__new__(SapiensIDFaces)

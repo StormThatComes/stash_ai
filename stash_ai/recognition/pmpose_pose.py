@@ -280,7 +280,10 @@ class PMPose:
             raise ValueError('PMPose returned malformed heatmaps or probabilities.')
         # One scalar readback validates every output, including both flip views.
         with pipeline_timing('pmpose_output_validation'):
-            valid = torch.stack([(torch.isfinite(v) & (v >= 0) & (v <= 1)).all() for v in output]).all()
-            if not bool(valid):
-                raise ValueError('PMPose returned malformed/non-finite heatmaps or probabilities.')
+            with pipeline_cuda_timing('pmpose_validation_reduce', self.device):
+                valid = torch.stack([(torch.isfinite(v) & (v >= 0) & (v <= 1)).all() for v in output]).all()
+            # This existing host read can also wait for queued forward work.
+            with pipeline_timing('pmpose_validation_readback'):
+                if not bool(valid):
+                    raise ValueError('PMPose returned malformed/non-finite heatmaps or probabilities.')
         return [value.float() for value in output]

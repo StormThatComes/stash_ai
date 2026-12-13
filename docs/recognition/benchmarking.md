@@ -486,3 +486,7 @@ bounds in seconds from a fixed histogram with 16 buckets per doubling,
 rounded up to a microsecond. The profile keeps no per-frame timing history.
 With CUDA sampling enabled, `mask_encode` covers the frame segmenter's
 encode interval, including work enqueued around the forward pass.
+For PMPose, compare sampled device times for `pmpose_forward` and
+`pmpose_validation_reduce` with the host's `pmpose_validation_readback`.
+The latter can include pending model work and is part of
+`pmpose_output_validation`. The timing split adds no scalar transfers.
