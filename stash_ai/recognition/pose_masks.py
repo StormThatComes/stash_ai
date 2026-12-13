@@ -74,12 +74,12 @@ class PoseMasks(RefinedPMPose):
 
 def wrap(pose, config, device):
     from .sam_pose2seg import load
-    from .resident_models import current, Stage
+    from .resident_models import current, MaskStage
     settings=config.data['sapiensid']['pose']
     pose=ConfidencePose(pose)
     refined=None
     if settings['refinement']['enabled']:
-        segmenter = (Stage('pose_segmenter', lambda: load(config, device), device)
+        segmenter = (MaskStage('pose_segmenter', lambda: load(config, device), device, config)
                      if current() is not None else load(config, device))
         refined=PoseMasks(pose,segmenter,settings['refinement'],
             joint_quality=dict(min_keypoint_score=settings['keypoint_score_threshold']),
