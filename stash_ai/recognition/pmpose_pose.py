@@ -98,8 +98,8 @@ def _pipeline(pose, config, device):
     if settings.get('enabled', False):
         from .sam_pose2seg import load as load_segmenter
         from .pose_refinement import RefinedPMPose
-        from .resident_models import current as model_pool,Stage
-        segmenter=(Stage('pmpose_segmenter',lambda:load_segmenter(config,device),device)
+        from .resident_models import current as model_pool, MaskStage
+        segmenter=(MaskStage('pmpose_segmenter',lambda:load_segmenter(config,device),device,config)
                    if model_pool() is not None else load_segmenter(config,device))
         pose_settings = config.data['sapiensid']['pose']
         refined = RefinedPMPose(pose,segmenter,settings,

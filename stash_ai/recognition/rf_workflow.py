@@ -204,8 +204,17 @@ def combine(rows):
     )
 
 
-@pipeline_stage('rf_mask_extraction')
 def extract(workflow, image, roi):
+    source = workflow.refined.segmenter
+    provider = getattr(source, 'cached_proposals', None)
+    if provider is None:
+        return _extract(workflow, image, roi)
+    return provider([image], lambda frames: [_extract(workflow, frame, roi) for frame in frames],
+                    limit=workflow.settings['rf_max_instances'], roi=roi)[0]
+
+
+@pipeline_stage('rf_mask_extraction')
+def _extract(workflow, image, roi):
     with ExitStack() as stack:
         view = stack.enter_context(image.crop(roi)) if roi else image
         source = stack.enter_context(workflow.refined.segmenter.frame(view))

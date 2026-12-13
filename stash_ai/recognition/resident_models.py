@@ -125,6 +125,22 @@ class BatchedPoseStage(Stage):
         self.batch_size = batch_size
 
 
+class MaskStage(Stage):
+    """Resolve RF proposals before acquiring the segmentation model."""
+    def __init__(self, key, loader, device, config):
+        super().__init__(key, loader, device)
+        from .rfdetr_masks import MODELS
+        self.settings = config.data['sapiensid']['pose']['refinement']
+        self.precision = config.data['execution'].get('sam_precision', 'fp32')
+        self.threshold = self.settings.get('min_mask_score')
+        backend = self.settings.get('backend')
+        self.resolution = MODELS[backend][1] if backend in MODELS else None
+
+    def cached_proposals(self, images, calculate, *, limit, roi=None):
+        from .rf_proposal_cache import resolve
+        return resolve(self, images, calculate, limit=limit, roi=roi)
+
+
 class Encoder(Stage):
     def __init__(self,config,loader,device):
         from .encoder_resize import BodyResize
