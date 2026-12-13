@@ -53,10 +53,17 @@ class Batches:
                 logging.getLogger(__name__).warning('Recognition %s CUDA OOM: retrying with batch size %s.',self.kind,self.maximum)
                 from .profiling import pipeline_count
                 pipeline_count('cuda_oom_retries')
+                if self.kind == 'Sapiens Pose':
+                    pipeline_count('sapiens_pose_oom_retries')
             else:
                 from .profiling import pipeline_count
                 key=self.kind.lower().replace(' ','_').replace('-','_')
                 pipeline_count(key+'_batch_'+str(len(batch)))
+                if self.kind == 'Sapiens Pose':
+                    from .profiling import file_profile
+                    capture = file_profile.get()
+                    if capture is not None and capture.sapiens_pose is not None:
+                        capture.sapiens_pose.batch(len(batch), self.maximum, capture.active)
                 histogram = _sizes.get()
                 if histogram is not None:
                     histogram[self.kind, len(batch)] += 1

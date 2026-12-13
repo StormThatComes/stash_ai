@@ -202,6 +202,7 @@ def combine(rows):
     )
 
 
+@pipeline_stage('rf_mask_extraction')
 def extract(workflow, image, roi):
     with ExitStack() as stack:
         view = stack.enter_context(image.crop(roi)) if roi else image

@@ -1,5 +1,5 @@
 """Resumable supplementary inference; one invocation owns all GPU models."""
-from .profiling import pipeline_stage
+from .profiling import file_profile, pipeline_stage
 from functools import cached_property
 from io import BytesIO
 import json
@@ -96,6 +96,10 @@ class PersonCollector:
         # Read only narrow geometry columns; cap each ordered lookup to 64 cues.
         blocks={cue:cue//64 for cue in missing}
         loaded=None
+        capture = file_profile.get()
+        profile = capture.sapiens_pose if capture is not None else None
+        if profile is not None:
+            profile.start_collection(len(missing))
         try:
             with closing(frames,name='close person source frames') as stream:
                 with work('Collect SapiensID evidence', len(missing), unit='cue') as progress:
@@ -122,6 +126,8 @@ class PersonCollector:
                                 rows=lookup[index]
                                 self.collect_records(db,scan,index,image,rows,seconds=cue.start,defer=False,fresh=False)
                                 progress.advance()
+                                if profile is not None:
+                                    profile.advance(queued=bool(self.pose_frames))
             self.flush()
             if reconstruct and shot is not None and shot[0]+1==len(source.cues):
                 from .database import encoded
@@ -140,7 +146,10 @@ class PersonCollector:
             # Only sealed, completely inferred cues enter this buffer. Preserve
             # them even when a later inference fails; never publish partial cues.
             try:self._flush_resume(db)
-            finally:self.resume_rows=None
+            finally:
+                self.resume_rows = None
+                if profile is not None:
+                    profile.end_collection()
         self._finish_enrichment(db, scan, source)
         return len(missing)
 

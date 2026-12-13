@@ -1,5 +1,6 @@
 """Bounded raw neighbour evidence, independent of inference/checkpoint windows."""
 from contextlib import closing
+from .profiling import pipeline_stage
 from .temporal_prompts import capture
 from .prompt_recovery import eligible
 
@@ -13,6 +14,7 @@ def raw_neighbour(owner, model, image, boxes, raw):
     return capture(image, boxes, raw[0], valid)
 
 
+@pipeline_stage('pose_neighbour_context')
 def contexts(owner, frames, predictions, *, neighbours=None):
     result = dict(neighbours or {})
     for (image, boxes), raw in zip(frames, predictions):

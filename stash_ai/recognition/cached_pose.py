@@ -119,5 +119,8 @@ class RawSapiens(Pose):
     def predict_many(self, frames):
         from .sapiens_pose_cache import predict
         from .pose_crop_policy import raw_contract
+        from .profiling import pipeline_count
+        frames = list(frames)
+        pipeline_count('sapiens_pose_requested_crops', sum(len(boxes) for _, boxes in frames))
         key = raw_contract(self.contract, self.context_contract)
-        return predict(list(frames), key, self._calculate)
+        return predict(frames, key, self._calculate)

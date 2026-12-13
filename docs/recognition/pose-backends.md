@@ -1032,9 +1032,13 @@ The verifier and fallback download their pinned models under the normal
 model root on first use and honor the download policy. Their weights can
 increase peak VRAM. Mask-first mode segments one cue at a time. It groups
 initial poses across cues, then batches the admitted rotations in detector
-order. The estimator's crop batch size limits each forward. Increasing the
-batch size does not reduce the number of crops to evaluate. Use
-`rf_rotation: 'off'` to measure the cost of the extra views separately.
+order. With `pose.mask.apply_to.pose_refinement` enabled, supported
+estimators also batch masked second passes across cues in the same window.
+For example, four cues with two eligible people each can fill two Sapiens
+Pose batches of four. The estimator's crop batch size limits each forward.
+Increasing it leaves the number of crops unchanged. Setting
+`rf_rotation: 'off'` disables rotated views and leaves the masked second
+pass available.
 
 Within a detector batch, `execution.gpu.sam_frame_batch_size` limits the
 number of cues held together. Masks, conditioned views and rotation crops
@@ -1058,10 +1062,12 @@ and masks when all inputs are local to the cue. A change to a Kim blur
 threshold alone can then avoid repeating segmentation. Temporal recovery,
 phase inspection and mask tuning still replay their decisions.
 
-To investigate a slow `Collect SapiensID evidence` phase, enable
-`execution.rebuild.profile` and pass `--profile-json` with a new output path
-to `recognition run`. Compare `rf_rotated_pose` with `body_embedding` in the
-stage timings. Under `inference_profile.counts`, compare
+To investigate a slow `Collect SapiensID evidence` phase, pass
+`--profile-json` with a new output path to `recognition run`. With Sapiens
+Pose, compare [batch utilisation and collection windows](benchmarking.md#sapiens-pose-batch-utilisation)
+before and after the slowdown. For other estimators, enable
+`execution.rebuild.profile` to include inference counters.
+Compare `rf_rotated_pose` with `body_embedding` in the stage timings. Under `inference_profile.counts`, compare
 `refinement_retry_jobs_rf_rotation` (requested crops within budget),
 `rf_rotation_batches` (calls to the pose adapter), the estimator batch
 histogram and `inference_pose_hits` (reused final poses). A cached result
@@ -1075,8 +1081,8 @@ by the torso direction.
 
 `rf_rotation_predict` covers the pose adapter inside `rf_rotated_pose`.
 Sapiens Pose reports heatmap selection and padding separately. Host timings
-can include waits for earlier GPU work. For a short CUDA diagnostic, set
-`execution.gpu.profile_every_n_batches: 1` in the execution YAML to collect
+can include waits for earlier GPU work. For a short CUDA diagnostic, enable
+`execution.rebuild.profile` and set `execution.gpu.profile_every_n_batches: 1` in the execution YAML to collect
 device timings under `inference_profile.cuda.stages`. Nested times overlap.
 
 `rf_neighbour_reuses` counts avoided source lookups, and `rf_sam_encodings`

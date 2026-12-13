@@ -72,6 +72,7 @@ class Capture:
         self.closed = False
         self.solver_execution = None
         self.inference_profile = None
+        self.sapiens_pose = None
 
     @staticmethod
     def key(table, name):
@@ -101,6 +102,9 @@ class Capture:
                     self.stages[name].observe(gauges)
             for name in boundaries:
                 self.stages[name].usage.update(delta)
+            pose = self.sapiens_pose
+            if pose is not None:
+                pose.observe(gauges)
         return gauges
 
     def gauge(self, name, value):
@@ -245,6 +249,9 @@ def execute(args, config, action):
                     solver_worker_stages={name: row.document() for name, row in capture.workers.items()})
                 if capture.inference_profile is not None:
                     document['inference_profile'] = capture.inference_profile
+                    if 'sapiens_pose' in capture.inference_profile:
+                        from .sapiens_pose_profile import settings
+                        capture.inference_profile['sapiens_pose']['settings'] = settings(config)
                 if capture.solver_execution is not None:
                     document['solver_execution'] = capture.solver_execution
                 cleanup([partial(output.publish, document)])
