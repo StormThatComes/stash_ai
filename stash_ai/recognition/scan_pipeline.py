@@ -1,6 +1,6 @@
 """Bounded CPU preparation/JPEG work around one caller-owned inference stage."""
 from .encoder_resize import face_filter
-from .profiling import pipeline_bind, pipeline_stage
+from .profiling import pipeline_bind, pipeline_stage, file_stage
 from contextlib import contextmanager
 from contextvars import ContextVar
 from collections import deque
@@ -27,14 +27,23 @@ def shared_workers(workers):
             _executor.reset(token)
 
 
+_PIXEL_TASKS = dict(measure='body_quality', _prepare_job='body_prepare',
+                    prepare='face_prepare', prepare_face='face_prepare',
+                    align='face_align', encode='face_encode', pixels='visibility',
+                    visibility_pixels='visibility')
+
+
 class OwnedFuture(Future):
     """The reservation follows the result until its consumer takes it."""
-    def __init__(self,stage):
+    def __init__(self,stage,function=None):
         super().__init__();self.stage=stage
+        self.task = _PIXEL_TASKS.get(getattr(function, '__name__', ''), 'other')
 
     @pipeline_stage('pixel_result_wait')
     def result(self,timeout=None):
-        try:return super().result(timeout)
+        try:
+            with file_stage('pixel_wait/' + self.task):
+                return super().result(timeout)
         finally:
             if self.done():self.stage.retire(self)
 
@@ -81,7 +90,8 @@ class CpuStage:
     def _call(self, function, image, value, key, cache):
         try:
             from .inference_cache import using
-            with use(self.cancel),using(cache):
+            task = _PIXEL_TASKS.get(getattr(function, '__name__', ''), 'other')
+            with use(self.cancel),using(cache),file_stage('pixel_work/' + task):
                 return function(image, value)
         finally:
             self._release_image(key)
@@ -101,7 +111,7 @@ class CpuStage:
         if not self.can_submit(image,extra=extra):
             raise BufferError('Consume recognition CPU results before submitting another job.')
         key,owned = self._acquire_image(image)
-        future=OwnedFuture(self)
+        future=OwnedFuture(self,function)
         try:
             with self.lock:
                 if self.host is not None:self.host.replace(('pixels',id(self)),self.bytes+extra+4096,required=True)

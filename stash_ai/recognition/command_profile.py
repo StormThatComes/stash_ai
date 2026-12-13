@@ -1,8 +1,10 @@
 """Bounded aggregate profile shared by recognition run and the merge solver."""
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import partial
+from math import ceil
 import os
 from pathlib import Path
 import platform
@@ -14,6 +16,9 @@ from .profile_resources import resources
 
 SAMPLE_SECONDS = 1.0
 MAX_STAGES = 256
+# Pixel tasks alone get a bounded histogram. Sixteen buckets per doubling
+# keep the upper bound within 4.5% for intervals above one microsecond.
+_PIXEL_SECONDS = tuple(1e-6 * 2**(i/16) for i in range(513))
 
 
 @dataclass
@@ -26,6 +31,7 @@ class Stage:
     samples: int = 0
     peaks: dict = field(default_factory=dict)
     usage: Counter = field(default_factory=Counter)
+    pixel_times: Counter = field(default_factory=Counter)
 
     def finish(self, seconds, failed):
         self.calls += 1
@@ -49,6 +55,15 @@ class Stage:
         for key, value in other.peaks.items():
             self.peaks[key] = max(self.peaks.get(key, 0), value)
         self.usage.update(other.usage)
+        self.pixel_times.update(other.pixel_times)
+
+    def percentile_upper(self, percentile):
+        rank = (self.calls * percentile + 99) // 100
+        for index, count in sorted(self.pixel_times.items()):
+            rank -= count
+            if rank <= 0:
+                upper = _PIXEL_SECONDS[index] if index < len(_PIXEL_SECONDS) else self.maximum
+                return ceil(min(upper, self.maximum) * 1e6) / 1e6
 
     def document(self):
         row = dict(calls=self.calls, errors=self.errors, total_s=round(self.seconds, 6))
@@ -59,6 +74,8 @@ class Stage:
             row.update(resource_samples=self.samples, peak=self.peaks)
         if self.usage:
             row['usage'] = {key: round(value, 6) for key, value in self.usage.items()}
+        if self.pixel_times and self.pixel_times.total() == self.calls:
+            row.update(p50_upper_s=self.percentile_upper(50), p95_upper_s=self.percentile_upper(95))
         return row
 
 
@@ -72,6 +89,7 @@ class Capture:
         self.closed = False
         self.solver_execution = None
         self.inference_profile = None
+        self.run_diagnostics = None
         self.sapiens_pose = None
 
     @staticmethod
@@ -151,6 +169,8 @@ class Capture:
                 with self.lock:
                     if not self.closed:
                         row.finish(elapsed, failed)
+                        if key.startswith(('pixel_wait/', 'pixel_work/', 'thread/pixel_work/', 'thread/pixel_wait/')):
+                            row.pixel_times[bisect_left(_PIXEL_SECONDS, elapsed)] += 1
                     self.active[key] -= 1
                     if not self.active[key]:
                         del self.active[key]
@@ -247,6 +267,8 @@ def execute(args, config, action):
                                ('rebuild_workers', 'rebuild_native_threads', 'rebuild_storage', 'scan_cpu_workers')},
                     stages={name: row.document() for name, row in capture.stages.items()},
                     solver_worker_stages={name: row.document() for name, row in capture.workers.items()})
+                if capture.run_diagnostics is not None:
+                    document['run_diagnostics'] = capture.run_diagnostics
                 if capture.inference_profile is not None:
                     document['inference_profile'] = capture.inference_profile
                     if 'sapiens_pose' in capture.inference_profile:

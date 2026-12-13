@@ -469,3 +469,24 @@ for size in (8, 64):
                      workers=(1, 8, 16, 20), repeats=3)
         print(json.dumps(result))
 ```
+
+### Run diagnostics in the portable profile
+
+With `run --profile-json`, the optional `run_diagnostics` section contains
+aggregate outcome counts, known rejection reasons (other values are grouped),
+rebuild modes and SHA-256 fingerprints of effective settings and recognition
+Python sources. With `execution.rebuild.profile` enabled, it also includes
+the coordinator's rebuild profile, including CPU work, SQL execution and
+lazy fetch timings. No SQL statements or per-observation records are exported.
+
+Compare `pixel_wait/*` against `thread/pixel_work/*` and the three hybrid
+subphases against their parent stage. Nested times and I/O deltas overlap.
+For pixel tasks, `p50_upper_s` and `p95_upper_s` give approximate upper
+bounds in seconds from a fixed histogram with 16 buckets per doubling,
+rounded up to a microsecond. The profile keeps no per-frame timing history.
+With CUDA sampling enabled, `mask_encode` covers the frame segmenter's
+encode interval, including work enqueued around the forward pass.
+For PMPose, compare sampled device times for `pmpose_forward` and
+`pmpose_validation_reduce` with the host's `pmpose_validation_readback`.
+The latter can include pending model work and is part of
+`pmpose_output_validation`. The timing split adds no scalar transfers.

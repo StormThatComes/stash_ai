@@ -313,14 +313,19 @@ def report(db,config,scope,namespace,*,focus=None,compact=False):
 
 
 def catalogue(db, config, scope, namespace):
+    from .profiling import file_stage, count
     from .evidence_pixels import alias_scope
     from .run_cache import current, database_key, MISSING
     from .config import digest, plain
     cache=current();generation=database_key(db)
     key=('hybrid-catalogue',generation,scope,namespace,digest(plain(config.data)))
     found=cache.get(key) if generation is not None else MISSING
-    if found is not MISSING:return found
-    with alias_scope(db,scope,namespace,budget=config.data['sapiensid']['execution']['reference_bytes']):
+    if found is not MISSING:
+        count('hybrid_catalogue_hits')
+        return found
+    count('hybrid_catalogue_misses')
+    with file_stage('Build hybrid catalogue', boundary=True), alias_scope(
+            db,scope,namespace,budget=config.data['sapiensid']['execution']['reference_bytes']):
         found=_catalogue(db, config, scope, namespace)
     size=0
     for item in found:
