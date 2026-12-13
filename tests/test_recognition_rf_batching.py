@@ -340,3 +340,67 @@ def test_sam_reuses_features_only_within_one_cue_and_cleans_up_on_error(fail):
                 assert all(record['rf_sam'] and record['mask_valid'] for record in row[3])
         assert not hasattr(a, '_rf_state') and not hasattr(b, '_rf_state')
         assert events == ['encode', 'decode', 'decode', 'reset'] * (1 if fail else 2)
+
+
+@pytest.mark.parametrize(('batch_size', 'expected_batches'), [(3, [3, 3, 2]), (4, [4, 4]), (8, [8])])
+@pytest.mark.parametrize('rotation', ['off', 'targeted'])
+def test_mask_first_batches_the_masked_pose_pass_across_cues(batch_size, expected_batches, rotation):
+    from stash_ai.recognition.pose_masks import ConfidencePose, PoseMasks
+    from stash_ai.recognition.rf_workflow import wrap
+
+    class Raw(PixelPose):
+        def predict_many(self, frames):
+            return [row[:2] for row in super().predict_many(frames)]
+
+    def make():
+        raw = Raw()
+        raw.batch_size = batch_size
+        pose = ConfidencePose(raw)
+        proposals = [(2, mask(), .99), (3, mask(60, 100), .99)]
+        base = pipeline(proposals, pose=pose, rf_rotation=rotation, pose_second_pass=True,
+                        mask_keypoint_filtering=True, min_keypoint_score=.45, min_presence=0., min_visibility=0.)
+        owner = PoseMasks(pose, base.refined.segmenter, base.settings)
+        return wrap(DeduplicatedPMPose(pose, dedup(), owner), owner, None, 'cpu'), raw
+
+    # Both people have full skeletons. Slight overlap prevents the shortcut
+    # for isolated people, so every cue needs two more masked pose inputs.
+    with ExitStack() as stack:
+        frames = [(stack.enter_context(Image.new('RGB', (160, 100), (v, 0, 0))),
+                   [[20, 10, 62, 90], [60, 10, 100, 90]]) for v in (0, 20, 40, 60)]
+        scalar, _ = make()
+        expected = [scalar.predict(*frame) for frame in frames]
+        model, raw = make()
+        result = model.predict_many(frames)
+        assert [n for _, n in raw.calls] == [8, *expected_batches]
+        for (image, _), actual, reference in zip(frames, result, expected, strict=True):
+            compare(actual, reference)
+            assert all(record['status'] == 'refined' for record in actual[3])
+            assert not hasattr(image, '_rf_state')
+
+
+def test_rf_masked_pass_failure_cleans_window_and_drops_pending_jobs():
+    from tests.test_recognition_profile3_batching import BatchedPose
+
+    class Flaky(BatchedPose):
+        batch_size = 4
+        fail = True
+
+        def predict_many(self, frames):
+            if self.fail and frames and len(frames[0]) == 3:
+                self.fail = False
+                raise RuntimeError('masked pose failed')
+            return super().predict_many(frames)
+
+    raw = Flaky()
+    model = pipeline([(2, mask(), .99), (3, mask(60, 100), .99)], pose=raw, rf_rotation='off',
+                     pose_second_pass=True, min_presence=0., min_visibility=0.)
+    with ExitStack() as stack:
+        frames = [(stack.enter_context(Image.new('RGB', (160, 100))),
+                   [[20, 10, 62, 90], [60, 10, 100, 90]]) for _ in range(2)]
+        with pytest.raises(RuntimeError, match='masked pose failed'):
+            model.predict_many(frames)
+        assert all(not hasattr(image, '_rf_state') for image, _ in frames)
+        assert model.refined.segmenter.masks is None
+        raw.calls.clear()
+        assert len(model.predict_many(frames)) == 2
+        assert raw.calls == [('first', 4), ('masked_batch', 4)]

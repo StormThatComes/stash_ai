@@ -7,8 +7,19 @@ def refine_many(owner, frames, predictions):
         raise ValueError('PMPose refinement requires one prediction per frame.')
     if frames and getattr(frames[0][0], '_rf_state', None) is not None:
         from .rf_selection import finish
-        return [finish(image._rf_state, owner, image, bounds, prediction)
-                for (image, bounds), prediction in zip(frames, predictions)]
+        # The RF workflow already bounds this window by frames and queue bytes.
+        # Keep scalar adapters and mask-only runs on their original path.
+        if (len(frames) == 1 or not owner.requires_second_pass
+                or not getattr(owner.pose, 'supports_masked_batches', False)):
+            return [finish(image._rf_state, owner, image, bounds, prediction)
+                    for (image, bounds), prediction in zip(frames, predictions)]
+        defer, second_pass = _masked_batches(owner)
+        results = [finish(image._rf_state, owner, image, bounds, prediction, defer=defer)
+                   for (image, bounds), prediction in zip(frames, predictions)]
+        second_pass()
+        for (image, bounds), original, result in zip(frames, predictions, results):
+            owner.finish_maskless(image, bounds, original, result[:3], result[3])
+        return results
     if not callable(getattr(owner.segmenter, 'predict_frames', None)):
         return [owner.refine(image, bounds, prediction) for (image,bounds),prediction in zip(frames,predictions)]
     results, window, charge = [], [], 0
@@ -48,41 +59,7 @@ def refine_many(owner, frames, predictions):
         if len(masks) != len(requests):
             raise ValueError('SAM returned an invalid refinement frame count.')
         by_frame = dict(zip(positions,masks))
-        pending, people = [], 0
-
-        def second_pass():
-            nonlocal people
-            if not pending:
-                return
-            if not getattr(owner,'requires_second_pass',True) or not getattr(owner.pose,'supports_masked_batches',False):
-                for image,jobs,result,records,original in pending:
-                    owner._second_pass(image,jobs,result,records,original)
-                pending.clear();people=0
-                return
-            with pipeline_timing('pmpose_masked_second_pass'):
-                predicted = owner.pose.predict_many([(image,[box for _,box,_,_ in jobs],
-                    owner.masked_inputs(image,jobs,original)) for image,jobs,_,_,original in pending])
-                if len(predicted) != len(pending):
-                    raise ValueError('PMPose returned an invalid masked frame count.')
-                for (image,jobs,result,records,original),prediction in zip(pending,predicted):
-                    from . import detection_phases as phases
-                    phases.masked_pose(image, jobs, prediction)
-                    owner._apply_second_pass(jobs,result,records,original,prediction)
-                    phases.refined_pose(image, 'After refinement acceptance / joint fusion', result, records)
-            pipeline_count('pmpose_second_pass_people',people)
-            pipeline_count('pmpose_second_pass_batches')
-            pipeline_max('pmpose_second_pass_batch_max',people)
-            pending.clear(); people=0
-
-        def defer(image,jobs,result,records,original):
-            nonlocal people
-            offset=0
-            while offset<len(jobs):
-                take=min(owner.pose.batch_size-people,len(jobs)-offset)
-                pending.append((image,jobs[offset:offset+take],result,records,original))
-                people+=take;offset+=take
-                if people>=owner.pose.batch_size:
-                    second_pass()
+        defer, second_pass = _masked_batches(owner)
 
         for position,(((image,bounds),prediction,_,_),plan) in enumerate(zip(window,plans)):
             values=by_frame.pop(position,[])
@@ -112,3 +89,44 @@ def refine_many(owner, frames, predictions):
             window.append((frame,prediction,index,amount));charge+=amount
     flush()
     return results
+
+
+def _masked_batches(owner):
+    """Share one bounded second-pass queue across a prepared mask window."""
+    pending, people = [], 0
+
+    def second_pass():
+        nonlocal people
+        if not pending:
+            return
+        if not getattr(owner,'requires_second_pass',True) or not getattr(owner.pose,'supports_masked_batches',False):
+            for image,jobs,result,records,original in pending:
+                owner._second_pass(image,jobs,result,records,original)
+            pending.clear();people=0
+            return
+        with pipeline_timing('pmpose_masked_second_pass'):
+            predicted = owner.pose.predict_many([(image,[box for _,box,_,_ in jobs],
+                owner.masked_inputs(image,jobs,original)) for image,jobs,_,_,original in pending])
+            if len(predicted) != len(pending):
+                raise ValueError('PMPose returned an invalid masked frame count.')
+            for (image,jobs,result,records,original),prediction in zip(pending,predicted):
+                from . import detection_phases as phases
+                phases.masked_pose(image, jobs, prediction)
+                owner._apply_second_pass(jobs,result,records,original,prediction)
+                phases.refined_pose(image, 'After refinement acceptance / joint fusion', result, records)
+        pipeline_count('pmpose_second_pass_people',people)
+        pipeline_count('pmpose_second_pass_batches')
+        pipeline_max('pmpose_second_pass_batch_max',people)
+        pending.clear(); people=0
+
+    def defer(image,jobs,result,records,original):
+        nonlocal people
+        offset=0
+        while offset<len(jobs):
+            take=min(owner.pose.batch_size-people,len(jobs)-offset)
+            pending.append((image,jobs[offset:offset+take],result,records,original))
+            people+=take;offset+=take
+            if people>=owner.pose.batch_size:
+                second_pass()
+
+    return defer, second_pass

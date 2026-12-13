@@ -7,7 +7,7 @@ from .mask_cleanup import inside
 from .refinement_budget import budget
 
 
-def finish(state, owner, image, bounds, prediction):
+def finish(state, owner, image, bounds, prediction, *, defer=None):
     plan = owner._plan(bounds, prediction, image)
     _, records, cores, jobs = plan
     planned = {i for i, *_ in jobs}
@@ -44,7 +44,7 @@ def finish(state, owner, image, bounds, prediction):
         jobs.append((i, np.empty(0, dtype=np.intp), foreign))
     selected = owner.candidates(image, bounds, prediction, plan, None, decoder=Decoder(state))
     with state.prompts(selected) as masks:
-        return owner.refine(image, bounds, prediction, plan=plan, selected=masks)
+        return owner.refine(image, bounds, prediction, plan=plan, selected=masks, defer=defer)
 
 
 class Decoder:

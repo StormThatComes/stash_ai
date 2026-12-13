@@ -1032,9 +1032,13 @@ The verifier and fallback download their pinned models under the normal
 model root on first use and honor the download policy. Their weights can
 increase peak VRAM. Mask-first mode segments one cue at a time. It groups
 initial poses across cues, then batches the admitted rotations in detector
-order. The estimator's crop batch size limits each forward. Increasing the
-batch size does not reduce the number of crops to evaluate. Use
-`rf_rotation: 'off'` to measure the cost of the extra views separately.
+order. With `pose.mask.apply_to.pose_refinement` enabled, supported
+estimators also batch masked second passes across cues in the same window.
+For example, four cues with two eligible people each can fill two Sapiens
+Pose batches of four. The estimator's crop batch size limits each forward.
+Increasing it leaves the number of crops unchanged. Setting
+`rf_rotation: 'off'` disables rotated views and leaves the masked second
+pass available.
 
 Within a detector batch, `execution.gpu.sam_frame_batch_size` limits the
 number of cues held together. Masks, conditioned views and rotation crops
