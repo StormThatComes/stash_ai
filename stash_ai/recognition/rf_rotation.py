@@ -9,7 +9,7 @@ from PIL import Image
 from . import detection_phases as phases
 from . import limb_selection
 from .mask_cleanup import inside
-from .profiling import pipeline_count, pipeline_stage
+from .profiling import pipeline_count, pipeline_stage, pipeline_timing
 from .refinement_budget import budget
 from .rf_instances import assignment
 from .temporal_prompts import TORSO, borrow
@@ -33,6 +33,48 @@ def references(bounds, matches, xy, margin):
     return {i: xy[j] for i, j, _ in assignment(costs, margin)}
 
 
+def _mask_roll(mask):
+    """The long axis of a silhouette has two possible directions."""
+    if mask is not None:
+        y, x = np.nonzero(mask)
+        if len(x) >= 3:
+            values, vectors = np.linalg.eigh(np.cov([x, y]))
+            if values[1] > 1.5 * values[0]:
+                u, v = vectors[:, -1]
+                return round(math.degrees(math.atan2(-u, v)))
+    return None
+
+
+def _targeted(box, xy, supported, mask, others, trusted):
+    """Choose one signed torso correction, or at most two ambiguous views."""
+    if trusted:
+        own = supported.copy()
+        for rival in others:
+            own &= ~inside(rival.mask, xy)
+        # A shoulder and the opposite hip alone can suggest a false tilt.
+        sides = [xy[hip] - xy[shoulder] for shoulder, hip in ((5, 11), (6, 12))
+                 if own[shoulder] and own[hip]]
+        # Reject collapsed pairs and opposite directions before averaging.
+        if sides and np.dot(sides[0], sides[-1]) > 0:
+            dx, dy = np.mean(sides, axis=0)
+            pipeline_count('rf_rotation_targeted_torso')
+            roll = round(math.degrees(math.atan2(-dx, dy)))
+            # Compare at the same whole-degree precision used for the warp.
+            if abs(roll) < 45:
+                pipeline_count('rf_rotation_targeted_upright')
+                return []
+            return [roll % 360]
+
+    roll = _mask_roll(mask)
+    if roll is not None:
+        pipeline_count('rf_rotation_targeted_mask')
+        # Canonical ordering makes the retry budget independent of eigenvector sign.
+        axis = roll % 180
+        return [a for a in (axis, axis + 180) if 45 <= a <= 315]
+    pipeline_count('rf_rotation_targeted_box')
+    return [90, 270] if box[2] - box[0] >= box[3] - box[1] else [180]
+
+
 def angles(mode, xy, supported, mask):
     if mode == 'off':
         return []
@@ -42,14 +84,8 @@ def angles(mode, xy, supported, mask):
         if shoulders and hips:
             vector = xy[hips].mean(axis=0) - xy[shoulders].mean(axis=0)
             result.append(round(math.degrees(math.atan2(-vector[0], vector[1]))))
-        elif mask is not None:
-            y, x = np.nonzero(mask)
-            if len(x) >= 3:
-                values, vectors = np.linalg.eigh(np.cov([x, y]))
-                if values[1] > 1.5 * values[0]:
-                    u, v = vectors[:, -1]
-                    roll = round(math.degrees(math.atan2(-u, v)))
-                    result.extend([roll, roll + 180])
+        elif (roll := _mask_roll(mask)) is not None:
+            result.extend([roll, roll + 180])
     result.extend((90, 270, 180))
     if mode == 'all':
         result.extend((45, -45))
@@ -96,7 +132,8 @@ def _batch(pose, jobs):
                 rgb = cv2.warpAffine(np.asarray(crop), matrix, size, borderValue=(255, 255, 255))
             view = stack.enter_context(closing(Image.fromarray(rgb)))
             frames.append((view, [(0, 0, *size)]))
-        predictions = pose.predict_many(frames)
+        with pipeline_timing('rf_rotation_predict'):
+            predictions = pose.predict_many(frames)
         pipeline_count('rf_rotation_batches')
         return [_restore(row, box, matrix)
                 for row, (_, box, matrix, _) in zip(predictions, jobs, strict=True)]
@@ -235,17 +272,30 @@ def plan(image, box, i, raw, target, others, reference, settings, temporal, trac
     trace['angle'] = 0
     xy = raw[0][0]
     inverted = any(supported[a] and supported[b] and xy[a, 1] > xy[b, 1] for a, b in ((5, 11), (6, 12)))
-    if (
-        baseline['supported'] >= settings['rf_min_joints']
-        and not baseline['foreign']
-        and not inverted
-        and not trace.get('copied_core')
-        and baseline['disputed'] <= baseline['verified']
-        and box[2] - box[0] < box[3] - box[1]
-    ):
+    mode = settings['rf_rotation']
+    if mode == 'off':
         return []
+    reasons = dict(
+        low_support=baseline['supported'] < settings['rf_min_joints'],
+        foreign=baseline['foreign'] > 0,
+        inverted=inverted,
+        copied=bool(trace.get('copied_core')),
+        disputed=baseline['disputed'] > baseline['verified'],
+        wide=box[2] - box[0] >= box[3] - box[1],
+    )
+    if not any(reasons.values()):
+        return []
+    pipeline_count('rf_rotation_candidates')
+    for reason, active in reasons.items():
+        if active:
+            pipeline_count('rf_rotation_trigger_' + reason)
+    if mode == 'targeted':
+        trusted = not (reasons['copied'] or reasons['disputed'])
+        proposed = _targeted(box, xy, supported, mask, others, trusted)
+    else:
+        proposed = angles(mode, xy, supported, mask)
     trials = []
-    for angle in angles(settings['rf_rotation'], xy, supported, mask):
+    for angle in proposed:
         if not budget(image, settings).admit('rf_rotation', record=trace):
             break
         trials.append(angle)
@@ -273,6 +323,10 @@ def choose(pose, image, view, box, i, raw, target, others, reference, settings, 
         views[angle] = limb_selection.View(candidate, adjacent=tuple(stats['adjacent_limbs']))
         if stats['quality'] > best['quality']:
             best, result, trace['angle'] = stats, candidate, angle
+    if len(trace['variants']) > 1:
+        pipeline_count('rf_rotation_evaluated_people')
+        if trace['angle']:
+            pipeline_count('rf_rotation_selected_people')
     overrides = limb_selection.select(views, trace['angle'], box, mask, settings, rivals=others, reference=reference)
     if not overrides:
         return result

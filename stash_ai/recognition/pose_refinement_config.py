@@ -8,6 +8,8 @@ LEGACY_CLEANUP = dict(min_island_pixels=4, min_island_fraction=.001,
                       min_limb_foreign_distance_pixels=3., min_foreign_island_points=2)
 
 
+RF_ROTATIONS = ('off', 'targeted', 'quarter', 'adaptive', 'all')
+
 RF_DEFAULTS = dict(
     rf_mask_first=False, rf_soft_masks=True, rf_match_margin=.08, rf_min_coverage=.65,
     rf_pixel_margin=.15, rf_background=.75, rf_rival=.15, rf_mask_dedup=True,
@@ -42,8 +44,8 @@ def validate(pose):
     for name, value in RF_DEFAULTS.items():
         if isinstance(value, bool) and type(settings[name]) is not bool:
             raise ValueError(prefix + name + ' must be boolean.')
-    if settings['rf_rotation'] not in ('off', 'quarter', 'adaptive', 'all'):
-        raise ValueError(prefix + 'rf_rotation must be off, quarter, adaptive or all.')
+    if settings['rf_rotation'] not in RF_ROTATIONS:
+        raise ValueError(prefix + 'rf_rotation must be one of ' + ', '.join(RF_ROTATIONS) + '.')
     if settings['enabled'] and settings['rf_mask_first']:
         if settings['backend'] not in RF_BACKENDS or pose['backend'] not in ('pmpose','sapiens','vitpose_plus_large'):
             raise ValueError('pose.mask.rf_mask_first requires RF-DETR-Seg and a top-down pose estimator.')
