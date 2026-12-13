@@ -10,7 +10,7 @@ from .resource_errors import ResourceLimit
 from collections import defaultdict
 import numpy as np
 from .database import encoded
-from .hybrid_evidence import catalogue, scores
+from .hybrid_evidence import catalogue
 from .person_signal import contract
 from .clustering import Group, co_presence_allows, vector, matching_policy
 from .independent_evidence import Votes
@@ -50,7 +50,7 @@ def _recover(database, selected, config, claims, *, births=()):
                 yield row,vector(row)
     from contextlib import closing
     with closing(QueryIndex(banks,config.data['sapiensid']['execution']['reference_bytes'])) as index:
-        for row,face,candidates in index.batch(queries(),settings['face_floor']):
+        for row,face,candidates in index.scored(queries(), settings['face_floor'], births):
             body=np.frombuffer(row['body'],dtype='<f4') if row['body'] is not None else None
             if body is not None and (body.shape!=(4096,) or not np.isfinite(body).all() or abs(float(np.linalg.norm(body))-1)>.001):
                 raise ValueError('Invalid retained SapiensID query feature.')
@@ -59,9 +59,7 @@ def _recover(database, selected, config, claims, *, births=()):
             body_batch=np.asarray([body],dtype='float64') if body is not None else None
             if observe is not None:
                 observe(row,face_batch,body_batch)
-            for identity,group,bodies,faces in candidates:
-                if identity.person in births:continue
-                f=scores(face_batch,faces)
+            for (identity,group,bodies,faces), f in candidates:
                 if f is None or f['minimum']<settings['face_floor']:continue
                 admissible=(not identity.guard_face_missing and f['minimum']>=config.data['clustering']['cohesion_threshold'] and f['mean']>=config.data['recognition']['match_threshold'])
                 minimums['face', identity.person, id(group)] = f['minimum']
