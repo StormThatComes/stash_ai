@@ -235,6 +235,30 @@ def test_run_diagnostics_export_aggregates_without_private_context(tmp_path, mon
     assert run['rebuild_profile']['sql'] and run['rebuild_profile']['sql_fetch']
     assert run['rebuild_profile']['environment']['sqlite']
     assert _reasons({'private-name': 2, 'http://example': 1, 'face_pose': 3}) == {'other': 3, 'face_pose': 3}
+    known = dict(person_face_association_unavailable=1, person_pixels=2, person_keypoints=3,
+                 person_overlap=4, face_kim_blur_unavailable=5, face_detection_score=6,
+                 face_texture_sharpness=7, person_edge_width_px=8, face_blurred=9)
+    assert _reasons(known) == known
     assert str(tmp_path) not in path.read_text() and 'http://' not in path.read_text()
-    assert any(name.startswith('pixel_wait/') for name in data['stages'])
+    assert any(name.startswith('pixel_wait/') and 'p95_upper_s' in row for name, row in data['stages'].items())
     assert path.stat().st_size < 1_000_000
+
+
+def test_bounded_pixel_percentiles_merge_and_leave_unrelated_stages_unchanged(monkeypatch):
+    clock = [0.]
+    monkeypatch.setattr(profile, 'perf_counter', lambda: clock[0])
+    combined = profile.Capture(Probe())
+    for start in (0, 10):
+        capture = profile.Capture(Probe())
+        for i in range(start, start+10):
+            with capture.stage('pixel_wait/body_prepare'):
+                clock[0] += (i+1) / 1000
+        combined.merge_worker(capture.stages)
+    stage = combined.workers['pixel_wait/body_prepare']
+    row = stage.document()
+    assert .010 <= row['p50_upper_s'] <= .01046
+    assert .019 <= row['p95_upper_s'] <= .01987
+    assert stage.pixel_times.total() == 20
+    with capture.stage('unrelated'):
+        clock[0] += 1.
+    assert 'p50_upper_s' not in capture.stages['unrelated'].document()

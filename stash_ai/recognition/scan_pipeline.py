@@ -27,7 +27,8 @@ def shared_workers(workers):
             _executor.reset(token)
 
 
-_PIXEL_TASKS = dict(measure='body_quality', prepare='face_prepare', prepare_face='face_prepare',
+_PIXEL_TASKS = dict(measure='body_quality', _prepare_job='body_prepare',
+                    prepare='face_prepare', prepare_face='face_prepare',
                     align='face_align', encode='face_encode', pixels='visibility',
                     visibility_pixels='visibility')
 

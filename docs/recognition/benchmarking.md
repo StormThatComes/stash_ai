@@ -481,5 +481,8 @@ lazy fetch timings. No SQL statements or per-observation records are exported.
 
 Compare `pixel_wait/*` against `thread/pixel_work/*` and the three hybrid
 subphases against their parent stage. Nested times and I/O deltas overlap.
+For pixel tasks, `p50_upper_s` and `p95_upper_s` give approximate upper
+bounds in seconds from a fixed histogram with 16 buckets per doubling,
+rounded up to a microsecond. The profile keeps no per-frame timing history.
 With CUDA sampling enabled, `mask_encode` covers the frame segmenter's
 encode interval, including work enqueued around the forward pass.

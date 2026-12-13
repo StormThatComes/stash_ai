@@ -11,13 +11,20 @@ from .profiling import file_profile
 # arbitrary database strings as safe keys in a portable diagnostics file.
 REASONS = frozenset("""
     unavailable face_landmarks_invalid face_too_small face_incomplete face_pose
-    face_visibility face_occluded face_blur face_sharpness face_quality
+    face_visibility face_occluded face_blur face_blurred face_quality
+    face_detection_score face_visibility_unmeasurable face_visibility_unavailable
+    face_landmarks_mixed_people face_between_confirmed_heads contact_head_owner_conflict
+    person_pixels person_keypoints person_overlap person_sharpness_mask_unavailable
+    person_face_association_unavailable person_face_association_ambiguous
     person_mask_conflict person_too_small person_sharpness person_blur
     unconfirmed_contact_face insufficient_head_points insufficient_torso_points
-    face_kim_motion face_kim_defocus face_kim_blur face_kim_unavailable
-    person_kim_motion person_kim_defocus person_kim_blur person_kim_unavailable
-    body_kim_motion body_kim_defocus body_kim_blur body_kim_unavailable
-""".split())
+""".split()) | frozenset(
+    prefix + '_' + metric
+    for prefix in ('face', 'person', 'body')
+    for metric in ('sharpness', 'focus_sharpness', 'motion_sharpness', 'directional_sharpness',
+                   'regional_sharpness', 'texture_sharpness', 'detail_evidence_missing', 'edge_width_px',
+                   'kim_motion', 'kim_defocus', 'kim_blur', 'kim_blur_unavailable', 'kim_unavailable')
+)
 
 
 def _reasons(values):

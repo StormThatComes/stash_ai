@@ -174,7 +174,9 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
     from .body_overlap import cue_masks
     masks = prepared_masks[0] if captured is not None and prepared_masks else cue_masks(people)
     if captured is None and len(people)>1 and config.data['execution']['scan_cpu_workers']>1:
-        measurements=list(pipeline.stage.ordered(lambda pixels,person:quality(pixels,person,people,settings,resize,masks=masks),image,people,extra=16384))
+        def measure(pixels, person):
+            return quality(pixels,person,people,settings,resize,masks=masks)
+        measurements=list(pipeline.stage.ordered(measure,image,people,extra=16384))
     elif captured is None:measurements=[quality(image,person,people,settings,resize,masks=masks) for person in people]
     if people and image is not None:
         from .body_perspectives import frame_signature, orientation
