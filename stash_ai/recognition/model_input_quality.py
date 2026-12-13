@@ -1,4 +1,5 @@
 """Sharpness in encoder coordinates, with conservative resampled mask support."""
+from functools import lru_cache
 import numpy as np
 
 from .encoder_resize import BodyResize, warp_face
@@ -169,6 +170,17 @@ def body_edge_luminance(image, resize, gray, masked_input):
     return body_luminance(preprocess(image, resize)[0]).numpy()
 
 
+@lru_cache(maxsize=8)
+def _real_footprint(height, width, resize):
+    """Only real-vs-padding support is independent of foreground pixels."""
+    import torch
+    from .sapiensid_v1 import square_resize
+    ones = torch.ones((1, height, width), dtype=torch.float32, device='cpu')
+    valid = square_resize(ones, fill=0, resize=resize, support=True)[0].numpy() >= 1-1e-6
+    valid.flags.writeable = False
+    return valid
+
+
 def _body_edges(image, mask, encoder_mask, resize, pixels, support, recipe):
     import torch
     from .body_edge_width import empty, measure
@@ -179,7 +191,7 @@ def _body_edges(image, mask, encoder_mask, resize, pixels, support, recipe):
         return dict(method=BODY_EDGE_METHOD, interior=empty('mask_unavailable'), outline=empty('mask_unavailable'))
     source_mask = torch.from_numpy(np.array(mask, dtype=np.float32))[None]
     silhouette = square_resize(source_mask, fill=0, resize=resize)[0].numpy() >= .5
-    footprint = square_resize(torch.ones_like(source_mask), fill=0, resize=resize, support=True)[0].numpy() >= 1-1e-6
+    footprint = _real_footprint(*source_mask.shape[1:], resize)
     raw = body_edge_luminance(image, resize, pixels, encoder_mask is not None)
     evidence, marks = measure(raw, support, footprint, silhouette)
     recipe['body_edges'] = edge_recipe(raw, marks)

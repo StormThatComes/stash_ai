@@ -20,6 +20,8 @@ class PersonCollector:
         self.deferred_bytes = 0
         self.pose_frames = []
         self.pose_bytes = 0
+        self.quality_batch = None
+        self.quality_bytes = 0
         self.resume_rows=None
         self.resume_bytes=self.resume_cues=0
         self.context_source = None
@@ -41,6 +43,7 @@ class PersonCollector:
     def close(self):
         self.deferred = None
         self.deferred_bytes = 0
+        self._release_quality()
         self._close_pose_frames()
         resources = [('stop person preparation', self.pipeline), ('close person model', self.model)]
         self.pipeline = self.model = None
@@ -142,6 +145,10 @@ class PersonCollector:
                                    "WHERE scan=? AND cue>=? AND cue<? AND json_extract(quality,'$.quality.view_shot') IS NOT ? "
                                    "AND contract=?",(*args,self.body_contract))
                     db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)',('cue-view-shots:'+scan,encoded(shots)))
+        except BaseException:
+            if self.quality_batch is not None or self.pose_frames:
+                self.abort()
+            raise
         finally:
             # Only sealed, completely inferred cues enter this buffer. Preserve
             # them even when a later inference fails; never publish partial cues.
@@ -175,18 +182,23 @@ class PersonCollector:
         # must acquire a fresh owner, even if closing this owner also fails.
         resources=[('abort person preparation',self.pipeline),('close failed person model',self.model)]
         self.pipeline=self.model=None
-        cleanup([('release queued pose frames',self._close_pose_frames),
+        cleanup([('release pending quality frames',self._release_quality),
+                 ('release queued pose frames',self._close_pose_frames),
                  *[(name,resource.close) for name,resource in resources if resource is not None]])
 
     def flush(self):
         try:
             self._flush_pose()
+            self._finish_quality()
             if self.pipeline is not None:self.pipeline.flush()
         except BaseException:
             self.abort();raise
 
     def collect_frame(self,db,scan,index,image,*,seconds=0.):
-        try:return self._collect_frame(db,scan,index,image,seconds=seconds)
+        try:
+            self._flush_pose()
+            self._finish_quality()
+            return self._collect_frame(db,scan,index,image,seconds=seconds)
         except BaseException:
             self.abort();raise
 
@@ -203,6 +215,8 @@ class PersonCollector:
                     size = image.width*image.height*3+4096
                     limit = self.config.data['execution']['scan_queue_bytes']//4
                     if self.pose_frames and self.pose_bytes+size > limit:self._flush_pose()
+                    if self.quality_bytes + self.pose_bytes + size > limit:
+                        self._finish_quality()
                     if size <= limit:
                         from .frame_ownership import Lease
                         lease = frame_owner.retain(image) if frame_owner is not None else Lease(image.copy())
@@ -216,6 +230,7 @@ class PersonCollector:
                         if len(self.pose_frames) >= self.config.data['sapiensid']['pose']['batch_size']:
                             self._flush_pose()
                         return
+            self._finish_quality()
             return self._collect_frame(db,scan,index,image,rows=rows,fresh=fresh,seconds=seconds)
         except BaseException:
             self.abort();raise
@@ -233,6 +248,7 @@ class PersonCollector:
                     done = not fresh and db.execute('SELECT 1 FROM body_cues WHERE scan=? AND contract=? AND cue=?',
                                                    (scan,self.body_contract,cue)).fetchone()
                     if done:
+                        self._finish_quality()
                         with db:
                             repair_projections(db,self.config,scan,cue=cue)
                     else:
@@ -247,6 +263,9 @@ class PersonCollector:
             frames = [(image, [checked_detection(json.loads(r['geometry'])) for r in rows])
                       for _, _, _, image, rows, _, _, _ in self.pose_frames]
             self.model.detect_many(frames)
+            # Only the owner runs models and records cues. Consume all CPU
+            # results for the previous window before activating these frames.
+            self._finish_quality()
             from .body_observations import enabled
             if enabled(self.config) and all(frame[6] for frame in self.pose_frames):
                 self._collect_body_batch()
@@ -257,7 +276,7 @@ class PersonCollector:
             self._close_pose_frames()
 
     def _collect_body_batch(self):
-        from .body_collection import collect, quality
+        from .body_collection import quality
         resize = BodyResize.from_data(self.config.data)
         settings = self.config.data['sapiensid']['collection']
         frames = []
@@ -272,18 +291,52 @@ class PersonCollector:
         def measure(image, task):
             index, person, people = task
             return index, quality(image, person, people, settings, resize, masks=masks[index])
-        measured = [[] for _ in frames]
-        with closing(self.pipeline.stage.ordered_frames(measure, jobs, extra=16384), name='close body quality') as stream:
-            for index, value in stream:
+        from collections import deque
+        measured, pending = [[] for _ in frames], deque()
+        stage = self.pipeline.stage
+        for image, task in jobs:
+            while pending and (len(pending) >= 2 * stage.workers or not stage.can_submit(image, extra=16384)):
+                index, value = pending.popleft().result()
                 measured[index].append(value)
-        for frame, values, frame_masks in zip(frames, measured, masks):
-            db, scan, cue, image, rows, seconds, faces, people, matches = frame
-            collect(self.pipeline, db, self.model, self.config, scan, cue, seconds, image, rows, faces,
-                    expected=self.body_contract, captured=(people, matches, values, frame_masks))
+            if stage.can_submit(image, extra=16384):
+                pending.append(stage.submit(measure, image, task, extra=16384))
+            else:
+                index, value = measure(image, task)
+                measured[index].append(value)
+        # Transfer frame leases to a single bounded window. CpuStage owns
+        # independent worker copies and handles cancellation on failure.
+        self.quality_batch = (self.pose_frames, frames, masks, measured, pending)
+        self.quality_bytes = self.pose_bytes + sum(
+            item[0].nbytes for group in masks for item in group.values() if item is not None)
+        self.pose_frames, self.pose_bytes = [], 0
+        if not pending or stage.workers <= 1 or self.quality_bytes >= self.config.data['execution']['scan_queue_bytes']//4:
+            self._finish_quality()
+
+    def _release_quality(self):
+        batch, self.quality_batch = self.quality_batch, None
+        self.quality_bytes = 0
+        if batch is not None:
+            cleanup([lease.close for *_, lease in batch[0]])
+
+    def _finish_quality(self):
+        if self.quality_batch is None:
+            return
+        from .body_collection import collect
+        _, frames, masks, measured, pending = self.quality_batch
+        try:
+            while pending:
+                index, value = pending.popleft().result()
+                measured[index].append(value)
+            for frame, values, frame_masks in zip(frames, measured, masks):
+                db, scan, cue, image, rows, seconds, faces, people, matches = frame
+                collect(self.pipeline, db, self.model, self.config, scan, cue, seconds, image, rows, faces,
+                        expected=self.body_contract, captured=(people, matches, values, frame_masks))
+        finally:
+            self._release_quality()
 
     def pending_bytes(self):
         # Completed inference waits for the same atomic face/body checkpoint.
-        return self.pose_bytes+self.deferred_bytes
+        return self.pose_bytes+self.quality_bytes+self.deferred_bytes
 
     def take_records(self):
         self.flush()
