@@ -39,12 +39,15 @@ def _query(db, config, scope, namespace, owners,ids=None):
 
 def _rows(db,config,scope,namespace,owners,ids=None):
     sql,args=_query(db,config,scope,namespace,owners,ids)
+    return (row for row in db.execute(sql,args) if _eligible(row, config))
+
+
+def _eligible(row, config):
     from .person_anchor import anchor_gate
-    rows=db.execute(sql,args)
     from .contact_anchors import crowded_link
     from .run_cache import metadata
     # The hybrid catalogue is built before local temporal corroboration.
-    return (row for row in rows if not crowded_link(metadata(row['person_metadata']).get('quality',{})) and anchor_gate(row['person_metadata'],config.data['sapiensid']['identities'],
+    return (not crowded_link(metadata(row['person_metadata']).get('quality',{})) and anchor_gate(row['person_metadata'],config.data['sapiensid']['identities'],
         collection=config.data['sapiensid']['collection'],face_evidence=face_record(row))['eligible'])
 
 
@@ -91,20 +94,39 @@ def catalogue_rows(db,config,scope,namespace,owners):
                 from .local_dependencies import available as local_clocks
                 from .dependencies import version
                 policy=digest([source_policy,version(db,'heads')]) if store else source_policy
-                signed=cached(db,'body-source',owner,policy,lambda:fingerprint(db,[query],policy),
+                # Fingerprint the complete SQL result, including rows that
+                # fail admission, but spool only eligible rows in that order.
+                scanned = False
+                def collect(row):
+                    if _eligible(row, config):
+                        spool.add(row)
+                def scan():
+                    nonlocal scanned
+                    value = fingerprint(db, [query], policy, observe=collect)
+                    scanned = True
+                    return value
+                signed=cached(db,'body-source',owner,policy,scan,
                     dependency='owner' if local_clocks(db) else 'global',dependency_key=owner if local_clocks(db) else '*') if store else None
                 found=load(spool,signed,config) if store else None
                 saved_witnesses=witnesses(signed) if found is not None else None
-                if found is not None and saved_witnesses is None:found=None
+                if found is not None and saved_witnesses is None:
+                    # The cold writer appends. Never append to an incomplete
+                    # cached bank restored without its witness list.
+                    for mode in found[0]:
+                        from pathlib import Path
+                        Path(mode.path).unlink(missing_ok=True)
+                        if mode.weights_path:Path(mode.weights_path).unlink(missing_ok=True)
+                    found=None
                 if found is None:
-                    for row in _rows(db,config,scope,namespace,[owner]):spool.add(row)
+                    if not scanned:
+                        for row in _rows(db,config,scope,namespace,[owner]):spool.add(row)
                     chosen=select(spool.rows(),config.data['clustering']['max_samples_per_person'],
                                   vector_reader=body_vector,quality_reader=body_quality)
                     ids=[i for i,_ in chosen]
                     modes,support=spool.modes(config,budget)
                     save(spool,signed,modes,support,ids,config)
                 else:modes,support,ids=found
-                selected=BodyRows(spool.selected(ids) if found is None else _rows(db,config,scope,namespace,[owner],ids))
+                selected=BodyRows(spool.selected(ids) if found is None or scanned else _rows(db,config,scope,namespace,[owner],ids))
                 selected.modes=modes
                 selected.witnesses=tuple(row[0] for row in spool.db.execute('SELECT id FROM records ORDER BY ordinal')) if found is None else tuple(saved_witnesses)
                 selected.unsupported_modes=sum(map(len,selected.modes)) < len(selected.witnesses)
