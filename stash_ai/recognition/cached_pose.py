@@ -1,6 +1,7 @@
 """Stage-local caching of raw person boxes and top-down predictions."""
 from types import SimpleNamespace
 from .inference_cache import many,current
+from .pose_crop_policy import TOP_DOWN
 
 
 def detections(owner,images,calculate):
@@ -44,7 +45,7 @@ class Pose:
         # require ordered replay when the RF mask decision is otherwise local.
         self.local_rf = (
             self.face_prompts and refinement.get('backend') in RF_BACKENDS
-            and settings['backend'] in ('pmpose', 'vitpose_plus_large', 'sapiens')
+            and settings['backend'] in TOP_DOWN
             and not (refinement.get('rf_mask_first') and refinement.get('rf_temporal_limbs'))
             and not (refinement.get('recover_prompt_points')
                      and applications(refinement, generic=settings['backend'] != 'pmpose')['pose_refinement'])
@@ -126,3 +127,18 @@ class RawSapiens(Pose):
         pipeline_count('sapiens_pose_requested_crops', sum(len(boxes) for _, boxes in frames))
         key = raw_contract(self.contract, self.context_contract)
         return predict(frames, key, self._calculate)
+
+
+class RawCIGPose(Pose):
+    """Reuse decoded SimCC predictions across mask and tuning decisions."""
+    def __init__(self, model, config, device):
+        from .cigpose_registry import configured_contract
+        self.model = model
+        contract = configured_contract(config)
+        self.contract = [contract, str(device)]
+        self.context_contract = [{k: v for k, v in contract.items() if k != 'first_pass'}, str(device)]
+
+    def predict_many(self, frames):
+        from .pose_crop_policy import raw_contract
+        key = raw_contract(self.contract, self.context_contract)
+        return many('raw_cigpose', key, list(frames), self._calculate)

@@ -6,6 +6,7 @@ see [mask applications](mask-applications.md). Legacy `pose.refinement` settings
 [Documentation index](../README.md) · [Recognition workflow](../facial-recognition.md)
 
 - [First-pass pose crops](#first-pass-pose-crops)
+- [CIGPose-L keypoints](#cigpose-l-keypoints)
 - [ViTPose++ Large keypoints](#vitpose-large-keypoints)
 - [PMPose keypoints, presence and visibility](#pmpose-keypoints-presence-and-visibility)
 - [SAM-pose2seg masks, second PMPose pass and tight-box recovery](#sam-pose2seg-masks-second-pmpose-pass-and-tight-box-recovery)
@@ -22,11 +23,11 @@ For an older file, use [configuration migration](../facial-recognition.md#recogn
 
 ## First-pass pose crops
 
-Sapiens, ViTPose++ and PMPose take the initial keypoints for each person from
+CIGPose-L, Sapiens, ViTPose++ and PMPose take the initial keypoints for each person from
 pixels inside that person's detector box. The adapter clips the box to the
 frame, centers its pixels on a fixed-size canvas and fills the remaining space.
-The canvas size belongs to the **pose estimator**. It is 768×1024 for Sapiens
-and 192×256 for ViTPose++ and PMPose (width × height).
+The canvas size belongs to the **pose estimator**. It is 768×1024 for Sapiens,
+288×384 for CIGPose-L and 192×256 for ViTPose++ and PMPose (width × height).
 
 ```yaml
 pose:
@@ -56,7 +57,7 @@ mode, with 363 rows of padding above and below. In `native` mode it occupies
 281×109, leaving about 96% of the canvas as padding. For ViTPose++ the same
 box exceeds the 192-pixel input width, so both modes preserve the entire box
 at 192×74. The first pass excludes
-padding when selecting heatmap peaks and maps valid landmarks back to the
+padding when selecting coordinate or heatmap peaks and maps valid landmarks back to the
 original frame. Overlapping people can still contribute real pixels inside
 the same box.
 
@@ -68,6 +69,57 @@ effective first-pass settings invalidates initial top-down pose and derived body
 evidence. Re-run recognition on the affected scenes to regenerate it.
 Single-stage YOLO and RTMO use their own
 full-frame inference.
+
+## CIGPose-L keypoints
+
+Choose `cigpose_l` in Tune Detection or merge the following fields into
+`facial_recognition.yml`. The backend uses the published **COCO17** model,
+with a 288×384 RGB input, CSPNeXt-L backbone, one graph intervention per view
+and SimCC coordinate decoding. It works with the existing person detectors,
+RF mask-first, RF rotations, duplicate suppression and optional masked retries.
+
+```yaml
+pose:
+  estimator:
+    backend: cigpose_l
+    cigpose_l:
+      directory: ''
+      batch_size: 4
+```
+
+`batch_size` counts people across frames, from 1 to 16. One forward evaluates
+the original and mirrored views together, swaps the left/right labels and
+averages the two coordinate vectors before peak selection. Each rotation
+adds another crop. The PMPose flip and precision options have no effect here.
+Pipeline profiling records `cigpose_batch_N` by crop count.
+
+The default `execution.gpu.cigpose_precision` in `facial_recognition_execution.yml`
+is `fp32`. Optional `fp16` and `bf16` require CUDA. Decode and flip averaging
+use FP32. Recollect evidence when changing estimator or precision.
+
+**Calibrate scores when switching models.** The confidence is the smaller
+of the X and Y SimCC peaks, clipped to [0, 1]. A non-positive peak drops the
+joint. CIGPose-L has no separate presence or visibility heads. Mask prompt
+and deduplication code uses confidence as a proxy for both. Tune Detection
+labels these proxies. PMPose output thresholds are inactive. Start by comparing
+keypoints on the same cues and adjust `pose.estimator.keypoint_score_threshold`
+and `pose.point_quality` for this model.
+
+The first use downloads the [authors' weights](https://drive.google.com/file/d/14GUos6gnw3Rm78SPPIb48DnK5gzhzFAb/view)
+into `execution.models.directory/cigpose_l/<source revision>`. The source
+[configuration and model release](https://github.com/53mins/CIGPose/tree/7086d7907e93fe15dce3ede7967aabe5af8c88ec)
+identify the COCO 384×288 checkpoint. For offline use or a Google Drive quota
+error, put `cigpose-l_coco_384x288-best_389e.pth` in the folder specified by
+`pose.estimator.cigpose_l.directory`. Relative paths resolve beside the YAML.
+The loader checks 385,489,106 bytes and SHA256
+`ba0cadc64b744d1cd584763b44352471fba55530846d23054abd7a8667069983`
+before restricted `weights_only=True` loading and strict tensor validation.
+The existing CPU/GPU environments supply all runtime dependencies.
+
+Set `STASH_AI_CIGPOSE_SMOKE=1` and optionally `STASH_AI_CIGPOSE_DIRECTORY`
+to run `python -m pytest -q tests/test_recognition_cigpose_smoke.py`.
+The CPU test compares a fixed padded crop against the authors' inference
+implementation and also exercises the tight first pass.
 
 ## ViTPose++ Large keypoints
 
@@ -944,7 +996,7 @@ API geometry on a synthetic image; use real audit cues for accuracy comparisons.
 
 ## RF mask-first recovery
 
-For PMPose, ViTPose++ Large or Sapiens with an RF-DETR-Seg mask backend,
+For CIGPose-L, PMPose, ViTPose++ Large or Sapiens with an RF-DETR-Seg mask backend,
 merge these keys into your existing `pose` section. The detector and estimator
 can stay unchanged. Omitting `rf_mask_first` preserves the old inference contract.
 

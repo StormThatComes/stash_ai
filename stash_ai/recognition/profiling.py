@@ -255,6 +255,7 @@ def pipeline_scope(enabled, *, cuda_sample_every=0, sapiens_pose_batch_size=None
                     counts = {key: value for key, value in state.counts.items()
                               if key in ('cuda_oom_retries', 'refinement_retry_jobs_masked_pose') or key.startswith((
                                   'sapiens_pose_', 'inference_raw_sapiens_', 'sapiensid_batch_',
+                                  'cigpose_batch_', 'inference_raw_cigpose_',
                                   'pmpose_batch_', 'vitpose_batch_', 'rf_', 'refinement_retry_jobs_rf_',
                                   'refinement_budget_skipped_rf_', 'inference_raw_pmpose_', 'inference_pose_',
                                   'inference_body_embedding_', 'inference_kim_measurement_',

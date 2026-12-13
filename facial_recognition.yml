@@ -141,11 +141,11 @@ pose:
   estimator:
     # Select the keypoint model operating on the detected people.
     backend: pmpose
-    # Keypoints: yolo, vitpose_plus_large, sapiens, pmpose or experimental rtmo. RTMO supplies both boxes and
-    # keypoints; set both backend selectors to rtmo.
+    # Choose yolo, vitpose_plus_large, sapiens, pmpose, cigpose_l or experimental rtmo. RTMO supplies both boxes
+    # and keypoints; set both backend selectors to rtmo.
     keypoint_score_threshold: 0.4
-    # Minimum pose score: expected OKS for PMPose, heatmap score for ViTPose/Sapiens. Calibrate per model.
-    # Range: 0..1.
+    # Minimum pose score uses expected OKS for PMPose, SimCC confidence for CIGPose-L and heatmap scores for
+    # ViTPose/Sapiens. Calibrate per model. Range: 0..1.
     first_pass:
       # Restrict initial top-down pose estimation to the original detector box.
       resize: fit
@@ -168,6 +168,12 @@ pose:
       torso_nms: true
       # Retain overlapping boxes when two distinct reliable torsos are measured; false uses ordinary box NMS.
       # Does not recover predictions removed inside the exported graph.
+    cigpose_l:
+      # CIGPose-L COCO17 weights and crop batch for 384 by 288 inputs.
+      directory: ''
+      # Local checkpoint folder. Empty uses execution.models.directory/cigpose_l/<source revision>.
+      batch_size: 4
+      # Maximum people per CIGPose-L batch (1..16). Each crop and its mirror run together.
     vitpose_plus_large:
       # ViTPose++ Large weights and crop batch.
       directory: ''
@@ -370,13 +376,13 @@ pose:
       # body_admission. Requires original pose support; conflicts and missing masks remain blockers. Default:
       # true.
   deduplication:
-    # Optional suppression of duplicate PMPose predictions.
+    # Optional suppression of duplicate top-down pose predictions.
     enabled: true
-    # Suppress duplicate first-pass COCO17 candidates before SAM and face matching; supports pmpose,
-    # vitpose_plus_large and sapiens.
+    # Suppress duplicate first-pass COCO17 candidates before SAM and face matching for pmpose,
+    # vitpose_plus_large, cigpose_l and sapiens.
     box_context_retry: true
     # Retry suspected copied poses with neutralized context outside the original detector box. Requires
-    # deduplication.enabled. Opt-in; supported by PMPose, ViTPose and Sapiens.
+    # deduplication.enabled and a top-down pose estimator.
     box_context_retention: 0.25
     # Fraction of outside-box RGB contrast retained around neutral training-mean background during context
     # retries. 0 replaces it, 1 preserves it. Range: 0..1.

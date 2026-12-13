@@ -1,4 +1,5 @@
-"""Opt-in, orientation-independent PMPose duplicate suppression policy."""
+"""Opt-in, orientation-independent top-down pose duplicate suppression policy."""
+from .pose_crop_policy import TOP_DOWN
 
 
 def defaults():
@@ -13,7 +14,7 @@ def validate(pose):
     prefix = 'sapiensid.pose.deduplication.'
     if type(settings['enabled']) is not bool:
         raise ValueError(prefix + 'enabled must be boolean.')
-    if settings['enabled'] and pose['backend'] not in ('pmpose','vitpose_plus_large','sapiens'):
+    if settings['enabled'] and pose['backend'] not in TOP_DOWN:
         raise ValueError(prefix + 'enabled requires a top-down COCO17 pose backend.')
     for key in ('box_context_retry', 'partial_pose_recovery'):
         if type(settings[key]) is not bool:

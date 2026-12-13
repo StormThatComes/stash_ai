@@ -22,6 +22,8 @@ def input_contract(config):
         return f"sapiensid-v1-{pose['detector']}-{name}-coco17-face-anchor-square384-v1"
     if config.data['sapiensid']['pose'].get('backend', 'yolo') == 'sapiens':
         return 'sapiensid-v1-sapiens-pose-coco17-face-anchor-square384-v1'
+    if pose.get('backend') == 'cigpose_l':
+        return 'sapiensid-v1-cigpose-l-coco17-face-anchor-square384-v1'
     if config.data['sapiensid']['pose'].get('backend', 'yolo') == 'vitpose_plus_large':
         return 'sapiensid-v1-vitpose-plus-large-coco17-face-anchor-square384-v1'
     if pose.get('backend', 'yolo') == 'pmpose':
@@ -56,13 +58,16 @@ def identity_contract(config):
     if settings['pose'].get('backend', 'yolo') == 'vitpose_plus_large':
         from .vitpose_registry import contract as vitpose_contract
         result['pose_refiner'] = vitpose_contract(settings['pose'])
+    elif settings['pose'].get('backend') == 'cigpose_l':
+        from .cigpose_registry import configured_contract
+        result['pose_refiner'] = configured_contract(config)
     elif settings['pose'].get('backend', 'yolo') == 'sapiens':
         from .sapiens_pose_registry import configured_contract as sapiens_contract
         result['pose_refiner'] = sapiens_contract(config)
     elif settings['pose'].get('backend', 'yolo') == 'pmpose':
         from .pmpose_registry import contract as pmpose_contract
         result['pose_refiner'] = pmpose_contract(settings['pose'])
-    if settings['pose'].get('backend', 'yolo') in ('vitpose_plus_large', 'sapiens', 'rtmo') and settings['pose'].get('refinement',{}).get('enabled'):
+    if settings['pose'].get('backend', 'yolo') in ('vitpose_plus_large', 'sapiens', 'cigpose_l', 'rtmo') and settings['pose'].get('refinement',{}).get('enabled'):
         from .pose_refinement_config import generic_contract
         result['pose_mask'] = generic_contract(config)
     if settings['pose'].get('backend','yolo')!='pmpose' and settings['pose'].get('deduplication',{}).get('enabled'):
@@ -125,10 +130,13 @@ class SapiensIDFaces(YuNetDetector):
                 self.pose=load_pose(config)
             pose_settings = config.data['sapiensid']['pose']
             backend = pose_settings['backend']
-            if backend in ('vitpose_plus_large', 'sapiens'):
+            if backend in ('vitpose_plus_large', 'sapiens', 'cigpose_l'):
                 if backend == 'vitpose_plus_large':
                     from .vitpose_pose import batch_size as vitpose_batch_size, load
                     people_per_batch = vitpose_batch_size(pose_settings)
+                elif backend == 'cigpose_l':
+                    from .cigpose_pose import load
+                    people_per_batch = pose_settings['cigpose_batch_size']
                 else:
                     from .sapiens_pose import load
                     people_per_batch = pose_settings['sapiens_batch_size']
@@ -137,6 +145,9 @@ class SapiensIDFaces(YuNetDetector):
                                      self.device, batch_size=people_per_batch)
                     if lazy else load(config, self.device)
                 )
+                if backend == 'cigpose_l':
+                    from .cached_pose import RawCIGPose
+                    self.pose_refiner = RawCIGPose(self.pose_refiner, config, self.device)
                 if backend == 'sapiens':
                     from .cached_pose import RawSapiens
                     self.pose_refiner = RawSapiens(self.pose_refiner, config, self.device)
@@ -288,6 +299,8 @@ class SapiensIDFaces(YuNetDetector):
             usable &= (kps[:,0]>=left)&(kps[:,0]<right)&(kps[:,1]>=top)&(kps[:,1]<bottom)
             details = dict(keypoint_scores=confidence.tolist(), keypoint_score_kind='confidence',
                            keypoint_visibility_measured=False)
+            if settings.get('backend') == 'cigpose_l':
+                details['keypoint_score_kind'] = 'simcc_confidence'
             if settings.get('backend') == 'pmpose':
                 details = dict(keypoint_scores=confidence.tolist(), keypoint_score_kind='expected_oks', keypoint_visibility_measured=True)
                 for key in ('presence', 'visibility'):

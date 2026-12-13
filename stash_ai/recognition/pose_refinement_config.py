@@ -1,4 +1,5 @@
 """Optional SAM-pose2seg refinement settings; importable without ML packages."""
+from .pose_crop_policy import TOP_DOWN
 
 
 # Omitted keys retain the historical mask and its inference fingerprint.
@@ -47,7 +48,7 @@ def validate(pose):
     if settings['rf_rotation'] not in RF_ROTATIONS:
         raise ValueError(prefix + 'rf_rotation must be one of ' + ', '.join(RF_ROTATIONS) + '.')
     if settings['enabled'] and settings['rf_mask_first']:
-        if settings['backend'] not in RF_BACKENDS or pose['backend'] not in ('pmpose','sapiens','vitpose_plus_large'):
+        if settings['backend'] not in RF_BACKENDS or pose['backend'] not in TOP_DOWN:
             raise ValueError('pose.mask.rf_mask_first requires RF-DETR-Seg and a top-down pose estimator.')
         if settings['rf_rival'] > settings['rf_background']:
             raise ValueError('pose.mask.rf_rival cannot exceed rf_background.')
@@ -64,7 +65,7 @@ def validate(pose):
     for key in ('expand_boxes', 'masked_identity_crop', 'recover_prompt_points', 'adaptive_decoder_retries', 'negative_limb_prompts', 'joint_limb_ownership', 'bidirectional_prompts'):
         if type(settings[key]) is not bool:
             raise ValueError(prefix + key + ' must be boolean.')
-    if pose['backend'] not in ('pmpose', 'sapiens', 'vitpose_plus_large', 'rtmo'):
+    if pose['backend'] not in (*TOP_DOWN, 'rtmo'):
         raise ValueError(prefix + 'enabled requires a supported COCO17 pose backend.')
     if pose['backend']=='rtmo' and use['pose_refinement']:
         raise ValueError('pose.mask.apply_to.pose_refinement is unsupported for RTMO; use mask-only refinement.')

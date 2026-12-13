@@ -6,6 +6,8 @@ import math
 def score_kind(backend):
     if backend == 'pmpose':
         return 'expected OKS'
+    if backend == 'cigpose_l':
+        return 'SimCC confidence'
     return 'heatmap score' if backend in ('vitpose_plus_large', 'sapiens') else 'confidence'
 
 
@@ -31,6 +33,8 @@ def output_person(person, index, *, raw=None, settings=None):
     kind = person.get('keypoint_score_kind', 'unavailable').replace('_', ' ')
     if kind == 'expected oks':
         kind = 'expected OKS'
+    if kind == 'simcc confidence':
+        kind = 'SimCC confidence'
     row = Person(f'P{index}', tuple(person['bounds']), points,
                  scores=tuple(float(v) for v in person.get('keypoint_scores', ())),
                  probabilities=probabilities, score_kind=kind,

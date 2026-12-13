@@ -4,6 +4,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 
+TOP_DOWN = ('vitpose_plus_large', 'pmpose', 'sapiens', 'cigpose_l')
 _WIDER_CONTEXT = ContextVar('pose_wider_context', default=False)
 
 
@@ -54,7 +55,7 @@ class CropPolicy:
 
 def contract_fields(pose):
     # Historical snapshots do not contain the new preprocessing settings.
-    if (pose.get('backend') not in ('sapiens', 'vitpose_plus_large', 'pmpose')
+    if (pose.get('backend') not in TOP_DOWN
             or 'first_pass_resize' not in pose):
         return {}
     return {'first_pass': CropPolicy.from_settings(pose).contract()}
