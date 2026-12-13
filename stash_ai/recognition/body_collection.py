@@ -40,7 +40,13 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
     if mask is not None or packed:
         from .person_geometry import unpack_mask
         encoder_mask = unpack_mask(packed,right-left,bottom-top) if packed else None
-        sharp,pixel_digest,appearance_hash = _pixels(image,bounds,mask,encoder_mask=encoder_mask,resize=resize)
+        # Cache only pixel-derived measurements. Admission, peer overlap,
+        # pose quality and all per-cue metadata are evaluated below.
+        key = ['body-pixels-v12-masked-edge-width', resize.contract()]
+        sharp,pixel_digest,appearance_hash = many(
+            'body_quality', key, [(image, bounds, mask, encoder_mask)],
+            lambda values: [_pixels(pixels, box, region, encoder_mask=encoder, resize=resize)
+                            for pixels, box, region, encoder in values])[0]
     else:
         key = 'body-pixels-v11-edge-width'
         if resize.contract():
