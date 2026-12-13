@@ -83,7 +83,9 @@ class Stage:
         self.key,self.loader,self.device=key,loader,device
         self.pool=current();self.model=None;self.failed=False
 
-    def invoke(self,name,*args,**kwargs):
+    @contextmanager
+    def borrow(self):
+        """Acquire the resident adapter for a compound operation on its owner."""
         if self.model is None:
             stage = {'person_detector': 'person_detector_model_acquire',
                      'pose_refiner': 'pose_model_acquire',
@@ -91,11 +93,15 @@ class Stage:
             with pipeline_timing(stage):
                 self.model=self.pool.take(self.key,self.loader,self.device)
         try:
+            yield self.model
+        except BaseException:
+            self.failed=True;raise
+
+    def invoke(self,name,*args,**kwargs):
+        with self.borrow():
             if name=='predict_many' and not hasattr(self.model,name):
                 return [self.model.predict(*row) for row in args[0]]
             return getattr(self.model,name)(*args,**kwargs)
-        except BaseException:
-            self.failed=True;raise
 
     def predict(self,*args,**kwargs):return self.invoke('predict',*args,**kwargs)
     def predict_many(self,*args):return self.invoke('predict_many',*args)

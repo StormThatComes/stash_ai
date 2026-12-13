@@ -6,20 +6,32 @@ from .rf_instances import Proposal
 
 def prime(states):
     """Prepare full images only. ROI retries still depend on the assignment."""
+    from contextlib import nullcontext
     from .rfdetr_masks import RFDETRMasks
+    from .resident_models import Stage
     if len(states) < 2:
         return
     owner = states[0].workflow.refined
     source = getattr(owner, 'segmenter', None)
     # Custom frame adapters and recorded test proposals own their state.
-    if type(source) is not RFDETRMasks or not callable(source.model):
+    lazy = isinstance(source, Stage)
+    if not lazy and (type(source) is not RFDETRMasks or not callable(source.model)):
         return
     limit = states[0].settings['rf_max_instances']
-    if not hasattr(source, '_rf_batches'):
-        source._rf_batches = Batches(owner.frame_batch_size, 'RF-DETR Seg')
+
     def calculate(images):
-        with pipeline_timing('rf_mask_extraction'):
-            return source._rf_batches.run(images, lambda group: forward(source, group, limit), source.device)
+        with source.borrow() if lazy else nullcontext(source) as adapter:
+            if type(adapter) is not RFDETRMasks or not callable(adapter.model):
+                from .rf_instances import proposals as read_instances
+                pools = []
+                for image in images:
+                    with adapter.frame(image) as decoder:
+                        pools.append(read_instances(decoder, image.size, None, limit))
+                return pools
+            if not hasattr(adapter, '_rf_batches'):
+                adapter._rf_batches = Batches(owner.frame_batch_size, 'RF-DETR Seg')
+            with pipeline_timing('rf_mask_extraction'):
+                return adapter._rf_batches.run(images, lambda group: forward(adapter, group, limit), adapter.device)
     images = [state.image for state in states]
     provider = getattr(source, 'cached_proposals', None)
     proposals = provider(images, calculate, limit=limit) if provider else calculate(images)

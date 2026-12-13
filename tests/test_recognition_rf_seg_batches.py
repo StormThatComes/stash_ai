@@ -99,3 +99,26 @@ def test_malformed_batch_releases_workflow_state():
         with pytest.raises(ValueError, match='malformed masks'):
             model.predict_many([(a, [BOX]), (b, [BOX])])
         assert not hasattr(a, '_rf_state') and not hasattr(b, '_rf_state')
+
+@pytest.mark.parametrize('key', ['pmpose_segmenter', 'pose_segmenter'])
+def test_resident_segmenter_batches_and_discards_failed_model(key):
+    import torch
+    from stash_ai.recognition import resident_models
+    from stash_ai.recognition.config import defaults
+    model, source = owner()
+    config = SimpleNamespace(data=defaults())
+    config.data['execution']['gpu_model_policy'] = 'sequential'
+    with resident_models.scope(config), Image.new('RGB', (160, 100)) as a, Image.new('RGB', (160, 100)) as b:
+        stage = resident_models.Stage(key, lambda: source, 'cpu')
+        model.refined.segmenter = stage
+        assert stage.model is None
+        try:
+            model.predict_many([(a, [BOX]), (b, [BOX])])
+            assert source.model.batches == [2]
+            source.model = lambda batch: dict(pred_logits=torch.zeros(1,1,91), pred_masks=torch.zeros(1,1,4,4))
+            with pytest.raises(ValueError, match='malformed masks'):
+                model.predict_many([(a, [BOX]), (b, [BOX])])
+            assert stage.failed
+        finally:
+            stage.close()
+        assert stage.model is None
