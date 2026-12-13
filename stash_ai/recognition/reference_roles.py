@@ -9,6 +9,15 @@ STRICT_REASONS = ('candidate_group', 'known_identity', 'cross_scene_identity',
                   'cross_scene_provisional', 'historical_identity')
 
 
+def owner_filter(owners, *, by_observation=False):
+    """Expose singleton probes to SQLite's person index without forcing a plan."""
+    from .database import encoded
+    owners = list(owners)
+    if len(owners) == 1 and not by_observation:
+        return 'm.person = ?', owners[0]
+    return 'm.person IN (SELECT value FROM json_each(?))', encoded(owners)
+
+
 def observation_sql(alias):
     return (f"CAST(CASE WHEN json_valid({alias}.payload) THEN "
             f"json_extract({alias}.payload,'$.observation') END AS TEXT)")
