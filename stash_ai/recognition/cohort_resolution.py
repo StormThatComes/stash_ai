@@ -16,7 +16,7 @@ from .scoring import scoped
 
 @scoped
 def recover(db,groups,history,config,bindings,*,selected_only=False,source_ids=None):
-    from .historical_references import rank
+    from .historical_references import rank, rank_many
     from .anchor_views import _competing_anchor
     policy=matching_policy(config)
     from .independent_evidence import count
@@ -46,8 +46,7 @@ def recover(db,groups,history,config,bindings,*,selected_only=False,source_ids=N
                 "WHERE m.person=? AND c.person=m.person AND c.status='accepted' ORDER BY o.scan,o.cue,o.id",
                 (policy,group.identifier))
             with tracking(rows,'Resolve frozen identity cohorts',unit='observation') as tracked:
-                for row in tracked:
-                    result=rank([row],frozen,config)
+                for row, result in rank_many(tracked, frozen, config):
                     if result is None:
                         continue
                     target,proof=result
