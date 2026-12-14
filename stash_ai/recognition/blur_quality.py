@@ -122,6 +122,7 @@ def batch(values, masks, xp=np, *, score_only=False):
     support = _interior(weights)
     weight = xp.where(support, values[:, RADIUS:-RADIUS, RADIUS:-RADIUS]*0+1, 0.)
     count = _pool(weight)
+    supported_tiles = count >= 16
     denominator = count.clip(1, None)
 
     noise = _tile_noise(_highpass(values), weight, denominator)
@@ -143,7 +144,7 @@ def batch(values, masks, xp=np, *, score_only=False):
         base = energies[0]
         # Ignore noise-only tiles and absent directions, never treat them as
         # evidence for sharpness or as a directional-blur penalty.
-        valid = (count >= 16) & (base > 3*noise_power*gains[0]+.01)
+        valid = supported_tiles & (base > 3*noise_power*gains[0]+.01)
         # Reblur can move an edge from a neighbouring tile into this one. An
         # energy gain then describes the tile boundary, not a blurry edge.
         # Compare only tiles where both scales have a measurable energy loss.
@@ -158,6 +159,9 @@ def batch(values, masks, xp=np, *, score_only=False):
         return score
     pixels = weight.sum(axis=(1, 2))
     estimated_noise = (noise*count).sum(axis=1)/pixels.clip(1, None)
+    # As with detail, -1 encodes missing support in the device summary.
+    # A flat tile with enough sample centers still has a measured zero.
+    score = xp.where(supported_tiles.any(axis=1), score, -1.)
     from .split_blur import estimate
     split = estimate(smooth, [(support, noise)]*4, support.any(axis=(1, 2)), xp)
     from .detail_sharpness import measure as detail
@@ -174,7 +178,8 @@ def records(summaries, *, diagnostics):
                  directional_sharpness_tiles=int(support[16]),
                  detail_sharpness=float(support[12]) if support[12] >= 0 else None,
                  detail_sharpness_tiles=int(support[13]), detail_sharpness_method=DETAIL_METHOD,
-                 sharpness=float(score), sharpness_normalized=float(score),
+                 sharpness=max(0., float(score)), sharpness_normalized=max(0., float(score)),
+                 **({'legacy_tile_supported': False} if score < 0 and count else {}),
                  sharpness_pixels=int(count), sharpness_contrast=float(contrast),
                  sharpness_noise=float(noise) if diagnostics else None,
                  sharpness_algorithm=ALGORITHM,

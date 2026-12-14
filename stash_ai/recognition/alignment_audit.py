@@ -5,7 +5,6 @@ sensitive biometric data and are written only in a newly created private folder.
 """
 from collections import Counter
 from contextlib import closing
-from .quality import sharpness_failed, blur_rejection
 import json
 import math
 import os
@@ -17,7 +16,7 @@ from .aura import similarity_matrix
 from .models import YuNetDetector, ensure_assets
 from .quality import (
     ALIGNMENT_FACE_COLUMNS, ALIGNMENT_FACE_ROWS, MIN_ALIGNMENT_FACE_COVERAGE,
-    MIN_ALIGNMENT_SOURCE_COVERAGE, assess, rejection,
+    MIN_ALIGNMENT_SOURCE_COVERAGE, assess, assess_geometry, blur_rejection, rejection,
 )
 from .visibility import LazyVisibility, VisibilityError, VisibilityGeometryError, cached as visibility_cached
 
@@ -163,7 +162,12 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                 None if maximum is None else _sampled_indices(total, maximum))
     policy = config.data['detection']
     from .pose_policy import measurement_required
-    if measurement_required(config) and visibility is None:
+    masked = measurement_required(config)
+    use_kim = policy.get('measure_kim_blur')
+    evaluate = assess_geometry if masked and use_kim else assess
+    initial_policy = (dict(policy, min_sharpness=0., profile_min_sharpness=0., sharpness_mode='legacy')
+                      if masked or use_kim else policy)
+    if masked and visibility is None:
         raise VisibilityError('Alignment audit requires FaceOcc for detection.min_visible_face_fraction.')
     stats, reasons, samples, sizes, coverages = Counter(), Counter(), [], [], []
     body_samples=[]
@@ -177,13 +181,11 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                 faces = with_mesh_context(sorted(detector.detect(image), key=lambda item: tuple(item.row)))
                 for face_index, face in enumerate(faces):
                     stats['faces_detected'] += 1
-                    quality = assess(image, face, method=method)
-                    initial_policy = (dict(policy, min_sharpness=0., profile_min_sharpness=0., sharpness_mode='legacy')
-                                      if measurement_required(config) else policy)
+                    quality = evaluate(image, face, method=method)
                     reason = ('face_detection_score' if face.score <= policy['score_threshold']
                               else rejection(quality, initial_policy))
                     support = None
-                    if reason is None and measurement_required(config):
+                    if reason is None and masked:
                         try:
                             measurement = visibility.measure(image, face)
                         except VisibilityGeometryError:
@@ -196,12 +198,11 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                             quality.update(measurement)
                             if quality['visible_face_fraction'] < policy['min_visible_face_fraction']:
                                 reason = 'face_occluded'
-                            elif sharpness_failed(quality, policy):
-                                reason = blur_rejection(quality, policy)
-                    if reason is None and policy.get('measure_kim_blur'):
+                    if reason is None and use_kim:
                         from .kim_blur import assess_face
-                        reason = assess_face(detector, image, face, quality, policy, support,
-                                             masked=measurement_required(config))
+                        reason = assess_face(detector, image, face, quality, policy, support, masked=masked)
+                    if reason is None and (masked or use_kim):
+                        reason = blur_rejection(quality, policy)
                     reasons[reason or 'passed_detection_gates'] += 1
                     sizes.append(quality['pixels'])
                     if reason is not None:

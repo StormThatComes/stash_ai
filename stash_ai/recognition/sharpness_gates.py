@@ -40,11 +40,14 @@ def allows_missing_sharpness(quality, settings):
     return quality.get('_kim_measured') is True or kim_policy.measured(quality.get('kim_blur'))
 
 
+def legacy_unavailable(quality):
+    # Scattered sample centers can leave every tile below the support minimum.
+    return (quality.get('sharpness_pixels') == 0 or quality.get('sharpness_method') == 'unavailable'
+            or quality.get('legacy_tile_supported') is False)
+
+
 def legacy_score(quality, settings):
-    # A missing mask or empty interior produces a placeholder zero. Flat crops
-    # with supported pixels have a real zero and still fail positive floors.
-    unavailable = quality.get('sharpness_pixels') == 0 or quality.get('sharpness_method') == 'unavailable'
-    if unavailable and allows_missing_sharpness(quality, settings):
+    if legacy_unavailable(quality) and allows_missing_sharpness(quality, settings):
         return None
     value = quality.get('sharpness')
     return value if valid(value) else None
@@ -165,17 +168,18 @@ def failure(quality, settings):
         cap = settings.get('max_edge_width_px', 0)
         width = interior_width(quality)
         return 'edge_width_px' if cap and width is not None and width > cap else None
-    if (settings.get('sharpness_mode') == 'detail' and detail_evidence(quality, settings) == 0
-            and not allows_missing_sharpness(quality, settings)):
-        return 'detail_evidence_missing'
-    quality = gate_quality(quality, settings.get('sharpness_mode'))
-    for key, metric, floor in floors(quality, settings):
+    mode = settings.get('sharpness_mode')
+    quality = gate_quality(quality, mode)
+    limits = floors(quality, settings)
+    has_detail = False
+    for _, metric, floor in limits:
         if not floor:
             continue
         if metric in SUPPORTED_SCORES:
             value = SUPPORTED_SCORES[metric](quality)
             if value is None:
                 continue
+            has_detail = True
         elif metric == 'sharpness':
             value = legacy_score(quality, settings)
             if value is None and allows_missing_sharpness(quality, settings):
@@ -184,6 +188,9 @@ def failure(quality, settings):
             value = quality.get(metric)
         if not valid(value) or value < floor:
             return metric
+    # A missing detail score never hides a failure of another active floor.
+    if mode == 'detail' and limits and not has_detail and not allows_missing_sharpness(quality, settings):
+        return 'detail_evidence_missing'
     return None
 
 
@@ -278,6 +285,7 @@ def _base_sql(alias, settings):
     if legacy != '1=1':
         missing = (f"json_extract({alias}.quality,'$.sharpness_pixels')=0 OR "
                    f"json_extract({alias}.quality,'$.sharpness_method')='unavailable' OR "
+                   f"json_type({alias}.quality,'$.legacy_tile_supported')='false' OR "
                    f"NOT {supported('sharpness', 0.)}")
         legacy = f"CASE WHEN {legacy} THEN 1 WHEN {missing} THEN {_optional_sql(alias, settings)} ELSE 0 END"
     if settings.get('sharpness_mode') not in SPLIT_MODES:

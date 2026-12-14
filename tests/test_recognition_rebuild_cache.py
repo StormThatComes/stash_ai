@@ -221,15 +221,19 @@ def test_assignment_index_preserves_latest_global_address_and_caller_transaction
 
 @pytest.mark.parametrize('kim,expected', [
     (False, 'e4460a36665fd467684105cfc54c0cd21f25c4987b8e3f960250e465580e8ad2'),
-    (True, 'bbcc32235a74c1e9ce3ff3cb4b665199b7ae9ab3b142accca97a6e1348b3defb'),
+    (True, '3ee186bd32753247ef6b0dd48250ff91c9440bec5122378816716b8346e7011c'),
 ])
 def test_assignment_catalogue_keeps_frozen_digest_with_multiple_candidate_policies(tmp_path, kim, expected):
     from stash_ai.recognition.rebuild_cache import input_context
     config = changed(setup(tmp_path), anchor_view_matching=True)
-    config.data['detection']['measure_kim_blur'] = kim
     with FaceDatabase(config.database) as state:
         selected = assignment_fixture(state)
-        # Kim adds its validated channels and source support to the historical split descriptor.
+        # A cached digest from the opposite setting must not bypass the Kim descriptor.
+        config.data['detection']['measure_kim_blur'] = not kim
+        other = input_context(state.connection, selected, 'scope', 'ns', config)
+        assert other != expected
+        config.data['detection']['measure_kim_blur'] = kim
+        # Kim includes its validated channels, pixel count and legacy tile support, including nulls.
         assert input_context(state.connection, selected, 'scope', 'ns', config) == expected
 
 

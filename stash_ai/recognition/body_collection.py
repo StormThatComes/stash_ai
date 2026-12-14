@@ -42,13 +42,13 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         encoder_mask = unpack_mask(packed,right-left,bottom-top) if packed else None
         # Cache only pixel-derived measurements. Admission, peer overlap,
         # pose quality and all per-cue metadata are evaluated below.
-        key = ['body-pixels-v12-masked-edge-width', resize.contract()]
+        key = ['body-pixels-v13-masked-tile-support', resize.contract()]
         sharp,pixel_digest,appearance_hash = many(
             'body_quality', key, [(image, bounds, mask, encoder_mask)],
             lambda values: [_pixels(pixels, box, region, encoder_mask=encoder, resize=resize)
                             for pixels, box, region, encoder in values])[0]
     else:
-        key = 'body-pixels-v11-edge-width'
+        key = 'body-pixels-v13-tile-support'
         if resize.contract():
             key = [key, resize.contract()]
         sharp,pixel_digest,appearance_hash=many('body_quality',key,[(image,bounds)],
@@ -59,7 +59,7 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         with encoder_crop(image,bounds,packed) as crop:
             _,pixel_digest,appearance_hash = _pixels(crop,(0,0,right-left,bottom-top),measure=False)
     if masked_sharpness and mask is None:
-        sharp=dict(sharp,crop_sharpness=sharp['sharpness'],sharpness=0.,sharpness_normalized=0.,
+        sharp=dict(sharp,crop_sharpness=sharp.get('sharpness'),sharpness=0.,sharpness_normalized=0.,
                    portrait_sharpness=0.,sharpness_pixels=0, focus_sharpness=None, motion_sharpness=None,
                    directional_sharpness=None, directional_sharpness_angle=None, directional_sharpness_tiles=0,
                    detail_sharpness=None, detail_sharpness_tiles=0, sharpness_preview=None,

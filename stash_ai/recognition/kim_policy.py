@@ -3,7 +3,8 @@ import math
 from collections.abc import Mapping
 
 METHOD = 'kim-2018-native-subject-rgb-256-v1'
-ADMISSION = 'required-kim-v1'
+PREVIOUS_ADMISSION = 'required-kim-v1'
+ADMISSION = 'required-kim-v2'
 CHANNELS = ('sharp', 'motion', 'defocus')
 CAPS = {'max_kim_blur': 'blur', 'max_kim_motion': 'motion', 'max_kim_defocus': 'defocus'}
 # CAPS order is part of the persisted body contract. Select the reason separately.
@@ -62,11 +63,11 @@ def failure(record, settings):
     return None
 
 
-def contract(settings, *, previous=False):
+def contract(settings, *, previous=False, admission=ADMISSION):
     if settings.get('measure_kim_blur'):
         stamp = [METHOD, *(settings.get(key, 0.) for key in CAPS)]
-        if not previous:
-            stamp.append(ADMISSION)
+        if not previous and admission is not None:
+            stamp.append(admission)
         return stamp
     return None
 

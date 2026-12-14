@@ -2,6 +2,7 @@
 
 This module must remain usable without torch, CUDA or model assets.
 """
+from . import kim_policy
 from .config import digest
 from .pose_crop_policy import TOP_DOWN
 from .sapiensid_registry import (POSE_NAME, POSE_SHA256, LEGACY_POSE_SHA256, POSE_INFERENCE,
@@ -203,8 +204,10 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
              legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,legacy_mask_prompts=False,
              legacy_pair_fallback=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
              legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False,legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False, legacy_edge_width=False, legacy_detail_gate=False, detail_gate_version=None, legacy_kim=False,
-             previous_kim_admission=False):
+             previous_kim_admission=False, kim_admission=kim_policy.ADMISSION):
     """Version collected evidence; omit paths, identity thresholds and budgets."""
+    if previous_kim_admission:
+        kim_admission = None
     s=config.data['sapiensid']
     variant=s['model']['variant'];model=MODELS[variant]
     evidence=dict(format='sapiensid-person-v3' if legacy_boundaries else CONTRACT,model_yaml=s['model']['model_yaml_sha256'],
@@ -322,10 +325,9 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
                         from .sharpness_gates import BODY_EDGE_METHOD
                         evidence['body_edge_width'] = BODY_EDGE_METHOD
                         if not legacy_kim and not legacy_detail_gate and detail_gate_version is None:
-                            from .kim_policy import contract as kim_contract
-                            if stamp := kim_contract(s['collection'], previous=previous_kim_admission):
+                            if stamp := kim_policy.contract(s['collection'], admission=kim_admission):
                                 evidence['kim_blur'] = stamp
-                                if not previous_kim_admission:
+                                if kim_admission is not None:
                                     # Face-associated collection now also gates on available body scores.
                                     from .sharpness_gates import policy
                                     floors = policy(s['collection'])

@@ -206,7 +206,7 @@ class CpuStage:
             if self.host is not None:self.host.replace(('pixels',id(self)),0)
 
 
-# A partial/custom visibility result still inherits any absent ellipse measurements.
+# Only the non-Kim compatibility path fills gaps from the initial ellipse.
 _ELLIPSE_FIELDS = frozenset("""
     sharpness sharpness_normalized sharpness_pixels sharpness_contrast sharpness_noise
     regional_sharpness regional_sharpness_regions regional_detail
@@ -216,6 +216,8 @@ _ELLIPSE_FIELDS = frozenset("""
     sharpness_split_status sharpness_split_reason sharpness_split_diagnostics face_edge_retry
     sharpness_space sharpness_input_size sharpness_method portrait_sharpness face_sharpness_256
 """.split())
+_ELLIPSE_SCORES = _ELLIPSE_FIELDS | {'texture_sharpness', 'texture_sharpness_regions', 'face_texture',
+                                      'legacy_tile_supported'}
 
 
 def finish_ellipse(image, entry, config):
@@ -225,6 +227,41 @@ def finish_ellipse(image, entry, config):
         with diagnostics(config.data['detection'].get('quality_diagnostics', False)):
             entry['quality'].update(assess(image, entry['face'], face_filter(config.data)))
         entry['ellipse_pending'] = False
+
+
+def apply_visibility(image, entry, measurement, config):
+    quality = entry['quality']
+    if config.data['detection'].get('measure_kim_blur'):
+        # The masked and ellipse scores cover different pixels. Do not fill
+        # gaps with the ellipse, even if a custom assessor already measured it.
+        if not entry['ellipse_pending']:
+            for key in _ELLIPSE_SCORES:
+                quality.pop(key, None)
+        entry['ellipse_pending'] = False
+        quality.update(measurement)
+        quality.setdefault('texture_sharpness', None)
+        quality.setdefault('texture_sharpness_regions', 0)
+        return
+
+    if entry['ellipse_pending'] and not _ELLIPSE_FIELDS.issubset(measurement):
+        finish_ellipse(image, entry, config)
+    quality.update(measurement)
+    # A visibility-only provider cannot substitute ellipse texture for a required masked score.
+    texture_measured = isinstance(measurement.get('face_texture'), dict) and {
+        'texture_sharpness', 'texture_sharpness_regions'} <= measurement.keys()
+    if not texture_measured:
+        quality.update(texture_sharpness=None, texture_sharpness_regions=0, face_texture=None)
+    preview = quality.get('sharpness_preview')
+    if (preview and 'texture_layout' in preview
+            and (not texture_measured or not measurement.get('sharpness_preview'))):
+        quality['sharpness_preview'] = {k:v for k,v in preview.items() if k != 'texture_layout'}
+    if measurement.get('sharpness_method') == 'faceocc_mask' and 'regional_detail' not in measurement:
+        # Older/custom providers can supply a semantic score without its regional evidence.
+        # The ellipse replay cannot supply regions for that different input.
+        quality.update(regional_sharpness=None, regional_sharpness_regions=0, regional_detail=None)
+        preview = quality.get('sharpness_preview')
+        if preview and 'regional_layout' in preview:
+            quality['sharpness_preview'] = {k:v for k,v in preview.items() if k != 'regional_layout'}
 
 
 def prepare_record(image,pair,config,cue,assess,rejection,geometry_contract):
@@ -320,7 +357,7 @@ def cue_visibility(frames,prepared,visibility,config,stage,backend=None):
 
 def process(image, faces, backend, visibility, config, cue, *, assess, rejection, crop_bytes, geometry_contract, stage=None, defer_embeddings=False, defer_encoding=False, prepared_records=None):
     """Yield complete face records; caller checkpoints only after the whole cue."""
-    from .quality import sharpness_failed, blur_rejection
+    from .quality import blur_rejection
     from .models import normalized_embedding
     from .pose_policy import measurement_required
     from .visibility import VisibilityError, VisibilityGeometryError, cached
@@ -432,29 +469,9 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                                 entry['kim_support'] = measurement.get('sharpness_preview')
                             if entry['reason'] is not None:
                                 continue
-                            if entry['ellipse_pending'] and not _ELLIPSE_FIELDS.issubset(measurement):
-                                finish_ellipse(image, entry, config)
-                            entry['quality'].update(measurement)
-                            # A visibility-only provider cannot substitute ellipse texture for a required masked score.
-                            texture_measured = isinstance(measurement.get('face_texture'), dict) and {
-                                'texture_sharpness', 'texture_sharpness_regions'} <= measurement.keys()
-                            if not texture_measured:
-                                entry['quality'].update(texture_sharpness=None, texture_sharpness_regions=0, face_texture=None)
-                            preview = entry['quality'].get('sharpness_preview')
-                            if (preview and 'texture_layout' in preview
-                                    and (not texture_measured or not measurement.get('sharpness_preview'))):
-                                entry['quality']['sharpness_preview'] = {k:v for k,v in preview.items() if k != 'texture_layout'}
-                            if measurement.get('sharpness_method') == 'faceocc_mask' and 'regional_detail' not in measurement:
-                                # Older/custom providers can supply a semantic score without its regional evidence.
-                                # The ellipse replay cannot supply regions for that different input.
-                                entry['quality'].update(regional_sharpness=None, regional_sharpness_regions=0, regional_detail=None)
-                                preview = entry['quality'].get('sharpness_preview')
-                                if preview and 'regional_layout' in preview:
-                                    entry['quality']['sharpness_preview'] = {k:v for k,v in preview.items() if k != 'regional_layout'}
+                            apply_visibility(image, entry, measurement, config)
                             if measurement['visible_face_fraction'] < config.data['detection']['min_visible_face_fraction']:
                                 entry['reason'] = 'face_occluded'
-                            elif sharpness_failed(entry['quality'],config.data['detection']):
-                                entry['reason'] = blur_rejection(entry['quality'], config.data['detection'])
                 if config.data['detection'].get('measure_kim_blur'):
                     from . import kim_blur, kim_policy
                     masked = measurement_required(config)
@@ -472,10 +489,13 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                     with closing(stage.ordered(align, image, accepted, extra=3*112*112*4),
                                  name='close face alignment preparation') as aligned:
                         accepted = list(aligned)
-                    for entry in accepted:
-                        if sharpness_failed(entry['quality'],config.data['detection']):entry['reason']=blur_rejection(entry['quality'], config.data['detection'])
-                    accepted = [entry for entry in accepted if entry['reason'] is None]
-                    encoded = encode_jobs(batch)
+                # Kim is authoritative. Only compare other scores once, on
+                # the final encoder support and after the Kim checks pass.
+                for entry in accepted:
+                    entry['reason'] = blur_rejection(entry['quality'], config.data['detection'])
+                accepted = [entry for entry in accepted if entry['reason'] is None]
+                encoded = encode_jobs(batch)
+                if prepared_supported:
                     step = settings['recognizer_batch_size']
                     if defer_embeddings:
                         for entry in accepted:
@@ -488,10 +508,6 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                         for entry, value in zip(chunk, vectors):
                             entry['vector'] = normalized_embedding(value, backend.dimensions).astype('<f4').tobytes()
                 else:
-                    for entry in accepted:
-                        if sharpness_failed(entry['quality'],config.data['detection']):entry['reason']=blur_rejection(entry['quality'], config.data['detection'])
-                    accepted = [entry for entry in accepted if entry['reason'] is None]
-                    encoded = encode_jobs(batch)
                     for entry in accepted:
                         entry['vector'] = normalized_embedding(backend.embed(image, entry['face']), backend.dimensions).astype('<f4').tobytes()
                 for entry, future in zip(batch,encoded):
