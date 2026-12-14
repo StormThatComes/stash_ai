@@ -21,7 +21,7 @@ def defaults():
                 ambiguity_margin=.10,min_support=3,max_references=32)
 
 
-def report(db,config,scope,namespace,*,focus=None):
+def report(db,config,scope,namespace,*,focus=None,trace_modes=False):
     from copy import deepcopy
     from .run_cache import current, database_key, MISSING
     from .config import digest, plain
@@ -31,25 +31,25 @@ def report(db,config,scope,namespace,*,focus=None):
     labels = {} if focus is None else dict(focus) if isinstance(focus,dict) else {p:0 for p in focus}
     groups = {}
     normalized = [(p, groups.setdefault(label,len(groups))) for p,label in sorted(labels.items())]
-    policy_key=digest([matching_settings(config), normalized])
+    policy_key=digest([matching_settings(config), normalized, trace_modes])
     key=('body-global-report',generation,scope,namespace,policy_key)
     found=cache.get(key) if generation is not None else MISSING
     if found is MISSING:
-        found=_report(db,config,scope,namespace,focus=focus)
+        found=_report(db,config,scope,namespace,focus=focus,trace_modes=trace_modes)
         if generation is not None:
             cache.put(('body-global-report',database_key(db),scope,namespace,policy_key),found,size(found))
     # Solver relation tags and publication decisions belong to their caller.
     return deepcopy(found)
 
 
-def _report(db,config,scope,namespace,*,focus=None,compact=False,decisions_only=False):
+def _report(db,config,scope,namespace,*,focus=None,compact=False,decisions_only=False,trace_modes=False):
     """Retain candidate proofs and requested diagnostic pairs, not an N² graph."""
     result=dict(enabled=config.data['sapiensid']['global_matching']['enabled'],contract=contract(config),
                 pairs=[],decisions=[],nearest_competitors=[],pair_coverage='candidates_and_requested')
     if not result['enabled'] or not available(db):return result
     from .incomplete_rivals import protect
     bank = banks(db,config,scope,namespace)
-    result = plan(db,config,bank,focus=focus,compact=compact,decisions_only=decisions_only)
+    result = plan(db,config,bank,focus=focus,compact=compact,decisions_only=decisions_only,trace_modes=trace_modes)
     from .endpoint_merges import verified
     verified(db,config,scope,namespace,bank,result)
     result = protect(db,scope,namespace,result)
@@ -57,7 +57,7 @@ def _report(db,config,scope,namespace,*,focus=None,compact=False,decisions_only=
     return protect_contracts(db,config,scope,namespace,result)
 
 
-def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False):
+def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False,trace_modes=False):
     """Plan on a frozen metadata catalogue; source evidence is only read."""
     from .body_global_search import Search,exact_pairs
     from .memory_size import Reservation,size
@@ -148,10 +148,11 @@ def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False):
                     groups.append(people)
             components = groups
             membership = {p: i for i, group in enumerate(groups) for p in group}
+            search.trace_modes = trace_modes and not compact
             rivals,goal_rivals=search.nearest([membership,focus],pairs)
             result['nearest_competitors']=list(goal_rivals.values())
             for index,people in enumerate(components):
-                blockers=[];nearest=-1.
+                blockers=[];nearest=-1.;tightest=None
                 if any(b not in edges[a] for a in people for b in people if a!=b):
                     blockers.append('incomplete_body_component')
                 for a in people:
@@ -163,11 +164,15 @@ def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False):
                         score=(known['score'] if known is not None else
                             search.evidence.compare(bank[key[0]]['refs'],bank[key[1]]['refs'])[0])
                         inside=min(inside,score)
+                    if a in rivals and search.trace_modes and (tightest is None or inside-runner < tightest['gap']):
+                        tightest = dict(rivals[a], internal_score=inside, gap=inside-runner)
                     if inside-runner<settings['ambiguity_margin'] and 'body_ambiguity' not in blockers:
                         blockers.append('body_ambiguity')
                 decision=dict(people=people,outcome='blocked' if blockers else 'merge',blockers=blockers,
                     nearest_rival=nearest,cores={p:[r['id'] for core in bank[p]['cores'] for r in core] for p in people},
                     **proof_fields(bank, people, limit, plan_bytes))
+                if tightest is not None:
+                    decision['tightest_rival'] = tightest
                 if any(bank[p].get('provisional') for p in people):
                     decision['confirmation_witnesses']={p:[r['id'] for r in bank[p]['witnesses']] for p in people}
                 reserve(size(decision));result['decisions'].append(decision)

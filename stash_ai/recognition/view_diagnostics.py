@@ -75,3 +75,34 @@ def physical_overlap(db, people):
         "AND json_extract(n.proof,'$.reason') IS NOT 'contact_face_attachment' "
         "AND m.status='accepted' AND n.status='accepted' LIMIT 1", people).fetchone()
     return 'distinct_or_unresolved' if both else 'same_detector_link' if linked else 'no_body_overlap'
+
+
+def overlap_examples(db, people):
+    """Expose bounded evidence for duplicate review without relaxing co-presence."""
+    import json
+    from math import dist
+    from .fragmentation_records import obs, code, numbers
+    from .body_identity import available
+    if not available(db):
+        return []
+    query = """SELECT s.scene,a.cue,a.id,b.id,a.face,b.face,a.geometry,b.geometry,
+               a.quality,b.quality,m.proof,n.proof
+               FROM body_members m JOIN body_observations a ON a.id=m.observation
+               JOIN body_observations b ON a.scan=b.scan AND a.cue=b.cue AND a.id<>b.id
+               JOIN body_members n ON n.observation=b.id JOIN scans s ON s.id=a.scan
+               WHERE m.person=? AND n.person=? AND m.status='accepted' AND n.status='accepted'
+               ORDER BY s.scene,a.cue,a.id,b.id LIMIT 8"""
+    result = []
+    for row in db.execute(query, people):
+        points = [json.loads(v).get('keypoints', []) for v in row[6:8]]
+        offsets = [dist(p,q) for p,q in zip(points[0][:3],points[1][:3]) if p and q and min(*p,*q)>=0]
+        reasons = [code(json.loads(v).get('reason')) for v in row[10:12]]
+        same = bool(row[4] and row[4]==row[5])
+        category = ('check_corrected_link' if 'corrected_contact_face_link' in reasons else
+                    'possible_duplicate' if same and offsets and max(offsets)<=2 else
+                    'different_face_links' if all(row[4:6]) and not same else 'unresolved')
+        result.append(dict(scene=row[0],cue=row[1],bodies=list(map(obs,row[2:4])),
+            faces=list(map(obs,row[4:6])), reasons=reasons, classification=category,
+            max_head_offset_px=max(offsets,default=None),
+            crowding=[numbers(json.loads(v).get('quality',{}),('overlap','box_overlap')) for v in row[8:10]]))
+    return result

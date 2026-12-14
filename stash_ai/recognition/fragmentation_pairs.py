@@ -19,10 +19,11 @@ from .strict_partition import summary_views
 
 
 def component(row):
-    rival = row.get('nearest_rival')
+    rival = row.get('tightest_rival', row.get('nearest_rival'))
     if isinstance(rival, dict):
         rival = dict(corroborated=rival.get('corroborated'), support=rival.get('support'),
                      blockers=rival.get('blockers', []), **numbers(rival, ('minimum','mean')),
+                     witnesses=[obs(i) for i in rival.get('witness_ids',())[:8]],
                      identity=person(rival.get('identity')), rival=person(rival.get('rival')),
                      **numbers(rival, ('gap', 'score', 'internal_score')))
     elif not numeric(rival) or rival == -1:
@@ -137,7 +138,8 @@ class Comparisons:
                 self.coverage[name] = dict(enabled=config.data['sapiensid']['enabled'], complete=False,
                                            reason='strict_references_unavailable')
                 continue
-            result = self.optional(name, lambda: report(db, config, scope, namespace, focus=focus))
+            result = self.optional(name, lambda: report(db, config, scope, namespace, focus=focus,
+                **({'trace_modes': True} if name == 'body_global' else {})))
             if not result.get('enabled'):
                 if self.coverage[name]['complete']:
                     self.coverage[name] = dict(enabled=False)
@@ -277,6 +279,9 @@ class Comparisons:
             if name in self.scenarios and relation == 'same_person_goal':
                 result[name]['after_exclusions'] = audit.screen(self.db, self.config, self.scenarios[name], a, b)
             result[name]['stage'] = audit.stage(result[name])
+        if common and 'body_global' in result and self.config.data['sapiensid']['identities']['enabled']:
+            from .view_diagnostics import overlap_examples
+            result['body_global']['same_cue_examples'] = overlap_examples(self.db, (a,b))
         core = result.get('strict_core', {})
         if common and 'mean' in core:
             pair = dict(cross_mean=core['mean'], cross_minimum=core['minimum'], co_present_observed=core['cooccurring'])
