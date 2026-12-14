@@ -142,6 +142,9 @@ class Comparisons:
                 if self.coverage[name]['complete']:
                     self.coverage[name] = dict(enabled=False)
                 continue
+            if name == 'hybrid':
+                from .hybrid_sources import review
+                self.coverage[name]['original_sources'] = review(db, config, scope, namespace, result, focus)
             self.register(name, result['decisions'])
             banks = None
             for row in result['pairs']:

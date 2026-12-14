@@ -303,7 +303,7 @@ def matching_policy(config):
         **({'local_query_confirmation': 1} if config.data['clustering']['anchor_view_matching']
            or config.data['sapiensid']['identities']['enabled'] else {}),
         **({'assignment_guards': 4} if config.data['sapiensid']['enabled'] else {}),
-        **({'hybrid': {'contract': contract(config),
+        **({'hybrid': {'contract': contract(config), 'original_guard_version': 2,
                       'collection_quality':config.data['sapiensid']['collection'],
                       'matching': config.data['sapiensid']['matching']}} if config.data['sapiensid']['enabled'] else {}),
         **({'body_anchor_quality':{k:config.data['sapiensid']['identities'][k] for k in

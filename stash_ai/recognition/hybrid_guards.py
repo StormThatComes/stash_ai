@@ -74,7 +74,7 @@ def retain(db,config,scope,namespace,identities):
     for identity in identities:
         ids=sorted(guards[identity.person]-set(identity.observations))
         body_ids=sorted(body_guards[identity.person]-set(identity.person_observations))
-        faces=[];persons=[];missing=[];face_missing=[]
+        faces=[];persons=[];missing=[];face_missing=[];restored=[]
         face_map=dict(zip(identity.observations,identity.faces))
         body_map=dict(zip(identity.person_observations,identity.persons))
         wanted=sorted(set(ids)|set(body_ids)|set(identity.person_observations))
@@ -95,16 +95,21 @@ def retain(db,config,scope,namespace,identities):
             if identifier in ids:
                 face=vector(row);faces.append(face);face_map[identifier]=face;used+=2*face.nbytes
             if identifier in body_ids:
-                if row['person_status']!='ready':
-                    missing.append(identifier);continue
-                person=np.frombuffer(row['person_embedding'],dtype='<f4')
+                raw=row['person_embedding'] if row['person_status']=='ready' else None
+                if raw is None:
+                    from .hybrid_sources import original_body
+                    raw=original_body(db, config, identifier, identity.person)
+                    if raw is None:
+                        missing.append(identifier);continue
+                    restored.append(identifier)
+                person=np.frombuffer(raw,dtype='<f4')
                 if person.shape!=(4096,) or not np.isfinite(person).all() or abs(float(np.linalg.norm(person))-1)>.001:
                     raise ValueError('Invalid original SapiensID core feature: '+identifier)
                 persons.append(person);used+=2*person.nbytes
                 # Original evidence keeps veto power even below today's size
                 # floor, but cannot become an anchor for query recovery.
                 from .face_landmark_fallback import face_record
-                if anchor_gate(row['person_metadata'],config.data['sapiensid']['identities'],
+                if row['person_status']=='ready' and row['person_embedding'] is not None and anchor_gate(row['person_metadata'],config.data['sapiensid']['identities'],
                         collection=config.data['sapiensid']['collection'],face_evidence=face_record(row))['eligible']:
                     body_map[identifier]=person
             if used>config.data['sapiensid']['execution']['reference_bytes']:
@@ -129,7 +134,7 @@ def retain(db,config,scope,namespace,identities):
         used+=sum(f.nbytes+b.nbytes for _,f,b in cores)+sum(m.nbytes for modes in core_modes for m in modes)
         if used>config.data['sapiensid']['execution']['reference_bytes']:
             raise ResourceLimit('SapiensID reference_bytes budget exceeded by query cores.')
-        result.append(replace(identity,guard_face_missing=tuple(face_missing),query_cores=tuple(cores),query_core_modes=tuple(core_modes),guard_observations=tuple(ids),guard_missing=tuple(missing),
+        result.append(replace(identity,recovered_vetoes=tuple(restored),guard_face_missing=tuple(face_missing),query_cores=tuple(cores),query_core_modes=tuple(core_modes),guard_observations=tuple(ids),guard_missing=tuple(missing),
             guard_faces=np.asarray(faces) if faces else None,guard_persons=np.asarray(persons) if persons else None,
             guard_person_observations=tuple(body_ids)))
     return tuple(result)

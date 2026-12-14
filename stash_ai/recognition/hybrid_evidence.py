@@ -33,6 +33,7 @@ class Identity:
     body_modes: tuple = ()
     body_witness_observations: tuple = ()
     unsupported_body_modes: bool = False
+    recovered_vetoes: tuple = ()
 
 
 def _catalogue(db, config, scope, namespace):
@@ -174,6 +175,7 @@ def pair(left,right,settings,*,copresent=False,reflection_threshold=1.):
         guard_face_missing=[list(left.guard_face_missing),list(right.guard_face_missing)],
         guard_observations=[list(left.guard_observations),list(right.guard_observations)],
         guard_person_observations=[list(left.guard_person_observations),list(right.guard_person_observations)],
+        recovered_vetoes=[list(left.recovered_vetoes),list(right.recovered_vetoes)],
         missing_original_cores=[list(left.guard_missing),list(right.guard_missing)],
         support=[len(left.independent),len(right.independent)],
         missing=[list(left.missing),list(right.missing)],blockers=blockers,
