@@ -15,7 +15,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v60-claims'
+LOCAL_POLICY_VERSION = 'body-local-v61-contact-attachments'
 
 
 def defaults():
@@ -691,6 +691,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     from .body_claim_review import review
     review(rows, decisions, contact_checks, roots, graph)
     resolve_claims(rows,decisions,config,scores=scores)
+    from .contact_attachment import attach as attach_contact
+    attach_contact(rows, decisions, contact_checks, roots)
     if settings['anchor_min_person_pixels'] is not None:
         for row in rows:decisions[row['id']]['anchor_pixel_gate']=pixel_gate(row['quality'],settings)
     for oid, proof in contact_checks.items():

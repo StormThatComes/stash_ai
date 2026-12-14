@@ -129,7 +129,8 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
                     confirmations.append(witness)
                     if not shoulders_only and neighbour.get('gap_seconds',0)<=2:
                         supported = True
-                if rival>=settings['cohesion_threshold'] and own-rival<settings['ambiguity_margin']:
+                neighbour['credible_rival'] = bool(rival_id is not None and rival >= threshold)
+                if neighbour['credible_rival'] and own-rival<settings['ambiguity_margin']:
                     conflicted = True
             if not supported and confirmations:
                 from .independent_evidence import body_vote, count

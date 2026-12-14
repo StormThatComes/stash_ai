@@ -193,7 +193,7 @@ def _banks(db,config,scope,namespace):
         bank['support']=len(bank['witnesses'])
         for core in bank['cores']:
             for row in core:bank['cues'].add((row['scan'],row['cue']))
-        for table,address,condition in (('body_observations','body_members',"m.status='accepted'"),('observations','members','b.rejected IS NULL')):
+        for table,address,condition in (('body_observations','body_members',"m.status='accepted' AND json_extract(m.proof,'$.reason') IS NOT 'contact_face_attachment'"),('observations','members','b.rejected IS NULL')):
             for scan,cue in db.execute(f'SELECT b.scan,b.cue FROM {table} b JOIN {address} m ON m.observation=b.id '
                 'JOIN scans s ON s.id=b.scan WHERE m.person=? AND '+condition+' AND '+current_scan(),(person,)):
                 bank['cues'].add((scan,cue))

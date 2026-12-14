@@ -30,6 +30,10 @@ def describe(check):
     crowd = check['crowding']
     lines.append(f"Crowding: {crowd['detected_people']} people; overlap {number(crowd['overlap'])}; "
                  f"box overlap {number(crowd['box_overlap'])}; trigger {number(crowd['threshold'])}")
+    if check.get('attachment')=='geometry_and_mask':
+        lines.append('Recovered for display as an auxiliary body. Excluded from training and merge evidence.')
+    if check.get('competing_body'):
+        lines.append('Competing body in this cue: '+str(check['competing_body']))
     if crowd.get('mask_contact'):
         lines.append('Competing mask pixels triggered contact verification.')
     local = check['same_frame']

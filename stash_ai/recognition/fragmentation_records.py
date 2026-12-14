@@ -175,6 +175,11 @@ def decision(row, payload, expected, *, body):
         item = payload.get(field)
         if isinstance(item, dict):
             result[field] = comparison(item)
+            if field == 'contact_confirmation':
+                if item.get('competing_body'):
+                    result[field]['competing_body'] = obs(item['competing_body'])
+                if item.get('attachment') == 'geometry_and_mask':
+                    result[field]['attachment'] = 'geometry_and_mask'
             for name in ('same_frame', 'crowding', 'temporal'):
                 if isinstance(item.get(name), dict):
                     result[field][name] = comparison(item[name])
@@ -190,13 +195,13 @@ def decision(row, payload, expected, *, body):
                                 result[field][name][prefix+'peers'] = [
                                     dict(reason=code(p.get('reason')), observation=obs(p.get('observation')),
                                          **numbers(p, ('face_pixels','pose_pixels','pose_radius_pixels','face_fraction',
-                                                       'pose_fraction','mask_available','head_error','competing_head')))
+                                                       'pose_fraction','mask_available','head_error','competing_head','landmark_contact')))
                                     for p in source['peers'][:16]]
                     if name=='temporal' and contact.get('neighbours'):
                         result[field][name]['neighbours'] = [
                             dict(reason=code(n.get('reason')), own=obs(n.get('own_observation')),
                                  rival=obs(n.get('rival_observation')),
-                                 **numbers(n, ('cue','gap_seconds','threshold','candidates','own_score','rival_score')))
+                                 **numbers(n, ('cue','gap_seconds','threshold','candidates','own_score','rival_score','credible_rival')))
                             for n in contact['neighbours'][:2]]
     if body:
         result['measurements'].update(comparison({k:proof.get(k) for k in ('failed_checks','query_owner','rival','rival_evidence')}))
