@@ -286,6 +286,8 @@ def plan(image, box, i, raw, target, others, reference, settings, temporal, trac
     if not any(reasons.values()):
         return []
     pipeline_count('rf_rotation_candidates')
+    if reasons['wide'] and sum(map(bool,reasons.values())) == 1:
+        pipeline_count('rf_rotation_wide_only')
     for reason, active in reasons.items():
         if active:
             pipeline_count('rf_rotation_trigger_' + reason)
@@ -311,6 +313,7 @@ def choose(pose, image, view, box, i, raw, target, others, reference, settings, 
     best, result = baseline, raw
     views = {0: limb_selection.View(raw, adjacent=tuple(baseline['adjacent_limbs']))}
     for angle, candidate in trials:
+        pipeline_count(f'rf_rotation_tested_{int(angle)%360}')
         stats, _ = quality(candidate, box, mask, others, reference, settings, temporal, i)
         trace['variants'].append(dict(angle=angle, **stats))
         phases.pose(
@@ -327,6 +330,7 @@ def choose(pose, image, view, box, i, raw, target, others, reference, settings, 
         pipeline_count('rf_rotation_evaluated_people')
         if trace['angle']:
             pipeline_count('rf_rotation_selected_people')
+            pipeline_count(f"rf_rotation_selected_{int(trace['angle'])%360}")
     overrides = limb_selection.select(views, trace['angle'], box, mask, settings, rivals=others, reference=reference)
     if not overrides:
         return result
@@ -334,7 +338,10 @@ def choose(pose, image, view, box, i, raw, target, others, reference, settings, 
     points, scores, meta = result
     mixed = points.copy(), scores.copy(), {key: values.copy() for key, values in meta.items()}
     row = mixed[0][0], mixed[1][0], {key: values[0] for key, values in mixed[2].items()}
+    if not trace['angle']:
+        pipeline_count('rf_rotation_limbs_only_people')
     for angle, joints in overrides.values():
+        pipeline_count(f'rf_rotation_limb_source_{int(angle)%360}')
         views[angle].copy_into(row, joints)
     trace['limb_angles'] = {limb: angle for limb, (angle, _) in overrides.items()}
     trace['selected'] = quality(mixed, box, mask, others, reference, settings, temporal, i)[0]

@@ -72,10 +72,12 @@ class SAM3Masks(FrameSegmenter):
         if replay is not None and replay.encoded is not None and replay.encoded[0] is self:
             _, self.original_sizes, self.embeddings = replay.encoded
             return
-        with image.convert('RGB') as rgb:
+        from .profiling import pipeline_timing
+        with pipeline_timing('sam_image_prepare'), image.convert('RGB') as rgb:
             inputs = self.processor(images=rgb, return_tensors='pt').to(self.device)
         self.original_sizes = inputs['original_sizes']
-        self.embeddings = self.model.get_image_embeddings(inputs['pixel_values'])
+        with pipeline_timing('sam_image_forward'):
+            self.embeddings = self.model.get_image_embeddings(inputs['pixel_values'])
         if replay is not None:
             replay.encoded = self, self.original_sizes, self.embeddings
 
@@ -87,7 +89,10 @@ class SAM3Masks(FrameSegmenter):
         labels = [1] * len(positive) + [0] * len(negative)
         inputs = self.processor(original_sizes=self.original_sizes, input_points=[[points.tolist()]],
                                 input_labels=[[labels]], return_tensors='pt').to(self.device)
-        outputs = self.model(image_embeddings=self.embeddings, input_points=inputs['input_points'],
-                             input_labels=inputs['input_labels'], multimask_output=multi)
-        masks = self.processor.post_process_masks(outputs.pred_masks.float().cpu(), self.original_sizes.cpu())[0][0]
-        return self.checked(masks.numpy(), outputs.iou_scores[0, 0].float().cpu().numpy())
+        from .profiling import pipeline_timing
+        with pipeline_timing('sam_mask_prediction'):
+            outputs = self.model(image_embeddings=self.embeddings, input_points=inputs['input_points'],
+                                 input_labels=inputs['input_labels'], multimask_output=multi)
+        with pipeline_timing('sam_mask_postprocess'):
+            masks = self.processor.post_process_masks(outputs.pred_masks.float().cpu(), self.original_sizes.cpu())[0][0]
+            return self.checked(masks.numpy(), outputs.iou_scores[0, 0].float().cpu().numpy())

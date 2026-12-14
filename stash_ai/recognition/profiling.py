@@ -261,7 +261,9 @@ def pipeline_scope(enabled, *, cuda_sample_every=0, sapiens_pose_batch_size=None
                                   'refinement_budget_skipped_rf_', 'inference_raw_pmpose_', 'inference_pose_',
                                   'inference_body_embedding_', 'inference_kim_measurement_', 'inference_body_quality_',
                                   'inference_person_detection_'))}
-                capture.inference_profile = dict(counts=counts)
+                    from .sapiens_pose_profile import TIMERS
+                    host = {key:dict(state.stages[key]) for key in TIMERS if key in state.stages}
+                capture.inference_profile = dict(counts=counts, host_stages=host)
                 if pose_report:
                     capture.inference_profile['sapiens_pose'] = capture.sapiens_pose.report(counts)
                 if state.cuda_sample_every:
@@ -408,5 +410,7 @@ def _cuda_snapshot(state):
         state.cuda_pending=pending
         return dict(cuda=dict(sample_every=state.cuda_sample_every,
             scope='completed sampled CUDA events; stage intervals can overlap; VRAM sampled after forward',
-            stages={key:dict(row) for key,row in state.cuda_stages.items()},
+            stages={key:dict(row, expected_samples=(row['forwards']+state.cuda_sample_every-1)//state.cuda_sample_every,
+                             mean_sample_seconds=row['seconds']/row['samples'] if row['samples'] else None)
+                    for key,row in state.cuda_stages.items()},
             pending_samples=len(pending),dropped_samples=state.cuda_dropped))

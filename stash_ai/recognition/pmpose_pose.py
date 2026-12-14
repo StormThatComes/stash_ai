@@ -270,7 +270,7 @@ class PMPose:
         import torch
         from .inference_precision import autocast
         from .profiling import pipeline_cuda_timing,pipeline_count
-        with autocast(self.device,self.precision), pipeline_cuda_timing('pmpose_forward',self.device):
+        with autocast(self.device,self.precision), pipeline_timing('pmpose_forward_host'), pipeline_cuda_timing('pmpose_forward',self.device):
             output = self.model(inputs)
         pipeline_count('pmpose_'+self.precision+'_forwards')
         shapes = ((len(inputs), 17, 64, 48),) + ((len(inputs), 17),) * 3
@@ -280,7 +280,7 @@ class PMPose:
             raise ValueError('PMPose returned malformed heatmaps or probabilities.')
         # One scalar readback validates every output, including both flip views.
         with pipeline_timing('pmpose_output_validation'):
-            with pipeline_cuda_timing('pmpose_validation_reduce', self.device):
+            with pipeline_timing('pmpose_validation_submit'), pipeline_cuda_timing('pmpose_validation_reduce', self.device):
                 valid = torch.stack([(torch.isfinite(v) & (v >= 0) & (v <= 1)).all() for v in output]).all()
             # This existing host read can also wait for queued forward work.
             with pipeline_timing('pmpose_validation_readback'):
