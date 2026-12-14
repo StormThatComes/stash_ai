@@ -15,11 +15,13 @@ def recover(database,selected,config):
     reasons={'body_anchor_quality','body_anchor_pixels','body_anchor_pixels_missing',
              'body_anchor_keypoint_rules', 'body_anchor_keypoint_rules_missing', 'fragment_auxiliary_retry'}
     from .identity_merges import canonical
+    from .body_retry import locked, retryable, commit
+    retry_reasons={'anonymous_body_track','body_copresence_conflict'}
     ambiguous={'body_group_competing_identity','ambiguous_or_insufficient_face_body_bank'}
     for item in selected:
         if not db.execute("SELECT 1 FROM body_members m JOIN body_observations b ON b.id=m.observation "
-                "WHERE b.scan=? AND m.status='withheld' AND (json_extract(m.proof,'$.reason') IN "
-                "(SELECT value FROM json_each(?)) OR json_extract(m.proof,'$.retry_when')='confirmed_core_changes') LIMIT 1",(item['scan'],encoded(sorted(reasons|ambiguous)))).fetchone():continue
+                "WHERE b.scan=? AND m.status IN ('withheld','provisional') AND (json_extract(m.proof,'$.reason') IN "
+                "(SELECT value FROM json_each(?)) OR json_extract(m.proof,'$.retry_when')='confirmed_core_changes') LIMIT 1",(item['scan'],encoded(sorted(reasons|ambiguous|retry_reasons)))).fetchone():continue
         rows=[];decisions={};cost=0
         columns = ','.join('b.'+r[1] for r in db.execute('PRAGMA table_info(body_observations)') if r[1] not in ('embedding','crop'))
         for raw in db.execute('SELECT '+body_face_sql(settings=config.data['sapiensid']['identities'])+','+columns+',m.person,m.status,m.role,m.proof,o.dimensions AS face_dimensions,'
@@ -38,6 +40,7 @@ def recover(database,selected,config):
         # a global alias. Recovered queries can never enter these banks.
         banks={};confirmed=set();queries=[]
         by_id={r['id']:r for r in rows}
+        occupied,certain=locked(rows,decisions)
         def competition_changed(proof):
             if proof['reason']=='body_group_competing_identity':
                 peers=[by_id.get(k) for k in proof.get('competing_witnesses',())]
@@ -53,6 +56,8 @@ def recover(database,selected,config):
                     row['role']=='anchor' or proof.get('reason')=='body_scene_core'):
                 banks.setdefault(row['person'],[]).append(row)
                 if row['status']=='accepted':confirmed.add(row['person'])
+            elif retryable(row,proof,certain):
+                queries.append(row)
             elif row['status']=='withheld' and (proof.get('retry_when')=='confirmed_core_changes' or
                     proof.get('reason') in reasons and not anchor(row,settings) or
                     proof.get('reason') in ambiguous and competition_changed(proof)):
@@ -69,6 +74,7 @@ def recover(database,selected,config):
         scores=Scores(config);guard=FaceGuard(db,config,scores=scores)
         from .body_seed_modes import FrozenSeeds
         modes = FrozenSeeds(banks,scores,settings) if queries else None
+        proposed = {}
         for row in queries:
             prior = decisions[row['id']]
             blocker = prior.get('track_blocker', {}).get('reason')
@@ -76,18 +82,34 @@ def recover(database,selected,config):
                 continue
             rooted_owner = prior.get('open_face_root', {}).get('owner')
             ranking = modes.rank(row,guard)
+            if prior['reason']=='body_copresence_conflict':
+                # Exclude only the owner locked by a measured face in this cue.
+                ranking = [entry for entry in ranking if entry[2] not in certain[row['cue']]]
             allowed = [item for item in ranking if item[4] and item[2] in confirmed]
             if not allowed:
                 continue
             mean,minimum,person,witnesses,*_ = allowed[0]
+            if person in occupied[row['cue']]:
+                continue
+            from .body_identity import independent
+            refs = independent(witnesses, settings)
+            if (len(refs)<settings['attach_min_support'] or
+                    len(independent([*refs,row],settings))<=len(refs)):
+                continue
+            if (prior['reason']=='ambiguous_or_insufficient_face_body_bank' and
+                    'support' in prior.get('failed_checks',()) and
+                    len(refs)<=prior.get('independent_support',0)):
+                continue
             runner,rival = max(((item[5],item[2]) for item in ranking if item[2]!=person), default=(-1., None))
             if (rooted_owner in (None,person) and person in confirmed and mean>=settings['match_threshold'] and minimum>=settings['cohesion_threshold']
                     and mean-runner>=settings['ambiguity_margin']):
-                transition(decisions[row['id']], person=person,status='accepted',role='auxiliary',
+                proposed[row['id']] = dict(person=person,status='accepted',role='auxiliary',
+                    independent_support=len(refs),required_support=settings['attach_min_support'],
                     reason='body_confirmed_core_attachment',score=mean,minimum=minimum,runner=runner,rival=rival,
                     threshold=settings['match_threshold'],cohesion_threshold=settings['cohesion_threshold'],
                     required_margin=settings['ambiguity_margin'],reference_count=len(witnesses),
                     witness_ids=[w['id'] for w in witnesses[:8]])
+        commit(rows, decisions, proposed, settings, scores)
         before = {r['id']:(r['person'],r['status']) for r in rows}
         resolve_claims(rows,decisions,config,scores=scores)
         for row in rows:

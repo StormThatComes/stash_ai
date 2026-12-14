@@ -115,7 +115,9 @@ def comparison(record):
     for field in ('reason', 'stage', 'attachment_blocker', 'full_body_reason', 'mode'):
         if value := code(record.get(field)):
             result[field] = value
-    for field in ('rival', 'candidate_owner', 'rival_cluster'):
+    if isinstance(record.get('failed_checks'), list):
+        result['failed_checks'] = [c for c in record['failed_checks'] if c in ('score','minimum','support','margin')]
+    for field in ('rival', 'candidate_owner', 'rival_cluster', 'query_owner'):
         if isinstance(record.get(field), str):
             result[field] = person(record[field])
     for field in ('peer', 'rival_observation', 'view_rival_observation'):
@@ -166,6 +168,7 @@ def decision(row, payload, expected, *, body):
                 if isinstance(item.get(name), dict):
                     result[field][name] = comparison(item[name])
     if body:
+        result['measurements'].update(comparison({k:proof.get(k) for k in ('failed_checks','query_owner','rival')}))
         result['role'] = code(row['role'])
         result['track'] = person(proof.get('anonymous_fragment') or proof.get('fragment'))
         result['scene_fragment'] = person(row['decision_owner'] or proof.get('anonymous_fragment') or row['id'])

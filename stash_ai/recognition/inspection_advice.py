@@ -184,6 +184,10 @@ def _matching(config, kind, decisions):
         else:
             notes.append('Body-core support is missing, already sufficient, or outside the supported proposal range; no support value is guessed.')
     elif kind == 'body' and reason == 'ambiguous_or_insufficient_face_body_bank':
+        if proof.get('failed_checks'):
+            notes.append('Failed bank checks include ' + ', '.join(proof['failed_checks']) + '.')
+            if 'support' in proof['failed_checks']:
+                notes.append('Recheck after independent anchors are confirmed. Duplicate crops cannot add votes.')
         score, minimum = proof.get('score'), proof.get('minimum')
         settings = config.data['sapiensid']['identities']
         if _number(score) and _number(minimum):
