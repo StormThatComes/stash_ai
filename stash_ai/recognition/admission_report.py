@@ -206,7 +206,10 @@ def face(quality, geometry, config, policies, fingerprint):
         visibility_note += ' Region: '+visibility['region_method']+'.'
     if visibility.get('region_fallback_reason'):
         visibility_note += ' Fallback: '+visibility['region_fallback_reason']
-    if quality.get('mesh_retry_result'):
+    if quality.get('mesh_retry_skip') or quality.get('mesh_retry_result')=='wide_crop_not_isolated':
+        gate = quality.get('mesh_retry_skip') or 'wide_crop_not_isolated'
+        visibility_note += f" Second mesh crop skipped ({gate.replace('_',' ')})."
+    elif quality.get('mesh_retry_result'):
         visibility_note += f" Second mesh crop at {quality.get('mesh_retry_scale')}× gave {quality['mesh_retry_result']}."
     source_floor = d.get('min_face_source_fraction')
     checks = [
@@ -246,6 +249,9 @@ def face(quality, geometry, config, policies, fingerprint):
         for key in keys:
             checks.append(check('clustering.'+key, visible, c[key], enabled=bool(c[key])))
         if role == 'anchor':
+            if quality.get('mesh_retry_query'):
+                checks.append(check('detection.mesh_retry_query_only', True, False, '==',
+                    note='Recovered mesh query. Requires two independent strict anchors and cannot be an anchor.'))
             maximum = c['max_anchor_pose_deviation']
             checks.append(check('clustering.max_anchor_pose_deviation', quality.get('pose_deviation'), maximum, '<=',
                                 enabled=maximum is not None))

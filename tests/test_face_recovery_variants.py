@@ -32,3 +32,14 @@ def test_trial_storage_and_policy(tmp_path):
     assert [c.data['detection']['mesh_retry_query_only'] for c in configs] == [False,True,False]
     with pytest.raises(FileExistsError):
         list(generate(path))
+
+
+def test_inspect_distinguishes_skipped_crop_and_non_training_query(tmp_path):
+    from stash_ai.recognition.admission_report import face
+    cfg = load(root=tmp_path)
+    policies = SimpleNamespace(resolve=lambda *args: (cfg,'current'))
+    data = face(dict(mesh_retry_skip='wide_crop_not_isolated'), [], cfg, policies, 'test')
+    assert any('wide crop not isolated' in str(row.get('note')) for row in data['groups'][0]['checks'])
+    data = face(dict(mesh_retry_query=True), [], cfg, policies, 'test')
+    check = next(c for g in data['groups'] for c in g['checks'] if c['parameter']=='detection.mesh_retry_query_only')
+    assert check['status']=='fail'
