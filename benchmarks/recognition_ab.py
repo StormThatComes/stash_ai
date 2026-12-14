@@ -7,6 +7,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import yaml
+from benchmarks.fixed_controls import cache_profile, evaluate, freeze
 from benchmarks.compare_fragmentation import compare, inventory
 from stash_ai.recognition.config import digest, load
 
@@ -84,7 +85,13 @@ def measure(profile, archive, policy=None):
     peak = clock.get('peak',{})
     pipeline = raw.get('inference_profile',{})
     counts = pipeline.get('counts',{})
-    return dict(seconds=clock['total_s'], device_peak_bytes=peak.get('nvml_device_used_bytes'),
+    if diag.get('recognition_source_sha256'):
+        with ZipFile(archive) as z:
+            source = json.loads(z.read('summary.json')).get('export_source_sha256')
+            if source and source != diag['recognition_source_sha256']:
+                raise ValueError('The export and the run use different recognition sources.')
+    return dict(inference_cache=cache_profile(counts), rebuild_modes=diag.get('rebuild_modes'),
+                seconds=clock['total_s'], device_peak_bytes=peak.get('nvml_device_used_bytes'),
                 source=diag.get('recognition_source_sha256'), counts=diag['counts'],
                 rotation_jobs=counts.get('refinement_retry_jobs_rf_rotation'),
                 rotations_selected=counts.get('rf_rotation_selected_people'),
@@ -102,7 +109,12 @@ def comparison(base, candidate):
         if base['counts'].get(field) is None or base['counts'][field]!=candidate['counts'].get(field):
             raise ValueError('Mismatched workload: '+field)
     before, after = base['device_peak_bytes'], candidate['device_peak_bytes']
-    return dict(seconds_delta=candidate['seconds']-base['seconds'],
+    before_cache, after_cache = (v.get('inference_cache',{}) for v in (base,candidate))
+    drift = sorted(k for k in before_cache.keys() | after_cache.keys()
+                   if k not in before_cache or k not in after_cache or
+                   abs(before_cache[k]['hit_fraction']-after_cache[k]['hit_fraction']) >= .10)
+    return dict(cache_drift=drift, reported_cache_stages=len(before_cache.keys() & after_cache.keys()),
+                seconds_delta=candidate['seconds']-base['seconds'],
                 speedup=base['seconds']/candidate['seconds'] if candidate['seconds'] else None,
                 device_peak_delta_bytes=None if before is None or after is None else after-before,
                 fragmentation=proof['delta'],quality_before=base['quality'],quality_after=candidate['quality'])
@@ -113,15 +125,18 @@ def main():
     commands = parser.add_subparsers(dest='action',required=True)
     commands.add_parser('prepare').add_argument('policy',type=Path)
     commands.add_parser('compare').add_argument('directory',type=Path)
+    parser.add_argument('--controls',type=Path,help='Optional historical ZIP with frozen split labels.')
     args = parser.parse_args()
     if args.action=='prepare':
         for name in generate(args.policy):
             print(name)
     else:
         results = {}
+        frozen = freeze(args.controls or args.directory/'recognition_ab_baseline.zip')
         for name in VARIANTS:
             stem = args.directory/('recognition_ab_'+name)
             results[name] = measure(stem.with_suffix('.json'),stem.with_suffix('.zip'),stem.with_suffix('.yml'))
+            results[name]['frozen_splits'] = evaluate(frozen,stem.with_suffix('.zip'))
         print(json.dumps(dict(runs=results, differences={k:comparison(results['baseline'],v)
                           for k,v in results.items() if k!='baseline'}),indent=2))
 

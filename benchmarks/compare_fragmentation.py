@@ -86,7 +86,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline')
     parser.add_argument('candidate', nargs='?')
+    parser.add_argument('--fixed-controls', action='store_true',
+                        help='Track original split samples across exports even after goal edits.')
     args = parser.parse_args()
     base = inventory(args.baseline)
-    print(json.dumps(compare(base, inventory(args.candidate)) if args.candidate else base,
-                     indent=2, sort_keys=True))
+    result = compare(base, inventory(args.candidate)) if args.candidate else base
+    if args.fixed_controls:
+        from benchmarks.fixed_controls import freeze, evaluate
+        frozen = freeze(args.baseline)
+        result['frozen_splits'] = dict(baseline=evaluate(frozen,args.baseline),
+                                       candidate=evaluate(frozen,args.candidate or args.baseline))
+    print(json.dumps(result, indent=2, sort_keys=True))
