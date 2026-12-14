@@ -224,6 +224,7 @@ UNAVAILABLE_LANDMARKS = (-1.,) * 10
 class Detection:
     row: tuple[float, ...]
     mesh_isolated: bool = False
+    wide_mesh_isolated: bool = False
 
     @property
     def box(self):
@@ -246,24 +247,25 @@ class Detection:
         return self.row[14]
 
 
-def mesh_crop_isolated(box, other_boxes):
+def mesh_crop_isolated(box, other_boxes, *, side=1.5):
     """Bound both rotated crops, including the downward offset of the 3DDFA ROI."""
     from math import hypot, sqrt
     x, y, width, height = box
     cx, cy = x + width/2, y + height/2
-    radius = max(.75*sqrt(2)*max(width, height), hypot(.79, .79+.14)*(width+height)/2)
+    radius = max(side/2*sqrt(2)*max(width, height), hypot(.79, .79+.14)*(width+height)/2)
     return all(a >= cx+radius or a+w <= cx-radius or b >= cy+radius or b+h <= cy-radius
                for a, b, w, h in other_boxes)
 
 
-def with_mesh_context(faces):
+def with_mesh_context(faces, *, check_wide=False):
     from dataclasses import replace
     faces = list(faces)
     boxes = [face.box for face in faces]
     for i, face in enumerate(faces):
         if isinstance(face, Detection):
             peers = (box for j, box in enumerate(boxes) if i != j)
-            faces[i] = replace(face, mesh_isolated=mesh_crop_isolated(boxes[i], peers))
+            wide = check_wide and mesh_crop_isolated(boxes[i], (b for j,b in enumerate(boxes) if j!=i), side=1.75)
+            faces[i] = replace(face, mesh_isolated=mesh_crop_isolated(boxes[i], peers), wide_mesh_isolated=wide)
     return faces
 
 

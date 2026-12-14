@@ -206,9 +206,14 @@ def face(quality, geometry, config, policies, fingerprint):
         visibility_note += ' Region: '+visibility['region_method']+'.'
     if visibility.get('region_fallback_reason'):
         visibility_note += ' Fallback: '+visibility['region_fallback_reason']
+    if quality.get('mesh_retry_result'):
+        visibility_note += f" Second mesh crop at {quality.get('mesh_retry_scale')}× gave {quality['mesh_retry_result']}."
     source_floor = d.get('min_face_source_fraction')
     checks = [
         check('detection.score_threshold', score, d['score_threshold'], '>'),
+        check('detection.small_query_min_pixels', quality.get('pixels'), d['small_query_min_pixels'],
+              note='Attachment only. Requires two independent strict anchors.')
+        if quality.get('small_face_query') and d.get('small_query_min_pixels') is not None else
         check('detection.min_face_pixels', quality.get('pixels'), d['min_face_pixels']),
         *sharpness_checks(quality, d, 'detection.'),
         *kim_checks(quality, d, 'detection.', current=config.data['detection']),

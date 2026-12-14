@@ -471,6 +471,9 @@ def confirmed_views(db, policy, grouping, *, remaining_bytes, rows=None, complet
 
     with tracking(rows, 'Build confirmed identity views', unit='observation') as tracked:
         for row in tracked:
+            # Early per-scene and current auxiliary inputs can bypass verified_sql.
+            if 'quality' in row.keys() and metadata(row['quality']).get('small_face_query'):
+                continue
             if person != row['person']:
                 emit(person)
                 person, slots, cover, scratch = row['person'], [], [], 0

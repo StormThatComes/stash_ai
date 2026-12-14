@@ -42,6 +42,10 @@ face:
     # Scan admission. Rejected faces cannot seed or attach to identities.
     min_face_pixels: 35
     # Minimum shorter face-box side in source thumbnail pixels. Range: 8..4096.
+    small_query_min_pixels: null
+    # Optional attachment-only floor below min_face_pixels. Requires Kim and visibility.
+    mesh_crop_retry: false
+    # Retry one isolated large face crop after a boundary or presence failure.
     measure_kim_blur: true
     # Require a complete Kim measurement even with all maxima at zero. Skip unavailable non-Kim
     # scores. Every measured score selected by sharpness_mode must still meet its enabled limit.
@@ -512,8 +516,9 @@ matching:
       minimum:
         # Quality floors for all queries, including anchors.
         min_face_pixels: 35
-        # Extra minimum shorter face-box side for queries, including anchors; null adds no floor. Range:
-        # face.quality.min_face_pixels..4096 or null.
+        # Extra minimum shorter face-box side for queries, including anchors. Null adds no floor.
+        # Lower bound is face.quality.small_query_min_pixels when enabled, or face.quality.min_face_pixels.
+        # A value at or above the normal scan minimum excludes all smaller queries.
         min_sharpness: 4.0
         # Extra minimum face reblur sharpness (0..100) for queries, including anchors; positive values require
         # an active face visibility floor. Null adds no floor. Must be at least face.quality.min_sharpness.

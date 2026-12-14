@@ -154,7 +154,12 @@ def independent_media(monkeypatch):
     monkeypatch.setattr(helpers, 'MediaClient', client)
 
 
-def test_reference_metrics_reach_console_history_and_cached_run(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('tick', [0., 2.], ids=['throttled', 'every-snapshot'])
+def test_reference_metrics_reach_console_history_and_cached_run(tmp_path, monkeypatch, capsys, tick):
+    from itertools import count
+    from stash_ai.recognition import reference_usage
+    # Observe the same workload with and without intermediate progress callbacks.
+    monkeypatch.setattr(reference_usage, 'time', SimpleNamespace(monotonic=count(0., tick).__next__))
     independent_media(monkeypatch)
     import stash_ai.recognition.run as runner
     config, _, services, _ = setup(tmp_path, monkeypatch)
@@ -185,6 +190,27 @@ def test_reference_metrics_reach_console_history_and_cached_run(tmp_path, monkey
         assert all(r['selection']==r['rebuild_selection'] for r in modes)
         assert json.loads(histories[0]['summary'])['references']['stage'] == 'retained'
         assert json.loads(histories[1]['summary'])['references']['stage'] == 'cached'
+
+
+def test_historical_peak_is_independent_of_progress_throttling(tmp_path, monkeypatch):
+    from itertools import count
+    from stash_ai.recognition import reference_usage
+    independent_media(monkeypatch)
+    peaks = []
+    for tick in (0., 2.):
+        root = tmp_path / str(tick)
+        root.mkdir()
+        config, _, services, _ = setup(root, monkeypatch)
+        monkeypatch.setattr(reference_usage, 'time', SimpleNamespace(monotonic=count(0., tick).__next__))
+        assert run(config, services, '1') == 0
+        assert run(config, services, '2') == 0
+        with FaceDatabase(config.database) as state:
+            row = state.connection.execute("SELECT summary FROM runs ORDER BY rowid DESC LIMIT 1").fetchone()
+            usage = json.loads(row[0])['references']
+            assert usage['bytes'] == 96
+            peaks.append(usage['peak_bytes'])
+    # The combined historical and selected views temporarily exceed the retained bank.
+    assert peaks[0] == peaks[1] > 96
 
 
 def test_reference_run_peak_is_maximum_across_scenes_not_sum(tmp_path, monkeypatch):

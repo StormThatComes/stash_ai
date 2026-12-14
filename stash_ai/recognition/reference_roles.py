@@ -48,7 +48,8 @@ def index(db):
 
 def verified_sql(observation='o',member='m'):
     """Only direct strict-matched auxiliary confirmations can seed a view."""
-    return (f"COALESCE((SELECT c.status='accepted' AND c.person={member}.person "
+    return (f"COALESCE(json_extract({observation}.quality,'$.small_face_query'),0)=0 AND "
+            f"COALESCE((SELECT c.status='accepted' AND c.person={member}.person "
             "AND json_extract(c.payload,'$.reason')='auxiliary_identity' "
             f"FROM candidates c WHERE {observation_sql('c')}={observation}.id "
             "ORDER BY c.rowid DESC LIMIT 1),0)")
