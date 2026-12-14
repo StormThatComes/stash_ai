@@ -301,7 +301,7 @@ def matching_policy(config):
     return policy_digest(config, f'matching-v{MATCHING_FORMAT}-assignment-guards-v1', lambda: {
         **_detail_admission(config.data),
         **({'assignment_guards': 4} if config.data['sapiensid']['enabled'] else {}),
-        **({'hybrid': {'contract': contract(config),
+        **({'hybrid': {'contract': contract(config), 'original_guard_version': 2,
                       'collection_quality':config.data['sapiensid']['collection'],
                       'matching': config.data['sapiensid']['matching']}} if config.data['sapiensid']['enabled'] else {}),
         **({'body_anchor_quality':{k:config.data['sapiensid']['identities'][k] for k in

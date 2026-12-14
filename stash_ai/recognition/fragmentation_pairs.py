@@ -128,6 +128,9 @@ class Comparisons:
                 if self.coverage[name]['complete']:
                     self.coverage[name] = dict(enabled=False)
                 continue
+            if name == 'hybrid':
+                from .hybrid_sources import review
+                self.coverage[name]['original_sources'] = review(db, config, scope, namespace, result, focus)
             self.register(name, result['decisions'])
             for row in result['pairs']:
                 a, b = row['people'] if name == 'body_global' else (row['left'], row['right'])
