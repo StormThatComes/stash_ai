@@ -67,8 +67,8 @@ def observations(archive, records, scans, memberships, summary, excluded, owners
             for record in chain(records.faces(scan), records.bodies(scan)):
                 record['scene'] = scene
                 owner = record['member']
-                if owner and record['id'] in excluded:
-                    owners.add(owner)
+                if owner and record.get('contract_matches_current', True):
+                    owners.update((owner,group) for group in excluded.get(record['id'], ()))
                 if owner and record.get('contract_matches_current', True):
                     fragment = item['identities'].setdefault(owner, dict(first_cue=record['cue'],
                         last_cue=record['cue'], memberships=Counter(), reasons=Counter()))
@@ -131,7 +131,10 @@ def write_report(archive, db, config, context, plan):
                        'Missing measurements are unknown. Witness examples are capped at 16 per decision.'])
     document(archive, 'goals', labels)
     document(archive, 'runs', dict(current=settings(config.data), retained=runs))
-    excluded, _ = restrictions(labels)
+    excluded = defaultdict(set)
+    for group in groups:
+        for i in restrictions(labels, group['index'])[0]:
+            excluded[i].add(group['index'])
     scenes = observations(archive, records, scans, memberships, summary, excluded, labels.setdefault('_excluded_owners', set()))
     document(archive, 'scenes', scenes)
     del memberships

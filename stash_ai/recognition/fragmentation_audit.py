@@ -9,8 +9,9 @@ from .global_views import cohort_evidence
 from .inspection_runtime import check_cancelled
 
 
-def restrictions(labels):
-    excluded = {i for x in labels.get('observation_exclusions', ()) for i in x['physical_sample']}
+def restrictions(labels, group=None):
+    excluded = {i for x in labels.get('observation_exclusions', ())
+                if group is None or x['group']==group for i in x['physical_sample']}
     for row in labels.get('physical_pairs', ()):
         if excluded.intersection(row.values()):
             excluded.update(row.values())
@@ -20,9 +21,10 @@ def restrictions(labels):
 def filtered(db, bank, focus, labels):
     """Rescore only retained samples. Use the nearest retained centre if the medoid was lost."""
     import numpy as np
-    removed, scenes = restrictions(labels)
+    by_group = {group:restrictions(labels, group) for group in set(focus.values())}
     result = {}
     for owner, views in bank.items():
+        removed, scenes = by_group[focus[owner]]
         result[owner] = []
         for v in views:
             check_cancelled()
@@ -37,7 +39,7 @@ def filtered(db, bank, focus, labels):
                 continue
             ids, samples = zip(*keep)
             centre = np.mean(samples, axis=0)
-            medoid = v.medoid if v.medoid in ids else max(ids, key=lambda i: np.dot(samples[ids.index(i)], centre))
+            medoid = v.medoid if v.medoid in ids else max(keep, key=lambda pair: np.dot(pair[1], centre))[0]
             group = Group(owner, [samples[ids.index(medoid)]], True, (medoid,))
             result[owner].append(replace(v, group=group, medoid=medoid, examples=samples,
                                          support=ids, support_count=min(len(ids), v.support_count)))
@@ -78,7 +80,8 @@ def conflicts(rows, labels, scenes):
                 warnings.append('outside_goals')
             if any(g in included and members.intersection(evidence.get(s, {})) for g, s in forbidden):
                 warnings.append('excluded_scene')
-            if members.intersection(labels.get('_excluded_owners', ())):
+            if any(owner in members and group in included
+                   for owner, group in labels.get('_excluded_owners', ())):
                 warnings.append('excluded_sample_present')
             component['review_flags'] = warnings
             for scene, owners in projected.items():
@@ -87,6 +90,17 @@ def conflicts(rows, labels, scenes):
                     owners.add(('planned', i))
         yield route, [dict(scene=s, projected=len(owners), maximum=limits[s], over_limit=len(owners)>limits[s])
                       for s, owners in sorted(projected.items())]
+
+
+def body_origin(db, record, owner, grouping):
+    if record.get('body_links'):
+        return 'body_link'
+    from .reference_roles import strict_sql
+    from .pose_policy import anchor_sql
+    direct = db.execute("SELECT 1 FROM observations o JOIN members m ON m.observation=o.id "
+        "WHERE m.person=? AND o.id=? AND "+strict_sql()+" AND "+anchor_sql('o',grouping),
+        (owner,record['id'])).fetchone()
+    return 'strict' if direct else 'historical'
 
 
 def veto(db, sides, floor, budget):

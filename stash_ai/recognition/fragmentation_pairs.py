@@ -152,15 +152,15 @@ class Comparisons:
                 item = dict(support=support, blockers=row['blockers'], face_floor=hybrid['face_floor'])
                 if 'face_contradiction' in row['blockers']:
                     if name == 'hybrid':
-                        sides = [{**dict.fromkeys(active, 'current_core'), **dict.fromkeys(guards, 'historical')}
-                                 for active, guards in zip(row['observations'], row['guard_observations'])]
+                        sides = [{**dict.fromkeys(active, 'current_core'),
+                                  **dict.fromkeys(sorted(set(guards)-set(missing)), 'historical')}
+                                 for active, guards, missing in zip(row['observations'], row['guard_observations'],
+                                     row.get('guard_face_missing', [[], []]))]
                     else:
                         if banks is None:
                             banks = self.optional('veto_sources', lambda: body_global.banks(db, config, scope, namespace))
                             self.coverage.pop('veto_sources')
-                        sides = [{r['id']: ('body_link' if r.get('body_links') else
-                                            'strict' if any(r['id'] in v.support for v in self.cores.get(p, ()))
-                                            else 'independent_or_inherited')
+                        sides = [{r['id']: audit.body_origin(db,r,p,clustering)
                                   for r in banks.get(p, {}).get('faces', ())} for p in (a, b)]
                     item['face_veto'] = audit.veto(db, sides if a < b else sides[::-1],
                                                     hybrid['face_floor'], self.veto_remaining)

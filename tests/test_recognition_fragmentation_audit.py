@@ -10,6 +10,8 @@ def test_component_checks_full_membership_and_cast():
     projection = dict(conflicts(dict(views=[plan]), labels, [dict(scene='3', identities=dict(a={}, b={}, c={}))]))
     assert set(plan['review_flags']) == {'outside_goals', 'split_member', 'excluded_scene'}
     assert projection['views'][0]['projected'] == 2 and projection['views'][0]['over_limit']
+    labelled = dict(observation_exclusions=[dict(group=1,physical_sample=['a'])])
+    assert restrictions(labelled, 1)[0] == {'a'} and not restrictions(labelled, 2)[0]
     assert restrictions(dict(physical_pairs=[dict(face='a',body='b')],
         observation_exclusions=[dict(physical_sample=['a'])]))[0] == {'a','b'}
 

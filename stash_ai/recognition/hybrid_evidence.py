@@ -171,6 +171,7 @@ def pair(left,right,settings,*,copresent=False,reflection_threshold=1.):
         observations=[list(left.observations),list(right.observations)],
         person_observations=[list(left.person_observations),list(right.person_observations)],
         body_witness_observations=[list(i.body_witness_observations or i.person_observations) for i in (left,right)],
+        guard_face_missing=[list(left.guard_face_missing),list(right.guard_face_missing)],
         guard_observations=[list(left.guard_observations),list(right.guard_observations)],
         guard_person_observations=[list(left.guard_person_observations),list(right.guard_person_observations)],
         missing_original_cores=[list(left.guard_missing),list(right.guard_missing)],
