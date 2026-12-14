@@ -15,7 +15,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v58-bank-support-proof'
+LOCAL_POLICY_VERSION = 'body-local-v59-retry-support'
 
 
 def defaults():
@@ -514,6 +514,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                 required_margin=settings['ambiguity_margin'], cohesion_threshold=settings['cohesion_threshold'],
                 independent_support=support, required_support=settings['attach_min_support'],
                 reference_count=len(bank), witness_ids=[w['id'] for w in bank[:8]])
+            from .body_retry import failures
+            proof = decisions[row['id']]
+            proof['failed_checks'] = failures(proof)
             cue_choices[row['id']] = ranked
             if not good and anchor(row,settings):
                 borderline.append(row)
