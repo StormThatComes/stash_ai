@@ -328,6 +328,7 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
         internal=(edges.floors(people) if parent is not None and edges.available else
                   {p:best[p][0] for p in people} if parent is not None else floors)
         rival=None
+        rival_pair=None
         if complete:
             for person in people:
                 for view in owned[person]:
@@ -350,6 +351,14 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
                                    internal_score=internal[person],gap=internal[person]-score)
                         if rival is None or (entry['gap'],person,other.identifier)<(rival['gap'],rival['identity'],rival['rival']):
                             rival=entry
+                            rival_pair=(view,by_group[id(other)])
+        if rival is not None and rival['gap'] < margin:
+            # Preserve the raw rival and veto. A low-support competitor is
+            # different from a second independently corroborated identity.
+            check=cohort_evidence(db,*rival_pair,config,cooccurs=cooccurs)
+            rival.update(support=check['support'], blockers=check['blockers'],
+                         minimum=check['minimum_cross_similarity'], mean=check['mean_cross_similarity'],
+                         corroborated=not check['blockers'] and min(check['support'])>=2)
         blocker=('no_supported_pair' if len(people)<2 else 'incomplete_strong_component' if not complete else
                  'competing_view' if rival is not None and rival['gap']<margin else None)
         return dict(people=tuple(sorted(people)),format=3,frozen=True,
