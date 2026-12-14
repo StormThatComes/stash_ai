@@ -77,3 +77,33 @@ def test_masked_cache_keeps_only_pixel_work_and_invalidates_changed_masks(tmp_pa
         img.putpixel((1, 1), (255, 0, 0))
         measure()
         assert len(calls) == 3
+
+
+@pytest.mark.parametrize('kim', [False, True])
+def test_collection_records_all_rejections_without_changing_measurement(tmp_path, monkeypatch, kim):
+    from types import SimpleNamespace
+    from stash_ai.recognition import kim_blur, kim_policy
+
+    cfg = settings(tmp_path)
+    policy = cfg.data['sapiensid']['collection']
+    policy.update(min_person_pixels=48, min_keypoints=1, measure_kim_blur=kim,
+                  max_kim_motion=.4 if kim else 0., max_kim_blur=.6 if kim else 0.)
+    detection = person([0, 0, 32, 32])
+    detection['keypoints'] = [[-1., -1.]] * 17
+    with Image.new('RGB', (32, 32)) as image:
+        measured, reason = body_collection.quality(image, detection, [detection], policy)
+    assert reason == 'person_pixels'
+    assert 'collection_failures' not in measured
+    record = dict(method=kim_policy.METHOD, status='measured', sharp=.2, motion=.5, defocus=.3, blur=.8)
+    monkeypatch.setattr(kim_blur, 'grouped', lambda *_: [record])
+    items = []
+    pipeline = SimpleNamespace(collect_items=lambda db, image, batch: items.extend(batch))
+    body_collection.collect(pipeline, None, SimpleNamespace(), cfg, '00000000-0000-0000-0000-000000000001',
+                            0, 0., None, [], [], captured=([detection], [], [(measured, reason)]))
+    metadata = items[0][0][1]
+    expected = ['person_pixels', 'person_keypoints']
+    if kim:
+        expected.extend(['person_kim_blur', 'person_kim_motion'])
+    assert metadata['quality']['collection_failures'] == expected
+    assert metadata['identity_rejection'] == ('person_kim_motion' if kim else 'person_pixels')
+    assert 'collection_failures' not in measured

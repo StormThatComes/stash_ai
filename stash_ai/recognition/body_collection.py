@@ -73,9 +73,8 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
     else:
         sharp = dict(sharp)  # Keep the cached pixel measurements independent of this detection.
     sharp['sharpness_method']=('sam_mask' if mask is not None else 'unavailable') if masked_sharpness else 'person_crop'
-    from .body_overlap import admission_overlap, measure
+    from .body_overlap import measure
     overlaps=measure(person,people,report_above=settings['max_overlap'],masks=masks)
-    overlap=admission_overlap(overlaps)
     detected=sum(x>=0 and y>=0 for x,y in person['keypoints'])
     points=sum(x >= 0 and y >= 0 for x, y in joints)
     border=sum((left==0,top==0,right==image.width,bottom==image.height))
@@ -89,27 +88,48 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         measured['foreground_hash'] = appearance_hash
         # Matching uses the masked input digest. VTT inspection verifies the original pixels.
         measured['source_pixel_digest'] = source_pixel_digest
+    return measured, next(_quality_failures(measured, settings), None)
+
+
+def _quality_failures(measured, settings):
+    """Apply the current policy to a measurement without changing its contents."""
+    from .body_overlap import admission_overlap
     from .sharpness_gates import failure, requires_pixels
-    blur_failure = failure(sharp, settings)
-    missing_pixels = not sharp.get('sharpness_pixels') and requires_pixels(settings) and not settings.get('measure_kim_blur')
-    failures = [reason for reason,failed in (
-        ('person_pixels', min(right-left,bottom-top)<settings['min_person_pixels']),
-        ('person_sharpness_mask_unavailable', missing_pixels),
-        ('person_'+(blur_failure or ''), bool(blur_failure)),
-        ('person_keypoints', points<settings['min_keypoints']),
-        ('person_overlap', overlap is not None and overlap>settings['max_overlap'])) if failed]
-    measured['collection_failures'] = failures
-    return measured, failures[0] if failures else None
+    if min(measured['width'], measured['height']) < settings['min_person_pixels']:
+        yield 'person_pixels'
+    if (not measured.get('sharpness_pixels') and requires_pixels(settings)
+            and not settings.get('measure_kim_blur')):
+        yield 'person_sharpness_mask_unavailable'
+    if blur_failure := failure(measured, settings):
+        yield 'person_' + blur_failure
+    if measured['keypoints'] < settings['min_keypoints']:
+        yield 'person_keypoints'
+    overlap = admission_overlap(measured)
+    if overlap is not None and overlap > settings['max_overlap']:
+        yield 'person_overlap'
+
+
+def _collection_record(measured, settings, kim=None, *, quality_passed=False):
+    """Keep admission diagnostics on the observation, separate from reusable measurements."""
+    from . import kim_policy
+    failures = []
+    if not quality_passed and {'width', 'height', 'keypoints'} <= measured.keys():
+        failures.extend(_quality_failures(measured, settings))
+    result = dict(measured, collection_failures=failures)
+    if settings.get('measure_kim_blur'):
+        result['kim_blur'] = kim
+        failures.extend(kim_policy.failure_codes(kim, settings))
+    return result
 
 
 def kim_quality(model, image, person, config, measured, *, masks=None):
     settings = config.data['sapiensid']['collection']
     if not settings.get('measure_kim_blur'):
-        return measured, None
+        return _collection_record(measured, settings), None
     from .kim_policy import failure
     record = _kim_input(getattr(model, 'kim_blur', None), image, person, config, masks)
     failed = failure(record, settings)
-    return dict(measured, kim_blur=record), 'person_' + failed if failed else None
+    return _collection_record(measured, settings, record), 'person_' + failed if failed else None
 
 
 def _kim_input(estimator, image, person, config, masks):
@@ -229,8 +249,8 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
     for row,match in zip(rows,matches):
         if row['rejected'] is None and (match is None or match in merged):
             items.append(([row['id'],dict(person=None,identity_rejection='person_face_association_unavailable'),None,None],None))
-    settings_kim = config.data['sapiensid']['collection']
-    if settings_kim.get('measure_kim_blur'):
+    records = None
+    if settings.get('measure_kim_blur'):
         from . import kim_blur, kim_policy
         records = kim_blur.grouped(getattr(model, 'kim_blur', None), people,
             lambda estimator, person: _kim_input(estimator, image, person, config, masks))
@@ -240,11 +260,10 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         face=faces[associated] if associated is not None else None
         row=rows[associated] if associated is not None else None
         measured,reason=measurements[index]
-        if settings_kim.get('measure_kim_blur'):
-            measured = dict(measured, kim_blur=records[index])
-            measured['collection_failures'] = list(measured.get('collection_failures', ()))
-            measured['collection_failures'].extend(kim_policy.failure_codes(records[index], settings_kim))
-            failed = kim_policy.failure(records[index], settings_kim)
+        measured = _collection_record(measured, settings, records[index] if records is not None else None,
+                                      quality_passed=reason is None)
+        if records is not None:
+            failed = kim_policy.failure(records[index], settings)
             if failed:
                 reason = 'person_' + failed
         measured = inspection_quality(measured, config)
@@ -284,7 +303,7 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             row = face = None
         if admission_conflict(person):
             reason = 'person_mask_conflict'
-        failures = measured.setdefault('collection_failures', [])
+        failures = measured['collection_failures']
         if ambiguous and not separated and not measured.get('query_only'):
             failures.append('person_face_association_ambiguous')
         if reason and reason not in failures:
