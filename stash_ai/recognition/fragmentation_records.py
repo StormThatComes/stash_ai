@@ -185,7 +185,7 @@ def decision(row, payload, expected, *, body):
                                 result[field][name][prefix+'peers'] = [
                                     dict(reason=code(p.get('reason')), observation=obs(p.get('observation')),
                                          **numbers(p, ('face_pixels','pose_pixels','pose_radius_pixels','face_fraction',
-                                                       'pose_fraction','mask_available','head_error','competing_head')))
+                                                       'pose_fraction','mask_available','head_error','competing_head','landmark_contact')))
                                     for p in source['peers'][:16]]
                     if name=='temporal' and contact.get('neighbours'):
                         result[field][name]['neighbours'] = [

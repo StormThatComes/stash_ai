@@ -69,6 +69,7 @@ def current(db, person, grouping, alias_sources, plan_limit, history_bytes):
             UNION SELECT b.face,b.id FROM body_members m JOIN body_observations b ON b.id=m.observation
             JOIN scans s ON s.id=b.scan JOIN observations o ON o.id=b.face
             WHERE m.person=? AND b.rejected IS NULL AND o.rejected IS NULL
+            AND json_extract(m.proof,'$.reason') IS NOT 'contact_face_attachment'
             AND NOT {_corrected('b.face')} AND {current_scan()}
         )
         SELECT face,body,o.dimensions,s.id AS active FROM sources
