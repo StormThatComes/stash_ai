@@ -15,7 +15,7 @@ def recover(database,selected,config):
     reasons={'body_anchor_quality','body_anchor_pixels','body_anchor_pixels_missing',
              'body_anchor_keypoint_rules', 'body_anchor_keypoint_rules_missing', 'fragment_auxiliary_retry'}
     from .identity_merges import canonical
-    from .body_retry import locked, retryable, commit
+    from .body_retry import locked, retryable, commit, supplement
     retry_reasons={'anonymous_body_track','body_copresence_conflict'}
     ambiguous={'body_group_competing_identity','ambiguous_or_insufficient_face_body_bank'}
     for item in selected:
@@ -85,6 +85,9 @@ def recover(database,selected,config):
             if prior['reason']=='body_copresence_conflict':
                 # Exclude only the owner locked by a measured face in this cue.
                 ranking = [entry for entry in ranking if entry[2] not in certain[row['cue']]]
+            if (prior['reason']=='anonymous_body_track' or 'support' in prior.get('failed_checks',())
+                    or prior.get('anonymous_fragment')):
+                ranking = supplement(row, ranking, modes, confirmed, decisions)
             allowed = [item for item in ranking if item[4] and item[2] in confirmed]
             if not allowed:
                 continue
