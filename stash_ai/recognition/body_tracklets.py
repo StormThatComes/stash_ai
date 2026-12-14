@@ -269,6 +269,7 @@ def claim_fragments(rows,anonymous,decisions,frozen,guard,settings):
     from .body_identity import independent
     if not anonymous or not frozen or not frozen.seeds:
         return
+    from .body_identity import quality
     components = defaultdict(list)
     for row in rows:
         key = anonymous.get(row['id']) or decisions.get(row['id'],{}).get('anonymous_fragment')
@@ -293,6 +294,12 @@ def claim_fragments(rows,anonymous,decisions,frozen,guard,settings):
             def rival(oid):
                 return max((v[5] for p,v in rankings[oid].items() if p!=owner),default=-1.)
             if any(rival(r['id'])>=v[0]+settings['ambiguity_margin'] for r,v in zip(queries,matches)):
+                continue
+            # In a crowded cue the other pose may explain the very strong
+            # neighbouring samples. Do not propagate an average across it.
+            if any((quality(r).get('detected_people', 0) > 1 or quality(r).get('expected_people', 0) > 1)
+                   and (not v[4] or v[0] - rival(r['id']) < settings['ambiguity_margin'])
+                   for r,v in zip(queries,matches)):
                 continue
             mean = sum(rankings[r['id']][owner][0] for r in votes)/len(votes)
             # A rival identity must explain the same physical votes. An

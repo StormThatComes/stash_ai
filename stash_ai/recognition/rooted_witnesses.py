@@ -1,5 +1,5 @@
 """Bounded complete-link alternatives for face-rooted tracks."""
-VIEW_POLICY = 'independent-held-out-perspectives-v9-timed-contact'
+VIEW_POLICY = 'independent-held-out-perspectives-v10-crowded-track-claims'
 
 
 def select(tracks, settings, scores, rank, shot_of):
