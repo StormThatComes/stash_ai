@@ -118,3 +118,16 @@ def test_small_auxiliary_cannot_seed_or_extend_confirmed_views():
     assert views() and set(views()[0].support) == {'1', '2'}
     rows[1]['quality'] = json.dumps(dict(small_face_query=True, query_only=True, view_shot=1))
     assert not views()
+
+
+@pytest.mark.parametrize('query_minimum,expected,status', [(35, 35, 'advice'), (28, 28, 'ok'), (None, 25, 'ok')])
+def test_small_query_reports_effective_attachment_floor(tmp_path, query_minimum, expected, status):
+    from tests.test_recognition_config_check import profile, rows
+    cfg = load(profile(tmp_path, {
+        'face.quality.small_query_min_pixels': 25,
+        'matching.face.samples.minimum.min_face_pixels': query_minimum,
+    }))
+    checks = rows(cfg)
+    assert checks['face-query-min_face_pixels']['measures']['effective_floor'] == expected
+    assert checks['face-small-query-band']['status'] == status
+    assert checks['face-small-query-band']['measures']['anchor_floor'] == 40

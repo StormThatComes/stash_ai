@@ -18,14 +18,27 @@ def _face(c):
             continue  # legacy fallback floors do not describe the split quality band
         scan, query, anchor = 'face.quality.' + key, QUERY + key, ANCHOR + key
         all_paths.extend((scan, query, anchor))
-        floor = max(c.value(scan), c.value(query) or 0)
-        if c.value(query) is not None:
-            c.detail('face-query-' + key, (scan, query),
+        small = 'face.quality.small_query_min_pixels'
+        extra = (small,) if key == 'min_face_pixels' and c.value(small) is not None else ()
+        all_paths.extend(extra)
+        query_scan = small if extra else scan
+        floor = max(c.value(query_scan), c.value(query) or 0)
+        if extra:
+            enabled = 'matching.face.auxiliary.enabled'
+            reachable = c.value(enabled) and floor < c.value(scan)
+            has_band |= reachable
+            c.add('face-small-query-band', (scan, query, anchor, enabled, *extra),
+                  'ok' if reachable else 'advice',
+                  'Small faces need auxiliary matching and a query floor below the normal scan minimum.',
+                  'Check auxiliary matching and the minimum query size before scanning smaller faces.',
+                  effective_floor=floor, anchor_floor=max(c.value(anchor) or 0, c.value(scan), floor))
+        if c.value(query) is not None or extra:
+            c.detail('face-query-' + key, (query_scan, query),
                      'The effective query minimum on newly scanned faces is the higher of the two floors.',
                      effective_floor=floor)
         if c.value(anchor) is not None:
             has_band |= c.value(anchor) > floor
-            c.interval('face-anchor-' + key, (scan, query, anchor), c.value(anchor), floor,
+            c.interval('face-anchor-' + key, (scan, query, anchor, *extra), c.value(anchor), floor,
                        'Anchor and query admission can share this quality floor.')
     if c.value(ANCHOR+'sharpness_mode') in SPLIT_MODES:
         for component in ('focus', 'motion'):
