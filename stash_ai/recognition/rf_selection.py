@@ -14,8 +14,9 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
     for i, record in enumerate(records):
         index = state.indices[i]
         record['rf_pose'] = state.trace[index]
-        if state.roi:
-            record['rf_roi'] = state.roi
+        roi = getattr(state,'local_rois',{}).get(index, state.roi)
+        if roi:
+            record['rf_roi'] = roi
         target = state.matches.get(index)
         if target is None or index not in state.active or i in planned or record['reason'] == 'no_overlap':
             continue
@@ -62,7 +63,8 @@ class Decoder:
         state = self.state
         index = state.indices[i]
         target = state.matches.get(index)
-        self.others = state.others(index)
+        local = getattr(state,'local_rois',{})
+        self.others = [] if index in local else [v for k,v in state.matches.items() if k!=index and k not in local]
         reserved = {p.query for p in self.others}
         self.pool = [target] if target else [p for p in state.pool if p.query not in reserved]
         record['rf_peers'] = sorted(map(int, reserved))

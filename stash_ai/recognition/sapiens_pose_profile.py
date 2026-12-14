@@ -18,6 +18,7 @@ PASSES = (
     ('pose_estimation', 'first_pass'),
 )
 TIMERS = (
+    'rf_retry_isolated', 'rf_retry_contact', 'rf_retry_targeted_contact',
     'frame_materialize', 'person_detection', 'pose_estimation', 'rf_mask_extraction',
     'rf_rotation_predict', 'rf_keypoint_verification', 'rf_fallback_sam', 'rf_temporal_window',
     'pose_neighbour_context', 'pose_collision_retry', 'pmpose_masked_second_pass', 'sapiens_pose_forward',
@@ -25,6 +26,8 @@ TIMERS = (
     'pixel_result_wait', 'kim_blur', 'body_embedding', 'resident_model_load', 'body_sqlite_checkpoint',
 )
 COUNTERS = (
+    *(f'rf_retry_{kind}_{field}' for kind in ('isolated','contact','targeted_contact')
+      for field in ('eligible','jobs','matched')),
     'sapiens_pose_source_frames', 'sapiens_pose_detected_boxes', 'sapiens_pose_requested_crops',
     'sapiens_pose_oom_retries', 'cuda_oom_retries', 'inference_person_detection_hits',
     'inference_person_detection_misses', 'inference_pose_hits', 'inference_pose_misses',

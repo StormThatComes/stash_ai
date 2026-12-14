@@ -272,6 +272,10 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             measured['overlap_peer_observation'] = identifier(scan, cue, peer, expected)
         ambiguous=associated is None and any(index in candidates for candidates in choices)
         refinement = person.get('pose_refinement', {})
+        if retry := refinement.get('rf_pose',{}).get('local_retry'):
+            measured['rf_local_retry'] = dict(retry, face_linked=associated is not None,
+                mask_valid=bool(refinement.get('mask_valid')), kim_available=bool(
+                    records is not None and records[index] and records[index].get('status')=='measured'))
         measured['embedding_foreground']='masked' if refinement.get('encoder_mask') else 'full'
         from .mask_usage import uses, admission_conflict
         if not refinement.get('encoder_mask'):
