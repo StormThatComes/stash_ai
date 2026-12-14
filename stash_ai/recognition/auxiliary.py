@@ -155,7 +155,7 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
                    f'SELECT {address(db, "c")},c.person FROM candidates c '
                    "WHERE c.policy=? AND c.status='accepted' "
                    "AND json_extract(c.payload,'$.reason')='auxiliary_identity'", (policy,))
-    if config.data['detection'].get('small_query_min_pixels') is not None:
+    if config.data['detection'].get('small_query_min_pixels') is not None or config.data['detection'].get('mesh_retry_query_only'):
         from .face_recovery import enforce
         enforce(db,policy)
     if (grouping['view_prototypes_enabled'] or reference_views) and grouping['auxiliary_matching']:

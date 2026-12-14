@@ -16,6 +16,7 @@ HELP = {
     'face.quality': 'Scan admission. Rejected faces cannot seed or attach to identities.',
     'face.quality.min_face_pixels': 'Minimum shorter face-box side in source thumbnail pixels. Range: 8..4096.',
     'face.quality.small_query_min_pixels': 'Optional lower size limit for attachment-only faces. Requires Kim and visibility. Null disables. Range 8 to min_face_pixels minus one.',
+    'face.quality.mesh_retry_query_only': 'Experiment. Keep successful retry crops as queries requiring two independent anchors. Default false.',
     'face.quality.mesh_crop_retry': 'Retry an isolated large face once after a crop boundary or mesh presence failure. Default false.',
     'face.quality.min_sharpness': 'Minimum foreground reblur sharpness (0..100) on the aligned 112px recognition input; filter footprints exclude mask edges. Positive values require an active face visibility floor. 0 disables this gate. Recalibrate former Laplacian thresholds.',
     'face.quality.min_visible_face_fraction': "Minimum visible face fraction (0..1); cannot exceed either role's visibility floor.",

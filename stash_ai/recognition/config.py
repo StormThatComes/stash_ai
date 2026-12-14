@@ -28,7 +28,7 @@ def defaults():
         'detection': {**sharpness_defaults(face=True), **kim_defaults, 'score_threshold': .9, 'nms_threshold': .3, 'pose_guided_rotation': False, 'candidate_score_threshold': None, 'alignment_retry_error': 0.,
                       'landmarks_from_facebox': False,
                       'sharpness_metric': 'raw', 'profile_min_sharpness': None, 'quality_diagnostics': False,
-                      'min_face_pixels': 32, 'small_query_min_pixels': None, 'mesh_crop_retry': False, 'min_sharpness': 10., 'max_faces_per_frame': 100,
+                      'min_face_pixels': 32, 'small_query_min_pixels': None, 'mesh_crop_retry': False, 'mesh_retry_query_only': False, 'min_sharpness': 10., 'max_faces_per_frame': 100,
                       'max_pose_deviation': .5, 'min_visible_face_fraction': .8,
                       'min_face_source_fraction': DEFAULT_MIN_FACE_SOURCE_FRACTION,
                       'faceocc_logit_threshold': DEFAULT_FACEOCC_LOGIT_THRESHOLD,
@@ -208,6 +208,8 @@ def validate(data, *, detection_preview=False):
         _number(data['detection']['profile_min_sharpness'],'detection.profile_min_sharpness',0,MAX_FLOAT32)
     if type(data['detection'].get('mesh_crop_retry',False)) is not bool:
         raise ValueError('detection.mesh_crop_retry must be boolean.')
+    if type(data['detection'].get('mesh_retry_query_only',False)) is not bool:
+        raise ValueError('detection.mesh_retry_query_only must be boolean.')
     small = data['detection'].get('small_query_min_pixels')
     if small is not None:
         _number(small,'detection.small_query_min_pixels',8,data['detection']['min_face_pixels']-1,integer=True)

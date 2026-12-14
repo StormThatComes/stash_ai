@@ -22,8 +22,10 @@ def scan_identity(config, namespace):
     detection = dict(config.data['detection'])
     if detection.get('small_query_min_pixels') is None:
         detection.pop('small_query_min_pixels',None)
+    if not detection.get('mesh_retry_query_only') or not detection.get('mesh_crop_retry'):
+        detection.pop('mesh_retry_query_only',None)
     if detection.pop('mesh_crop_retry',False) and visibility_contract and detection.get('visibility_region')!='ellipse':
-        detection['mesh_crop_retry']='isolated-coverage-v1'
+        detection['mesh_crop_retry']='isolated-coverage-v2-retry-gates'
     if detection.get('candidate_score_threshold') is None:
         detection.pop('candidate_score_threshold',None)
     if not detection.get('alignment_retry_error'):
