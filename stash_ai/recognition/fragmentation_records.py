@@ -177,6 +177,11 @@ def decision(row, payload, expected, *, body):
                     result[field][name] = comparison(item[name])
                     contact = item[name]
                     if name=='same_frame':
+                        from .contact_review import signals
+                        result[field]['signals'] = signals(item)
+                        result[field][name]['upper_checks'] = {
+                            k: code(v) for k, v in contact.get('upper_body', {}).get('checks', {}).items()
+                            if k in ('mask','head','faces','shoulders','face_landmark_mask')}
                         for source, prefix in ((contact,''), (contact.get('upper_body',{}),'upper_')):
                             if source.get('peers'):
                                 result[field][name][prefix+'peers'] = [
