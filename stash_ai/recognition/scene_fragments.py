@@ -167,6 +167,8 @@ def attach_with_scene_support(rows, groups, seeds, decisions, config, scores, gu
         confirmed.update(seeds)
     if not confirmed:
         return
+    from .local_confirmation import attach
+    attach(groups, seeds, decisions, settings, scores, guard, cut_starts)
     from .contact_anchors import body_pair_queries, joint_body_claims
     pairs = body_pair_queries(rows,decisions)
     use_roster = bonus and any(decisions[r['id']]['status']!='accepted' and

@@ -13,12 +13,26 @@ def resolve_plan(db, config, context, plan):
     options = {k: v for k, v in plan.options.items()
                if k in ('goal-policy', 'physical-pair', 'include-performer-track')}
     args = command_parser().parse_args(replace(plan, options=options, resume=False).arguments(context))
-    return resolve(db, config, args.performer_set or [], scope=context['scope'], policy=args.goal_policy,
+    goals = resolve(db, config, args.performer_set or [], scope=context['scope'], policy=args.goal_policy,
                    split_performers=args.split_performer, complete_cast_scenes=args.complete_cast_scenes,
                    scene_exclusions=args.exclude_performer_scene or (),
                    observation_exclusions=args.exclude_performer_observation or (),
                    observation_inclusions=args.include_performer_observation or (),
                    physical_pairs=args.physical_pair, track_inclusions=args.include_performer_track or ())
+
+    from .reference_roles import strict_sql
+    from .body_identity import available
+    for split in goals.get('performer_splits', ()):
+        examples = split['examples']
+        roles = {i: 'strict_face' if strict else 'face_attachment' for i, strict in db.execute(
+            'SELECT o.id,'+strict_sql()+' FROM observations o JOIN members m ON m.observation=o.id '
+            'WHERE o.id IN (SELECT value FROM json_each(?))', (encoded(examples),))}
+        if available(db):
+            for i, role, reason in db.execute("SELECT observation,role,json_extract(proof,'$.reason') FROM body_members "
+                    "WHERE observation IN (SELECT value FROM json_each(?))", (encoded(examples),)):
+                roles[i] = 'body_core' if role=='anchor' or reason=='body_scene_core' else 'body_attachment'
+        split['review_roles'] = {obs(i): roles.get(i, 'unknown') for i in examples}
+    return goals
 
 
 def selected_scenes(db, goals):
@@ -79,6 +93,7 @@ def prepare(goals, scans):
                            excluded_members=[member_record(m, scans) for m in group.get('excluded_members', ())]))
     labels = dict(groups=groups, policy=goals.get('goal_policy'),
         splits=[dict(performer=s['performer_id'], identity=person(s['identity_id']), samples=len(s['samples']),
+                     review_roles=s.get('review_roles', {}),
                      different_people=[obs(i) for i in s['examples']]) for s in goals.get('performer_splits', ())],
         complete_cast=[dict(scene=r['scene'], maximum=r['maximum']) for r in goals.get('complete_cast_scenes', ())],
         scene_exclusions=[dict(group=r['set'], scene=r['scene']) for r in goals.get('scene_exclusions', ())],
