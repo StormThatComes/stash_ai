@@ -15,7 +15,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v61-contact-attachments'
+LOCAL_POLICY_VERSION = 'body-local-v62-separate-tracks'
 
 
 def defaults():
@@ -575,7 +575,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                     continue
             keep.append(row)
         if keep:retained.append(keep)
-    groups=retained
+    from .body_core_tracks import separate
+    groups=separate(retained, graph, scores, settings)
     from .body_origins import physical_key, labels_for_groups
     labels=labels_for_groups(record,groups,origins_by_key,settings,owners)
     used=set(labels.values())

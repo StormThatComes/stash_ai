@@ -485,16 +485,19 @@ class Search:
                         if forbidden(a,b):continue
                         known=pairs.get(tuple(sorted((a,b))))
                         if known is not None and known.get('score') is not None and self.owner_modes[a]==self.owner_modes[b]==1:
-                            update(lane,a,b,known['score'])
+                            update(lane,a,b,known['score'],column)
                         else:
-                            yield (lane,a,b),self.entries[index][1],self.entries[column][1],'body'
-                def update(lane,a,b,score):
+                            yield (lane,a,b,column),self.entries[index][1],self.entries[column][1],'body'
+                def update(lane,a,b,score,column):
                     previous=result[lane].get(a)
                     if previous is None or (-score,b)<(-previous['score'],previous['rival']):
                         result[lane][a]=dict(identity=a,rival=b,score=score)
+                        if getattr(self, 'trace_modes', False):
+                            refs = self.entries[column][1]
+                            result[lane][a].update(support=len(refs), witness_ids=[r['id'] for r in refs[:8]])
                 from .body_parallel import comparisons
-                for (lane,a,b),(score,_) in comparisons(self.evidence,requests()):
-                    update(lane,a,b,score)
+                for (lane,a,b,column),(score,_) in comparisons(self.evidence,requests()):
+                    update(lane,a,b,score,column)
                 if len(excluded)==before:return result
                 pending=[{owner for owner in wanted if self.identities[owner] not in result[lane]
                           and np.isfinite(maxima[lane][owner])} for lane,wanted in enumerate(pending)]
