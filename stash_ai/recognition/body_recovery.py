@@ -68,9 +68,38 @@ def recover(database,selected,config):
                     proof.get('reason') in reasons and not anchor(row,settings) or
                     proof.get('reason') in ambiguous and competition_changed(proof)):
                 queries.append(row)
+        from .merged_rivals import resolved, original_anchor
+        from functools import lru_cache
+
+        @lru_cache(maxsize=256)
+        def root(person):
+            owner = canonical(db, person)
+            # Do not unlock a tie through an unconfirmed external redirect.
+            while person != owner:
+                target, status = db.execute('SELECT target,status FROM identity_merges WHERE source=?',
+                                            (person,)).fetchone()
+                if status == 'pending':
+                    return None
+                person = target
+            return owner
+
+        # A weak rival remains a veto until an actual merge joins both owners.
+        ties, sources, recovered = {}, set(), {}
+        for query in queries:
+            proof = decisions[query['id']]
+            if proof.get('failed_checks') == ['margin']:
+                owner = resolved(proof, root)
+                if owner is not None:
+                    ties[query['id']] = owner
+                    sources.update((proof['query_owner'], proof['rival']))
+        if ties:
+            for row in rows:
+                if (row['person'] in confirmed and row['role']=='auxiliary' and
+                        original_anchor(row, json.loads(row['proof']), sources, root) and anchor(row,settings)):
+                    recovered.setdefault(row['person'], []).append(row)
         if queries:
             from itertools import chain,islice
-            needed = iter(chain(queries, *(bank for bank in banks.values())))
+            needed = iter(chain(queries, *banks.values(), *recovered.values()))
             while batch := {row['id']:row for row in islice(needed,256)}:
                 cost += len(batch)*4096*4*3
                 if cost > config.data['sapiensid']['execution']['reference_bytes']:
@@ -80,6 +109,10 @@ def recover(database,selected,config):
         scores=Scores(config);guard=FaceGuard(db,config,scores=scores)
         from .body_seed_modes import FrozenSeeds
         modes = FrozenSeeds(banks,scores,settings) if queries else None
+        joined_modes = modes
+        if recovered:
+            joined_modes = FrozenSeeds({owner: [*bank, *recovered.get(owner, ())]
+                                        for owner, bank in banks.items()},scores,settings)
         proposed = {}
         for row in queries:
             prior = decisions[row['id']]
@@ -87,17 +120,23 @@ def recover(database,selected,config):
             if blocker in ('different_face_root','unresolved_partner','competing_transition'):
                 continue
             rooted_owner = prior.get('open_face_root', {}).get('owner')
-            ranking = modes.rank(row,guard)
+            target = ties.get(row['id'])
+            if prior.get('failed_checks') == ['margin'] and target is None:
+                continue
+            current = joined_modes if target is not None else modes
+            ranking = current.rank(row,guard)
             if prior['reason']=='body_copresence_conflict':
                 # Exclude only the owner locked by a measured face in this cue.
                 ranking = [entry for entry in ranking if entry[2] not in certain[row['cue']]]
-            if (prior['reason']=='anonymous_body_track' or 'support' in prior.get('failed_checks',())
+            if (target is not None or prior['reason']=='anonymous_body_track' or 'support' in prior.get('failed_checks',())
                     or prior.get('anonymous_fragment')):
-                ranking = supplement(row, ranking, modes, confirmed, decisions)
+                ranking = supplement(row, ranking, current, confirmed, decisions)
             allowed = [item for item in ranking if item[4] and item[2] in confirmed]
             if not allowed:
                 continue
             mean,minimum,person,witnesses,*_ = allowed[0]
+            if target is not None and person != target:
+                continue
             if person in occupied[row['cue']]:
                 continue
             from .body_identity import independent
@@ -118,6 +157,8 @@ def recover(database,selected,config):
                     threshold=settings['match_threshold'],cohesion_threshold=settings['cohesion_threshold'],
                     required_margin=settings['ambiguity_margin'],reference_count=len(witnesses),
                     witness_ids=[w['id'] for w in witnesses[:8]])
+                if target is not None:
+                    proposed[row['id']]['resolved_bank_rival'] = True
         commit(rows, decisions, proposed, settings, scores)
         before = {r['id']:(r['person'],r['status']) for r in rows}
         resolve_claims(rows,decisions,config,scores=scores)
