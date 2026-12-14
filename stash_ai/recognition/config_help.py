@@ -446,6 +446,7 @@ for _scope in ('face.quality', 'body.collection', 'matching.face.samples.minimum
         '0 disables it.')
     HELP[_scope+'.min_directional_sharpness'] = ('Minimum weakest supported directional detail (0..100) in detail or split_with_retry mode. '
         'Uses the primary input even after a face retry. A direction needs two informative 32px tiles. '
+        'An exact zero score means no measurable loss and skips the comparison. '
         'A complete Kim measurement allows missing Directional evidence. 0 disables this floor.')
     HELP[_scope+'.min_focus_sharpness'] = ('Minimum estimated isotropic-detail score (0..100, higher is sharper). '
         'Used only in split mode. Defocus-like softness is a proxy, not a lens diagnosis. 0 disables this component.')

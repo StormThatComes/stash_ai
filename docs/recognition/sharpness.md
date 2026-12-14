@@ -321,6 +321,16 @@ trigger rejection. The lowest supported directional score is compared with the
 floor. For example, 0° means brightness changes measured along the horizontal
 axis. The reported count is the number of informative tiles on that axis.
 
+On a smooth brightness ramp, reblurring can leave the gradient unchanged.
+Energy entering a tile from its neighbours can also cancel the loss. If the
+weakest direction has exactly zero loss after clipping, recognition records
+the score and angle as `null` and keeps the tile count for diagnostics.
+Inspect and replay treat an older directional score of `0` the same way.
+Every positive score, however small, still has to meet the configured floor.
+This rule applies only to Directional. With Kim enabled, a complete Kim result
+is still required and all other available scores are checked. Rerun recognition
+on affected scenes to reconsider previously rejected observations.
+
 Inspect Scene and Inspect Performer show the score, angle and tile count. When
 every direction has insufficient support or an older observation lacks this
 measurement, Directional cannot supply evidence for detail admission. With Kim

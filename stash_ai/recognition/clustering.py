@@ -280,17 +280,17 @@ def complete_candidates(db, scan, policy, context, count, *, exact_memberships=F
 
 
 def _detail_admission(data):
-    from .sharpness_gates import texture_enabled
+    from .sharpness_gates import directional_enabled, texture_enabled
     stages = [(data['clustering'], 'auxiliary_'), (data['clustering'], 'anchor_')]
-    if any(texture_enabled(settings, prefix) for settings, prefix in stages):
-        return {'detail_admission': 4}
     if data['sapiensid']['enabled']:
         stages.append((data['sapiensid']['identities'], 'anchor_'))
-    directional = [settings.get(prefix+'min_directional_sharpness') for settings, prefix in stages
-                   if settings.get(prefix+'sharpness_mode') == 'detail']
-    if not directional:
-        return {}
-    return {'detail_admission': 2 if all(directional) else 3}
+    if any(directional_enabled(settings, prefix) for settings, prefix in stages):
+        return {'detail_admission': 5}
+    if any(texture_enabled(settings, prefix) for settings, prefix in stages):
+        return {'detail_admission': 4}
+    if any(settings.get(prefix+'sharpness_mode') == 'detail' for settings, prefix in stages):
+        return {'detail_admission': 3}
+    return {}
 
 
 def matching_policy(config):

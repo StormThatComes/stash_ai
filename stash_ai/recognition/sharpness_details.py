@@ -43,7 +43,13 @@ def reason(quality):
 
 
 def value(quality, key, precision=2):
-    measured = legacy_score(quality, {}) if key == 'sharpness' else quality.get(key)
+    if key == 'directional_sharpness':
+        measured = directional_score(quality)
+        # A small positive score still participates in admission.
+        if measured is not None and measured < 10**-precision:
+            return f'{measured:.4g}'
+    else:
+        measured = legacy_score(quality, {}) if key == 'sharpness' else quality.get(key)
     return f'{measured:.{precision}f}' if valid(measured) else 'unavailable'
 
 
@@ -169,9 +175,13 @@ def describe(quality, *, kind=None):
     else:
         lines.extend(regional_lines(quality))
         lines.extend(texture_lines(quality))
+    tiles = quality.get('directional_sharpness_tiles')
     if directional_score(quality) is not None:
         lines.append(f"Weakest supported direction: {value(quality, 'directional_sharpness')} at "
-                     f"{quality.get('directional_sharpness_angle')}° across {quality.get('directional_sharpness_tiles')} tiles.")
+                     f"{quality.get('directional_sharpness_angle')}° across {tiles} tiles.")
+    elif type(tiles) is int and tiles >= 2 and quality.get('directional_sharpness') in (None, 0):
+        lines.append('Directional detail unavailable. Reblurring showed no measurable energy loss '
+                     f'in the weakest direction across {tiles} tiles.')
     else:
         lines.append('Directional detail unavailable (requires two informative tiles in a direction and a scan recording this measurement).')
     if usable(quality):

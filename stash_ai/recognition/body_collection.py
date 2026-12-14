@@ -42,13 +42,13 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         encoder_mask = unpack_mask(packed,right-left,bottom-top) if packed else None
         # Cache only pixel-derived measurements. Admission, peer overlap,
         # pose quality and all per-cue metadata are evaluated below.
-        key = ['body-pixels-v13-masked-tile-support', resize.contract()]
+        key = ['body-pixels-v14-masked-directional-loss', resize.contract()]
         sharp,pixel_digest,appearance_hash = many(
             'body_quality', key, [(image, bounds, mask, encoder_mask)],
             lambda values: [_pixels(pixels, box, region, encoder_mask=encoder, resize=resize)
                             for pixels, box, region, encoder in values])[0]
     else:
-        key = 'body-pixels-v13-tile-support'
+        key = 'body-pixels-v14-directional-loss'
         if resize.contract():
             key = [key, resize.contract()]
         sharp,pixel_digest,appearance_hash=many('body_quality',key,[(image,bounds)],

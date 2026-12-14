@@ -35,10 +35,9 @@ def preview(image, faces, people, data):
 
 
 def caption(rows):
-    from .sharpness_details import reason
+    from .sharpness_details import reason, value as sharpness_value
     def value(q, key):
-        v = q.get(key)
-        return 'unavailable' if v is None else f'{v:.1f}'
+        return sharpness_value(q, key, 1)
     def local(q):
         if q.get('body_edge_width'):
             width = (q['body_edge_width'].get('interior') or {}).get('width_px')

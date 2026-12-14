@@ -83,7 +83,11 @@ def measure(values, weight, count, noise_power, xp):
         best = xp.where(better, typical, best)
         best_angle = xp.where(better, angle, best_angle)
         best_tiles = xp.where(better, tiles, best_tiles)
-    summaries.extend((xp.where(best_tiles >= 2, best*100, -1.), best_angle, best_tiles))
+    # A constant gradient or energy entering from a neighbouring tile can
+    # leave the weakest direction with no positive loss after clipping.
+    # Keep its tile count for diagnostics without substituting a sharper axis.
+    measured = (best_tiles >= 2) & (best > 0)
+    summaries.extend((xp.where(measured, best*100, -1.), best_angle, best_tiles))
     return xp.stack(summaries, axis=1)
 
 
