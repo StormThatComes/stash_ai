@@ -43,3 +43,38 @@ def test_mask_loss_alone_cannot_reserve_a_face():
     q = sample('f')
     q['collection_failures'].append('person_keypoints')
     assert not reliable(q, 'f')
+
+
+def test_recovery_cannot_reclaim_a_masked_face_through_query_only_retry(tmp_path):
+    import numpy as np
+    from stash_ai.recognition.database import FaceDatabase, encoded
+    from stash_ai.recognition.body_identity import policy
+    from stash_ai.recognition.body_recovery import recover
+    from tests.test_recognition_body_identity import configuration, scene
+
+    config = configuration(tmp_path)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        item, ids = scene(db, config, vectors=[[1, 0]] * 4, times=[0, 1, 2, 2])
+        db.execute("INSERT INTO people VALUES ('A','scope','ns',0,NULL,'tokenA')")
+        db.execute('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                   ('face', item['scan'], 2, 2., '', '[]', '[]', '{}', None, 2,
+                    np.asarray([1., 0.], dtype='<f4').tobytes(), None))
+        db.execute("INSERT INTO members VALUES ('face','A')")
+        db.execute("UPDATE body_observations SET face='face', rejected='person_kim_blur_unavailable', "
+                   "embedding=NULL, quality=? WHERE id=?", (encoded(dict(quality=sample('face'))), ids[3]))
+        for anchor in ids[:2]:
+            db.execute("INSERT INTO body_members VALUES (?, 'A','anchor','accepted',?,?)",
+                       (anchor, policy(config), encoded(dict(reason='body_scene_core'))))
+        proof = dict(reason='body_copresence_conflict', claim_review='mask_unavailable_face',
+                     previous_attempts=[dict(person='A')], retry_when='confirmed_core_changes')
+        db.execute("INSERT INTO body_members VALUES (?,NULL,'auxiliary','withheld',?,?)",
+                   (ids[2], policy(config), encoded(proof)))
+
+        def outcome():
+            recover(state, [item], config)
+            return tuple(db.execute('SELECT status, person FROM body_members WHERE observation=?',
+                                    (ids[2],)).fetchone())
+        assert outcome() == ('withheld', None)
+        db.execute('UPDATE body_observations SET face=NULL WHERE id=?', (ids[3],))
+        assert outcome() == ('accepted', 'A')
