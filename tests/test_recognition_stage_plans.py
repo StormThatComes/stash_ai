@@ -37,7 +37,8 @@ def test_stage_corruption_is_miss_and_foreign_file_is_preserved(tmp_path):
 
 
 @pytest.mark.parametrize('correct_links', [False, True])
-def test_old_contact_scene_plan_reuse_depends_on_correction(tmp_path, monkeypatch, correct_links):
+@pytest.mark.parametrize('legacy_scene', [False, True])
+def test_old_contact_scene_plan_reuse_depends_on_correction(tmp_path, monkeypatch, correct_links, legacy_scene):
     from stash_ai.recognition import body_identity, stage_checkpoints
     from stash_ai.recognition.clustering import matching_policy
     from stash_ai.recognition.config import digest
@@ -48,18 +49,24 @@ def test_old_contact_scene_plan_reuse_depends_on_correction(tmp_path, monkeypatc
     config.data['execution']['rebuild_checkpoint_scenes'] = 1
     identities = config.data['sapiensid']['identities']
     identities['correct_contact_face_links'] = correct_links
-    # The released scene policy used this exact key before contact proofs stored the face ID.
+    # Plans predating the scene rule change must always miss, even with correction off.
     old_policy = digest([body_identity.LOCAL_POLICY_VERSION, body_identity.contract(config),
                          matching_policy(config), identities, VIEW_POLICY, 'anonymous-track-lineage-v2'])
     with FaceDatabase(config.database) as state, scope(state, config):
         item, _ = scene(state.connection, config, '1')
         plans = stage_checkpoints.current()
         with monkeypatch.context() as previous:
-            previous.setattr(body_identity, 'local_policy', lambda _: old_policy)
+            if legacy_scene:
+                previous.setattr(body_identity, 'local_policy', lambda _: old_policy)
+            else:
+                # Isolate the original-face proof revision, retaining all other policy stamps.
+                def without_original_face(inputs):
+                    return digest([v for v in inputs if v != 'contact-correction-original-face-v1'])
+                previous.setattr(body_identity, 'digest', without_original_face)
             old_key = body_key(state.connection, item['scan'], config)
             plans.put('body-scene', old_key, {'old': 'plan'})
         current = plans.get('body-scene', body_key(state.connection, item['scan'], config))
-        assert current == (None if correct_links else {'old': 'plan'})
+        assert current == (None if legacy_scene or correct_links else {'old': 'plan'})
 
 
 @pytest.mark.parametrize('revision', ['local', 'global'])
