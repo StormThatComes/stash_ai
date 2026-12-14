@@ -71,6 +71,16 @@ class Decoder:
         variants, assessments, count = select_instances(self, assess, positive, negative)
         s = state.settings
         conflict = record.pop('rf_retry_conflict', False)
+        if target is not None and not conflict and all(a[3] for a in assessments):
+            from .rf_mask_lifecycle import alternative
+            state.trace[index].setdefault('first_rejection', assessments[0][3])
+            other = alternative(state, index, target, positive, record)
+            if other is not None:
+                self.pool = [other]
+                candidates, checks, extra = select_instances(self, assess, positive, negative)
+                count += extra
+                if any(a[3] is None for a in checks):
+                    return candidates, checks, count
         if (
             s['rf_sam_fallback']
             and 'rf_seed' not in record

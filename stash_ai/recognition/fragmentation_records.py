@@ -95,6 +95,10 @@ def quality_record(quality):
     if isinstance(quality.get('collection_failures'), list):
         result['collection_failures'] = [code(c) for c in quality['collection_failures'][:16]
                                          if code(c) and c.startswith('person_')]
+    if isinstance(rf := quality.get('rf_quality'),dict):
+        result['rf_quality'] = dict(stage=code(rf.get('stage')), reason=code(rf.get('reason')),
+            first_rejection=code(rf.get('first_rejection')),
+            **numbers(rf, ('matched','fallback','replacement','mask_valid','foreground','attempts')))
     if isinstance(retry := quality.get('rf_local_retry'),dict):
         result['rf_local_retry'] = dict(kind=code(retry.get('kind')),result=code(retry.get('result')),
             **numbers(retry,('mask_valid','face_linked','kim_available')))
