@@ -50,7 +50,7 @@ def local_policy(config):
     from .clustering import matching_policy
     identities = config.data['sapiensid']['identities']
     inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config),
-              identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'contact-elapsed-v1']
+              identities, VIEW_POLICY, 'anonymous-track-lineage-v2']
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')

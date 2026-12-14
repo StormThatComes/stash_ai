@@ -64,9 +64,10 @@ def pose(config):
         from .pose_deduplication_config import contract
         model=[model,contract(p['deduplication'])]
     precision_key = {'vitpose_plus_large': 'vitpose_precision', 'cigpose_l': 'cigpose_precision'}.get(backend)
-    from .rf_workflow import isolated_mask_policy
-    if retry := isolated_mask_policy(config):
-        model = [model,retry]
+    if p.get('refinement',{}).get('rf_mask_first'):
+        from .rf_workflow import isolated_mask_policy
+        if retry := isolated_mask_policy(config):
+            model = [model,retry]
     return ['pose-estimator-v1', model, config.data['models']['device'],
             config.data['execution'].get(precision_key, 'fp32') if precision_key else 'fp32']
 
