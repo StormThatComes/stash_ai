@@ -230,7 +230,7 @@ def isolated_mask_policy(config):
     if (s.get('enabled') and s.get('rf_mask_first') and s.get('rf_local_retry')
             and s.get('mode')=='all' and s.get('mask_sharpness',True)
             and collection.get('enabled') and collection.get('measure_kim_blur')):
-        return ('isolated-kim-v1', collection['min_person_pixels'])
+        return ('isolated-contact-kim-v2', collection['min_person_pixels'])
 
 
 class Frame:
@@ -241,6 +241,7 @@ class Frame:
         self.trace = [{} for _ in bounds]
         self.initial_pool = None
         self.roi = None
+        self.local_rois = {}
         self.neighbours = self.prompt_stack = self.decoder = None
 
     @contextmanager
@@ -285,13 +286,32 @@ class Frame:
             l,t,r,b = self.bounds[0]
             isolated = min(r-l,b-t) >= isolated[1]
         if s['rf_local_retry'] and (isolated or any(i not in self.matches for i in contact)):
+            kind = 'isolated' if isolated else 'contact'
+            missing = self.active - self.matches.keys()
+            pipeline_count('rf_retry_' + kind + '_eligible',len(missing))
+            for i in missing:
+                self.trace[i]['local_retry'] = dict(kind=kind, result='full_frame')
             roi = instances.roi_for(self.bounds, image.size, s['rf_roi_padding'])
             if roi != [0, 0, *image.size] and budget(image, s).admit('rf_local'):
                 if isolated:
                     self.trace[0]['isolated_mask_retry'] = True
-                pool, matches, margins = match(roi)
+                from .profiling import pipeline_timing
+                pipeline_count('rf_retry_' + kind + '_jobs')
+                with pipeline_timing('rf_retry_' + kind):
+                    pool, matches, margins = match(roi)
+                for i in missing:
+                    self.trace[i]['local_retry']['result'] = 'unchanged'
                 if self.matches.keys() < matches.keys():
                     self.pool, self.matches, self.margins, self.roi = pool, matches, margins, roi
+                    for i in missing.intersection(matches):
+                        self.trace[i]['local_retry']['result'] = 'matched'
+                        pipeline_count('rf_retry_' + kind + '_matched')
+            elif roi != [0,0,*image.size]:
+                for i in missing:
+                    self.trace[i]['local_retry']['result'] = 'budget'
+        if len(self.bounds)>1 and self.active - self.matches.keys():
+            from .rf_contact_retry import retry
+            retry(self,evidence)
         self.independent = set(self.matches) & self.active if s['rf_mask_dedup'] else set()
         pipeline_count('rf_distinct_matches', len(self.matches))
 

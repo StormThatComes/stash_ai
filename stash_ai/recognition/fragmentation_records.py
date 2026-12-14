@@ -95,6 +95,9 @@ def quality_record(quality):
     if isinstance(quality.get('collection_failures'), list):
         result['collection_failures'] = [code(c) for c in quality['collection_failures'][:16]
                                          if code(c) and c.startswith('person_')]
+    if isinstance(retry := quality.get('rf_local_retry'),dict):
+        result['rf_local_retry'] = dict(kind=code(retry.get('kind')),result=code(retry.get('result')),
+            **numbers(retry,('mask_valid','face_linked','kim_available')))
     kim = quality.get('kim_blur')
     if isinstance(kim, dict):
         result['kim'] = dict(status=code(kim.get('status')), **numbers(kim, ('blur', 'motion', 'defocus', 'sharp')))
