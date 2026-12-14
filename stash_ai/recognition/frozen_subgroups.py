@@ -1,7 +1,7 @@
 """Bounded complete subgroups proposed from one immutable weighted graph.
 
-Only score prefixes with an outsider margin are candidates. No output becomes
-an input, no maximal-clique search, and no tie-breaking creates ownership.
+Small graphs admit an exhaustive search. Larger graphs use score prefixes.
+No output becomes an input and no tie-breaking creates ownership.
 """
 
 
@@ -26,6 +26,20 @@ class Edges:
     def proposals(self, people, threshold, margin):
         if not self.available:
             return ()
+        if len(people) <= 10 and (1 << len(people)) <= self.limit:
+            # At most 1,012 proper subsets. Eliminate proposals that already
+            # lose to a strong outsider before scoring the full catalogue.
+            from itertools import combinations
+            vertices = tuple(sorted(people))
+            found = []
+            for n in range(len(vertices)-1, 1, -1):
+                for group in combinations(vertices, n):
+                    if any(self.score(a,b) < threshold for a,b in combinations(group, 2)):
+                        continue
+                    floor = self.floors(group)
+                    if all(floor[a]-self.score(a,b) >= margin for a in group for b in vertices if b not in group):
+                        found.append(group)
+            return tuple(found)
         if len(people)>128:
             members = set(people)
             adjacent = {p:set() for p in people}

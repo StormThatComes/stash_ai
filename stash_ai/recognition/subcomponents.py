@@ -38,18 +38,42 @@ def finalize(database, config, mapping, history):
         view_cohesion_threshold=strict_data['clustering']['cohesion_threshold'],
         view_ambiguity_margin=strict_data['recognition']['ambiguity_margin'])
     strict = replace(config, data=strict_data)
+    # A formerly incomplete component can become complete after other
+    # resolutions. Retry once, on both frozen routes, only for untouched
+    # members of the same original component. Never extend an alias chain.
+    original = {}
+    for p, token in db.execute("SELECT DISTINCT person,json_extract(payload,'$.global_view_consolidation.component_context') "
+            "FROM candidates WHERE json_extract(payload,'$.global_view_consolidation.blocker')='incomplete_strong_component'"):
+        if token:
+            original.setdefault(p, set()).add(token)
+    merged = {p for pair in db.execute('SELECT source,target FROM identity_merges') for p in pair}
+    retry = {}
     proposals = []
     for bank, policy in ((summaries, strict), (views, config)):
         for decision in consolidation_plan(db, bank, policy):
             people = set(decision['people'])
-            if (decision['outcome'] == 'merge' and decision['partition_strategy'] in ('reciprocal_supported_pair','supported_complete_subgroup')
-                    and people <= local and not people.intersection(protected)):
+            if decision['outcome'] == 'merge' and people <= local and not people.intersection(protected):
+                from itertools import combinations
+                if config.data['sapiensid']['identities']['enabled']:
+                    from .view_diagnostics import physical_overlap
+                    if any(physical_overlap(db, pair)=='distinct_or_unresolved' for pair in combinations(sorted(people), 2)):
+                        continue
+                if decision['partition_strategy'] == 'complete_component':
+                    if (people & (merged | auxiliary) or not all(p in original for p in people)
+                            or not set.intersection(*(original[p] for p in people))):
+                        continue
+                    retry.setdefault(decision['people'], []).append((bank, policy, decision))
+                    continue
                 if auxiliary.intersection(people):
                     from itertools import combinations
                     from .global_views import _cooccurs
                     if any(_cooccurs(db, a, b, config) for a, b in combinations(sorted(people), 2)):
                         continue
                 proposals.append((bank, policy, decision))
+    for entries in retry.values():
+        if len(entries) == 2:
+            bank, policy, decision = entries[0]
+            proposals.append((bank, policy, dict(decision, partition_strategy='post_alias_dual_confirmation')))
     # Different frozen routes must not claim overlapping incompatible repairs.
     conflicted = set()
     for _, _, left in proposals:

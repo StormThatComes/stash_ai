@@ -21,7 +21,9 @@ from .strict_partition import summary_views
 def component(row):
     rival = row.get('nearest_rival')
     if isinstance(rival, dict):
-        rival = dict(identity=person(rival.get('identity')), rival=person(rival.get('rival')),
+        rival = dict(corroborated=rival.get('corroborated'), support=rival.get('support'),
+                     blockers=rival.get('blockers', []), **numbers(rival, ('minimum','mean')),
+                     identity=person(rival.get('identity')), rival=person(rival.get('rival')),
                      **numbers(rival, ('gap', 'score', 'internal_score')))
     elif not numeric(rival) or rival == -1:
         rival = None
@@ -240,7 +242,10 @@ class Comparisons:
         if proof['cooccurring']:
             result['copresence_floor'] = max(threshold, settings['cooccurrence_merge_threshold'])
         if strict:
+            from .view_diagnostics import distribution, physical_overlap
             result.update(extremes(x, y))
+            result['distribution'] = distribution(x, y, threshold, cohesion)
+            result['body_overlap'] = physical_overlap(self.db, (a,b))
         return result
 
     def compare(self, a, b, relation, scenes):
@@ -279,6 +284,12 @@ class Comparisons:
                                                                    self.config.data['clustering'])
                 check = _local_pair(pair, a, b, self.config, self.local_counts[scene])
                 check.pop('note')
+                from .view_diagnostics import local_scores
+                scores = local_scores(self.db, scenes[a][scene], self.cores[a][0], self.cores[b][0])
+                if scores['available']:
+                    screen = _local_pair(scores, a, b, self.config, self.local_counts[scene])
+                    scores['blockers'] = screen['numeric_and_count_blockers']
+                check['scene_only'] = scores
                 local[scene] = check
             result['local_screen'] = local
         return result
