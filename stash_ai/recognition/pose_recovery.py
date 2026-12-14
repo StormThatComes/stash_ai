@@ -39,7 +39,8 @@ def recover_final(durable, database, config, external, bank):
     from dataclasses import replace
     from .identity_merges import canonical
     alias=lambda p:canonical(database.connection,p)
-    original = {v.medoid:v.group.identifier for v in bank.views}
+    original = {i:g.identifier for g in bank.groups for i in g.sample_ids}
+    original.update((v.medoid,v.group.identifier) for v in bank.views)
     bank=replace(bank,groups=tuple(replace(g,identifier=alias(g.identifier)) for g in bank.groups),
         views=tuple(replace(v,group=replace(v.group,identifier=alias(v.group.identifier))) for v in bank.views))
     return _recover(durable,database,config,external,appearance=config.data['clustering']['strict_appearance_matching'] or config.data['clustering'].get('anchor_outlier_quarantine'),
@@ -135,7 +136,8 @@ def _recover(durable, database, config, external, *, appearance, relaxed=False, 
                     query_pose=pose_view(row['geometry']),
                     crossed_poses=sorted({v.pose for v in crossed}), minimum_query_support=max(proof.get('pose_query_support',2), grouping['view_attach_min_support']))
                 if original:
-                    origins[row['id']] = {original[v.medoid] for v in chosen if v.medoid in original}
+                    ids = [v.medoid for v in chosen] or proof.get('scoring_references', ())
+                    origins[row['id']] = {original[i] for i in ids if i in original}
                 db.execute('INSERT INTO pose_recovery_claims VALUES (?,?,?,?)', (row['candidate'], row['id'], owner, encoded(proof)))
         required = {r[0]:r[1] for r in db.execute(
             "SELECT owner,MAX(json_extract(proof,'$.minimum_query_support')) FROM pose_recovery_claims GROUP BY owner")}
