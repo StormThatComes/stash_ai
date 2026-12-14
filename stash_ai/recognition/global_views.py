@@ -41,7 +41,7 @@ class IdentityView:
 
 
 def _catalogue(db, config, scope, namespace, *, usage, policy=None, excluded_scenes=(), scan_policy=None,
-              complete=False, minimum=None,owner_filter=None):
+              complete=False, minimum=None,owner_filter=None, omit=None):
     from .scan_heads import predicate as current_scan
     grouping = config.data['clustering']
     condition = '' if policy is None else 'AND c.policy=? AND c.status=\'accepted\' AND c.person=m.person '
@@ -87,6 +87,8 @@ def _catalogue(db, config, scope, namespace, *, usage, policy=None, excluded_sce
                                     if len(ids)>=scene_minimum)[:2]))
     with tracking(rows, 'Build global strict identity views', unit='observation') as tracked:
         for row in tracked:
+            if omit is not None and omit(row):
+                continue
             if owner != row['person']:
                 emit()
                 owner, slots, cover, scratch = row['person'], [], [], 0
@@ -220,7 +222,7 @@ def cohort_evidence(db, left, right, config, *, cooccurs=None):
 
 
 @scoped
-def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=None,focus=None,subcomponents=True,trace=None):
+def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=None,focus=None,subcomponents=True,trace=None,review_rivals=False):
     """Strong complete components with margin checks against frozen outsiders.
 
     Weak edges are competition evidence, not transitive component membership.
@@ -329,6 +331,7 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
                   {p:best[p][0] for p in people} if parent is not None else floors)
         rival=None
         rival_pair=None
+        corroborated = None
         if complete:
             for person in people:
                 for view in owned[person]:
@@ -349,6 +352,11 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
                         entry=dict(identity=person,rival=other.identifier,score=score,
                                    medoids=[view.medoid,by_group[id(other)].medoid],
                                    internal_score=internal[person],gap=internal[person]-score)
+                        if review_rivals and trace is not None and entry['gap'] < margin:
+                            evidence = cohort_evidence(db,view,by_group[id(other)],config,cooccurs=cooccurs)
+                            if (not evidence['blockers'] and min(evidence['support'])>=2
+                                    and (corroborated is None or entry['gap'] < corroborated['gap'])):
+                                corroborated = entry
                         if rival is None or (entry['gap'],person,other.identifier)<(rival['gap'],rival['identity'],rival['rival']):
                             rival=entry
                             rival_pair=(view,by_group[id(other)])
@@ -363,6 +371,7 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
                  'competing_view' if rival is not None and rival['gap']<margin else None)
         return dict(people=tuple(sorted(people)),format=3,frozen=True,
             component_context=digest(sorted(people)),component_size=len(people),
+            **(dict(confirmed_competitor=corroborated) if review_rivals and trace is not None else {}),
             complete_component=complete,minimum_supported_degree=(len(people)-1 if parent is not None else min(degrees[p] for p in people)),
             required_degree=len(people)-1,nearest_rival=rival,ambiguity_margin=margin,
             outcome='merge' if blocker is None else 'blocked',blocker=blocker,
