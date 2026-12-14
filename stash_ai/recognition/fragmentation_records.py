@@ -126,6 +126,10 @@ def comparison(record):
         result['query_votes'] = dict(numbers(votes, ('independent_support', 'minimum_query_support', 'duplicate_count')),
             duplicates=[dict(observation=obs(r.get('observation')), **numbers(r, ('same_time', 'same_pixels')))
                         for r in votes.get('duplicate_examples', ())[:8]])
+        if code(votes.get('mutual_reason')):
+            result['query_votes'].update(numbers(votes, ('mutual_score','mutual_threshold')),
+                mutual_reason=code(votes['mutual_reason']), canonical_owner=person(votes.get('canonical_owner')),
+                prior_owners=[person(v) for v in votes.get('prior_owners', ())[:8]])
     for field in ('match_gate_range', 'cohesion_gate_range'):
         values = record.get(field)
         if isinstance(values, list) and len(values) == 2 and all(map(numeric, values)):

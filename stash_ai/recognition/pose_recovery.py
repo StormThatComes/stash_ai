@@ -39,10 +39,11 @@ def recover_final(durable, database, config, external, bank):
     from dataclasses import replace
     from .identity_merges import canonical
     alias=lambda p:canonical(database.connection,p)
+    original = {v.medoid:v.group.identifier for v in bank.views}
     bank=replace(bank,groups=tuple(replace(g,identifier=alias(g.identifier)) for g in bank.groups),
         views=tuple(replace(v,group=replace(v.group,identifier=alias(v.group.identifier))) for v in bank.views))
     return _recover(durable,database,config,external,appearance=config.data['clustering']['strict_appearance_matching'] or config.data['clustering'].get('anchor_outlier_quarantine'),
-                    relaxed=True,final_bank=bank)
+                    relaxed=True,final_bank=bank,original=original)
 
 
 def _comparison_parameters(proof, config):
@@ -65,7 +66,7 @@ def _comparison_parameters(proof, config):
     return keys
 
 
-def _recover(durable, database, config, external, *, appearance, relaxed=False, final_bank=None):
+def _recover(durable, database, config, external, *, appearance, relaxed=False, final_bank=None, original=None):
     grouping = config.data['clustering']
     field = 'strict_appearance' if appearance else 'pose_recovery'
     prefix = 'strict_appearance' if appearance else 'pose_uncertain'
@@ -104,6 +105,7 @@ def _recover(durable, database, config, external, *, appearance, relaxed=False, 
         rows = db.execute('SELECT o.*,c.id AS candidate FROM candidates c JOIN observations o ON o.id=' +
             observation_sql('c') + " WHERE c.policy=? AND c.status='withheld' AND o.rejected IS NULL ORDER BY o.id", (policy,))
         from .late_recovery import ranked_queries
+        origins = {}
         ranked = ranked_queries(rows, bank, config, appearance=appearance, relaxed=relaxed)
         with tracking(ranked, 'Match supported strict appearances' if appearance else 'Check uncertain face pose', unit='observation') as tracked:
             for row, ordinary, fallback in tracked:
@@ -132,6 +134,8 @@ def _recover(durable, database, config, external, *, appearance, relaxed=False, 
                 proof = dict(proof, joint_pose_appearance=appearance and relaxed, post_merge=final_bank is not None,
                     query_pose=pose_view(row['geometry']),
                     crossed_poses=sorted({v.pose for v in crossed}), minimum_query_support=max(proof.get('pose_query_support',2), grouping['view_attach_min_support']))
+                if original:
+                    origins[row['id']] = {original[v.medoid] for v in chosen if v.medoid in original}
                 db.execute('INSERT INTO pose_recovery_claims VALUES (?,?,?,?)', (row['candidate'], row['id'], owner, encoded(proof)))
         required = {r[0]:r[1] for r in db.execute(
             "SELECT owner,MAX(json_extract(proof,'$.minimum_query_support')) FROM pose_recovery_claims GROUP BY owner")}
@@ -158,10 +162,13 @@ def _recover(durable, database, config, external, *, appearance, relaxed=False, 
         diagnostics = {} if field == 'final_recovery' else None
         supported = eligible(stream, config, diagnostics=diagnostics, key=lambda r:r['person'], prototype=lambda r:r['medoids'],
                              minimum=lambda owner:max(required.get(owner,2), grouping['view_attach_min_support']))
+        if diagnostics and original:
+            from .local_confirmation import final_pairs
+            final_pairs(stream, supported, diagnostics, required, config, origins)
         if diagnostics:
             db.executemany("UPDATE candidates SET payload=json_set(payload,'$.final_recovery.query_votes',json(?)) "
                            "WHERE id=(SELECT candidate FROM pose_recovery_claims WHERE observation=?)",
-                           ((encoded(details), oid) for oid, details in diagnostics.items() if oid not in supported))
+                           ((encoded(details), oid) for oid, details in diagnostics.items() if oid not in supported or details.get('mutual_reason')=='confirmed_pair'))
         db.execute(f"UPDATE candidates SET status='accepted',payload=json_set(payload,'$.reason','{prefix}_identity') "
             f"WHERE policy=? AND status='pending' AND json_extract(payload,'$.reason')='{prefix}_pending' "
             'AND ' + observation_sql('candidates') + ' IN (SELECT value FROM json_each(?))', (policy, encoded(sorted(supported))))

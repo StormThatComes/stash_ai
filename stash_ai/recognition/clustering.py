@@ -300,6 +300,7 @@ def matching_policy(config):
     from .face_landmark_fallback import policy as fallback_policy
     return policy_digest(config, f'matching-v{MATCHING_FORMAT}-assignment-guards-v1', lambda: {
         **_detail_admission(config.data),
+        'local_query_confirmation': 1,
         **({'assignment_guards': 4} if config.data['sapiensid']['enabled'] else {}),
         **({'hybrid': {'contract': contract(config),
                       'collection_quality':config.data['sapiensid']['collection'],
