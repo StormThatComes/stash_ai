@@ -142,7 +142,12 @@ def write_report(archive, db, config, context, plan):
     comparisons.exclusions(labels)
     summary['cast_projection'] = dict(conflicts(comparisons.components, labels, scenes))
     summary['measurement_coverage'] = comparisons.coverage
-    document(archive, 'catalogue', dict(references=comparisons.references(), components=comparisons.components,
+    audit = {}
+    if focus and config.data['sapiensid']['global_matching']['enabled']:
+        from .global_body_audit import compare
+        audit = comparisons.optional('global_body_recheck', lambda: compare(db, config, scope, ns, scans))
+        audit['coverage'] = comparisons.coverage.pop('global_body_recheck')
+    document(archive, 'catalogue', dict(global_body_audit=audit, references=comparisons.references(), components=comparisons.components,
                                         subgroup_search=comparisons.subgroups))
     affected = defaultdict(set)
     with archive.open('pairs.jsonl', 'w', force_zip64=True) as out:

@@ -236,6 +236,7 @@ def reconcile(database,selected,config):
     fresh = None
     from .replay_intervention import allow
     decisions = result['decisions'] if config.data['sapiensid']['global_matching']['enabled'] and allow('global_body_merge') else ()
+    applied = {}
     for decision in decisions:
         if decision['outcome']!='merge':continue
         people=decision['people'];scenes=_scenes(db,people)
@@ -251,6 +252,7 @@ def reconcile(database,selected,config):
                          if d['outcome']=='merge'}
             verified = fresh.get(tuple(sorted(people)))
             if verified is None:
+                decision.update(outcome='blocked', blockers=['staged_revalidation_failed'])
                 continue
             decision = dict(verified,staged_retained_validation=True)
             db.execute('DELETE FROM pending_body_merges WHERE scope=? AND namespace=? AND people=?',
@@ -281,7 +283,11 @@ def reconcile(database,selected,config):
                 "'$.reference_role','attachment','$.reference_selected',json('false')) WHERE person=?",(target,source))
         # Cross-scene proof can confirm individually provisional scene cores.
         db.execute("UPDATE body_members SET status='accepted' WHERE person=? AND status='provisional'",(target,))
+        applied[tuple(people)] = target
         for scene in scenes:enqueue(db,scope,namespace,scene,config,'body_global_merge')
+    if solver() is None and result.get('enabled'):
+        from .global_body_audit import record
+        record(db, config, scope, namespace, selected, result['decisions'], applied)
     # A body-born identity may become entirely associated with an existing face
     # identity within the scene. Record that promotion as an explicit alias.
     origins={r[0] for r in db.execute('SELECT DISTINCT i.person FROM body_origins i JOIN body_observations b ON b.id=i.observation '
