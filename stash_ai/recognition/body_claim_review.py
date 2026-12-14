@@ -16,6 +16,7 @@ def aligned(check):
 
 
 def review(rows, decisions, checks, roots, graph):
+    disputed = {}
     claims = {}
     lanes = {}
     for chain, _ in graph or ():
@@ -27,7 +28,13 @@ def review(rows, decisions, checks, roots, graph):
                 lanes[middle['id']] = ends[0]['person']
     for row in rows:
         key = row['id']
-        if decisions[key]['reason'] == 'unconfirmed_contact_face' and aligned(checks.get(key, {})):
+        if decisions[key]['reason'] != 'unconfirmed_contact_face':
+            continue
+        check = checks.get(key, {})
+        if (check.get('temporal', {}).get('reason') == 'temporal_identity_conflict'
+                and check.get('same_frame', {}).get('confirmed')):
+            disputed[row['scan'], row['cue'], roots[row['face_person']]] = key
+        if aligned(check):
             claims[row['scan'], row['cue'], roots[row['face_person']]] = key
     for row in rows:
         key = row['id']
@@ -37,7 +44,19 @@ def review(rows, decisions, checks, roots, graph):
                 or row.get('face_person')):
             continue
         lane = lanes.get(key)
-        peer = claims.get((row['scan'], row['cue'], owner))
+        address = row['scan'], row['cue'], owner
+        if (address in disputed and lane != owner
+                and d['reason'] in ('frozen_face_body_bank', 'fragment_body_attachment')):
+            # One locally confirmed face, two bodies and opposing temporal
+            # evidence. Do not let an inferred identity settle this tie.
+            d['contested_by'] = disputed[address]
+            d['claim_review'] = 'temporal_face_dispute'
+            transition(d, person=None, status='withheld', reason='body_copresence_conflict',
+                       track_blocker=dict(reason='competing_transition', cue=row['cue']))
+            d.pop('rooted_view', None)
+            d.pop('rooted_track', None)
+            continue
+        peer = claims.get(address)
         if peer is not None:
             checks[peer]['competing_body'] = key
             d['contested_by'] = peer
