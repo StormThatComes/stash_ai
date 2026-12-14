@@ -133,14 +133,14 @@ def real_pixels(affine, size):
             & (d*x+e*y+f >= 0) & (d*x+e*y+f < size[1]))
 
 
-def prepare(image, face):
+def prepare(image, face, *, scale_factor=1.5):
     """Box-centered upright input; no ellipse fit, mask or area is required."""
     from PIL import Image
     from .face_frame import pose_axis
     from .visibility import _constants
     (cosine, sine), _ = pose_axis(face.landmarks, coincident_profile=True)
     x, y, width, height = face.box
-    side = max(width, height) * 1.5
+    side = max(width, height) * scale_factor
     scale = side / 256
     cx, cy = x+width/2, y+height/2
     affine = (scale*cosine, -scale*sine, cx-side/2*(cosine-sine),

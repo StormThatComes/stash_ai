@@ -206,12 +206,12 @@ class PreparedMeasurement(tuple):
 
 
 def prepare_measurement(image, face, minimum_source_fraction, *, recognition_pixels=None,
-                        defer_source_check=False, region_mode='ellipse', method='bilinear'):
+                        defer_source_check=False, region_mode='ellipse', method='bilinear', mesh_scale=1.5):
     """Prepare upright pixels; model owners may defer coverage until contour selection."""
     from .model_input_quality import face_input
     if region_mode in ('mesh', 'mesh_3ddfa_fallback'):
         from .face_contour import prepare
-        blob, region, count, affine = prepare(image, face)
+        blob, region, count, affine = prepare(image, face, scale_factor=mesh_scale)
     elif region_mode == 'ellipse':
         blob, region, count, affine = prepare_aligned(image, face, 0. if defer_source_check else minimum_source_fraction)
     else:

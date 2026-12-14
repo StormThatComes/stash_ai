@@ -846,6 +846,9 @@ class _SelectedFaceReplay:
                 mapping.setdefault(row[0],row[0])
             invalid=invalidated_sources(history,replay,config,mapping)
             if invalid:raise InvalidatedSourceViews(invalid)
+        if config.data['detection'].get('small_query_min_pixels') is not None:
+            from .face_recovery import enforce
+            enforce(replay,matching_policy(config))
         return mapping, history
 
 

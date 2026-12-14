@@ -195,7 +195,8 @@ def replay(previews, address, scope):
                 result.fit_note += f'; ignored outlier: {fitted.ignored}'
         from .encoder_resize import face_filter
         prepared = prepare_measurement(image, face, minimum, defer_source_check=True, region_mode=mode,
-                                       method=face_filter(previews.config.data))
+                                       method=face_filter(previews.config.data),
+                                       mesh_scale=(record or {}).get('mesh_crop_scale',1.5))
         blob, region, total = prepared
         affine = prepared.affine
     except VisibilityGeometryError as error:

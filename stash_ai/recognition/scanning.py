@@ -20,6 +20,10 @@ from .pose_policy import measurement_required
 def scan_identity(config, namespace):
     visibility_contract = CONTRACT_ID if measurement_required(config) else None
     detection = dict(config.data['detection'])
+    if detection.get('small_query_min_pixels') is None:
+        detection.pop('small_query_min_pixels',None)
+    if detection.pop('mesh_crop_retry',False) and visibility_contract and detection.get('visibility_region')!='ellipse':
+        detection['mesh_crop_retry']='isolated-coverage-v1'
     if detection.get('candidate_score_threshold') is None:
         detection.pop('candidate_score_threshold',None)
     if not detection.get('alignment_retry_error'):

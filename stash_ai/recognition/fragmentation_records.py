@@ -95,6 +95,11 @@ def quality_record(quality):
     kim = quality.get('kim_blur')
     if isinstance(kim, dict):
         result['kim'] = dict(status=code(kim.get('status')), **numbers(kim, ('blur', 'motion', 'defocus', 'sharp')))
+    for field in ('visibility_failure','mesh_retry_result','query_only_reason'):
+        if value := code(quality.get(field)):
+            result[field] = value
+    result.update(numbers(quality, ('mesh_retry_scale','small_face_query','visibility_source_fraction',
+                                    'mesh_presence_logit','visibility_source_pixels','visibility_face_pixels')))
     if code(quality.get('orientation')):
         result['orientation'] = quality['orientation']
     return result

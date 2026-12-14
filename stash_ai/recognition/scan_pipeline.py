@@ -284,6 +284,10 @@ def prepare_record(image,pair,config,cue,assess,rejection,geometry_contract):
         quality['query_only_reason']='weak_face_detection'
     reason=('face_detection_score' if face.score<=(policy['score_threshold'] if floor is None else floor)
             else rejection(quality,policy))
+    if reason=='face_too_small' and policy.get('small_query_min_pixels') is not None:
+        from .face_recovery import small_query
+        if small_query(quality,policy,rejection):
+            reason=None
     entry = dict(index=index,face=face,quality=quality,reason=reason,tensor=None,
                  visibility_input=None,vector=None,crop=None,
                  ellipse_pending=defer and 'sharpness' not in quality)
@@ -351,6 +355,9 @@ def cue_visibility(frames,prepared,visibility,config,stage,backend=None):
                 try:measured.append(visibility.measure(image,entry['face']))
                 except VisibilityGeometryError as error:measured.append(error)
         if len(measured)!=len(chunk):raise VisibilityError('Recognition visibility returned an incompatible batch.')
+        if use_prepared:
+            from .face_recovery import retry
+            measured = [retry(image,entry,v,config,backend,prepared_many) for (image,entry),v in zip(chunk,measured)]
         values.update(((id(image),id(entry['face'])),value) for (image,entry),value in zip(chunk,measured))
     return CueVisibility(values)
 
@@ -364,7 +371,7 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
     from stash_ai.runtime.cleanup import closing
     from .models import with_mesh_context
     if prepared_records is None:
-        faces = with_mesh_context(faces)
+        faces = with_mesh_context(faces, check_wide=config.data['detection'].get('mesh_crop_retry',False))
     settings = config.data['execution']
     owned_stage = stage is None
     stage = stage or CpuStage(settings['scan_cpu_workers'], settings['scan_queue_bytes']//2)
@@ -456,6 +463,12 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
                             raise VisibilityError('Recognition visibility returned an incompatible batch.')
                         for entry, measurement in zip(chunk,measurements):
                             entry['visibility_input'] = None
+                            if isinstance(measurement,VisibilityGeometryError):
+                                from .face_recovery import retry, subreason
+                                if use_prepared:
+                                    measurement=retry(image,entry,measurement,config,backend,visibility.measure_prepared_many)
+                                else:
+                                    entry['quality'].setdefault('visibility_failure',subreason(measurement))
                             if isinstance(measurement,VisibilityGeometryError):
                                 finish_ellipse(image, entry, config)
                                 entry['reason'] = entry['reason'] or 'face_visibility_unmeasurable'
@@ -613,7 +626,7 @@ def process_cues(batch, backend, visibility, config, *, stage, **callbacks):
             if len(batch) == 1 or retained_faces*(3*112*112*4+4096) > config.data['execution']['scan_queue_bytes']//4:
                 continue
             from .models import with_mesh_context
-            faces = faces_by_frame[position] = with_mesh_context(faces)
+            faces = faces_by_frame[position] = with_mesh_context(faces, check_wide=config.data['detection'].get('mesh_crop_retry',False))
             prepared[position] = []
             _, cue, image = chunk[offset]
             for pair in enumerate(faces):
