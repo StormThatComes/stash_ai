@@ -45,6 +45,12 @@ def _copresence(db,replay=None,config=None):
 
 def resolve(db,history,config,usage,*,replay=None,groups=(),early=(),excluded_views=()):
     """Return selected bindings and remap the read-only historical bank in place."""
+    # Every proposal needs a historical owner. Rebuilding the selected
+    # catalogue alone would only duplicate vectors and consume the budget.
+    if not history.people and not history.groups:
+        history.aliases = {}
+        history.actions = ()
+        return {}
     if replay is not None and history.groups:
         from .historical_references import rank
         candidates=[]

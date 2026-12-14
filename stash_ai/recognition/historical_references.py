@@ -438,6 +438,9 @@ def reconcile(database,replay,selected,config,scope,namespace,fingerprint,*,prog
     from .reference_registry import resolve
     proposals=resolve(database.connection,history,config,usage,replay=replay,groups=groups,early=early,excluded_views=excluded_views)
     refresh_verified(database.connection,selected,config,scope,namespace,history,usage)
+    # This bank is local to reconciliation. Publish its peak before it goes
+    # out of scope, even when the entire load took less than one second.
+    usage.emit(force=True)
     deferred=set()
     pending_births={}
     partial_sources=set()
