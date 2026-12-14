@@ -41,6 +41,12 @@ def recover(database,selected,config):
         banks={};confirmed=set();queries=[]
         by_id={r['id']:r for r in rows}
         occupied,certain=locked(rows,decisions)
+        # Re-read canonical owners after global reconciliation. A maskless
+        # rejected body can block a claim, but cannot unlock a rival as a
+        # measured body would or provide a reference for a query-only retry.
+        from .masked_face_claims import reservations
+        for cue, owner, _ in reservations(db, item['scan'], contract(config)):
+            occupied[cue].add(owner)
         def competition_changed(proof):
             if proof['reason']=='body_group_competing_identity':
                 peers=[by_id.get(k) for k in proof.get('competing_witnesses',())]

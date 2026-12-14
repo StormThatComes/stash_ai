@@ -15,7 +15,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v62-separate-tracks'
+LOCAL_POLICY_VERSION = 'body-local-v63-masked-head'
 
 
 def defaults():
@@ -402,6 +402,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     if not record['cut_starts']:
         record['cut_starts'] = tuple(sorted({q for r in rows if isinstance(q:=quality(r).get('view_shot'),int)}))
     from .cue_gaps import blockers
+    from .masked_face_claims import reservations
+    record['masked_face_claims'] = reservations(db, scan, expected)
     record['gap_boxes'] = blockers(db,scan,expected)
     record['occupied_cues'] = sorted(record['gap_boxes'])
     motion = db.execute('SELECT value FROM metadata WHERE key=?',('cue-continuity:'+scan,)).fetchone()
@@ -691,6 +693,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         decisions[oid]['anonymous_fragment'] = fragment
     from .body_claim_review import review
     review(rows, decisions, contact_checks, roots, graph)
+    from .masked_face_claims import protect
+    protect(rows, decisions, record.get('masked_face_claims'))
     resolve_claims(rows,decisions,config,scores=scores)
     from .contact_attachment import attach as attach_contact
     attach_contact(rows, decisions, contact_checks, roots)
