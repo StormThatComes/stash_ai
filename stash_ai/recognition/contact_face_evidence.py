@@ -130,6 +130,10 @@ def peer_evidence(region, person, people, cache, face, error, head_error):
             evidence['reason'] = 'peer_mask_unavailable'
             continue
         face_pixels, pose_pixels = region.mask_hits(bounds, mask[0])
+        face_area = (region.face[2]-region.face[0])*(region.face[3]-region.face[1])
+        band_area = int(np.count_nonzero(region.band)) if region.pose and pose_pixels else 0
+        evidence.update(face_fraction=face_pixels/max(1,face_area),
+                        pose_fraction=pose_pixels/max(1,band_area))
         evidence.update(reason=PEER_MASK_CONTACT if face_pixels or pose_pixels else 'peer_mask_clear',
                         face_pixels=face_pixels, pose_pixels=pose_pixels, pose_radius_pixels=region.radius)
     return peers

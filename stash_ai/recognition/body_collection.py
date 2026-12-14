@@ -92,12 +92,14 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
     from .sharpness_gates import failure, requires_pixels
     blur_failure = failure(sharp, settings)
     missing_pixels = not sharp.get('sharpness_pixels') and requires_pixels(settings) and not settings.get('measure_kim_blur')
-    reason=('person_pixels' if min(right-left,bottom-top)<settings['min_person_pixels'] else
-            'person_sharpness_mask_unavailable' if missing_pixels else
-            'person_'+blur_failure if blur_failure else
-            'person_keypoints' if points<settings['min_keypoints'] else
-            'person_overlap' if overlap is not None and overlap>settings['max_overlap'] else None)
-    return measured,reason
+    failures = [reason for reason,failed in (
+        ('person_pixels', min(right-left,bottom-top)<settings['min_person_pixels']),
+        ('person_sharpness_mask_unavailable', missing_pixels),
+        ('person_'+(blur_failure or ''), bool(blur_failure)),
+        ('person_keypoints', points<settings['min_keypoints']),
+        ('person_overlap', overlap is not None and overlap>settings['max_overlap'])) if failed]
+    measured['collection_failures'] = failures
+    return measured, failures[0] if failures else None
 
 
 def kim_quality(model, image, person, config, measured, *, masks=None):
@@ -240,6 +242,8 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         measured,reason=measurements[index]
         if settings_kim.get('measure_kim_blur'):
             measured = dict(measured, kim_blur=records[index])
+            measured['collection_failures'] = list(measured.get('collection_failures', ()))
+            measured['collection_failures'].extend(kim_policy.failure_codes(records[index], settings_kim))
             failed = kim_policy.failure(records[index], settings_kim)
             if failed:
                 reason = 'person_' + failed
@@ -280,6 +284,11 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             row = face = None
         if admission_conflict(person):
             reason = 'person_mask_conflict'
+        failures = measured.setdefault('collection_failures', [])
+        if ambiguous and not separated and not measured.get('query_only'):
+            failures.append('person_face_association_ambiguous')
+        if reason and reason not in failures:
+            failures.append(reason)
         if 'mask_applied' in refinement:
             refinement['mask_applied']['body_admission'] = bool(separated or admission_conflict(person))
         face_accepted=row is not None and row['rejected'] is None

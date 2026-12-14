@@ -63,6 +63,16 @@ def failure(record, settings):
     return None
 
 
+def failure_codes(record, settings):
+    """Report simultaneous caps without changing primary rejection precedence."""
+    if not settings.get('measure_kim_blur'):
+        return []
+    if not measured(record):
+        return ['person_kim_blur_unavailable']
+    return ['person_kim_'+channel for key,channel in CAPS.items()
+            if settings.get(key,0.) and score(record,channel)>settings[key]]
+
+
 def contract(settings, *, previous=False, admission=ADMISSION):
     if settings.get('measure_kim_blur'):
         stamp = [METHOD, *(settings.get(key, 0.) for key in CAPS)]

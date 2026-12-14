@@ -276,6 +276,9 @@ def person(metadata, config, policies, fingerprint, *, independent=False, face_e
         overlap_check = check('sapiensid.collection.max_overlap', maximum, collection['max_overlap'], '<=',
                               enabled=not skipped or maximum is not None)
         notes = []
+        if quality.get('collection_failures'):
+            notes.append('Recorded collection checks outside limits include ' +
+                         ', '.join(quality['collection_failures']) + '.')
         if 'overlap_peer_index' in quality:
             notes.append(f"Maximum against P{quality['overlap_peer_index']} in this cue "
                          f"using {quality['overlap_pair_basis']}. Pair box overlap "
