@@ -55,3 +55,34 @@ def test_attachment_cannot_be_the_only_physical_veto(tmp_path):
         db.execute("UPDATE body_members SET role='auxiliary',proof=json_set(proof,'$.reason','contact_face_attachment') "
                    "WHERE observation=?", (bodies[0][0],))
         assert physical_overlap(db,owners[:2]) == 'no_body_overlap'
+
+
+def test_light_contact_needs_measured_rival_and_all_own_probes():
+    from stash_ai.recognition.contact_attachment import assessment
+    check = evidence((76,96))
+    upper = check['same_frame']['upper_body']
+    peer = upper['peers'][0]
+    peer.update(face_fraction=.03, competing_head=False, landmark_contact=False)
+    assert eligible(check)
+    peer['face_fraction'] = .0301
+    assert assessment(check)['reason']=='excessive_contact'
+    peer['face_fraction'] = .021
+    del peer['competing_head']
+    assert not eligible(check)
+    peer['competing_head'] = False
+    upper['mask_probes']['inside'] = [True]*4+[False]
+    assert assessment(check)['inside_count']==4 and not eligible(check)
+
+
+def test_mask_gap_is_audited_without_inheriting_the_wider_peer_limit():
+    from stash_ai.recognition.contact_attachment import assessment
+    check = evidence((76,96))
+    upper = check['same_frame']['upper_body']
+    upper['checks']['mask']='mask_upper_body_gap'
+    upper['mask']=dict(anatomy_support=1.,corridor_support=.96,max_gap=.11)
+    assert assessment(check)['reason']=='gap_needs_temporal_support'
+    check['temporal']['reason']='confirmed'
+    upper['peers'][0].update(face_fraction=.02, competing_head=False, landmark_contact=False)
+    assert not eligible(check)
+    upper['peers'][0]['face_fraction']=.005
+    assert eligible(check)
