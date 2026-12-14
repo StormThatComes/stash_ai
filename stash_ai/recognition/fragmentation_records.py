@@ -131,6 +131,9 @@ def comparison(record):
     for field in ('peer', 'rival_observation', 'view_rival_observation'):
         if isinstance(record.get(field), str):
             result[field] = obs(record[field])
+    if isinstance(rival := record.get('rival_evidence'), dict):
+        result['rival_evidence'] = numbers(rival, ('score','minimum','independent_support','admissible',
+                                                    'owner_admissible','copresent'))
     votes = record.get('query_votes')
     if isinstance(votes, dict):
         result['query_votes'] = dict(numbers(votes, ('independent_support', 'minimum_query_support', 'duplicate_count')),
@@ -196,7 +199,11 @@ def decision(row, payload, expected, *, body):
                                  **numbers(n, ('cue','gap_seconds','threshold','candidates','own_score','rival_score')))
                             for n in contact['neighbours'][:2]]
     if body:
-        result['measurements'].update(comparison({k:proof.get(k) for k in ('failed_checks','query_owner','rival')}))
+        result['measurements'].update(comparison({k:proof.get(k) for k in ('failed_checks','query_owner','rival','rival_evidence')}))
+        if proof.get('contested_by'):
+            result['contested_by'] = obs(proof['contested_by'])
+        if proof.get('claim_review'):
+            result['claim_review'] = code(proof['claim_review'])
         result['role'] = code(row['role'])
         result['track'] = person(proof.get('anonymous_fragment') or proof.get('fragment'))
         result['scene_fragment'] = person(row['decision_owner'] or proof.get('anonymous_fragment') or row['id'])

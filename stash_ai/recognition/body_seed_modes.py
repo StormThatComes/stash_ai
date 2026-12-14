@@ -42,6 +42,7 @@ class FrozenSeeds:
 
     def rank(self,row,guard):
         from .body_identity import copresent
+        self.rival_modes = {}
         settings=self.settings;ranked=[]
         for person,modes in self.modes.items():
             allowed=not copresent([row],self.seeds[person]) and guard.allows(row,self.seeds[person],person)
@@ -67,7 +68,11 @@ class FrozenSeeds:
                         # that could otherwise be discarded to beat a rival.
                         admissible = low >= max(settings['match_threshold'], settings['cohesion_threshold'])
                         chosen = (low, low, person, refs, admissible)
-            ranked.append((*chosen,max(c[0] for c in choices)))
+            best = max(choices, key=lambda c: (c[0], c[1]))
+            self.rival_modes[person] = dict(score=best[0], minimum=best[1],
+                independent_support=self.support[id(best[3])], admissible=bool(best[4]),
+                owner_admissible=bool(chosen[4]), copresent=False)
+            ranked.append((*chosen,best[0]))
         return sorted(ranked,key=lambda c:(-c[0],c[2]))
 
 

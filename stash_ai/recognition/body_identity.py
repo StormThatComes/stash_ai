@@ -15,7 +15,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v59-retry-support'
+LOCAL_POLICY_VERSION = 'body-local-v60-claims'
 
 
 def defaults():
@@ -517,6 +517,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             from .body_retry import failures
             proof = decisions[row['id']]
             proof['failed_checks'] = failures(proof)
+            if rival is not None:
+                proof['rival_evidence'] = frozen.rival_modes[rival]
             cue_choices[row['id']] = ranked
             if not good and anchor(row,settings):
                 borderline.append(row)
@@ -686,6 +688,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         capture_hints(groups, seeds, frozen)
     for oid,fragment in track_lineage.items():
         decisions[oid]['anonymous_fragment'] = fragment
+    from .body_claim_review import review
+    review(rows, decisions, contact_checks, roots, graph)
     resolve_claims(rows,decisions,config,scores=scores)
     if settings['anchor_min_person_pixels'] is not None:
         for row in rows:decisions[row['id']]['anchor_pixel_gate']=pixel_gate(row['quality'],settings)
