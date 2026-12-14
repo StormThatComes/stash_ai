@@ -92,6 +92,9 @@ MEASUREMENTS = (*BODY_MEASUREMENTS, 'ranking_score', 'minimum_query_support', 'b
 
 def quality_record(quality):
     result = numbers(quality, QUALITY)
+    if isinstance(quality.get('collection_failures'), list):
+        result['collection_failures'] = [code(c) for c in quality['collection_failures'][:16]
+                                         if code(c) and c.startswith('person_')]
     kim = quality.get('kim_blur')
     if isinstance(kim, dict):
         result['kim'] = dict(status=code(kim.get('status')), **numbers(kim, ('blur', 'motion', 'defocus', 'sharp')))
@@ -167,6 +170,21 @@ def decision(row, payload, expected, *, body):
             for name in ('same_frame', 'crowding', 'temporal'):
                 if isinstance(item.get(name), dict):
                     result[field][name] = comparison(item[name])
+                    contact = item[name]
+                    if name=='same_frame':
+                        for source, prefix in ((contact,''), (contact.get('upper_body',{}),'upper_')):
+                            if source.get('peers'):
+                                result[field][name][prefix+'peers'] = [
+                                    dict(reason=code(p.get('reason')), observation=obs(p.get('observation')),
+                                         **numbers(p, ('face_pixels','pose_pixels','pose_radius_pixels','face_fraction',
+                                                       'pose_fraction','mask_available','head_error','competing_head')))
+                                    for p in source['peers'][:16]]
+                    if name=='temporal' and contact.get('neighbours'):
+                        result[field][name]['neighbours'] = [
+                            dict(reason=code(n.get('reason')), own=obs(n.get('own_observation')),
+                                 rival=obs(n.get('rival_observation')),
+                                 **numbers(n, ('cue','gap_seconds','threshold','candidates','own_score','rival_score')))
+                            for n in contact['neighbours'][:2]]
     if body:
         result['measurements'].update(comparison({k:proof.get(k) for k in ('failed_checks','query_owner','rival')}))
         result['role'] = code(row['role'])

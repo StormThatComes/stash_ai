@@ -65,7 +65,10 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
             crowding=dict(detected_people=q.get('detected_people'), overlap=q.get('overlap',0),
                           box_overlap=q.get('box_overlap',0), threshold=.25),
             same_frame=local, temporal=temporal)
-        if len(points)>=3 and q.get('view_shot') is not None:
+        shoulders_only = (set(points)=={5,6} and bool(clean.get(row['cue']-1))
+                          and bool(clean.get(row['cue']+1)))
+        confirmations = []
+        if (len(points)>=3 or shoulders_only) and q.get('view_shot') is not None:
             for cue in (row['cue']-1,row['cue']+1):
                 ranked = []
                 neighbour = dict(cue=cue, candidates=len(clean[cue]), rejected={})
@@ -75,6 +78,14 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
                 for peer,other in clean[cue]:
                     if other.get('view_shot')!=q['view_shot']:
                         reject('different_shot')
+                        continue
+                    gap = abs(peer['seconds']-row['seconds'])
+                    neighbour['gap_seconds'] = max(gap,neighbour.get('gap_seconds',0))
+                    if gap<=0:
+                        reject('same_timestamp')
+                        continue
+                    if shoulders_only and not (q.get('frame_signature') and other.get('frame_signature')):
+                        reject('missing_shot_evidence')
                         continue
                     geom = json.loads(peer['geometry'])
                     offset = None
@@ -90,6 +101,14 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
                     if len(torso_points(geom))<3:
                         reject('insufficient_peer_torso')
                         continue
+                    if shoulders_only:
+                        peer_points = torso_points(geom)
+                        span = np.linalg.norm(points[5]-points[6])
+                        if (not {5,6} <= peer_points.keys() or span<6 or
+                                any(np.linalg.norm(peer_points[i]-points[i]-(offset if offset is not None else 0))>.25*span
+                                    for i in (5,6))):
+                            reject('shoulder_discontinuity')
+                            continue
                     blocked = rejection(data['bounds'],geom['bounds'],points,torso_points(geom),translation=offset)
                     if blocked:
                         reject(blocked[1])
@@ -99,15 +118,27 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
                 rival, rival_id = max(((v,i) for v,p,i in ranked if p!=row['face_person']),default=(-1.,None))
                 neighbour.update(own_score=own if own_id else None, rival_score=rival if rival_id else None,
                                  own_observation=own_id, rival_observation=rival_id)
+                threshold = (max(settings['match_threshold'], settings['cohesion_threshold'])
+                             if shoulders_only or neighbour.get('gap_seconds',0)>2 else settings['cohesion_threshold'])
+                neighbour['threshold'] = threshold
                 neighbour['reason'] = ('no_eligible_witness' if not ranked else 'own_witness_missing' if own_id is None else
-                    'low_body_similarity' if own<settings['cohesion_threshold'] else
+                    'low_body_similarity' if own<threshold else
                     'insufficient_body_margin' if own-rival<settings['ambiguity_margin'] else 'confirmed')
-                if own>=settings['cohesion_threshold'] and own-rival>=settings['ambiguity_margin']:
-                    supported = True
+                if own_id and own>=threshold and own-rival>=settings['ambiguity_margin']:
+                    witness = next(p for p,_ in clean[cue] if p['id']==own_id)
+                    confirmations.append(witness)
+                    if not shoulders_only and neighbour.get('gap_seconds',0)<=2:
+                        supported = True
                 if rival>=settings['cohesion_threshold'] and own-rival<settings['ambiguity_margin']:
                     conflicted = True
+            if not supported and confirmations:
+                from .independent_evidence import body_vote, count
+                supported = len(confirmations)==2 and count([body_vote(r) for r in [row,*confirmations]])==3
+                if not supported:
+                    temporal['requires_opposite_endpoint'] = True
             reasons = [n['reason'] for n in temporal['neighbours']]
             temporal['reason'] = ('temporal_identity_conflict' if conflicted else 'confirmed' if supported else
+                'missing_opposite_endpoint' if temporal.get('requires_opposite_endpoint') else
                 next((r for r in ('insufficient_body_margin','low_body_similarity','own_witness_missing') if r in reasons),
                      'no_eligible_witness' if any(n['candidates'] for n in temporal['neighbours']) else 'no_clean_neighbour'))
         conflict = ownership_conflict(local)

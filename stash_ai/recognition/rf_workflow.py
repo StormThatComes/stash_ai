@@ -221,6 +221,18 @@ def _extract(workflow, image, roi):
         return instances.proposals(source, image.size, roi, workflow.settings['rf_max_instances'])
 
 
+def isolated_mask_policy(config):
+    if config is None:
+        return None
+    body = config.data['sapiensid']
+    s = body['pose'].get('refinement', {})
+    collection = body.get('collection', {})
+    if (s.get('enabled') and s.get('rf_mask_first') and s.get('rf_local_retry')
+            and s.get('mode')=='all' and s.get('mask_sharpness',True)
+            and collection.get('enabled') and collection.get('measure_kim_blur')):
+        return ('isolated-kim-v1', collection['min_person_pixels'])
+
+
 class Frame:
     def __init__(self, workflow, image, bounds):
         self.workflow, self.image, self.bounds = workflow, image, bounds
@@ -267,9 +279,16 @@ class Frame:
             if any(j != i and overlaps(box, b, s['overlap_threshold']) for j, b in enumerate(self.bounds))
         ]
         self.active = set(contact if s['mode'] == 'overlap' else self.indices)
-        if s['rf_local_retry'] and any(i not in self.matches for i in contact):
+        isolated = (len(self.bounds)==1 and 0 in self.active and not self.matches and
+                    isolated_mask_policy(getattr(self.workflow, 'config', None)))
+        if isolated:
+            l,t,r,b = self.bounds[0]
+            isolated = min(r-l,b-t) >= isolated[1]
+        if s['rf_local_retry'] and (isolated or any(i not in self.matches for i in contact)):
             roi = instances.roi_for(self.bounds, image.size, s['rf_roi_padding'])
             if roi != [0, 0, *image.size] and budget(image, s).admit('rf_local'):
+                if isolated:
+                    self.trace[0]['isolated_mask_retry'] = True
                 pool, matches, margins = match(roi)
                 if self.matches.keys() < matches.keys():
                     self.pool, self.matches, self.margins, self.roi = pool, matches, margins, roi
