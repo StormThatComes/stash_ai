@@ -1,0 +1,130 @@
+"""Generate controlled PMPose variants and compare local command profiles and ZIPs."""
+import argparse
+from collections import Counter
+from copy import deepcopy
+import json
+from pathlib import Path
+from zipfile import ZipFile
+
+import yaml
+from benchmarks.compare_fragmentation import compare, inventory
+from stash_ai.recognition.config import digest, load
+
+
+VARIANTS = ('baseline', 'targeted', 'fp16', 'two_scenes')
+
+
+def generate(path):
+    path = Path(path)
+    load(path)
+    source = yaml.safe_load(path.read_text(encoding='utf-8-sig'))
+    if source.get('version') != 2 or source.get('pose',{}).get('estimator',{}).get('backend') != 'pmpose':
+        raise ValueError('Expected an explicit PMPose v2 policy.')
+    if 'execution_file' in source:
+        profile = path.parent / source.pop('execution_file')
+        source['execution'] = yaml.safe_load(profile.read_text(encoding='utf-8-sig'))['execution']
+    for name in VARIANTS:
+        policy = deepcopy(source)
+        policy['pose'].setdefault('mask',{})['rf_rotation'] = 'targeted' if name=='targeted' else 'adaptive'
+        gpu = policy.setdefault('execution',{}).setdefault('gpu',{})
+        gpu.update(model_policy='sequential', pmpose_fused_flip=True, profile_every_n_batches=20,
+                   pmpose_precision='fp16' if name=='fp16' else 'fp32',
+                   sequential_scene_batch_size=2 if name=='two_scenes' else 1)
+        policy['execution'].setdefault('rebuild',{})['profile'] = True
+        stem = 'recognition_ab_' + name
+        policy.setdefault('storage',{}).update(database=stem+'.sqlite3',output_directory=stem)
+        out = path.with_name(stem+'.yml')
+        if out.with_suffix('.sqlite3').exists() or out.with_suffix('').exists():
+            raise FileExistsError(stem)
+        with out.open('x',encoding='utf-8') as stream:
+            yaml.safe_dump(policy,stream,sort_keys=False)
+        cfg = load(out)
+        mask = cfg.data['sapiensid']['pose']['refinement']
+        if not (mask['enabled'] and mask['rf_mask_first']):
+            raise ValueError('Enable RF mask-first for this experiment.')
+        yield out
+
+
+def quality(path):
+    counts, owners = Counter(), {}
+    with ZipFile(path) as archive:
+        goals = json.loads(archive.read('goals.json'))
+        split_ids = {i for group in goals['splits'] for i in group['different_people']}
+        with archive.open('observations.jsonl') as stream:
+            for line in stream:
+                row = json.loads(line)
+                if row['id'] in split_ids:
+                    owners[row['id']] = row.get('member')
+                if row['kind']!='body' or not row.get('contract_matches_current',True):
+                    continue
+                q = row.get('quality') or {}
+                counts['bodies'] += 1
+                if isinstance(q.get('keypoints'),int):
+                    counts['measured_poses'] += 1
+                    counts['points'] += q['keypoints']
+                counts['rejected'] += int(bool(row.get('rejection')))
+                counts['kim_measured'] += int(q.get('kim',{}).get('status')=='measured')
+        for group in goals['splits']:
+            ids = [owners.get(i) for i in group['different_people']]
+            if not all(ids):
+                counts['unscored_split_controls'] += 1
+            elif len(set(ids))<len(ids):
+                counts['split_collisions'] += 1
+    return dict(counts,mean_keypoints=counts['points']/counts['measured_poses'] if counts['measured_poses'] else None)
+
+
+def measure(profile, archive, policy=None):
+    raw = json.loads(Path(profile).read_text(encoding='utf-8'))
+    diag = raw['run_diagnostics']
+    if raw.get('command')!='run' or raw.get('exit_code')!=0 or raw.get('outcome')!='completed':
+        raise ValueError('Incomplete recognition run.')
+    if policy and digest(load(policy).data)!=diag['config_sha256']:
+        raise ValueError('Profile does not match the trial configuration.')
+    clock = raw['stages']['Command']
+    peak = clock.get('peak',{})
+    pipeline = raw.get('inference_profile',{})
+    counts = pipeline.get('counts',{})
+    return dict(seconds=clock['total_s'], device_peak_bytes=peak.get('nvml_device_used_bytes'),
+                source=diag.get('recognition_source_sha256'), counts=diag['counts'],
+                rotation_jobs=counts.get('refinement_retry_jobs_rf_rotation'),
+                rotations_selected=counts.get('rf_rotation_selected_people'),
+                cuda=pipeline.get('cuda'),host=pipeline.get('host_stages'),
+                quality=quality(archive), report=inventory(archive))
+
+
+def comparison(base, candidate):
+    proof = compare(base['report'],candidate['report'])
+    if not proof['same_label_locations']:
+        raise ValueError('Mismatched or incomplete scene or label coverage.')
+    if not base['source'] or base['source']!=candidate['source']:
+        raise ValueError('Mismatched recognition source.')
+    for field in ('pose_cues','face_cues','scenes_processed'):
+        if base['counts'].get(field) is None or base['counts'][field]!=candidate['counts'].get(field):
+            raise ValueError('Mismatched workload: '+field)
+    before, after = base['device_peak_bytes'], candidate['device_peak_bytes']
+    return dict(seconds_delta=candidate['seconds']-base['seconds'],
+                speedup=base['seconds']/candidate['seconds'] if candidate['seconds'] else None,
+                device_peak_delta_bytes=None if before is None or after is None else after-before,
+                fragmentation=proof['delta'],quality_before=base['quality'],quality_after=candidate['quality'])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='action',required=True)
+    commands.add_parser('prepare').add_argument('policy',type=Path)
+    commands.add_parser('compare').add_argument('directory',type=Path)
+    args = parser.parse_args()
+    if args.action=='prepare':
+        for name in generate(args.policy):
+            print(name)
+    else:
+        results = {}
+        for name in VARIANTS:
+            stem = args.directory/('recognition_ab_'+name)
+            results[name] = measure(stem.with_suffix('.json'),stem.with_suffix('.zip'),stem.with_suffix('.yml'))
+        print(json.dumps(dict(runs=results, differences={k:comparison(results['baseline'],v)
+                          for k,v in results.items() if k!='baseline'}),indent=2))
+
+
+if __name__ == '__main__':
+    main()
