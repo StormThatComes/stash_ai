@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v6-independent-track-recovery'
+GLOBAL_POLICY_VERSION = 'body-global-v7-merged-rival-retry'
 
 
 def key(selected,config):
