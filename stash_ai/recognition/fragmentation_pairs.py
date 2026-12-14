@@ -80,7 +80,10 @@ class Comparisons:
             excluded[group] = ids, {s for g,s in scenes if g == group}
         self.db, self.config, self.focus = db, config, focus
         self.coverage, self.components, self.membership = {}, {}, {}
+        self.split_ids = {s['identity'] for s in (labels or {}).get('splits',())}
         self.local_counts = {}
+        self.rebuilt = {}
+        self.scope, self.namespace = scope, namespace
         self.subgroups, self.scenarios = [], {}
         self.veto_remaining = config.data['sapiensid']['execution']['plan_bytes'] // 32
         self.policy = matching_policy(config)
@@ -114,13 +117,16 @@ class Comparisons:
             def record(people, plans, allowed, available):
                 if not set(people).intersection(focus):
                     return
+                from .view_plan_review import alternatives
+                variants = alternatives(plans)
                 self.subgroups.append(dict(route=name, people=list(map(person, sorted(people))),
                     graph_available=available, total=len(plans), truncated=len(plans)>128, proposals=[
-                        dict(component(p), selected=p['people'] in allowed,
+                        dict(component(p), selected=p['people'] in allowed, simulation=variants[p['people']],
+                             execution_checks=self.check_plan(p['people']),
                              overlap_or_subset=p['outcome']=='merge' and p['people'] not in allowed)
                         for p in plans[:128]]))
             plans = global_views.consolidation_plan(db, bank, _planner_config(config, name),
-                        focus=focus, subcomponents=name != 'strict_core', trace=record) if enabled else ()
+                        focus=focus, subcomponents=name != 'strict_core', trace=record, review_rivals=True) if enabled else ()
             self.register(name, plans)
             return index_views(v for v in bank if v.group.identifier in focus)
 
@@ -195,10 +201,22 @@ class Comparisons:
                             item[kind]['margin'] = item[kind]['minimum'] - hybrid[floor]
                     self.hybrid[pair] = item
 
+    def check_plan(self, people):
+        from .view_plan_review import checks
+        result = checks(self.db, self.config, people)
+        if self.split_ids.intersection(map(person,people)):
+            result['observed'].append('split_member')
+        return result
+
     def exclusions(self, labels):
         if any(audit.restrictions(labels)):
             for route, bank in [('strict_core', self.cores), ('confirmed_views', self.views)]:
                 self.scenarios[route] = audit.filtered(self.db, bank, self.focus, labels)
+            if self.views:
+                from .view_plan_review import rebuild
+                self.rebuilt = self.optional('replacement_views', lambda: rebuild(
+                    self.db,self.config,self.scope,self.namespace,self.focus,labels))
+                self.coverage['confirmed_views']['reselection'] = self.coverage.pop('replacement_views')
 
     def optional(self, name, load):
         status = {}
@@ -216,7 +234,10 @@ class Comparisons:
             if not targets:
                 continue
             index = len(self.components[name])
-            self.components[name].append(component(row))
+            entry = component(row)
+            if name in ('strict_core','confirmed_views') and row['outcome']=='merge':
+                entry['execution_checks'] = self.check_plan(row['people'])
+            self.components[name].append(entry)
             for p in targets:
                 self.membership[name][p].append(index)
 
@@ -283,6 +304,8 @@ class Comparisons:
                                 if coverage.get('planner_enabled', True) else None)
             if name in self.scenarios and relation == 'same_person_goal':
                 result[name]['after_exclusions'] = audit.screen(self.db, self.config, self.scenarios[name], a, b)
+            if name == 'confirmed_views' and self.rebuilt:
+                result[name]['reselected_after_exclusions'] = audit.screen(self.db,self.config,self.rebuilt,a,b)
             result[name]['stage'] = audit.stage(result[name])
         if common and 'body_global' in result and self.config.data['sapiensid']['identities']['enabled']:
             from .view_diagnostics import overlap_examples
