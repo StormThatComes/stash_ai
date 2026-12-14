@@ -209,6 +209,9 @@ def decision(row, payload, expected, *, body):
                             for n in contact['neighbours'][:2]]
     if body:
         result['measurements'].update(comparison({k:proof.get(k) for k in ('failed_checks','query_owner','rival','rival_evidence')}))
+        if isinstance(split := proof.get('track_split'), dict):
+            result['track_split'] = dict(reason=code(split.get('reason')),
+                **numbers(split, ('tracks', 'supported', 'untracked', 'between')))
         if proof.get('contested_by'):
             result['contested_by'] = obs(proof['contested_by'])
         if proof.get('claim_review'):

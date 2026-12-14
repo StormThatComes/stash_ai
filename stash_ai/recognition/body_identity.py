@@ -50,7 +50,7 @@ def local_policy(config):
     from .clustering import matching_policy
     identities = config.data['sapiensid']['identities']
     inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config),
-              identities, VIEW_POLICY, 'anonymous-track-lineage-v2']
+              identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1']
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
@@ -576,7 +576,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             keep.append(row)
         if keep:retained.append(keep)
     from .body_core_tracks import separate
-    groups=separate(retained, graph, scores, settings)
+    track_splits = {}
+    groups=separate(retained, graph, scores, settings, weak=weak, audit=track_splits)
     from .body_origins import physical_key, labels_for_groups
     labels=labels_for_groups(record,groups,origins_by_key,settings,owners)
     used=set(labels.values())
@@ -696,6 +697,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     attach_contact(rows, decisions, contact_checks, roots)
     if settings['anchor_min_person_pixels'] is not None:
         for row in rows:decisions[row['id']]['anchor_pixel_gate']=pixel_gate(row['quality'],settings)
+    for oid, evaluation in track_splits.items():
+        decisions[oid]['track_split'] = evaluation
     for oid, proof in contact_checks.items():
         decisions[oid]['contact_confirmation'] = proof
     return record,rows,decisions

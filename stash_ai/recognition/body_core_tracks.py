@@ -2,7 +2,8 @@
 from collections import defaultdict
 
 
-def separate(groups, graph, scores, settings):
+def separate(groups, graph, scores, settings, *, weak=None, audit=None):
+    """Untracked rows may query the resulting cores, but never train either one."""
     from .body_identity import independent
     if not graph:
         return groups
@@ -14,18 +15,35 @@ def separate(groups, graph, scores, settings):
         parts = defaultdict(list)
         for r in group:
             parts[lane.get(r['id'])].append(r)
-        if (len(parts) != 2 or None in parts or
-                any(len(independent(p, settings)) < required for p in parts.values())):
+        loose = parts.pop(None, [])
+        if len(parts) < 2:
             result.append(group)
             continue
-        left,right = parts.values()
-        # Require a full margin of separation from the weakest internal link.
-        # A strong bridge across the tracks is evidence against a split.
-        between, _ = scores.compare(left, right)
-        if (between >= floor or min(scores.compare(p,p)[1] for p in (left,right))
-                < max(floor, between + settings['ambiguity_margin'])
-                or any(scores.compare([r], [s])[0] >= floor for r in left for s in right)):
-            result.append(group)
-            continue
-        result.extend((left, right))
+        tracks = [p for p in parts.values() if len(independent(p, settings)) >= required]
+        info = dict(tracks=len(parts), supported=len(tracks), untracked=len(loose))
+        if audit is not None:
+            for row in group:
+                audit[row['id']] = info
+        if len(tracks) != 2:
+            info['reason'] = 'support' if len(tracks) < 2 else 'multiple_supported_tracks'
+        elif len(parts) != 2 or (loose and weak is None):
+            # A third actual path requires its own split decision.
+            info['reason'] = 'unresolved_path'
+        else:
+            left, right = tracks
+            between, _ = scores.compare(left, right)
+            info['between'] = between
+            if between >= floor:
+                info['reason'] = 'similar_tracks'
+            elif min(scores.compare(p,p)[1] for p in tracks) < max(floor, between + settings['ambiguity_margin']):
+                info['reason'] = 'weak_internal_support'
+            elif any(scores.compare([r], [s])[0] >= floor for r in left for s in right):
+                info['reason'] = 'strong_bridge'
+            else:
+                info['reason'] = 'separate'
+                result.extend(tracks)
+                if loose:
+                    weak.extend(loose)
+                continue
+        result.append(group)
     return result
