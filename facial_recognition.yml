@@ -46,6 +46,8 @@ face:
     # Optional attachment-only floor below min_face_pixels. Requires Kim and visibility.
     mesh_crop_retry: false
     # Retry one isolated large face crop after a boundary or presence failure.
+    mesh_retry_query_only: false
+    # Experiment. Keep successful retry crops as queries requiring two independent anchors. Default false.
     measure_kim_blur: true
     # Require a complete Kim measurement even with all maxima at zero. Skip unavailable non-Kim
     # scores. Every measured score selected by sharpness_mode must still meet its enabled limit.

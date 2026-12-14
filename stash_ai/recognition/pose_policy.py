@@ -12,7 +12,7 @@ def compact_quality(raw):
     try:
         record=metadata(raw)
         selected={}
-        for key in ('query_only','transition_verified','face_profile','small_face_query'):
+        for key in ('query_only','transition_verified','face_profile','small_face_query','mesh_retry_query'):
             if type(record.get(key)) is bool:selected[key]=record[key]
         from .kim_policy import measured
         if measured(record.get('kim_blur')) or record.get('_kim_measured') is True:

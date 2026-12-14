@@ -21,14 +21,22 @@ def retry(image, entry, error, config, backend, measure):
         return error
     reason, q, d = subreason(error), entry['quality'], config.data['detection']
     q['visibility_failure'] = reason
-    if not (d.get('mesh_crop_retry') and d['visibility_region'] in ('mesh','mesh_3ddfa_fallback')
-            and entry['reason'] is None and q.get('alignment_valid') and q.get('complete')
-            and q.get('mesh_isolated') and q.get('pixels',0)>=max(48,d['min_face_pixels'])
-            and reason in ('presence','crop_boundary') and not error.diagnostics.get('mesh_recovery_model')):
+    if not d.get('mesh_crop_retry'):
         return error
+    checks = [('region', d['visibility_region'] in ('mesh','mesh_3ddfa_fallback')),
+              ('prior_rejection',entry['reason'] is None), ('alignment',q.get('alignment_valid')),
+              ('incomplete',q.get('complete')), ('not_isolated',q.get('mesh_isolated')),
+              ('size',q.get('pixels',0)>=max(48,d['min_face_pixels'])),
+              ('failure_type',reason in ('presence','crop_boundary')),
+              ('fallback_model',not error.diagnostics.get('mesh_recovery_model'))]
+    for gate, passed in checks:
+        if not passed:
+            q['mesh_retry_skip'] = gate
+            return error
     # Stay inside the original isolation envelope for presence failures.
     # A wider crop for clipping must also pass the original ownership checks.
     if reason=='crop_boundary' and not getattr(entry['face'],'wide_mesh_isolated',False):
+        q['mesh_retry_skip']='wide_crop_not_isolated'
         q['mesh_retry_result']='wide_crop_not_isolated'
         return error
     scale = 1.75 if reason=='crop_boundary' else 1.3
@@ -45,6 +53,9 @@ def retry(image, entry, error, config, backend, measure):
         return measured
     if isinstance(measured,dict):
         q['mesh_retry_result'] = 'measured'
+        if d.get('mesh_retry_query_only'):
+            q.update(query_only=True,mesh_retry_query=True)
+            q.setdefault('query_only_reason','mesh_retry_query')
         measured = dict(measured,visibility=dict(measured.get('visibility',{}), mesh_crop_scale=scale))
     return measured
 
@@ -66,12 +77,12 @@ def enforce(db, policy):
     """Keep only queries corroborated by two distinct original anchors of the final owner."""
     from .independent_evidence import Votes
     from .reference_roles import strict_sql, observation_sql
-    rows = db.execute("SELECT c.id,c.person,o.id FROM candidates c "
+    rows = db.execute("SELECT c.id,c.person,o.id,json_extract(o.quality,'$.mesh_retry_query') FROM candidates c "
         "JOIN observations o ON o.id="+observation_sql('c')+
-        " WHERE c.policy=? AND c.status='accepted' AND json_extract(o.quality,'$.small_face_query')=1 "
+        " WHERE c.policy=? AND c.status='accepted' AND (json_extract(o.quality,'$.small_face_query')=1 OR json_extract(o.quality,'$.mesh_retry_query')=1) "
         "ORDER BY c.person,c.id", (policy,))
     previous = object()
-    for candidate, owner, oid in rows:
+    for candidate, owner, oid, mesh in rows:
         if owner!=previous:
             refs = Votes()
             for witness in db.execute("SELECT o.scan,o.seconds,o.quality FROM members m JOIN observations o "
@@ -84,4 +95,5 @@ def enforce(db, policy):
         if len(refs)<2:
             db.execute("DELETE FROM members WHERE observation=? AND person=?", (oid, owner))
             db.execute("UPDATE candidates SET person=NULL,status='withheld',payload=json_set(payload,"
-                       "'$.reason','small_face_insufficient_anchors') WHERE id=?", (candidate,))
+                       "'$.reason',?) WHERE id=?", ('mesh_retry_insufficient_anchors' if mesh else
+                                                        'small_face_insufficient_anchors',candidate))
