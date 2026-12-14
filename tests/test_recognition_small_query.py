@@ -99,3 +99,22 @@ def test_small_query_still_needs_kim_and_visibility(monkeypatch):
     assert result[3] is None and result[4] and result[2]['small_face_query']
     visible['visible_face_fraction']=.1
     assert run()[3]=='face_occluded'
+
+
+def test_small_auxiliary_cannot_seed_or_extend_confirmed_views():
+    import numpy as np
+    from stash_ai.recognition.view_prototypes import confirmed_views
+    grouping = dict(defaults()['clustering'], view_min_support=2)
+    rows = [dict(person='p', id=str(i), scan='s', seconds=i, geometry='[]',
+                 quality=json.dumps(dict(view_shot=i)), dimensions=2,
+                 embedding=np.asarray([1., 0.], dtype='<f4').tobytes()) for i in range(3)]
+
+    def views():
+        return confirmed_views(None, 'policy', grouping, remaining_bytes=2**20, rows=rows,
+                               complete=True, include_local=True)
+
+    assert views() and set(views()[0].support) == {'0', '1', '2'}
+    rows[0]['quality'] = json.dumps(dict(small_face_query=True, query_only=True, view_shot=0))
+    assert views() and set(views()[0].support) == {'1', '2'}
+    rows[1]['quality'] = json.dumps(dict(small_face_query=True, query_only=True, view_shot=1))
+    assert not views()
