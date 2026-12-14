@@ -60,6 +60,7 @@ def physical_overlap(db, people):
     JOIN body_observations b ON b.scan=o.scan AND b.cue=o.cue
     JOIN body_members bm ON bm.observation=b.id AND bm.status='accepted'
     WHERE fm.person=? AND bm.person=? AND o.rejected IS NULL
+      AND json_extract(bm.proof,'$.reason') IS NOT 'contact_face_attachment'
     """
     linked = False
     for owners in (people, people[::-1]):
@@ -70,6 +71,8 @@ def physical_overlap(db, people):
     both = db.execute("SELECT 1 FROM body_members m JOIN body_observations a ON a.id=m.observation "
         "JOIN body_observations b ON a.scan=b.scan AND a.cue=b.cue AND a.id<>b.id "
         "JOIN body_members n ON n.observation=b.id WHERE m.person=? AND n.person=? "
+        "AND json_extract(m.proof,'$.reason') IS NOT 'contact_face_attachment' "
+        "AND json_extract(n.proof,'$.reason') IS NOT 'contact_face_attachment' "
         "AND m.status='accepted' AND n.status='accepted' LIMIT 1", people).fetchone()
     return 'distinct_or_unresolved' if both else 'same_detector_link' if linked else 'no_body_overlap'
 
