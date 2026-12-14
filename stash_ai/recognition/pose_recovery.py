@@ -156,7 +156,7 @@ def _recover(durable, database, config, external, *, appearance, relaxed=False, 
         from .decision_resolution import resolve_pending
         resolve_pending(db, policy, config)
         from .query_support import eligible
-        stream = lambda: db.execute('SELECT o.id,o.scan,o.seconds,o.quality,o.dimensions,o.embedding,c.person,'
+        stream = lambda: db.execute('SELECT o.id,o.scan,o.cue,o.seconds,o.quality,o.dimensions,o.embedding,c.person,'
             f"json_extract(c.payload,'$.{field}.medoids') AS medoids FROM candidates c "
             'JOIN observations o ON o.id=' + observation_sql('c') +
             f" WHERE c.policy=? AND c.status='pending' AND json_extract(c.payload,'$.reason')='{prefix}_pending' "

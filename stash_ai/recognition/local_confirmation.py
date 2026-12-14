@@ -89,6 +89,15 @@ def final_pairs(stream, supported, diagnostics, required, config, origins):
     threshold = max(config.data['clustering']['view_cohesion_threshold'],
                     config.data['clustering']['view_match_threshold'], config.data['recognition']['match_threshold'])
     for owner, rows in pending.items():
+        for row in rows:
+            if row['id'] in supported:
+                continue
+            others = [r for r in rows if r['id'] != row['id']]
+            info = diagnostics.setdefault(row['id'], {})
+            info.update(canonical_owner=owner, prior_owners=sorted(origins.get(row['id'], ())),
+                        other_cues=[r['cue'] for r in others if r['scan']==row['scan'] and 'cue' in r],
+                        mutual_reason=('no_second_query' if not others else 'requires_more_support'
+                                       if required[owner] > 2 else 'outside_mutual_pair'))
         if len(rows)!=2 or required[owner]!=2 or any(r['id'] in supported for r in rows):
             continue
         a,b = rows

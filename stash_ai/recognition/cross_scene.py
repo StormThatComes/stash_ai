@@ -269,6 +269,18 @@ def apply_cross_scene_support(database, selected, config, *, progress=None):
             independent = representatives(row for g in group for row,_ in g.rows)
             if len(independent) < settings['min_identity_support']:
                 continue
+            singleton = len(group) == 2 and all(len(g.rows) == 1 for g in group)
+            pair = {}
+            if singleton:
+                score, _ = _cross_score(group[0].samples, group[1].samples)
+                threshold = min(1., max(match + 2 * margin, cohesion, settings['cooccurrence_merge_threshold']))
+                pair = dict(score=score, threshold=threshold)
+                if score < threshold:
+                    for part in group:
+                        db.execute("UPDATE candidates SET payload=json_set(payload,'$.cross_scene',json(?)) "
+                                   "WHERE id=? AND status='withheld'",
+                                   (encoded(dict(pair,reason='singleton_pair_needs_support')),part.rows[0][0]['candidate']))
+                    continue
             # Check no competition with accepted people and no co-presence
             # conflicts; all membership changes are decided from frozen evidence.
             queries = [v for g in group for v in g.samples]
@@ -277,7 +289,7 @@ def apply_cross_scene_support(database, selected, config, *, progress=None):
                 continue
             leader = min(group, key=lambda g:(min(g.scenes),g.person)).person
             proof = {'format':1,'scope':scopes['scope'],'namespace':scopes['namespace'],
-                     'sources':sorted(g.person for g in group),
+                     'sources':sorted(g.person for g in group), **pair,
                      'scenes':sorted(set().union(*(g.scenes for g in group))),
                      'support':len(independent), 'required_support':settings['min_identity_support'],
                      'support_ids':[r['id'] for r in independent], 'frozen':True}

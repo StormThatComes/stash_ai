@@ -141,6 +141,7 @@ def comparison(record):
                         for r in votes.get('duplicate_examples', ())[:8]])
         if code(votes.get('mutual_reason')):
             result['query_votes'].update(numbers(votes, ('mutual_score','mutual_threshold')),
+                other_cues=[v for v in votes.get('other_cues', ())[:2] if type(v) is int],
                 mutual_reason=code(votes['mutual_reason']), canonical_owner=person(votes.get('canonical_owner')),
                 prior_owners=[person(v) for v in votes.get('prior_owners', ())[:8]])
     for field in ('match_gate_range', 'cohesion_gate_range'):
@@ -216,6 +217,10 @@ def decision(row, payload, expected, *, body):
     else:
         result['reference_role'] = code(payload.get('reference_role'))
         selected = payload.get('reference_selected')
+        if isinstance(payload.get('owner_ranking'), list):
+            result['owner_ranking'] = [dict(owner=person(v.get('owner')), **numbers(v, ('score','minimum','support')))
+                                       for v in payload['owner_ranking'][:16] if isinstance(v,dict)]
+            result.update(numbers(payload, ('owner_count',)))
         result['reference_selected'] = selected if type(selected) is bool else None
         for field in ('prior_reason', 'merge_withheld_reason', 'anchor_view_probe', 'auxiliary_view_probe'):
             if value := code(payload.get(field)):

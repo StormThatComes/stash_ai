@@ -17,6 +17,22 @@ from .view_prototypes import confirmed_views, pose_view, pose_matches
 from .replay_addresses import address
 
 
+def contested_entry(db, row, ranked, settings):
+    if len(ranked) < 2:
+        return False
+    score, owner, group, _ = ranked[0]
+    runner, rival = ranked[1][:2]
+    if (len(group.sample_ids) != 1 or runner < settings['match_threshold']
+            or score - runner >= 2 * settings['ambiguity_margin']):
+        return False
+    from .reference_roles import strict_sql
+    local = {r[0] for r in db.execute(
+        'SELECT DISTINCT m.person FROM observations o JOIN members m ON m.observation=o.id '
+        'WHERE o.scan=? AND o.id!=? AND o.rejected IS NULL AND m.person IN (?,?) AND ' + strict_sql(),
+        (row['scan'], row['id'], owner, rival))}
+    return rival in local and owner not in local
+
+
 def apply_auxiliary(database, selected, config, *, progress=None, reference_groups=None, reference_views=(),
                     reference_confirmations=()):
     grouping, settings = config.data['clustering'], config.data['recognition']
@@ -66,6 +82,7 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
             for row, frozen in tracked:
                 person, status, reason, scores = None, 'withheld', 'auxiliary_unmatched', []
                 confirmation=None
+                ranking = {}
                 if not query_allows(row['quality'],grouping):
                     reason='auxiliary_visibility_insufficient'
                 elif grouping['auxiliary_matching'] and groups:
@@ -75,6 +92,10 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
                             groups, query, frozen, len(groups),
                             settings['match_threshold'] - settings['ambiguity_margin'],
                             exact=(lambda g, q: cache.scores(g, q, row['id'])) if cache is not None else None):
+                        prior = ranking.get(group.identifier)
+                        if prior is None or mean > prior['score']:
+                            ranking[group.identifier] = dict(owner=group.identifier, score=mean, minimum=low,
+                                                             support=len(group.sample_ids))
                         if low >= grouping['cohesion_threshold']:
                             from .global_views import rank_person
                             rank_person(ranked, (mean, group.identifier, group, low))
@@ -82,6 +103,8 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
                     if ranked and ranked[0][0] >= settings['match_threshold']:
                         if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < settings['ambiguity_margin']:
                             reason = 'auxiliary_ambiguous'
+                        elif contested_entry(db, row, ranked, settings):
+                            reason = 'auxiliary_unconfirmed_entrant'
                         elif co_presence_allows(db, row, ranked[0][2], groups, query, config):
                             from .anchor_views import _competing_anchor
                             if not _competing_anchor(groups,ranked[0][1],query,ranked[0][0],settings['ambiguity_margin']):
@@ -102,6 +125,8 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
                            (candidate, scan, policy, person, status,
                             encoded({'observation': row['id'], 'reason': reason, 'scores': scores,
                                      'strict_confirmation':confirmation,
+                                     'owner_ranking':sorted(ranking.values(),key=lambda v:(-v['score'],v['owner']))[:16],
+                                     'owner_count':len(ranking),
                                      'policy': policy, 'representative_limit': grouping['max_samples_per_person']})))
     from .decision_resolution import resolve_pending
     resolve_pending(db, policy, config)
