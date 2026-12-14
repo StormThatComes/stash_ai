@@ -181,6 +181,7 @@ class Comparisons:
                                   for r in banks.get(p, {}).get('faces', ())} for p in (a, b)]
                     item['face_veto'] = audit.veto(db, sides if a < b else sides[::-1],
                                                     hybrid['face_floor'], self.veto_remaining,
+                                                    match_threshold=config.data['recognition']['match_threshold'],
                                                     restrictions_by_side=[excluded[focus[p]] for p in pair])
                     self.veto_remaining -= item['face_veto'].get('comparisons', 0)
                 if name == 'body_global':
@@ -310,6 +311,16 @@ class Comparisons:
         if common and 'body_global' in result and self.config.data['sapiensid']['identities']['enabled']:
             from .view_diagnostics import overlap_examples
             result['body_global']['same_cue_examples'] = overlap_examples(self.db, (a,b))
+        from .isolated_face_veto import simulate
+        for route in ('body_global', 'hybrid'):
+            candidate = result.get(route, {})
+            if candidate.get('face_veto'):
+                candidate['single_veto_trials'] = simulate(route, candidate,
+                    copresent=bool(result.get('strict_core', {}).get('cooccurring') or
+                                   result.get('confirmed_views', {}).get('cooccurring') or
+                                   result.get('strict_core', {}).get('body_overlap')=='distinct_or_unresolved'),
+                    protected=bool(self.split_ids.intersection(result['people'])),
+                    control=relation == 'different_group_control')
         core = result.get('strict_core', {})
         if common and 'mean' in core:
             pair = dict(cross_mean=core['mean'], cross_minimum=core['minimum'], co_present_observed=core['cooccurring'])

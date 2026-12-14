@@ -103,17 +103,21 @@ def body_origin(db, record, owner, grouping):
     return 'strict' if direct else 'historical'
 
 
-def veto(db, sides, floor, budget, *, restrictions_by_side=None):
+def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold=None):
     """Bound even a single massive veto. Count distinct scan/cue endpoints, not votes from aliases."""
     import numpy as np
     if not all(sides) or len(sides[0])*len(sides[1]) > budget:
         return dict(complete=False, reason='budget_or_missing')
+    from .isolated_face_veto import Support
+    from .independent_evidence import unit
+    support = Support(match_threshold)
     def rows(side):
         for i, origin in side.items():
-            r = db.execute('SELECT o.dimensions,o.embedding,o.scan,o.cue,s.scene FROM observations o '
+            r = db.execute('SELECT o.dimensions,o.embedding,o.scan,o.cue,o.seconds,o.quality,s.scene FROM observations o '
                            'JOIN scans s ON s.id=o.scan WHERE o.id=?', (i,)).fetchone()
             if r:
-                yield vector(r), (r['scan'], r['cue']), dict(id=obs(i), origin=origin, scene=r['scene'], cue=r['cue'])
+                keys = (('cue',r['scan'],r['cue']), ('time',r['scan'],r['seconds']), ('crop',unit(r)))
+                yield vector(r), (r['scan'], r['cue']), dict(id=obs(i), origin=origin, scene=r['scene'], cue=r['cue']), keys
     worst, count, seen = None, 0, (set(), set())
     from collections import Counter
     measured = 0
@@ -130,11 +134,11 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None):
         return dict(complete=False, reason='witness_limit')
     flip = len(sides[0]) < len(sides[1])
     right = list(rows(sides[0 if flip else 1]))
-    allowed = {b['id'] for _,_,b in right if not excluded(1-int(flip),b)}
-    for x, first, a in rows(sides[1 if flip else 0]):
+    allowed = {b['id'] for _,_,b,_ in right if not excluded(1-int(flip),b)}
+    for x, first, a, ax in rows(sides[1 if flip else 0]):
         keep = not excluded(int(flip),a)
         check_cancelled()
-        for y, second, b in right:
+        for y, second, b, by in right:
             value = float(np.dot(x, y))
             measured += 1
             if value < floor:
@@ -149,6 +153,8 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None):
                 del worst_six[6:]
                 worst = worst_six[0]
             if keep and b['id'] in allowed:
+                if value >= floor:
+                    support.add(value, (b,by) if flip else (a,ax), (a,ax) if flip else (b,by))
                 remaining['comparisons'] += 1
                 remaining['violations'] += int(value < floor)
                 if remaining['weakest'] is None or value < remaining['weakest']['score']:
@@ -159,6 +165,8 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None):
         for i,w in enumerate(worst['witnesses']):
             drops.append(dict(side=i, excluded=w['id'], comparisons=measured-len(sides[1-i]),
                               violations=count-by_source[i][w['id']]))
+            if match_threshold is not None:
+                drops[-1]['retained_matches'] = support.retained(w['id'])
     remaining['assessable'] = bool(complete and remaining['comparisons'])
     return dict(complete=complete, weakest=worst, lowest=worst_six, omit_endpoint=drops,
                 after_exclusions=remaining, violation_rate=count/measured if measured else None,
