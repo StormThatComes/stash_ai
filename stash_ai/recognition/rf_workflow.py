@@ -230,7 +230,7 @@ def isolated_mask_policy(config):
     if (s.get('enabled') and s.get('rf_mask_first') and s.get('rf_local_retry')
             and s.get('mode')=='all' and s.get('mask_sharpness',True)
             and collection.get('enabled') and collection.get('measure_kim_blur')):
-        return ('isolated-contact-kim-v2', collection['min_person_pixels'])
+        return ('isolated-contact-kim-v3', collection['min_person_pixels'])
 
 
 class Frame:
