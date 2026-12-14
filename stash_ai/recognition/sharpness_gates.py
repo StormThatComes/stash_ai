@@ -29,6 +29,10 @@ def texture_enabled(settings, prefix=''):
     return settings.get(prefix+'sharpness_mode') == 'detail' and bool(settings.get(prefix+'min_texture_sharpness'))
 
 
+def directional_enabled(settings, prefix=''):
+    return settings.get(prefix+'sharpness_mode') in DETAIL_MODES and bool(settings.get(prefix+'min_directional_sharpness'))
+
+
 def valid(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
@@ -70,7 +74,8 @@ def directional_score(quality):
     score = quality.get('directional_sharpness')
     tiles = quality.get('directional_sharpness_tiles')
     angle = quality.get('directional_sharpness_angle')
-    if (valid(score) and score <= 100 and type(tiles) is int and tiles >= 2
+    # Older scans stored zero for a direction with no measurable energy loss.
+    if (valid(score) and 0 < score <= 100 and type(tiles) is int and tiles >= 2
             and type(angle) is int and angle in (0, 45, 90, 135)):
         return score
     return None
@@ -261,7 +266,7 @@ def _supported_sql(alias, metric):
                    f"AND json_extract({alias}.quality,'$.regional_sharpness_regions') BETWEEN 2 AND 4 "
                    f"AND json_type({alias}.quality,'$.face_profile') IS NOT 'true'")
     else:
-        support = (f"json_type({alias}.quality,'$.directional_sharpness_tiles')='integer' "
+        support = (f"{score}>0 AND json_type({alias}.quality,'$.directional_sharpness_tiles')='integer' "
                    f"AND json_extract({alias}.quality,'$.directional_sharpness_tiles') >= 2 "
                    f"AND json_type({alias}.quality,'$.directional_sharpness_angle')='integer' "
                    f"AND json_extract({alias}.quality,'$.directional_sharpness_angle') IN (0,45,90,135)")

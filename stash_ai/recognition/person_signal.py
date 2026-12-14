@@ -204,7 +204,7 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
              legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,legacy_mask_prompts=False,
              legacy_pair_fallback=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
              legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False,legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False, legacy_edge_width=False, legacy_detail_gate=False, detail_gate_version=None, legacy_kim=False,
-             previous_kim_admission=False, kim_admission=kim_policy.ADMISSION):
+             previous_kim_admission=False, kim_admission=kim_policy.ADMISSION, previous_directional_admission=False):
     """Version collected evidence; omit paths, identity thresholds and budgets."""
     if previous_kim_admission:
         kim_admission = None
@@ -338,7 +338,11 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
                                     floors.pop('min_regional_sharpness', None)
                                     evidence['body_sharpness_floors'] = floors
                         if not legacy_detail_gate and detail_gate_version != 1 and s['collection'].get('sharpness_mode') == 'detail':
-                            current = 2 if s['collection'].get('min_directional_sharpness') else 3
+                            # Before v4 an exact zero counted as a measured score.
+                            previous = previous_directional_admission or legacy_kim or kim_admission != kim_policy.ADMISSION
+                            current = 3
+                            if s['collection'].get('min_directional_sharpness'):
+                                current = 2 if previous else 4
                             evidence['detail_admission'] = current if detail_gate_version is None else detail_gate_version
                     elif not legacy_regional and 'min_regional_sharpness' in s['collection']:
                         evidence['regional_detail'] = 'regional-gradient-reblur-v1'

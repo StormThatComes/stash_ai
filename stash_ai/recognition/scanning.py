@@ -46,7 +46,7 @@ def scan_identity(config, namespace):
     if visibility_contract is None or detection.get('faceocc_logit_threshold') == DEFAULT_FACEOCC_LOGIT_THRESHOLD:
         detection.pop('faceocc_logit_threshold', None)  # Preserve legacy and visibility-disabled scan keys.
     # A retained settings snapshot identifies the evidence format that wrote it.
-    from .sharpness_gates import texture_enabled
+    from .sharpness_gates import directional_enabled, texture_enabled
     from . import kim_policy
     if detection.pop('measure_kim_blur', False):
         detection['kim_method'] = kim_policy.METHOD
@@ -55,7 +55,7 @@ def scan_identity(config, namespace):
         for key in kim_policy.CAPS:
             detection.pop(key, None)
     if 'min_texture_sharpness' in detection:
-        quality_format = 23 if texture_enabled(detection) else 22
+        quality_format = 24 if directional_enabled(detection) else 23 if texture_enabled(detection) else 22
     elif detection.get('sharpness_mode') == 'detail':
         quality_format = 20 if detection.get('min_directional_sharpness') else 21
     else:

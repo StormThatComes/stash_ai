@@ -127,7 +127,10 @@ def test_kim_requires_complete_measurement_even_without_caps(sample):
     ('detail', dict(texture_sharpness=9, texture_sharpness_regions=2), 'texture_sharpness'),
     ('detail', dict(regional_sharpness=9, regional_sharpness_regions=2), 'regional_sharpness'),
     ('detail', dict(face_profile=True, regional_sharpness=9, regional_sharpness_regions=2), None),
-    ('detail', dict(directional_sharpness=0, directional_sharpness_tiles=2, directional_sharpness_angle=0),
+    ('detail', dict(directional_sharpness=0, directional_sharpness_tiles=2, directional_sharpness_angle=0), None),
+    ('detail', dict(directional_sharpness=0., directional_sharpness_tiles=2, directional_sharpness_angle=90,
+                    texture_sharpness=0., texture_sharpness_regions=2), 'texture_sharpness'),
+    ('detail', dict(directional_sharpness=.0001, directional_sharpness_tiles=2, directional_sharpness_angle=0),
      'directional_sharpness'),
 ])
 def test_kim_only_skips_unavailable_scores_in_scan_inspect_and_matching(mode, extra, reason):
@@ -189,6 +192,9 @@ def test_body_anchor_requires_kim_and_still_checks_measured_floors(mode):
     assert gate()['reason'] == 'person_kim_blur_unavailable'
     quality['kim_blur'] = record()
     assert gate()['eligible'] and gate()['sharpness'] is None
+    if mode == 'detail':
+        quality.update(directional_sharpness=0., directional_sharpness_angle=45, directional_sharpness_tiles=3)
+        assert gate()['eligible']
     quality.update(sharpness_pixels=100, sharpness=7, directional_sharpness=7,
                    directional_sharpness_tiles=3, directional_sharpness_angle=0)
     metric = 'directional_sharpness' if mode == 'detail' else 'sharpness'
@@ -488,6 +494,8 @@ def test_inspect_groups_retained_combined_rejections_before_filtering(tmp_path):
      0, 'face_directional_sharpness'),
     ('detail', dict(directional_sharpness=100, directional_sharpness_tiles=2, directional_sharpness_angle=0),
      0, None),
+    ('detail', dict(directional_sharpness=0., directional_sharpness_tiles=2, directional_sharpness_angle=0),
+     0, None),
     ('detail', dict(directional_sharpness=0, directional_sharpness_tiles=2, directional_sharpness_angle=0),
      .3, 'face_kim_motion'),
 ])
@@ -546,6 +554,7 @@ def test_cross_policy_references_require_kim_and_skip_only_missing_conventional_
         assert passes(quality) == 1
         quality.update(directional_sharpness=7, directional_sharpness_angle=90, directional_sharpness_tiles=2)
         assert passes(quality) == 0
+        assert passes(dict(quality, directional_sharpness=0)) == 1
         assert passes(dict(quality, directional_sharpness=8)) == 1
 
 

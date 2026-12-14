@@ -139,7 +139,7 @@ def test_profile_scan_and_face_roles_show_their_own_score_sources():
 @pytest.mark.parametrize('measured,state,comparison', [
     (None, 'FAIL', 'Directional: 0 supported (requires at least 1)'),
     (101., 'FAIL', 'Directional: 0 supported (requires at least 1)'),
-    (0., 'FAIL', 'Directional detail (0°, 3 informative tiles) 0 < 20'),
+    (0., 'FAIL', 'Directional: 0 supported (requires at least 1)'),
     (19.999999, 'FAIL', 'Directional detail (0°, 3 informative tiles) 19.999999 < 20'),
 ])
 def test_body_summary_distinguishes_missing_scores_disabled_floors_and_close_failures(measured, state, comparison):

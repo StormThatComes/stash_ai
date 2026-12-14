@@ -39,6 +39,8 @@ def test_one_textured_tile_gives_no_multiscale_estimate():
 @pytest.mark.parametrize('scope,profile,d_floor,r_floor,d,r,reason', [
     ('face', False, 8, 15, None, None, 'detail_evidence_missing'),
     ('face', False, 8, 15, None, 15, None),
+    ('face', False, 8, 15, 0., 15, None),
+    ('face', False, 8, 15, 0., 0., 'regional_sharpness'),
     ('face', False, 8, 15, 8, None, None),
     ('face', False, 8, 15, 7, 100, 'directional_sharpness'),
     ('face', False, 8, 15, 100, 14, 'regional_sharpness'),
@@ -57,6 +59,7 @@ def test_one_textured_tile_gives_no_multiscale_estimate():
     ('body', False, 0, 0, None, 100, None),
     ('body', False, 0, 15, None, None, None),
     ('body', False, 8, 0, None, 100, 'detail_evidence_missing'),
+    ('body', False, 8, 0, 0., 100, 'detail_evidence_missing'),
     ('body', False, 0, 15, 0, None, None),
 ])
 def test_detail_requires_supported_evidence_in_scan_compact_replay_and_sql(scope, profile, d_floor, r_floor, d, r, reason):
