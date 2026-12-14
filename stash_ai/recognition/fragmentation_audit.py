@@ -103,7 +103,7 @@ def body_origin(db, record, owner, grouping):
     return 'strict' if direct else 'historical'
 
 
-def veto(db, sides, floor, budget):
+def veto(db, sides, floor, budget, *, restrictions_by_side=None):
     """Bound even a single massive veto. Count distinct scan/cue endpoints, not votes from aliases."""
     import numpy as np
     if not all(sides) or len(sides[0])*len(sides[1]) > budget:
@@ -115,13 +115,24 @@ def veto(db, sides, floor, budget):
             if r:
                 yield vector(r), (r['scan'], r['cue']), dict(id=obs(i), origin=origin, scene=r['scene'], cue=r['cue'])
     worst, count, seen = None, 0, (set(), set())
+    from collections import Counter
     measured = 0
+    worst_six = []
+    remaining = dict(comparisons=0, violations=0, weakest=None)
+    by_source = [Counter(),Counter()]
+    def excluded(i, witness):
+        if not restrictions_by_side:
+            return False
+        ids, scenes = restrictions_by_side[i]
+        return witness['id'] in ids or witness['scene'] in scenes
     # Keep one smaller side resident. Bound memory independently of the comparison budget.
     if min(map(len, sides)) > 1024:
         return dict(complete=False, reason='witness_limit')
     flip = len(sides[0]) < len(sides[1])
     right = list(rows(sides[0 if flip else 1]))
+    allowed = {b['id'] for _,_,b in right if not excluded(1-int(flip),b)}
     for x, first, a in rows(sides[1 if flip else 0]):
+        keep = not excluded(int(flip),a)
         check_cancelled()
         for y, second, b in right:
             value = float(np.dot(x, y))
@@ -130,9 +141,28 @@ def veto(db, sides, floor, budget):
                 count += 1
                 seen[int(flip)].add(first)
                 seen[1-int(flip)].add(second)
-            if worst is None or value < worst['score']:
-                worst = dict(score=value, witnesses=[b, a] if flip else [a, b])
-    return dict(complete=measured == len(sides[0])*len(sides[1]), weakest=worst,
+                by_source[int(flip)][a['id']] += 1
+                by_source[1-int(flip)][b['id']] += 1
+            if len(worst_six)<6 or value < worst_six[-1]['score']:
+                worst_six.append(dict(score=value, witnesses=[b, a] if flip else [a, b]))
+                worst_six.sort(key=lambda v:v['score'])
+                del worst_six[6:]
+                worst = worst_six[0]
+            if keep and b['id'] in allowed:
+                remaining['comparisons'] += 1
+                remaining['violations'] += int(value < floor)
+                if remaining['weakest'] is None or value < remaining['weakest']['score']:
+                    remaining['weakest'] = dict(score=value, witnesses=[b,a] if flip else [a,b])
+    complete = measured == len(sides[0])*len(sides[1])
+    drops = []
+    if complete and count:
+        for i,w in enumerate(worst['witnesses']):
+            drops.append(dict(side=i, excluded=w['id'], comparisons=measured-len(sides[1-i]),
+                              violations=count-by_source[i][w['id']]))
+    remaining['assessable'] = bool(complete and remaining['comparisons'])
+    return dict(complete=complete, weakest=worst, lowest=worst_six, omit_endpoint=drops,
+                after_exclusions=remaining, violation_rate=count/measured if measured else None,
+                repeated_across_both_sides=all(len(s)>=2 for s in seen) if complete else None,
                 comparisons=measured, violations=count, violating_cues=list(map(len, seen)))
 
 

@@ -72,7 +72,11 @@ def extremes(x, y):
 
 
 class Comparisons:
-    def __init__(self, db, config, scope, namespace, focus):
+    def __init__(self, db, config, scope, namespace, focus, labels=None):
+        excluded = {}
+        for group in set(focus.values()):
+            ids, scenes = audit.restrictions(labels or {}, group)
+            excluded[group] = ids, {s for g,s in scenes if g == group}
         self.db, self.config, self.focus = db, config, focus
         self.coverage, self.components, self.membership = {}, {}, {}
         self.local_counts = {}
@@ -168,7 +172,8 @@ class Comparisons:
                         sides = [{r['id']: audit.body_origin(db,r,p,clustering)
                                   for r in banks.get(p, {}).get('faces', ())} for p in (a, b)]
                     item['face_veto'] = audit.veto(db, sides if a < b else sides[::-1],
-                                                    hybrid['face_floor'], self.veto_remaining)
+                                                    hybrid['face_floor'], self.veto_remaining,
+                                                    restrictions_by_side=[excluded[focus[p]] for p in pair])
                     self.veto_remaining -= item['face_veto'].get('comparisons', 0)
                 if name == 'body_global':
                     policy = config.data['sapiensid']['global_matching']

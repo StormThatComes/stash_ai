@@ -138,7 +138,7 @@ def write_report(archive, db, config, context, plan):
     scenes = observations(archive, records, scans, memberships, summary, excluded, labels.setdefault('_excluded_owners', set()))
     document(archive, 'scenes', scenes)
     del memberships
-    comparisons = Comparisons(db, config, scope, ns, focus)
+    comparisons = Comparisons(db, config, scope, ns, focus, labels=labels)
     comparisons.exclusions(labels)
     summary['cast_projection'] = dict(conflicts(comparisons.components, labels, scenes))
     summary['measurement_coverage'] = comparisons.coverage
