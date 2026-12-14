@@ -88,19 +88,28 @@ def retain(db,config,scope,namespace,identities):
             (expected,encoded(wanted),identity.person,scope,namespace,encoded(sorted(body_route_faces[identity.person]))))} if wanted else {}
         for identifier in wanted:
             row=retained.get(identifier)
+            rebound = row is None and (identifier in ids or identifier in body_ids)
+            if rebound:
+                from .hybrid_sources import equivalent
+                row = equivalent(db, identifier, identity.person, scope, namespace, expected, admission)
             if row is None:
                 missing.append(identifier)
                 if identifier in ids:face_missing.append(identifier)
                 continue
             if identifier in ids:
-                face=vector(row);faces.append(face);face_map[identifier]=face;used+=2*face.nbytes
+                face=vector(row);faces.append(face);used+=2*face.nbytes
+                if not rebound:
+                    face_map[identifier]=face
+                elif identifier not in body_ids:
+                    restored.append(identifier)
             if identifier in body_ids:
                 raw=row['person_embedding'] if row['person_status']=='ready' else None
                 if raw is None:
                     from .hybrid_sources import original_body
-                    raw=original_body(db, config, identifier, identity.person)
+                    raw=original_body(db, config, row['id'], identity.person)
                     if raw is None:
                         missing.append(identifier);continue
+                if rebound or row['person_status']!='ready' or row['person_embedding'] is None:
                     restored.append(identifier)
                 person=np.frombuffer(raw,dtype='<f4')
                 if person.shape!=(4096,) or not np.isfinite(person).all() or abs(float(np.linalg.norm(person))-1)>.001:
@@ -109,7 +118,7 @@ def retain(db,config,scope,namespace,identities):
                 # Original evidence keeps veto power even below today's size
                 # floor, but cannot become an anchor for query recovery.
                 from .face_landmark_fallback import face_record
-                if row['person_status']=='ready' and row['person_embedding'] is not None and anchor_gate(row['person_metadata'],config.data['sapiensid']['identities'],
+                if not rebound and row['person_status']=='ready' and row['person_embedding'] is not None and anchor_gate(row['person_metadata'],config.data['sapiensid']['identities'],
                         collection=config.data['sapiensid']['collection'],face_evidence=face_record(row))['eligible']:
                     body_map[identifier]=person
             if used>config.data['sapiensid']['execution']['reference_bytes']:

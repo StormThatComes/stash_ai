@@ -22,7 +22,8 @@ def original_body(db, config, face, owner):
         "FROM body_observations b JOIN observations o ON b.face=o.id AND b.scan=o.scan AND b.cue=o.cue "
         "JOIN body_cues c ON c.scan=b.scan AND c.contract=b.contract AND c.cue=b.cue "
         "JOIN scans s ON s.id=b.scan LEFT JOIN body_members m ON m.observation=b.id "
-        "WHERE b.face=? AND b.contract=? AND s.status='complete' AND "+predicate()+" LIMIT 2",
+        "WHERE b.face=? AND b.contract=? AND s.status='complete' "
+        "AND json_extract(m.proof,'$.reason') IS NOT 'contact_face_attachment' AND "+predicate()+" LIMIT 2",
         (face, body_observations.contract(config))).fetchall()
     if len(rows)!=1:
         return None
@@ -31,6 +32,33 @@ def original_body(db, config, face, owner):
             or row['rejected'] is not None or not row['embedding']):
         return None
     return row['embedding']
+
+
+def equivalent(db, identifier, owner, scope, namespace, expected, admission):
+    """Resolve an inactive original only through a unique identical physical sample."""
+    from .reference_roles import strict_sql
+    from .shared_person_evidence import expression
+    rows = db.execute(f"""SELECT o.id,o.scan,o.cue,o.seconds,o.geometry,o.quality,o.dimensions,o.embedding,
+            e.status AS person_status,{expression('embedding')} AS person_embedding,e.metadata AS person_metadata,
+            m.person, {strict_sql()} AS authority, o.rejected, ({admission}) AS admitted
+        FROM observations old JOIN scans prior ON prior.id=old.scan
+        LEFT JOIN members original ON original.observation=old.id
+        JOIN scans s ON s.scene=prior.scene AND s.scope=prior.scope AND s.namespace=prior.namespace
+            AND s.input_sha=prior.input_sha AND s.id<>prior.id
+        JOIN observations o ON o.scan=s.id AND o.cue=old.cue AND o.seconds=old.seconds
+            AND o.source=old.source AND o.rect=old.rect AND o.geometry=old.geometry
+            AND o.dimensions=old.dimensions AND o.embedding=old.embedding
+        LEFT JOIN members m ON m.observation=o.id
+        LEFT JOIN person_evidence e ON e.observation=o.id AND e.contract=?
+        WHERE old.id=? AND (original.person IS NULL OR original.person=?) AND old.rejected IS NULL
+          AND prior.scope=? AND prior.namespace=? AND prior.status='complete'
+          AND s.status='complete' AND {predicate()} LIMIT 2""",
+        (expected, identifier, owner, scope, namespace)).fetchall()
+    if len(rows) == 1:
+        row = rows[0]
+        if (row['person']==owner and row['authority'] and row['admitted']
+                and row['rejected'] is None and row['embedding']):
+            return row
 
 
 def gap(db, expected, owner, identifier):
