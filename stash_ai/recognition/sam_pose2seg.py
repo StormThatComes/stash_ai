@@ -140,8 +140,11 @@ class Segmenter:
         from .inference_precision import autocast
         with torch.inference_mode(), autocast(self.device,self.precision):
             try:
-                with pipeline_timing('sam_image_embedding'), pipeline_cuda_timing('sam_image_encoder',self.device), image.convert('RGB') as rgb:
-                    self.predictor.set_image(np.array(rgb, copy=True))
+                with pipeline_timing('sam_image_prepare'), image.convert('RGB') as rgb:
+                    pixels = np.array(rgb, copy=True)
+                with pipeline_timing('sam_image_embedding'), pipeline_cuda_timing('sam_image_encoder',self.device):
+                    self.predictor.set_image(pixels)
+                del pixels
                 yield self
             finally:
                 self.predictor.reset_predictor()
@@ -235,7 +238,8 @@ class Segmenter:
                         if len(masks)!=len(group) or len(scores)!=len(group):
                             raise ValueError('SAM returned an invalid prompt batch count.')
                         pipeline_count('sam_decoded_prompts',len(group))
-                        return [self._checked(mask,score) for mask,score in zip(masks,scores)]
+                        with pipeline_timing('sam_mask_postprocess'):
+                            return [self._checked(mask,score) for mask,score in zip(masks,scores)]
                     for group in groups.values():
                         values=prompt_batches.run(group,decode,self.device)
                         for (index,_,_),value in zip(group,values):ordered[index]=value

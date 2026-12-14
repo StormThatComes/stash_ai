@@ -49,6 +49,8 @@ def load(config, device):
 
 
 class RFDETRMasks(FrameSegmenter):
+    encode_stage = 'rf_seg_total'
+
     def __init__(self, model, device, precision, threshold, *, settings=None):
         super().__init__(model, device, precision)
         from .pose_refinement_config import defaults
@@ -78,31 +80,35 @@ class RFDETRMasks(FrameSegmenter):
         import torch
         import torch.nn.functional as F
         from torchvision.transforms import functional as T
-        with image.convert('RGB') as rgb:
-            pixels = T.to_tensor(rgb).to(self.device)
-        pixels = T.resize(pixels, [self.resolution, self.resolution], antialias=False)
-        pixels = T.normalize(pixels, [.485, .456, .406], [.229, .224, .225])
-        output = self.model(pixels[None])
-        logits, masks = output['pred_logits'], output['pred_masks']
-        if (logits.ndim != 3 or logits.shape[0] != 1 or logits.shape[2] != 91
-                or masks.ndim != 4 or masks.shape[:2] != logits.shape[:2]
-                or not torch.isfinite(logits).all() or not torch.isfinite(masks).all()):
-            raise ValueError('RF-DETR-Seg returned malformed masks or class scores.')
-        scores = logits[0, :, 1].float().sigmoid()  # COCO sparse class ID 1: person
-        indices = torch.nonzero(scores >= self.threshold).flatten()
-        indices = indices[torch.argsort(scores[indices], descending=True, stable=True)]
-        self.instance_ids = indices.cpu().tolist()
-        self.scores = scores[indices].cpu().numpy()
-        # Keep packed masks on the CPU, resize one plane at a time to avoid an
-        # N-person full-resolution floating point allocation on the GPU.
-        self.masks = []
-        soft = self.settings.get('rf_mask_first') and self.settings.get('rf_soft_masks')
-        for query, index in zip(self.instance_ids, indices):
-            plane = F.interpolate(masks[0, index][None, None].float(), size=self.size[::-1],
-                                 mode='bilinear', align_corners=False)[0, 0]
-            self.masks.append(np.packbits((plane > 0).cpu().numpy(), axis=None))
-            if soft and (len(self.probabilities)+1)*plane.numel() <= 16*1024**2:
-                self.probabilities[query] = (plane.sigmoid()*255).round().byte().cpu().numpy()
+        from .profiling import pipeline_timing, pipeline_cuda_timing
+        with pipeline_timing('rf_seg_prepare'):
+            with image.convert('RGB') as rgb:
+                pixels = T.to_tensor(rgb).to(self.device)
+            pixels = T.resize(pixels, [self.resolution, self.resolution], antialias=False)
+            pixels = T.normalize(pixels, [.485, .456, .406], [.229, .224, .225])
+        with pipeline_timing('rf_seg_forward'), pipeline_cuda_timing('rf_seg_forward',self.device):
+            output = self.model(pixels[None])
+        with pipeline_timing('rf_seg_postprocess'):
+            logits, masks = output['pred_logits'], output['pred_masks']
+            if (logits.ndim != 3 or logits.shape[0] != 1 or logits.shape[2] != 91
+                    or masks.ndim != 4 or masks.shape[:2] != logits.shape[:2]
+                    or not torch.isfinite(logits).all() or not torch.isfinite(masks).all()):
+                raise ValueError('RF-DETR-Seg returned malformed masks or class scores.')
+            scores = logits[0, :, 1].float().sigmoid()  # COCO sparse class ID 1: person
+            indices = torch.nonzero(scores >= self.threshold).flatten()
+            indices = indices[torch.argsort(scores[indices], descending=True, stable=True)]
+            self.instance_ids = indices.cpu().tolist()
+            self.scores = scores[indices].cpu().numpy()
+            # Keep packed masks on the CPU, resize one plane at a time to avoid an
+            # N-person full-resolution floating point allocation on the GPU.
+            self.masks = []
+            soft = self.settings.get('rf_mask_first') and self.settings.get('rf_soft_masks')
+            for query, index in zip(self.instance_ids, indices):
+                plane = F.interpolate(masks[0, index][None, None].float(), size=self.size[::-1],
+                                     mode='bilinear', align_corners=False)[0, 0]
+                self.masks.append(np.packbits((plane > 0).cpu().numpy(), axis=None))
+                if soft and (len(self.probabilities)+1)*plane.numel() <= 16*1024**2:
+                    self.probabilities[query] = (plane.sigmoid()*255).round().byte().cpu().numpy()
 
         if replay is not None and sum(bits.nbytes for bits in self.masks) <= 16 * 1024**2:
             replay.encoded = self, self.instance_ids, self.scores, self.masks

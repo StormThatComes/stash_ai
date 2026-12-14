@@ -23,6 +23,9 @@ TIMERS = (
     'rf_rotation_predict', 'rf_keypoint_verification', 'rf_fallback_sam', 'rf_temporal_window',
     'pose_neighbour_context', 'pose_collision_retry', 'pmpose_masked_second_pass', 'sapiens_pose_forward',
     'sapiens_pose_select_maps', 'sapiens_pose_mask_padding', 'sapiens_pose_readback',
+    'pmpose_forward_host','pmpose_validation_submit','pmpose_validation_readback',
+    'rf_seg_total','rf_seg_prepare','rf_seg_forward','rf_seg_postprocess',
+    'sam_image_prepare','sam_image_embedding','sam_mask_prediction','sam_mask_readback','sam_mask_postprocess',
     'pixel_result_wait', 'kim_blur', 'body_embedding', 'resident_model_load', 'body_sqlite_checkpoint',
 )
 COUNTERS = (
@@ -35,6 +38,7 @@ COUNTERS = (
     'refinement_retry_jobs_rf_local', 'refinement_retry_jobs_rf_rotation',
     'refinement_retry_jobs_rf_neighbours', 'refinement_retry_jobs_rf_sam',
     'refinement_retry_jobs_masked_pose', 'rf_rotation_selected_people',
+    'rf_rotation_wide_only','rf_rotation_limbs_only_people',
 )
 GAUGES = ('nvml_device_used_bytes', 'windows_dedicated_gpu_bytes', 'torch_allocated_bytes',
           'torch_reserved_bytes', 'rss_bytes')

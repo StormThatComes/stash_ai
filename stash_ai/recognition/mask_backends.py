@@ -77,7 +77,8 @@ class FrameSegmenter:
         try:
             with torch.inference_mode(), autocast(self.device, self.precision):
                 self.size = image.size
-                with pipeline_timing('sam_image_embedding'), pipeline_cuda_timing('mask_encode', self.device):
+                stage = getattr(self,'encode_stage','sam_image_embedding')
+                with pipeline_timing(stage), pipeline_cuda_timing(stage, self.device):
                     self.encode(image)
                 yield self
         finally:

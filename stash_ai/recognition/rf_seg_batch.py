@@ -50,21 +50,21 @@ def forward(source, images, limit):
         pixels = T.resize(pixels, [source.resolution, source.resolution], antialias=False)
         return T.normalize(pixels, [.485, .456, .406], [.229, .224, .225])
 
-    with torch.inference_mode(), autocast(source.device, source.precision), pipeline_timing('sam_image_embedding'):
+    with torch.inference_mode(), autocast(source.device, source.precision), pipeline_timing('rf_seg_total'):
         with pipeline_timing('rf_seg_prepare'):
             inputs = torch.stack([prepare(image) for image in images])
         with pipeline_timing('rf_seg_forward'), pipeline_cuda_timing('rf_seg_forward', source.device):
             output = source.model(inputs)
-        logits, masks = output['pred_logits'], output['pred_masks']
-        if (logits.ndim != 3 or logits.shape[0] != len(images) or logits.shape[2] != 91
-                or masks.ndim != 4 or masks.shape[:2] != logits.shape[:2]
-                or min(masks.shape[-2:]) < 1
-                or not bool(torch.isfinite(logits).all() & torch.isfinite(masks).all())):
-            raise ValueError('RF-DETR-Seg returned malformed masks or class scores.')
-        # One small transfer per batch. Stable score ordering preserves query
-        # indices on ties, including when a high-scoring mask is empty.
-        scores = logits[:, :, 1].float().sigmoid().cpu().numpy()
         with pipeline_timing('rf_seg_postprocess'):
+            logits, masks = output['pred_logits'], output['pred_masks']
+            if (logits.ndim != 3 or logits.shape[0] != len(images) or logits.shape[2] != 91
+                    or masks.ndim != 4 or masks.shape[:2] != logits.shape[:2]
+                    or min(masks.shape[-2:]) < 1
+                    or not bool(torch.isfinite(logits).all() & torch.isfinite(masks).all())):
+                raise ValueError('RF-DETR-Seg returned malformed masks or class scores.')
+            # One small transfer per batch. Stable score ordering preserves query
+            # indices on ties, including when a high-scoring mask is empty.
+            scores = logits[:, :, 1].float().sigmoid().cpu().numpy()
             return [_proposals(planes, row, image.size, source, limit)
                     for planes, row, image in zip(masks, scores, images, strict=True)]
 
