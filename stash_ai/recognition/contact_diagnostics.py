@@ -25,6 +25,8 @@ def describe(check):
         return 'unavailable' if value is None else f'{value:.4f}'
     lines = [f"Contact face check: {check['status'].upper()} · {check['reason']}",
              'Recorded before subsequent track recovery; final membership is shown above.']
+    from .contact_review import describe_signals
+    lines.extend(describe_signals(check))
     crowd = check['crowding']
     lines.append(f"Crowding: {crowd['detected_people']} people; overlap {number(crowd['overlap'])}; "
                  f"box overlap {number(crowd['box_overlap'])}; trigger {number(crowd['threshold'])}")
