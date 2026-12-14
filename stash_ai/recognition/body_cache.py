@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v5-independent-crops-and-face-provenance'
+GLOBAL_POLICY_VERSION = 'body-global-v6-independent-track-recovery'
 
 
 def key(selected,config):

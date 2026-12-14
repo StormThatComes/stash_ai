@@ -36,6 +36,38 @@ def retryable(row, proof, certain):
     return False
 
 
+def supplement(query, ranking, modes, confirmed, decisions):
+    """Use additional original, confirmed scene modes only on the recovery pass."""
+    from .body_identity import independent
+    settings = modes.settings
+    floor = max(settings['match_threshold'], settings['cohesion_threshold'])
+    result = []
+    lineage = decisions[query['id']].get('anonymous_fragment')
+    for entry in ranking:
+        mean, low, owner, bank, valid, peak = entry
+        if valid or owner not in confirmed or peak < floor or len(modes.modes[owner]) < 2:
+            result.append(entry)
+            continue
+        pool = []
+        for mode in modes.modes[owner]:
+            if modes.scores.compare([query], mode)[1] < floor:
+                continue
+            for row in mode:
+                d = decisions[row['id']]
+                if (d['status']=='accepted' and d['person']==owner and d['role']=='anchor'
+                        and d['reason'] in ('body_scene_core','measured_face_association')
+                        and row['id']!=query['id'] and row['cue']!=query['cue']
+                        and (not lineage or lineage!=d.get('anonymous_fragment'))):
+                    pool.append(row)
+        refs = independent(pool,settings)
+        if (len(refs)>=settings['attach_min_support'] and len(independent([query,*refs],settings))>len(refs)):
+            # Use the weakest individual score as the vote, retaining the original rival ceiling.
+            minimum = modes.scores.compare([query],refs)[1]
+            entry = (minimum,minimum,owner,refs,minimum>=floor,peak)
+        result.append(entry)
+    return sorted(result, key=lambda e:(-e[0], e[2]))
+
+
 def commit(rows, decisions, proposed, settings, scores):
     """Require independent track support and a unanimous full-track owner before publishing."""
     from .body_identity import independent
@@ -44,7 +76,9 @@ def commit(rows, decisions, proposed, settings, scores):
     for r in rows:
         d = decisions[r['id']]
         if d['reason']=='anonymous_body_track' and d.get('person'):
-            tracks[d['person']].append(r)
+            tracks[d.get('anonymous_fragment') or d['person']].append(r)
+        elif d.get('anonymous_fragment') and d['status']=='withheld':
+            tracks[d['anonymous_fragment']].append(r)
     claims = Counter((proposed[r['id']]['person'], r['cue']) for r in rows if r['id'] in proposed)
     keep = {r['id'] for r in rows if r['id'] in proposed and claims[proposed[r['id']]['person'],r['cue']]==1}
     for owner, track in tracks.items():
