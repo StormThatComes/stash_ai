@@ -17,7 +17,8 @@ def compact_quality(raw):
         from .kim_policy import measured
         if measured(record.get('kim_blur')) or record.get('_kim_measured') is True:
             selected['_kim_measured'] = True
-            if record.get('sharpness_pixels') == 0 or record.get('sharpness_method') == 'unavailable':
+            from .sharpness_gates import legacy_unavailable
+            if legacy_unavailable(record):
                 selected['sharpness_pixels'] = 0
         if record.get('_inspection_auxiliary_only'):
             selected['_inspection_auxiliary_only'] = True

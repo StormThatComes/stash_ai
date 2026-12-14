@@ -1,6 +1,7 @@
 """Independent, optional-face person observations; no model imports at read time."""
 import uuid
 
+from . import kim_policy
 from .config import digest, plain
 
 RETIRED_CONTRACT = 'recognition-retired-body-contract:'
@@ -38,7 +39,7 @@ def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,
               legacy_mask_overlap=True,legacy_foreground_sharpness=True,legacy_drift_mask=True,legacy_mask_prompts=True,
               legacy_pair_fallback=False,legacy_contact_masks=True,legacy_sharpness=True,legacy_input_sharpness=True,
               legacy_split_sharpness=True,legacy_split_profiles=False,legacy_selective_pose=True,legacy_mask_precision=True,legacy_tile_fit=False,legacy_directional=True,legacy_regional=True,legacy_edge_width=True,detail_gate_version=1,legacy_kim=True,
-              previous_kim_admission=False):
+              kim_admission=kim_policy.ADMISSION):
     from .person_signal import contract as person_contract
     settings=plain(config.data['sapiensid']['collection']);settings.pop('enabled')
     if legacy_kim or not settings.get('measure_kim_blur'):
@@ -67,11 +68,11 @@ def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,
                                           legacy_mask_precision=legacy_mask_precision,legacy_tile_fit=legacy_tile_fit,
                                           legacy_directional=legacy_directional,legacy_regional=legacy_regional,
                                           legacy_edge_width=legacy_edge_width,detail_gate_version=detail_gate_version,legacy_kim=legacy_kim,
-                                          previous_kim_admission=previous_kim_admission),settings])
+                                          kim_admission=kim_admission),settings])
 
 
 def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False, legacy_edge_width=False, legacy_detail_gate=False, detail_gate_version=None, legacy_kim=False,
-             previous_kim_admission=False):
+             previous_kim_admission=False, kim_admission=kim_policy.ADMISSION):
     legacy_directional = legacy_directional or legacy_tile_fit or legacy_mask_precision
     legacy_regional = legacy_regional or legacy_directional
     return _contract(config,'independent-person-v12-equal-span-sharpness',legacy_selective_pose=False,legacy_split_sharpness=False,legacy_mask_overlap=False,
@@ -79,7 +80,7 @@ def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, lega
                      legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
                      legacy_mask_precision=legacy_mask_precision, legacy_tile_fit=legacy_tile_fit,
                      legacy_directional=legacy_directional, legacy_regional=legacy_regional,
-                     previous_kim_admission=previous_kim_admission,
+                     kim_admission=None if previous_kim_admission else kim_admission,
                      legacy_kim=(legacy_kim or legacy_regional or legacy_edge_width or legacy_detail_gate or detail_gate_version is not None
                                  or 'max_edge_width_px' not in config.data['sapiensid']['collection']),
                      detail_gate_version=1 if legacy_detail_gate else detail_gate_version,
@@ -123,7 +124,8 @@ def _previous_contracts(config):
     collection = config.data['sapiensid']['collection']
     old_admission = []
     if collection.get('measure_kim_blur'):
-        old_admission.append(contract(config, previous_kim_admission=True))
+        # Before required Kim, the stamp had no admission version or body floors.
+        old_admission.extend(contract(config, kim_admission=stamp) for stamp in (kim_policy.PREVIOUS_ADMISSION, None))
     if collection.get('sharpness_mode') == 'detail':
         if not collection.get('min_directional_sharpness'):
             old_admission.append(contract(config, detail_gate_version=2))

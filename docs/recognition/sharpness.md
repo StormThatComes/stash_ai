@@ -25,10 +25,16 @@ use the range 0–1. Zero turns off that comparison only. Equality passes.
 The selected `sharpness_mode` still determines which other scores to compare.
 Skip unavailable scores, including when none of the active detail metrics
 have enough support. Every available score must meet its enabled limit.
-For example, with `min_texture_sharpness: 10`, missing texture is allowed
-with complete Kim scores, while a measured 9 rejects the face. A legacy zero
-with no interior pixels is unavailable. A measured zero on a flat crop with
-supported pixels still fails a positive floor.
+For example, if Directional is missing and `min_texture_sharpness: 10`,
+a measured texture of 9 rejects the face. A texture of 10 or an unavailable
+texture passes these two checks. A masked face never inherits missing scores
+from the unmasked ellipse. When both Kim and a conventional limit fail, the
+rejection reason identifies the Kim failure.
+
+For both faces and bodies, legacy sharpness needs at least 16 interior
+sample centers in a single tile. Smaller scattered regions cannot supply
+this score. A measured zero on a flat tile with enough support still fails
+a positive minimum.
 
 The same rule applies to query and anchor floors on observations with a
 complete Kim measurement. Other checks such as visibility and crop size

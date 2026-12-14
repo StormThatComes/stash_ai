@@ -9,6 +9,7 @@ import math
 from types import SimpleNamespace
 
 from .config import digest
+from .kim_policy import failure as kim_failure
 from .models import checked_detection
 from .pose_policy import measurement_required
 from .quality import POSE_CONTRACT, rejection
@@ -19,7 +20,8 @@ from .visibility import cached as visibility_cached, valid_fraction
 def fallback_sql(db,config,namespace,*,observation='o'):
     policy=config.data['detection']
     needs_visibility = measurement_required(config)
-    name='reference_quality_'+digest([namespace,policy,needs_visibility,'retained-quality-v3',POSE_CONTRACT])[:24]
+    required = ('pixels', 'pose_deviation') if policy.get('measure_kim_blur') else ('pixels', 'pose_deviation', 'sharpness')
+    name='reference_quality_'+digest([namespace,policy,needs_visibility,'retained-quality-v4',POSE_CONTRACT])[:24]
     if not any(row[0]==name for row in db.execute('PRAGMA function_list')):
         def admissible(raw,geometry,rect):
             try:
@@ -31,13 +33,13 @@ def fallback_sql(db,config,namespace,*,observation='o'):
                     quality.get('geometry_contract')!=geometry_contract(face,SimpleNamespace(rect=rectangle)) or
                     face.score<=(policy.get('candidate_score_threshold') if policy.get('candidate_score_threshold') is not None else policy['score_threshold'])):
                     return 0
-                for key in ('pixels','sharpness','pose_deviation'):
+                for key in required:
                     value=quality.get(key)
                     if type(value) not in (int,float) or not math.isfinite(value) or value<0:
                         return 0
                 if any(type(quality.get(key)) is not bool for key in ('complete','landmarks_inside')):
                     return 0
-                if rejection(quality,policy) is not None:
+                if kim_failure(quality.get('kim_blur'), policy) or rejection(quality,policy):
                     return 0
                 if needs_visibility:
                     if not visibility_cached(quality, policy['faceocc_logit_threshold'], policy['visibility_region']):

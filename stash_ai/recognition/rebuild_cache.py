@@ -144,6 +144,10 @@ def input_context(db,selected,scope,namespace,config=None):
     from .clustering import matching_policy
     validate_triggers(db,required=True)
     policy=matching_policy(config) if config is not None else 'no-assignment-evidence'
+    # Face Kim changes the fields read by _input_context independently of matching.
+    if config is not None and config.data['detection'].get('measure_kim_blur'):
+        from .kim_policy import ADMISSION
+        policy = digest([policy, ADMISSION])
     hasher=hashlib.sha256(b'per-scene-rebuild-input-v1')
     with snapshot(db), work('Validate rebuild input catalogue',len(selected),unit='scene',position=0) as progress:
         for item in selected:

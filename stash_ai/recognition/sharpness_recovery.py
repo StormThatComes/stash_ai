@@ -62,7 +62,7 @@ def fingerprint_fields(config):
              grouping.get('auxiliary_sharpness_mode'))
     fields = ''
     if config.data['detection'].get('measure_kim_blur'):
-        fields += ",'$.sharpness_pixels','$.sharpness_method','$.kim_blur.method','$.kim_blur.status'"
+        fields += ",'$.sharpness_pixels','$.sharpness_method','$.legacy_tile_supported','$.kim_blur.method','$.kim_blur.status'"
         fields += ",'$.kim_blur.sharp','$.kim_blur.motion','$.kim_blur.defocus','$.kim_blur.blur'"
     if 'detail' in modes:
         fields += ",'$.detail_sharpness'"

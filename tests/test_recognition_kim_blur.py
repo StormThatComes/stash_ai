@@ -12,7 +12,7 @@ import pytest
 from stash_ai.recognition import kim_blur, kim_policy, kim_preview
 from stash_ai.recognition.admission_report import kim_checks, sharpness_checks
 from stash_ai.recognition.sharpness_details import comparison, kim_lines
-from tests.helpers.recognition import Backend, FACE, MediaClient
+from tests.helpers.recognition import Backend, FACE, MediaClient, Visibility
 
 
 def record(**values):
@@ -26,6 +26,19 @@ class FixedEstimator:
     def measure(self, rgb, mask, region):
         self.calls.append((rgb.copy(), None if mask is None else mask.copy(), region))
         return dict(record(), region=region, preview={'size': [1, 1], 'data': 'fake'})
+
+
+class MaskedVisibility(Visibility):
+    """FaceOcc support with only the measurements supplied by this test."""
+    def __init__(self, **measurements):
+        super().__init__()
+        self.measurements = measurements
+
+    def measure(self, image, face):
+        from stash_ai.recognition.sharpness_preview import pack_mask
+        preview = dict(matrix=[[1, 0, -16], [0, 1, -16]], support=pack_mask(np.ones((112, 112), bool)))
+        return dict(super().measure(image, face), sharpness_method='faceocc_mask',
+                    sharpness_preview=preview, **self.measurements)
 
 
 @pytest.mark.parametrize('key,channel', kim_policy.CAPS.items())
@@ -65,11 +78,13 @@ def test_checkpoint_policy_and_yaml_migration(tmp_path):
     assert body_observations.contract(old) == body_observations.contract(off)
     assert body_observations.contract(old) == body_observations.contract(current, legacy_kim=True)
     assert person_signal.contract(old) == person_signal.contract(off) != person_signal.contract(current)
-    assert body_observations.contract(old) in body_observations.compatible_contracts(current)[1:]
-    previous = body_observations.contract(current, previous_kim_admission=True)
-    assert previous != body_observations.contract(current)
-    assert previous in body_observations.compatible_contracts(current)[1:]
-    assert person_signal.contract(current, previous_kim_admission=True) != person_signal.contract(current)
+    compatible = body_observations.compatible_contracts(current)
+    assert body_observations.contract(old) in compatible[1:]
+    for version in (dict(previous_kim_admission=True), dict(kim_admission='required-kim-v1')):
+        previous = body_observations.contract(current, **version)
+        assert previous != body_observations.contract(current)
+        assert previous in compatible[1:]
+        assert person_signal.contract(current, **version) != person_signal.contract(current)
     original = person_signal.contract(current)
     data['sapiensid']['collection']['min_sharpness'] += 1
     assert person_signal.contract(current) != original
@@ -144,14 +159,7 @@ def test_face_scan_requires_kim_instead_of_missing_texture(tmp_path, enabled, av
     from stash_ai.recognition.database import FaceDatabase
     from stash_ai.recognition.media import SpriteInput
     from stash_ai.recognition.scanning import scan_scene
-    from stash_ai.recognition.sharpness_preview import pack_mask
-    from tests.helpers.recognition import Visibility
     from tests.test_recognition_detection_quality import settings
-
-    class MaskedVisibility(Visibility):
-        def measure(self, image, face):
-            preview = dict(matrix=[[1, 0, -16], [0, 1, -16]], support=pack_mask(np.ones((112, 112), bool)))
-            return dict(super().measure(image, face), sharpness_method='faceocc_mask', sharpness_preview=preview)
 
     cfg = settings(tmp_path, measure_kim_blur=enabled, sharpness_mode='detail', min_texture_sharpness=5.)
     backend, media = Backend(), MediaClient(count=1)
@@ -217,6 +225,10 @@ def test_rebuild_cache_depends_on_kim_validity_and_legacy_support(tmp_path):
         db.execute("UPDATE observations SET quality=json_remove(quality, '$.kim_blur.defocus')")
         assert digest() != complete
         db.execute("UPDATE observations SET quality=json_set(quality, '$.kim_blur.defocus', 0.125)")
+        assert digest() == complete
+        db.execute("UPDATE observations SET quality=json_set(quality, '$.legacy_tile_supported', json('false'))")
+        assert digest() != complete
+        db.execute("UPDATE observations SET quality=json_remove(quality, '$.legacy_tile_supported')")
         assert digest() == complete
         db.execute("UPDATE observations SET quality=json_set(quality, '$.sharpness_pixels', 0)")
         assert digest() != complete
@@ -396,17 +408,10 @@ def test_scan_records_faceocc_for_earlier_rejection_without_changing_reason(tmp_
     from stash_ai.recognition.database import FaceDatabase
     from stash_ai.recognition.media import SpriteInput
     from stash_ai.recognition.scanning import scan_scene
-    from stash_ai.recognition.sharpness_preview import pack_mask
-    from tests.helpers.recognition import Visibility
     from tests.test_recognition_scanning import config
     cfg = config(tmp_path)
     cfg = replace(cfg, data=plain(cfg.data))
     cfg.data['detection'].update(measure_kim_blur=True, min_visible_face_fraction=.01, min_face_pixels=140, max_kim_motion=.3)
-    class MaskedVisibility(Visibility):
-        def measure(self, image, face):
-            details = super().measure(image, face)
-            recipe = dict(matrix=[[1, 0, -16], [0, 1, -16]], support=pack_mask(np.ones((112, 112), bool)))
-            return dict(details, sharpness_method='faceocc_mask', sharpness_preview=recipe)
     backend, media = Backend(), MediaClient(count=1)
     backend.kim_blur = FixedEstimator()
     with FaceDatabase(cfg.database) as state, SpriteInput(media, media.scene, cfg) as source:
@@ -470,3 +475,149 @@ def test_inspect_groups_retained_combined_rejections_before_filtering(tmp_path):
                   for check in group['checks'] if check.get('sharpness_source') == 'kim' and check['status'] == 'fail'}
         assert failed == expected
     assert config.database.read_bytes() == before
+
+
+@pytest.mark.parametrize('mode,measured,maximum,expected', [
+    ('detail', {}, 0, None),
+    ('legacy', {}, 0, None),
+    ('split', {}, 0, None),
+    ('split_with_retry', {}, 0, None),
+    ('detail', dict(regional_sharpness=99, regional_sharpness_regions=2), 0, 'face_regional_sharpness'),
+    ('detail', dict(texture_sharpness=99, texture_sharpness_regions=2), 0, 'face_texture_sharpness'),
+    ('detail', dict(directional_sharpness=99, directional_sharpness_tiles=2, directional_sharpness_angle=0),
+     0, 'face_directional_sharpness'),
+    ('detail', dict(directional_sharpness=100, directional_sharpness_tiles=2, directional_sharpness_angle=0),
+     0, None),
+    ('detail', dict(directional_sharpness=0, directional_sharpness_tiles=2, directional_sharpness_angle=0),
+     .3, 'face_kim_motion'),
+])
+def test_masked_face_with_kim_never_inherits_missing_scores_from_ellipse(tmp_path, mode, measured, maximum, expected):
+    from stash_ai.recognition.alignment_audit import audit_scene
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.media import SpriteInput
+    from stash_ai.recognition.scanning import scan_scene
+    from tests.test_recognition_alignment_audit import _AuditFrames
+    from tests.test_recognition_detection_quality import settings
+
+    cfg = settings(tmp_path, measure_kim_blur=True, max_kim_motion=maximum,
+                   sharpness_mode=mode, min_sharpness=100, min_directional_sharpness=100,
+                   min_regional_sharpness=100, min_texture_sharpness=100,
+                   min_focus_sharpness=100, min_motion_sharpness=100)
+    backend, media = Backend(), MediaClient(count=1)
+    backend.kim_blur = FixedEstimator()
+    with FaceDatabase(cfg.database) as state, SpriteInput(media, media.scene, cfg) as source:
+        scan_scene(state, 'scope', media.scene, cfg, 'ns', source, lambda: backend, visibility=MaskedVisibility(**measured))
+        reason, vector, raw = state.connection.execute('SELECT rejected, embedding, quality FROM observations').fetchone()
+    assert reason == expected and bool(vector) == (expected is None)
+    quality = json.loads(raw)
+    assert kim_policy.measured(quality['kim_blur'])
+    assert quality.get('directional_sharpness') == measured.get('directional_sharpness')
+    assert quality.get('sharpness') is None
+    assert quality.get('face_edge_retry') is None
+
+    detector = Backend()
+    detector.kim_blur = FixedEstimator()
+    audit = audit_scene(_AuditFrames(1), detector, cfg, '1', tmp_path, visibility=MaskedVisibility(**measured))
+    assert audit['detection_rejections'] == {expected or 'passed_detection_gates': 1}
+
+
+def test_cross_policy_references_require_kim_and_skip_only_missing_conventional_scores(tmp_path):
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.reference_compatibility import fallback_sql
+    from tests.test_recognition_clustering import setup, scan
+    from tests.test_recognition_rebuild import changed
+
+    cfg = setup(tmp_path)
+    tuned = changed(cfg, detection=dict(sharpness_mode='detail', min_directional_sharpness=8,
+                                       measure_kim_blur=True, max_kim_motion=.4))
+    with FaceDatabase(cfg.database) as state:
+        scan(state, cfg, '1')
+        db = state.connection
+        row = db.execute('SELECT quality,geometry,rect FROM observations LIMIT 1').fetchone()
+        quality = json.loads(row['quality'])
+        predicate = fallback_sql(db, tuned, 'ns')
+        def passes(q):
+            return db.execute('SELECT '+predicate+' FROM (SELECT ? quality, ? geometry, ? rect) o',
+                              (json.dumps(q), row['geometry'], row['rect'])).fetchone()[0]
+        quality.update(kim_blur=record(), directional_sharpness=None)
+        assert passes(dict(quality, kim_blur=None)) == 0
+        assert passes(dict(quality, kim_blur=record(motion=.41))) == 0
+        quality.pop('sharpness')
+        assert passes(quality) == 1
+        quality.update(directional_sharpness=7, directional_sharpness_angle=90, directional_sharpness_tiles=2)
+        assert passes(quality) == 0
+        assert passes(dict(quality, directional_sharpness=8)) == 1
+
+
+@pytest.mark.parametrize('size', [112, 384])
+def test_kim_skips_legacy_zero_without_a_usable_tile_but_checks_flat_tiles(size):
+    from stash_ai.recognition.blur_quality import measure
+    from stash_ai.recognition.pose_policy import compact_quality
+    from stash_ai.recognition.sharpness_gates import failure, sql
+
+    pixels = np.full((size, size), 128, np.float32)
+    settings = dict(measure_kim_blur=True, min_sharpness=1.)
+    for side, expected in ((15, None), (17, None), (18, 'sharpness')):
+        # Each island loses seven pixels on each side. The legacy estimator
+        # needs 16 centers in one tile, even if several tiles have 9 each.
+        mask = np.zeros_like(pixels, bool)
+        for start in (0, 64):
+            mask[start:start+side, start:start+side] = True
+        quality = dict(measure(pixels, mask), kim_blur=record())
+        assert quality['sharpness_pixels'] == 2 * (side - 14)**2
+        assert failure(quality, dict(settings, measure_kim_blur=False)) == 'sharpness'
+        assert failure(quality, settings) == expected
+        with sqlite3.connect(':memory:') as db:
+            raw = json.dumps(quality)
+            for encoded in (raw, compact_quality(raw)):
+                assert failure(json.loads(encoded), dict(min_sharpness=1.)) == expected
+                passed, = db.execute('SELECT '+sql('o', dict(min_sharpness=1.))+
+                                     ' FROM (SELECT ? quality) o', (encoded,)).fetchone()
+                assert bool(passed) is (expected is None)
+        check, = sharpness_checks(quality, settings, 'test.')
+        assert check['status'] == ('fail' if expected else 'disabled')
+
+
+@pytest.mark.parametrize('mode,side,reason', [
+    ('detail', 17, None),
+    ('legacy', 17, None),
+    ('split', 17, None),
+    ('legacy', 18, 'person_sharpness'),
+])
+def test_sparse_body_mask_keeps_kim_and_skips_unsupported_floors(tmp_path, mode, side, reason):
+    from stash_ai.recognition import body_collection
+    from stash_ai.recognition.encoder_resize import BodyResize
+    from stash_ai.recognition.person_anchor import anchor_gate
+    from stash_ai.recognition.sapiensid_backend import SapiensIDFaces
+    from tests.test_recognition_body_collection import settings
+    from tests.test_recognition_body_mask_overlap import person
+
+    cfg = settings(tmp_path)
+    body = cfg.data['sapiensid']
+    body['collection'].update(measure_kim_blur=True, sharpness_mode=mode, min_sharpness=10,
+                              min_directional_sharpness=10, min_keypoints=0)
+    body['identities'].update(anchor_sharpness_mode=mode, anchor_min_sharpness=10,
+                              anchor_min_directional_sharpness=10, anchor_min_keypoints=0)
+    support = np.zeros((384, 384), bool)
+    support[:side, :side] = True
+    p = person([0, 0, 384, 384], support)
+    model = SimpleNamespace(config=cfg, frame_people=[p], face_matches=[], kim_blur=FixedEstimator(),
+                            _owner=lambda: None, _person=lambda *_: p, person_geometry=lambda *_: ('input',),
+                            resize=BodyResize.from_data(cfg.data))
+    items = []
+    pipeline = SimpleNamespace(collect_items=lambda db, image, batch: items.extend(batch))
+    with Image.new('RGB', (384, 384), (128, 128, 128)) as image:
+        body_collection.collect(pipeline, None, model, cfg, '00000000-0000-0000-0000-000000000001',
+                                0, 0., image, [], [])
+        linked = SapiensIDFaces.observation_quality(model, image, FACE)
+        off = dict(body['collection'], measure_kim_blur=False)
+        _, without_kim = body_collection.quality(image, p, [p], off, model.resize)
+        assert without_kim == ('person_detail_evidence_missing' if mode == 'detail' else 'person_sharpness')
+    observation, encoder_input = items[0]
+    assert bool(encoder_input) == (reason is None)
+    for metadata in (linked, observation[1]):
+        quality = metadata['quality']
+        assert kim_policy.measured(quality['kim_blur']) and quality['directional_sharpness'] is None
+        assert metadata['identity_rejection'] == reason
+        gate = anchor_gate(metadata, body['identities'], collection=body['collection'])
+        assert gate['eligible'] == (reason is None)
