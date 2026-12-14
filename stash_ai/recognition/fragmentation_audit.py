@@ -1,0 +1,134 @@
+"""Counterfactuals for report-fragmentation. No changes to the live catalogue."""
+from dataclasses import replace
+from itertools import product
+
+from .clustering import Group, vector
+from .database import encoded
+from .fragmentation_records import obs, person
+from .global_views import cohort_evidence
+from .inspection_runtime import check_cancelled
+
+
+def restrictions(labels):
+    excluded = {i for x in labels.get('observation_exclusions', ()) for i in x['physical_sample']}
+    for row in labels.get('physical_pairs', ()):
+        if excluded.intersection(row.values()):
+            excluded.update(row.values())
+    return excluded, {(r['group'], r['scene']) for r in labels.get('scene_exclusions', ())}
+
+
+def filtered(db, bank, focus, labels):
+    """Rescore only retained samples. Use the nearest retained centre if the medoid was lost."""
+    import numpy as np
+    removed, scenes = restrictions(labels)
+    result = {}
+    for owner, views in bank.items():
+        result[owner] = []
+        for v in views:
+            check_cancelled()
+            scene = dict(db.execute('SELECT o.id,s.scene FROM observations o JOIN scans s ON o.scan=s.id '
+                                    'WHERE o.id IN (SELECT value FROM json_each(?))', (encoded(v.support),)))
+            keep = [(i, sample) for i, sample in zip(v.support, v.examples, strict=True)
+                    if obs(i) not in removed and (focus[owner], scene.get(i)) not in scenes]
+            if not keep:
+                continue
+            if len(keep) == len(v.support):
+                result[owner].append(v)
+                continue
+            ids, samples = zip(*keep)
+            centre = np.mean(samples, axis=0)
+            medoid = v.medoid if v.medoid in ids else max(ids, key=lambda i: np.dot(samples[ids.index(i)], centre))
+            group = Group(owner, [samples[ids.index(medoid)]], True, (medoid,))
+            result[owner].append(replace(v, group=group, medoid=medoid, examples=samples,
+                                         support=ids, support_count=min(len(ids), v.support_count)))
+    return result
+
+
+def screen(db, config, bank, a, b):
+    best = None
+    for x, y in product(bank.get(a, ()), bank.get(b, ())):
+        check_cancelled()
+        p = cohort_evidence(db, x, y, config)
+        rank = len(p['blockers']), -p['match_score'], p['medoids']
+        if best is None or rank < best[0]:
+            best = rank, dict(score=p['match_score'], minimum=p['minimum_cross_similarity'],
+                support=p['support'], blockers=p['blockers'], medoids=list(map(obs, p['medoids'])))
+    return best[1] if best else dict(blockers=['no_eligible_references'])
+
+
+def conflicts(rows, labels, scenes):
+    groups = {m['identity']: g['index'] for g in labels['groups'] for m in g['members']}
+    split = {s['identity'] for s in labels.get('splits', ())}
+    _, forbidden = restrictions(labels)
+    evidence = {r['scene']: r['identities'] for r in scenes if 'identities' in r}
+    limits = {r['scene']: r['maximum'] for r in labels.get('complete_cast', ())}
+    for route, components in rows.items():
+        projected = {s: set(evidence[s]) for s in limits.keys() & evidence.keys()}
+        for i, component in enumerate(components):
+            if component['outcome'] != 'merge':
+                continue
+            members = set(component['people'])
+            included = {groups[p] for p in members if p in groups}
+            warnings = []
+            if len(included) > 1:
+                warnings.append('cross_group')
+            if members & split:
+                warnings.append('split_member')
+            if members - groups.keys():
+                warnings.append('outside_goals')
+            if any(g in included and members.intersection(evidence.get(s, {})) for g, s in forbidden):
+                warnings.append('excluded_scene')
+            if members.intersection(labels.get('_excluded_owners', ())):
+                warnings.append('excluded_sample_present')
+            component['review_flags'] = warnings
+            for scene, owners in projected.items():
+                if members & owners:
+                    owners.difference_update(members)
+                    owners.add(('planned', i))
+        yield route, [dict(scene=s, projected=len(owners), maximum=limits[s], over_limit=len(owners)>limits[s])
+                      for s, owners in sorted(projected.items())]
+
+
+def veto(db, sides, floor, budget):
+    """Bound even a single massive veto. Count distinct scan/cue endpoints, not votes from aliases."""
+    import numpy as np
+    if not all(sides) or len(sides[0])*len(sides[1]) > budget:
+        return dict(complete=False, reason='budget_or_missing')
+    def rows(side):
+        for i, origin in side.items():
+            r = db.execute('SELECT o.dimensions,o.embedding,o.scan,o.cue,s.scene FROM observations o '
+                           'JOIN scans s ON s.id=o.scan WHERE o.id=?', (i,)).fetchone()
+            if r:
+                yield vector(r), (r['scan'], r['cue']), dict(id=obs(i), origin=origin, scene=r['scene'], cue=r['cue'])
+    worst, count, seen = None, 0, (set(), set())
+    measured = 0
+    # Keep one smaller side resident. Bound memory independently of the comparison budget.
+    if min(map(len, sides)) > 1024:
+        return dict(complete=False, reason='witness_limit')
+    flip = len(sides[0]) < len(sides[1])
+    right = list(rows(sides[0 if flip else 1]))
+    for x, first, a in rows(sides[1 if flip else 0]):
+        check_cancelled()
+        for y, second, b in right:
+            value = float(np.dot(x, y))
+            measured += 1
+            if value < floor:
+                count += 1
+                seen[int(flip)].add(first)
+                seen[1-int(flip)].add(second)
+            if worst is None or value < worst['score']:
+                worst = dict(score=value, witnesses=[b, a] if flip else [a, b])
+    return dict(complete=measured == len(sides[0])*len(sides[1]), weakest=worst,
+                comparisons=measured, violations=count, violating_cues=list(map(len, seen)))
+
+
+def stage(proof):
+    if proof.get('measurement'):
+        return 'unmeasured'
+    if proof.get('blockers'):
+        return 'pair_blocked'
+    if proof['planned_merge'] is None:
+        return 'planner_disabled'
+    if proof['planned_merge']:
+        return 'planned'
+    return 'component_blocked' if proof['shared_components'] else 'no_shared_component'

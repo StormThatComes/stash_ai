@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from itertools import combinations, product
 
+from . import fragmentation_audit as audit
 from . import body_global, global_views, hybrid_evidence
 from .clustering import _groups, core_floor, matching_policy
 from .fragmentation_records import numbers, numeric, obs, person
@@ -25,6 +26,7 @@ def component(row):
     elif not numeric(rival) or rival == -1:
         rival = None
     return dict(people=[person(p) for p in row['people']], outcome=row['outcome'], nearest_rival=rival,
+                strategy=row.get('partition_strategy'), parent=[person(i) for i in row.get('parent_component') or ()],
                 blockers=row.get('blockers') or ([row['blocker']] if row.get('blocker') else []),
                 **numbers(row, ('ambiguity_margin', 'minimum_supported_degree', 'required_degree')))
 
@@ -72,6 +74,8 @@ class Comparisons:
         self.db, self.config, self.focus = db, config, focus
         self.coverage, self.components, self.membership = {}, {}, {}
         self.local_counts = {}
+        self.subgroups, self.scenarios = [], {}
+        self.veto_remaining = config.data['sapiensid']['execution']['plan_bytes'] // 32
         self.policy = matching_policy(config)
         self.cores, self.views, self.hybrid, self.body = {}, {}, {}, {}
         if not focus:
@@ -100,8 +104,16 @@ class Comparisons:
                 if usage.resident > usage.limit:
                     raise ResourceLimit('Face reference budget exceeded.') from error
                 raise
+            def record(people, plans, allowed, available):
+                if not set(people).intersection(focus):
+                    return
+                self.subgroups.append(dict(route=name, people=list(map(person, sorted(people))),
+                    graph_available=available, total=len(plans), truncated=len(plans)>128, proposals=[
+                        dict(component(p), selected=p['people'] in allowed,
+                             overlap_or_subset=p['outcome']=='merge' and p['people'] not in allowed)
+                        for p in plans[:128]]))
             plans = global_views.consolidation_plan(db, bank, _planner_config(config, name),
-                        focus=focus, subcomponents=name != 'strict_core') if enabled else ()
+                        focus=focus, subcomponents=name != 'strict_core', trace=record) if enabled else ()
             self.register(name, plans)
             return index_views(v for v in bank if v.group.identifier in focus)
 
@@ -129,6 +141,7 @@ class Comparisons:
                     self.coverage[name] = dict(enabled=False)
                 continue
             self.register(name, result['decisions'])
+            banks = None
             for row in result['pairs']:
                 a, b = row['people'] if name == 'body_global' else (row['left'], row['right'])
                 if a not in focus or b not in focus:
@@ -137,6 +150,21 @@ class Comparisons:
                 support = row['support'] if a < b else row['support'][::-1]
                 hybrid = config.data['sapiensid']['matching']
                 item = dict(support=support, blockers=row['blockers'], face_floor=hybrid['face_floor'])
+                if 'face_contradiction' in row['blockers']:
+                    if name == 'hybrid':
+                        sides = [{**dict.fromkeys(active, 'current_core'), **dict.fromkeys(guards, 'historical')}
+                                 for active, guards in zip(row['observations'], row['guard_observations'])]
+                    else:
+                        if banks is None:
+                            banks = self.optional('veto_sources', lambda: body_global.banks(db, config, scope, namespace))
+                            self.coverage.pop('veto_sources')
+                        sides = [{r['id']: ('body_link' if r.get('body_links') else
+                                            'strict' if any(r['id'] in v.support for v in self.cores.get(p, ()))
+                                            else 'independent_or_inherited')
+                                  for r in banks.get(p, {}).get('faces', ())} for p in (a, b)]
+                    item['face_veto'] = audit.veto(db, sides if a < b else sides[::-1],
+                                                    hybrid['face_floor'], self.veto_remaining)
+                    self.veto_remaining -= item['face_veto'].get('comparisons', 0)
                 if name == 'body_global':
                     policy = config.data['sapiensid']['global_matching']
                     item.update(numbers(row, ('score', 'minimum', 'face_minimum')))
@@ -154,6 +182,11 @@ class Comparisons:
                         if 'minimum' in item[kind]:
                             item[kind]['margin'] = item[kind]['minimum'] - hybrid[floor]
                     self.hybrid[pair] = item
+
+    def exclusions(self, labels):
+        if any(audit.restrictions(labels)):
+            for route, bank in [('strict_core', self.cores), ('confirmed_views', self.views)]:
+                self.scenarios[route] = audit.filtered(self.db, bank, self.focus, labels)
 
     def optional(self, name, load):
         status = {}
@@ -233,6 +266,9 @@ class Comparisons:
                                 component_blockers=sorted({b for d in decisions for b in d['blockers']}),
                                 planned_merge=any(d['outcome']=='merge' for d in decisions)
                                 if coverage.get('planner_enabled', True) else None)
+            if name in self.scenarios and relation == 'same_person_goal':
+                result[name]['after_exclusions'] = audit.screen(self.db, self.config, self.scenarios[name], a, b)
+            result[name]['stage'] = audit.stage(result[name])
         core = result.get('strict_core', {})
         if common and 'mean' in core:
             pair = dict(cross_mean=core['mean'], cross_minimum=core['minimum'], co_present_observed=core['cooccurring'])
@@ -275,6 +311,7 @@ def pair_counts(summary, affected, row):
     for route in ('strict_core', 'confirmed_views', 'hybrid', 'body_global'):
         if route in row:
             proof = row[route]
+            counts[route+'.stage.'+proof['stage']] += 1
             for reason in set(proof.get('blockers', ())).union(proof['component_blockers']):
                 key = route+'.'+reason
                 counts[key] += 1

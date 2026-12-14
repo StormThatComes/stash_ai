@@ -220,7 +220,7 @@ def cohort_evidence(db, left, right, config, *, cooccurs=None):
 
 
 @scoped
-def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=None,focus=None,subcomponents=True):
+def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=None,focus=None,subcomponents=True,trace=None):
     """Strong complete components with margin checks against frozen outsiders.
 
     Weak edges are competition evidence, not transitive component membership.
@@ -379,6 +379,8 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
             plans=[decision(p,True,parent=people) for p in sorted(candidates)]
             allowed=nonoverlapping([p['people'] for p in plans if p['outcome']=='merge'])
             accepted=[p for p in plans if p['people'] in allowed]
+            if trace is not None:
+                trace(people, plans, allowed, edges.available)
             used={person for p in accepted for person in p['people']}
             result.extend(accepted)
             remaining=[p for p in people if p not in used]

@@ -52,7 +52,7 @@ def scene_hints(records, scan):
     return dict(candidates=list(map(hint, candidates)), rivals=list(map(hint, rivals)))
 
 
-def observations(archive, records, scans, memberships, summary):
+def observations(archive, records, scans, memberships, summary, excluded, owners):
     results = []
     with archive.open('observations.jsonl', 'w', force_zip64=True) as out:
         for scene, scan in scans.items():
@@ -67,6 +67,8 @@ def observations(archive, records, scans, memberships, summary):
             for record in chain(records.faces(scan), records.bodies(scan)):
                 record['scene'] = scene
                 owner = record['member']
+                if owner and record['id'] in excluded:
+                    owners.add(owner)
                 if owner and record.get('contract_matches_current', True):
                     fragment = item['identities'].setdefault(owner, dict(first_cue=record['cue'],
                         last_cue=record['cue'], memberships=Counter(), reasons=Counter()))
@@ -103,7 +105,9 @@ def write_report(archive, db, config, context, plan):
     del goals
     records = Records(db, config, scope, ns)
     groups = labels['groups']
-    summary = dict(format=1, kind='recognition_fragmentation_review',
+    from .run_diagnostics import _source_digest
+    from .fragmentation_audit import conflicts, restrictions
+    summary = dict(export_source_sha256=_source_digest(), format=1, kind='recognition_fragmentation_review',
                    selection='latest_rebuild' if plan is None else 'solver_builder',
                    scenes=len(scans), scenes_without_run=sum(not r['rebuild'] for r in scans.values()),
                    superseded_scenes=sum(bool(r.get('superseded_since_run')) for r in scans.values()),
@@ -113,6 +117,9 @@ def write_report(archive, db, config, context, plan):
                    counts={}, pairs={}, face_policy=key('m', records.face_policy), body_policy=key('m', records.body_policy),
                    gate_columns=['status', 'operator', 'measured', 'threshold', 'signed_margin'],
                    interpretation=[
+                       'Stage counts per route are disjoint. Pair blockers and component blockers may overlap.',
+                       'After exclusions rescores retained face witnesses only. No refit, new references or change to copresence.',
+                       'Projected cast counts use observed current members only. Flags indicate review, never automatic approval.',
                        'Group indices start at zero. Group members indicate a requested merge. Individual memberships can be noisy.',
                        'Observation rows include context from other people and rejections. Linked face and body can be one sample.',
                        'A boundary marks a change of assigned fragment among observed goal samples. Gaps do not identify their owner.',
@@ -124,11 +131,16 @@ def write_report(archive, db, config, context, plan):
                        'Missing measurements are unknown. Witness examples are capped at 16 per decision.'])
     document(archive, 'goals', labels)
     document(archive, 'runs', dict(current=settings(config.data), retained=runs))
-    document(archive, 'scenes', observations(archive, records, scans, memberships, summary))
+    excluded, _ = restrictions(labels)
+    scenes = observations(archive, records, scans, memberships, summary, excluded, labels.setdefault('_excluded_owners', set()))
+    document(archive, 'scenes', scenes)
     del memberships
     comparisons = Comparisons(db, config, scope, ns, focus)
+    comparisons.exclusions(labels)
+    summary['cast_projection'] = dict(conflicts(comparisons.components, labels, scenes))
     summary['measurement_coverage'] = comparisons.coverage
-    document(archive, 'catalogue', dict(references=comparisons.references(), components=comparisons.components))
+    document(archive, 'catalogue', dict(references=comparisons.references(), components=comparisons.components,
+                                        subgroup_search=comparisons.subgroups))
     affected = defaultdict(set)
     with archive.open('pairs.jsonl', 'w', force_zip64=True) as out:
         for row in comparisons.rows(sources):

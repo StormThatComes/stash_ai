@@ -150,7 +150,8 @@ def decision(row, payload, expected, *, body):
     result = dict(status=code(row['status']), reason=code(payload.get('reason')), route=code(route),
                   policy=key('m', row['policy']), policy_matches_current=row['policy'] == expected,
                   owner=person(row['decision_owner']), measurements=measured,
-                  witness_count=len(refs), witnesses=[obs(r['observation']) for r in refs[:16]])
+                  witness_count=len(refs), unique_witness_count=len({r['observation'] for r in refs}),
+                  witnesses_truncated=len(refs)>16, witnesses=[obs(r['observation']) for r in refs[:16]])
     for field in ('track_blocker', 'contact_confirmation', 'cohort_resolution', 'final_recovery',
                   'strict_partition', 'global_view_merge', 'same_scene_merge', 'strict_appearance',
                   'pose_recovery', 'hybrid_query', 'cross_scene', 'anchor_view', 'view_prototype'):
@@ -211,7 +212,7 @@ class Records:
                 if self.associated:
                     metadata = json.loads(row['person_metadata'] or '{}')
                     item['associated_person'] = dict(status=code(row['person_status']) or 'no_current_record',
-                        reason=code(metadata.get('reason')), quality=quality_record(metadata.get('quality') or {}))
+                        reason=code(metadata.get('identity_rejection')) or code(metadata.get('reason')), quality=quality_record(metadata.get('quality') or {}))
                 yield item
 
     def bodies(self, scan):
