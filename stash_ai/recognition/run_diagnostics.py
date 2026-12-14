@@ -50,7 +50,7 @@ def record(config, database, summary):
     capture = file_profile.get()
     if capture is None:
         return
-    result = dict(config_sha256=digest(config.data), recognition_source_sha256=_source_digest(),
+    result = dict(config_sha256=digest(config.data), recognition_source_sha256=summary.get('recognition_source_sha256') or _source_digest(),
                   counts=dict(summary['counts']),
                   rejections={k: _reasons(summary['rejections'].get(k, {}))
                               for k in ('face', 'body', 'person_evidence_unavailable')},

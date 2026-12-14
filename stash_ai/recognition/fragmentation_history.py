@@ -74,7 +74,10 @@ def history(db, config, scope, scans, *, latest_scans=None):
                 if type(group.get('count')) is int:
                     totals[name] += group['count']
         recorded = data.get('matching_policy')
-        result.append(dict(run=run, status=code(row['status']), matched_scenes=sorted((addresses[i] for i in hits), key=int),
+        import re
+        source = json.loads(saved['summary']).get('recognition_source_sha256')
+        source = source if isinstance(source, str) and re.fullmatch('[a-f0-9]{64}', source) else None
+        result.append(dict(run=run, recorded_source_sha256=source, status=code(row['status']), matched_scenes=sorted((addresses[i] for i in hits), key=int),
                            selected_count=len(requested), rebuilt_count=len(addresses),
                            modes={k: code(data.get(k)) for k in ('face_mode', 'body_mode', 'hybrid_mode')},
                            policy=key('m', recorded), policy_matches_current=recorded == policy if recorded else None,
