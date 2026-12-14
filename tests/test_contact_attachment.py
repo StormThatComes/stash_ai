@@ -40,3 +40,18 @@ def test_rival_occupancy_and_missing_probes():
     d = {1:dict(person=None,reason='unconfirmed_contact_face'),2:dict(person='a')}
     attach(rows,d,{1:check},{'a':'a'})
     assert d[1]['person'] is None
+
+
+def test_attachment_cannot_be_the_only_physical_veto(tmp_path):
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.view_diagnostics import physical_overlap
+    from tests.test_recognition_observation_exclusions import linked_fixture
+    cfg, faces, bodies, owners = linked_fixture(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        db.execute("UPDATE members SET person=? WHERE observation=?", (owners[1],faces[0]))
+        db.execute("UPDATE body_observations SET face=NULL WHERE id=?", (bodies[0][0],))
+        assert physical_overlap(db,owners[:2]) == 'distinct_or_unresolved'
+        db.execute("UPDATE body_members SET role='auxiliary',proof=json_set(proof,'$.reason','contact_face_attachment') "
+                   "WHERE observation=?", (bodies[0][0],))
+        assert physical_overlap(db,owners[:2]) == 'no_body_overlap'
