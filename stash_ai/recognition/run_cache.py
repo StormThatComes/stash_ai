@@ -42,7 +42,7 @@ class Cache:
             raise self.resource_error(owner, total)
         if self.host is not None:
             while self.entries and total+self.size>self.reserved_size+self.host.available()+self.size:
-                self._remove(next(iter(self.entries)))
+                self._evict(self.entries, 'host_pressure')
             self.host.replace(('rebuild',id(self)),total+self.size,required=True)
         self.reserved_size = total
         if size:
@@ -88,21 +88,25 @@ class Cache:
         self.limit = max(0, min(self.ceiling, self.working-self.reserved_size))
         self.matrix_limit = min(self.matrix_ceiling, self.limit)
         while self.entries and self.size > self.limit:
-            self._remove(next(iter(self.entries)))
-            count('ram_evictions')
+            self._evict(self.entries, 'working_budget')
         while self.matrices and self.matrix_bytes > self.matrix_limit:
-            self._remove(next(iter(self.matrices)))
-            count('ram_evictions')
+            self._evict(self.matrices, 'matrix_reservation')
 
     def get(self, key):
         found = self.entries.pop(key, MISSING)
         count('ram_' + key[0] + ('_misses' if found is MISSING else '_hits'))
         if found is MISSING:
+            count('ram_miss_not_resident' if self.entries else 'ram_miss_empty')
             return MISSING
         self.entries[key] = found
         if key[0] == 'matrix':
             self.matrices.move_to_end(key)
         return found[0]
+
+    def _evict(self, collection, cause):
+        self._remove(next(iter(collection)))
+        count('ram_evictions')
+        count('ram_evicted_' + cause)
 
     def _remove(self, key):
         _, size = self.entries.pop(key)
@@ -118,21 +122,24 @@ class Cache:
         if key in self.entries:
             self._remove(key)
         limit = self.matrix_limit if key[0] == 'matrix' else self.limit
-        if self.host is not None:
-            limit=min(limit,self.host.available())
         if size > limit:
             count('ram_' + key[0] + '_oversize')
             return value
+        if self.host is not None and size > self.host.available():
+            count('ram_admission_host_budget')
+            return value
         while self.entries and self.size + size > self.limit:
-            self._remove(next(iter(self.entries)))
-            count('ram_evictions')
+            self._evict(self.entries, 'capacity')
         if key[0] == 'matrix':
             while self.matrices and self.matrix_bytes + size > self.matrix_limit:
-                self._remove(next(iter(self.matrices)))
-                count('ram_evictions')
+                self._evict(self.matrices, 'matrix_capacity')
+        if self.host is not None and not self.host.replace(
+                ('rebuild', id(self)), self.reserved_size + self.size + size):
+            count('ram_admission_host_budget')
+            return value
+        if key[0] == 'matrix':
             self.matrices[key] = None
             self.matrix_bytes += size
-        if self.host is not None and not self.host.replace(('rebuild',id(self)),self.reserved_size+self.size+size):return value
         self.entries[key] = value, size
         self.size += size
         self.peak = max(self.peak, self.size)
@@ -142,6 +149,7 @@ class Cache:
         for key in list(self.entries):
             if predicate(key):
                 self._remove(key)
+                count('ram_discarded_explicit')
 
     def clear(self):
         self.entries.clear()

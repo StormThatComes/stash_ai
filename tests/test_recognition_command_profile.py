@@ -231,6 +231,7 @@ def test_run_diagnostics_export_aggregates_without_private_context(tmp_path, mon
     data = json.loads(path.read_text())
     run = data['run_diagnostics']
     assert run['counts']['scenes_scanned'] == 1
+    assert run['review_run'].startswith('r') and len(run['review_run']) == 21
     assert len(run['config_sha256']) == len(run['recognition_source_sha256']) == 64
     assert run['rebuild_profile']['sql'] and run['rebuild_profile']['sql_fetch']
     assert run['rebuild_profile']['environment']['sqlite']

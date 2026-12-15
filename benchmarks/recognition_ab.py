@@ -7,6 +7,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import yaml
+from benchmarks.recognition_matrix import MATRIX, common_policy, matrix_report
 from benchmarks.fixed_controls import cache_profile, evaluate, freeze
 from benchmarks.compare_fragmentation import compare, inventory
 from stash_ai.recognition.config import digest, load
@@ -15,7 +16,7 @@ from stash_ai.recognition.config import digest, load
 VARIANTS = ('baseline', 'targeted', 'fp16', 'two_scenes')
 
 
-def generate(path):
+def generate(path, *, matrix=False):
     path = Path(path)
     load(path)
     source = yaml.safe_load(path.read_text(encoding='utf-8-sig'))
@@ -24,18 +25,27 @@ def generate(path):
     if 'execution_file' in source:
         profile = path.parent / source.pop('execution_file')
         source['execution'] = yaml.safe_load(profile.read_text(encoding='utf-8-sig'))['execution']
-    for name in VARIANTS:
+    if matrix:
+        pose = source['pose']
+        pose.setdefault('detector', {})['backend'] = 'rfdetr_xl'
+        pose['estimator'].setdefault('pmpose', {})['variant'] = 'h'
+    for name in (MATRIX if matrix else VARIANTS):
         policy = deepcopy(source)
         policy['pose'].setdefault('mask',{})['rf_rotation'] = 'targeted' if name=='targeted' else 'adaptive'
         gpu = policy.setdefault('execution',{}).setdefault('gpu',{})
         gpu.update(model_policy='sequential', pmpose_fused_flip=True, profile_every_n_batches=20,
                    pmpose_precision='fp16' if name=='fp16' else 'fp32',
                    sequential_scene_batch_size=2 if name=='two_scenes' else 1)
+        if matrix:
+            threshold, rotation, batch = MATRIX[name]
+            policy['pose']['detector']['score_threshold'] = threshold
+            policy['pose']['mask']['rf_rotation'] = rotation
+            gpu['sequential_scene_batch_size'] = batch
         policy['execution'].setdefault('rebuild',{})['profile'] = True
         stem = 'recognition_ab_' + name
         policy.setdefault('storage',{}).update(database=stem+'.sqlite3',output_directory=stem)
         out = path.with_name(stem+'.yml')
-        if out.with_suffix('.sqlite3').exists() or out.with_suffix('').exists():
+        if out.with_suffix('').exists() or any(out.parent.glob(stem+'.sqlite3*')):
             raise FileExistsError(stem)
         with out.open('x',encoding='utf-8') as stream:
             yaml.safe_dump(policy,stream,sort_keys=False)
@@ -43,6 +53,8 @@ def generate(path):
         mask = cfg.data['sapiensid']['pose']['refinement']
         if not (mask['enabled'] and mask['rf_mask_first']):
             raise ValueError('Enable RF mask-first for this experiment.')
+        if matrix:
+            common_policy(out, name)
         yield out
 
 
@@ -90,7 +102,12 @@ def measure(profile, archive, policy=None):
             source = json.loads(z.read('summary.json')).get('export_source_sha256')
             if source and source != diag['recognition_source_sha256']:
                 raise ValueError('The export and the run use different recognition sources.')
-    return dict(inference_cache=cache_profile(counts), rebuild_modes=diag.get('rebuild_modes'),
+    rebuild = (diag.get('rebuild_profile') or {}).get('counts', {})
+    causes = {k:v for k,v in counts.items() if k.startswith('inference_cache_')}
+    causes.update({k:v for k,v in rebuild.items() if k.startswith(('ram_', 'checkpoint_'))})
+    return dict(review_run=diag.get('review_run'), inference_cache=cache_profile(counts), rebuild_modes=diag.get('rebuild_modes'),
+                cache_counters=causes, host_peak_bytes=peak.get('rss_bytes'),
+                load_seconds={k:v['total_s'] for k,v in raw['stages'].items() if k.endswith('_model_load')},
                 seconds=clock['total_s'], device_peak_bytes=peak.get('nvml_device_used_bytes'),
                 source=diag.get('recognition_source_sha256'), counts=diag['counts'],
                 rotation_jobs=counts.get('refinement_retry_jobs_rf_rotation'),
@@ -123,13 +140,24 @@ def comparison(base, candidate):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action',required=True)
-    commands.add_parser('prepare').add_argument('policy',type=Path)
-    commands.add_parser('compare').add_argument('directory',type=Path)
+    prepare = commands.add_parser('prepare')
+    prepare.add_argument('policy',type=Path)
+    prepare.add_argument('--matrix',action='store_true',help='Create A/E batching and A-D detector trials.')
+    review = commands.add_parser('compare')
+    review.add_argument('directory',type=Path)
+    mode = review.add_mutually_exclusive_group()
+    mode.add_argument('--matrix',action='store_true',help='Compare cold and warm profiles separately.')
+    mode.add_argument('--batch-only',action='store_true',help='Check A/E before running B-D.')
     parser.add_argument('--controls',type=Path,help='Optional historical ZIP with frozen split labels.')
     args = parser.parse_args()
     if args.action=='prepare':
-        for name in generate(args.policy):
+        for name in generate(args.policy, matrix=args.matrix):
             print(name)
+    elif args.matrix or args.batch_only:
+        report = matrix_report(args.directory, args.controls, batch_only=args.batch_only)
+        print(json.dumps(report,indent=2))
+        if not report['batch_parity']:
+            parser.exit(1, 'A/E decisions are different or could not be verified.\n')
     else:
         results = {}
         frozen = freeze(args.controls or args.directory/'recognition_ab_baseline.zip')

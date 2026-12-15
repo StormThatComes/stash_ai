@@ -365,10 +365,13 @@ class Checkpoints:
     def restore(self, replay):
         if not self.enabled or self.manifest is None:
             return 0, 1
+        self._restore_stage = 'ownership'
         try:
             return self._restore(replay)
         except Exception as error:
             count('checkpoint_rejections')
+            # Only fixed labels. Exception text can include paths or row values.
+            count('checkpoint_rejected_' + self._restore_stage)
             report = current_report()
             if report is not None:
                 report.optional('rebuild_checkpoint_reuse', lambda: (_ for _ in ()).throw(error))
@@ -380,17 +383,23 @@ class Checkpoints:
     def _restore(self, replay):
         self._owned()
         path = self.directory/self.manifest['generation']
+        self._restore_stage = 'open'
         lease = _lease(path)
         with closing(self._open(path)) as checkpoint:
+            self._restore_stage = 'schema'
             _review(checkpoint)
+            self._restore_stage = 'header'
             header = _header(checkpoint)
+            self._restore_stage = 'dependencies'
             cursor, clock = self._compatible(header)
+            self._restore_stage = 'checksum'
             checksum = _checksum(checkpoint, header)
             if checksum != self.manifest['checksum'] or lease != _lease(path):
                 raise ValueError('Checkpoint integrity changed.')
             # Populate only our reviewed in-memory schema. Any validation failure
             # rolls back grouping rows; freshly copied raw evidence stays intact.
             try:
+                self._restore_stage = 'import'
                 replay.execute('BEGIN')
                 for table, order in zip(SNAPSHOT_TABLES, ORDER):
                     if table in EXTRA_SCHEMA:
@@ -400,10 +409,12 @@ class Checkpoints:
                     for batch in _rows(checkpoint, table, order):
                         placeholders = ','.join('?' for _ in batch[0])
                         replay.executemany(f'INSERT INTO {table} VALUES ({placeholders})', batch)
+                self._restore_stage = 'validation'
                 if self.phase:
                     self._validate_phase(replay, header)
                 else:
                     self._validate(replay, cursor, clock)
+                self._restore_stage = 'commit'
                 replay.commit()
             except BaseException:
                 cleanup([('roll back checkpoint import', replay.rollback)])
@@ -417,6 +428,7 @@ class Checkpoints:
     def _compatible(self, header):
         if self.phase and (header.get('phase') != self.phase or header.get('phase_context') != self.phase_context
                            or header.get('selected') != self.selected):
+            self._restore_stage = 'phase'
             raise ValueError('Late checkpoint dependencies changed.')
         previous = header.get('selected')
         cursor, clock = header.get('cursor'), header.get('next_clock')
@@ -428,13 +440,16 @@ class Checkpoints:
                 or not isinstance(previous, list) or not 0 < cursor <= len(previous)
                 or len(previous) > len(self.selected) or previous != self.selected[:len(previous)]):
             raise ValueError('Checkpoint dependencies do not match this replay.')
+        self._restore_stage = 'limits'
         limits = header.get('limits')
         if (not isinstance(limits, dict) or any(type(limits.get(k)) is not int or v < limits[k]
                 for k, v in rebuild_cache.resource_limits(self.config).items())):
             raise ValueError('Checkpoint admission limits were reduced.')
+        self._restore_stage = 'inputs'
         if header.get('inputs') != rebuild_cache.input_context(
                 self.database.connection, previous, self.scope, self.namespace,self.config):
             raise ValueError('Checkpoint raw input catalogue changed.')
+        self._restore_stage = 'copresence'
         if not _single_signature_cues(self.database.connection, self.selected[len(previous):]):
             raise ValueError('Added scenes may change earlier co-presence decisions.')
         return cursor, clock

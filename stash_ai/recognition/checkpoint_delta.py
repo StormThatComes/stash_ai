@@ -13,7 +13,7 @@ import uuid
 
 from . import replay_checkpoint as base
 from .database import encoded
-from .profiling import count
+from .profiling import count, measured
 
 KEYS = dict(zip(base.SNAPSHOT_TABLES, base.ORDER))
 SCHEMA=base.SCHEMA+'CREATE TABLE deletions(name TEXT NOT NULL,address TEXT NOT NULL,PRIMARY KEY(name,address));'
@@ -60,17 +60,32 @@ class DeltaCheckpoints(base.Checkpoints):
     def _walk(self,*,verify=False):
         pointer=self.manifest;chain=[];seen=set();size=0
         while pointer:
+            if verify:
+                self._restore_stage = 'delta_ancestry'
             name=pointer['generation']
             if not base._NAME.fullmatch(name) or name in seen or len(chain)>=16:
                 raise ValueError('Invalid incremental checkpoint ancestry.')
+            if verify:
+                self._restore_stage = 'delta_open'
             seen.add(name);path=self.directory/name;lease=base._lease(path);size+=lease[2]
-            if size>self.limit:raise ValueError('Incremental checkpoint chain exceeds its disk budget.')
+            if size > self.limit:
+                if verify:
+                    self._restore_stage = 'delta_budget'
+                raise ValueError('Incremental checkpoint chain exceeds its disk budget.')
             with closing(self._open(path)) as db:
-                review(db,integrity=verify);header=base._header(db)
+                if verify:
+                    self._restore_stage = 'delta_schema'
+                review(db,integrity=verify)
+                if verify:
+                    self._restore_stage = 'delta_header'
+                header=base._header(db)
                 if header.get('owner')!=self.owner or header.get('generation')!=name[7:-8]:
                     raise ValueError('Foreign incremental checkpoint generation.')
-                if verify and checksum(db,header)!=pointer['checksum']:
-                    raise ValueError('Incremental checkpoint checksum mismatch.')
+                if verify:
+                    self._restore_stage = 'delta_checksum'
+                    if checksum(db,header)!=pointer['checksum']:
+                        raise ValueError('Incremental checkpoint checksum mismatch.')
+                    self._restore_stage = 'delta_lease'
                 if lease!=base._lease(path):raise ValueError('Incremental checkpoint changed while reading.')
                 chain.append((path,header,lease))
                 pointer=header.get('parent')
@@ -114,15 +129,21 @@ class DeltaCheckpoints(base.Checkpoints):
             self.journal.add(table)
         replay.commit()
 
+    @measured('checkpoint_restore')
     def _restore(self,replay):
-        self._owned();chain=self._walk(verify=True)
+        self._owned()
+        chain=self._walk(verify=True)
+        self._restore_stage = 'dependencies'
         header=chain[-1][1];cursor,clock=self._compatible(header)
+        self._restore_stage = 'delta_import'
         try:
             replay.execute('BEGIN')
             replay.execute('PRAGMA defer_foreign_keys=ON')
             for path,part,lease in chain:
+                self._restore_stage = 'delta_prefix'
                 if part['cursor']>cursor or part['selected']!=header['selected'][:len(part['selected'])]:
                     raise ValueError('Inconsistent incremental checkpoint prefix.')
+                self._restore_stage = 'delta_import'
                 with closing(self._open(path)) as saved:
                     for table in reversed(base.SNAPSHOT_TABLES):
                         if not exists(replay,table):continue
@@ -140,11 +161,15 @@ class DeltaCheckpoints(base.Checkpoints):
                         suffix=' DO UPDATE SET '+update if update else ' DO NOTHING'
                         for batch in base._rows(saved,table,order):
                             replay.executemany(f'INSERT INTO {table} VALUES ({",".join("?" for _ in columns)}) ON CONFLICT({KEYS[table]})'+suffix,batch)
+                self._restore_stage = 'delta_lease'
                 if lease!=base._lease(path):raise ValueError('Incremental checkpoint changed during restore.')
+            self._restore_stage = 'validation'
             self._validate(replay,cursor,clock)
+            self._restore_stage = 'commit'
             replay.commit()
         except BaseException:
             replay.rollback();raise
+        self._restore_stage = 'delta_journal'
         self.chain=chain;self.valid=True;self.saved_cursor=cursor
         self._journal(replay);replay.execute('DELETE FROM checkpoint_dirty');replay.commit()
         count('checkpoint_resumed_scenes',cursor);count('checkpoint_delta_restores',len(chain))

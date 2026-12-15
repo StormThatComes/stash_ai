@@ -122,16 +122,19 @@ class Store:
         self.by_stage=dict(self.db.execute('SELECT stage,SUM(size) FROM entries GROUP BY stage'))
         self.prune(0);self.db.commit()
     def prune(self,required):
+        from .profiling import pipeline_count
         while self.used+required>self.limit*0.75:
             rows=self.db.execute('SELECT key,size,stage FROM entries ORDER BY sequence LIMIT 64').fetchall()
             if not rows:break
             self.db.executemany('DELETE FROM entries WHERE key=?',((key,) for key,_,_ in rows))
+            pipeline_count('inference_cache_evicted_global_budget', len(rows))
             self.used-=sum(size for _,size,_ in rows)
             for _,size,stage in rows:self.by_stage[stage]-=size
     def get(self, key):
         return self.get_many([key]).get(key)
 
     def get_many(self, keys):
+        from .profiling import pipeline_count
         result = {}
         if self.writer is not None:
             with self.queue_lock:
@@ -143,12 +146,17 @@ class Store:
             with self.lock:
                 rows = list(self.db.execute('SELECT key,payload,checksum FROM entries WHERE key IN '
                                             '(SELECT value FROM json_each(?))', (json.dumps(group),)))
+            absent = len(set(group)) - len(rows)
+            if absent:
+                pipeline_count('inference_cache_miss_absent', absent)
             for key, blob, checksum in rows:
                 if hashlib.sha256(blob).hexdigest() != checksum:
+                    pipeline_count('inference_cache_miss_checksum')
                     continue
                 try:
                     result[key] = unpack(blob)
                 except (ValueError, TypeError, KeyError, OverflowError):
+                    pipeline_count('inference_cache_miss_decode')
                     continue
         return result
 
@@ -169,6 +177,7 @@ class Store:
                     rows=self.db.execute('SELECT key,size FROM entries WHERE stage=? ORDER BY sequence LIMIT 32',(stage,)).fetchall()
                     if not rows:break
                     self.db.executemany('DELETE FROM entries WHERE key=?',[(k,) for k,_ in rows])
+                    pipeline_count('inference_cache_evicted_stage_quota', len(rows))
                     freed=sum(n for _,n in rows);self.by_stage[stage]-=freed;self.used-=freed
                 self.prune(required)
                 from .disk_budget import check
@@ -207,7 +216,7 @@ class Store:
 
     def enqueue_many(self,items,stage,*,synchronous=False,on_packed=None):
         from contextvars import copy_context
-        from .profiling import pipeline_timing,pipeline_max
+        from .profiling import pipeline_timing,pipeline_max,pipeline_count
         # Packing freezes mutable geometry once. The writer only owns bytes;
         # callers can immediately mutate their results without a deep copy.
         ceiling=min(4*1024**2,self.limit//4,self._quota(stage))
@@ -238,7 +247,9 @@ class Store:
                     blob=pack(value)
                 if on_packed is not None:on_packed(key,value,blob)
                 size=len(blob)+len(key)+512
-                if len(blob)+512>ceiling:continue
+                if len(blob)+512>ceiling:
+                    pipeline_count('inference_cache_skipped_oversize')
+                    continue
                 if group and (len(group)>=32 or charge+size>group_limit):
                     submit();group=[];charge=0
                 group.append((key,blob));charge+=size

@@ -416,7 +416,7 @@ def _execute(args, config, *, services, display):
                     from .run_diagnostics import _source_digest, record
                     summary['recognition_source_sha256'] = _source_digest()
                     database.finish_run(run, outcome, summary, failure)
-                    report.optional('recognition_profile_export', record, config, database, summary)
+                    report.optional('recognition_profile_export', record, config, database, summary, run)
                 actions = [('close face visibility model', visibility.close)] if visibility is not None else []
                 stop = [('close recognition input prefetch', inputs.close)] if inputs is not None else []
                 if expression is not None:

@@ -146,6 +146,8 @@ def test_semantic_version_or_reduced_admission_replays(tmp_path,monkeypatch,chan
         calls=count_replay(monkeypatch)
         rebuild.rebuild_selected(state,selected,replace(config,data=data))
         assert len(calls)==5
+        reason = 'limits' if change == 'capacity' else 'dependencies'
+        assert state.last_rebuild_profile['counts']['checkpoint_rejected_' + reason] == 1
 
 
 @pytest.mark.parametrize('mutation',[
@@ -378,6 +380,7 @@ def test_valid_checksum_cannot_hide_incomplete_or_future_grouping(tmp_path,monke
         rebuild.rebuild_selected(state,selected,config)
         assert len(calls)==5
         assert state.last_rebuild_profile['counts']['checkpoint_rejections']==1
+        assert state.last_rebuild_profile['counts']['checkpoint_rejected_validation'] == 1
 
 
 def test_checkpoint_disabled_has_no_sidecar_and_no_dependency_hash(tmp_path,monkeypatch):
