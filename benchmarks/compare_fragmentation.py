@@ -87,12 +87,16 @@ if __name__ == '__main__':
     parser.add_argument('baseline')
     parser.add_argument('candidate', nargs='?')
     parser.add_argument('--fixed-controls', action='store_true',
-                        help='Track original split samples across exports even after goal edits.')
+                        help='Replay split, exclusion and positive labels even after goal edits.')
     args = parser.parse_args()
     base = inventory(args.baseline)
     result = compare(base, inventory(args.candidate)) if args.candidate else base
     if args.fixed_controls:
         from benchmarks.fixed_controls import freeze, evaluate
+        from benchmarks.builder_controls import freeze_builder, evaluate_builder
+        builder = freeze_builder(args.baseline)
+        result['frozen_builder'] = dict(baseline=evaluate_builder(builder, args.baseline),
+                                        candidate=evaluate_builder(builder, args.candidate or args.baseline))
         frozen = freeze(args.baseline)
         result['frozen_splits'] = dict(baseline=evaluate(frozen,args.baseline),
                                        candidate=evaluate(frozen,args.candidate or args.baseline))
