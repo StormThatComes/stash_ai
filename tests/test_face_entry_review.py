@@ -18,3 +18,37 @@ def test_single_query_has_an_explicit_missing_vote(tmp_path):
     final_pairs(lambda: [row],set(),diagnostics,dict(target=2),config_for(tmp_path),dict(one={'prior'}))
     assert diagnostics['one']['mutual_reason'] == 'no_second_query'
     assert diagnostics['one']['prior_owners'] == ['prior']
+
+
+def test_one_remote_reference_needs_independent_or_local_confirmation():
+    import sqlite3
+    from stash_ai.recognition.auxiliary import contested_entry
+    from stash_ai.recognition.clustering import Group
+    db = sqlite3.connect(':memory:')
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE observations(id TEXT, scan TEXT, seconds REAL, quality TEXT, rejected TEXT);
+        CREATE TABLE members(observation TEXT, person TEXT);
+        CREATE TABLE candidates(payload TEXT, status TEXT, person TEXT);
+        INSERT INTO observations VALUES ('one','remote',1,'{}',NULL), ('duplicate','remote',1,'{}',NULL),
+           ('other','remote',2,'{}',NULL), ('near','here',3,'{}',NULL);
+    """)
+    row = dict(id='query', scan='here')
+    settings = dict(match_threshold=.19, ambiguity_margin=.02)
+    def blocked(score=.20, ids=('one',), runner=None, extra=()):
+        ranked = [(score, 'A', Group('A', [], True, ids), score)]
+        if runner is not None:
+            ranked.append((runner, 'B', None, runner))
+        return contested_entry(db, row, ranked, settings, {'A':extra})
+
+    assert blocked()
+    assert not blocked(.22)
+    assert not blocked(ids=('near',))
+    assert not blocked(ids=('one','other'))
+    assert blocked(extra=['duplicate'])
+    assert not blocked(extra=['other'])
+    db.execute("INSERT INTO members VALUES ('near','B')")
+    assert blocked(.22, runner=.195)
+    db.execute("UPDATE members SET person='A'")
+    assert not blocked()
+    db.close()

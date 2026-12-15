@@ -300,7 +300,7 @@ def matching_policy(config):
     from .face_landmark_fallback import policy as fallback_policy
     return policy_digest(config, f'matching-v{MATCHING_FORMAT}-assignment-guards-v1', lambda: {
         **_detail_admission(config.data),
-        'face_entry_review': 1,
+        'face_entry_review': 2,
         **({'local_query_confirmation': 1} if config.data['clustering']['anchor_view_matching']
            or config.data['sapiensid']['identities']['enabled'] else {}),
         **({'assignment_guards': 4} if config.data['sapiensid']['enabled'] else {}),
