@@ -134,14 +134,24 @@ class Connection(sqlite3.Connection):
     def _admit(self,sql,parameters,overhead=4096):
         if not self.budget or sql.lstrip().split(None,1)[0].upper() not in ('INSERT','REPLACE','UPDATE','CREATE','ALTER'):
             return False
-        # Unknown INSERT SELECT growth receives all currently unleased space.
         bulk='SELECT' in sql.upper() and sql.lstrip().upper().startswith(('INSERT','REPLACE'))
         values=parameters.values() if isinstance(parameters,dict) else parameters
         needed=overhead+4*sum(len(v) if isinstance(v,(bytes,str,memoryview)) else 32 for v in values)
         if bulk or self.estimate+needed>self.capacity:
             actual=super().execute('PRAGMA page_count').fetchone()[0]*self.page
             available=(self.budget.limit-self.budget.used)//2+self.capacity
-            capacity=min(available,actual+shutil.disk_usage(self.budget.directory).free//4) if bulk else min(available,max(actual+needed,actual+_BLOCK))
+            if bulk:
+                from .solver_execution import current
+                runtime = current()
+                growth = shutil.disk_usage(self.budget.directory).free // 4
+                if runtime and runtime.trials > 1:
+                    # INSERT SELECT has unknown growth. Share speculative space across
+                    # trials, leaving half the budget for existing pages and other
+                    # stores. Each new page also reserves a rollback journal page.
+                    growth = min(growth, self.budget.limit // (4 * runtime.trials))
+                capacity = min(available, actual + growth)
+            else:
+                capacity = min(available, max(actual+needed, actual+_BLOCK))
             if self.page_limit is not None:capacity=min(capacity,self.page_limit)
             self.budget.set(self,2*capacity)
             self.capacity=capacity;self.estimate=actual

@@ -67,6 +67,8 @@ def test_eight_pending_results_are_drained_before_exhaustion(tmp_path, monkeypat
         result = solve(config, goals, db, maximum=10, targeted_trials=0, feasibility_trials=0,
                        execution=dict(cpus=16, trials=8, scheduling=scheduling,
                                       memory_bytes=16*1024**3))
+    failures = result['simulation'].get('failed_trials', {})
+    assert not failures, {name: trial['error'] for name, trial in failures.items()}
     assert waiting, 'Exercise exhaustion while completed results are still pending.'
     assert result['best_result']['fully_solved']
     assert result['search']['attempted'] == 10
