@@ -109,6 +109,8 @@ def body_key(db, scan, config):
     queries=[
         ('SELECT scope,namespace,scene,input_sha,status,total FROM scans WHERE id=?',(scan,)),
         ('SELECT COUNT(*) FROM body_cues WHERE scan=? AND contract=?',(scan,expected)),
+        ('SELECT o.id,o.cue,o.geometry,m.person FROM observations o JOIN members m ON m.observation=o.id '
+         'WHERE o.scan=? AND o.rejected IS NULL ORDER BY o.id', (scan,)),
         ('SELECT cue FROM body_observations WHERE scan=? AND contract=? UNION '
          'SELECT cue FROM observations WHERE scan=? ORDER BY cue',(scan,expected,scan)),
         ('SELECT b.id,b.cue,b.seconds,b.geometry,b.quality,b.rejected,b.embedding,b.face,'
@@ -142,8 +144,11 @@ def body_key(db, scan, config):
             'SELECT m.person,o.id,o.dimensions,o.embedding,o.scan,o.seconds,o.quality,'+strict_sql()+' FROM observations o JOIN members m '
             'ON m.observation=o.id JOIN scans s ON s.id=o.scan WHERE m.person=? '
             "AND o.rejected IS NULL AND s.status='complete' AND "+predicate()+' ORDER BY o.id',(owner,))],'owner',owner))
-    local=signed('body-scene-input-v3-face-landmarks',digest([scan,expected]),queries,'scene',scene_key(db,scan))
+    face_roots = [(p, canonical(db, p)) for p, in db.execute(
+        'SELECT DISTINCT m.person FROM observations o JOIN members m ON m.observation=o.id '
+        'WHERE o.scan=? AND o.rejected IS NULL ORDER BY m.person', (scan,))]
+    local=signed('body-scene-input-v4-unlinked-faces',digest([scan,expected]),queries,'scene',scene_key(db,scan))
     shot_map = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-view-shots:'+scan,)).fetchone()
     motion = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-continuity:'+scan,)).fetchone()
-    return digest(['contact-proof-graph-v2',motion[0] if motion else None,scan,local_policy(config),plain(config.data['sapiensid']['execution']),sorted(roots),local,banks,
+    return digest(['contact-proof-graph-v2',motion[0] if motion else None,scan,local_policy(config),plain(config.data['sapiensid']['execution']),sorted(roots),face_roots,local,banks,
                    shot_map[0] if shot_map else None])
