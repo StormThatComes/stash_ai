@@ -103,7 +103,7 @@ def body_origin(db, record, owner, grouping):
     return 'strict' if direct else 'historical'
 
 
-def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold=None):
+def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold=None, owners=None):
     """Bound even a single massive veto. Count distinct scan/cue endpoints, not votes from aliases."""
     import numpy as np
     if not all(sides) or len(sides[0])*len(sides[1]) > budget:
@@ -111,13 +111,21 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
     from .isolated_face_veto import Support
     from .independent_evidence import unit
     support = Support(match_threshold)
-    def rows(side):
-        for i, origin in side.items():
-            r = db.execute('SELECT o.dimensions,o.embedding,o.scan,o.cue,o.seconds,o.quality,s.scene FROM observations o '
-                           'JOIN scans s ON s.id=o.scan WHERE o.id=?', (i,)).fetchone()
+    from .scan_heads import predicate
+    def rows(index):
+        for i, origin in sides[index].items():
+            r = db.execute('SELECT o.dimensions,o.embedding,o.scan,o.cue,o.seconds,o.quality,s.scene,'
+                           's.status,o.rejected,m.person,('+predicate()+') AS active FROM observations o '
+                           'JOIN scans s ON s.id=o.scan LEFT JOIN members m ON m.observation=o.id WHERE o.id=?', (i,)).fetchone()
             if r:
                 keys = (('cue',r['scan'],r['cue']), ('time',r['scan'],r['seconds']), ('crop',unit(r)))
-                yield vector(r), (r['scan'], r['cue']), dict(id=obs(i), origin=origin, scene=r['scene'], cue=r['cue']), keys
+                witness = dict(id=obs(i), origin=origin, scene=r['scene'], cue=r['cue'])
+                if owners is not None:
+                    witness['source_state'] = ('inactive_scan' if not r['active'] or r['status']!='complete'
+                        else 'missing_owner' if not r['person'] else 'different_owner' if r['person']!=owners[index]
+                        else 'rejected' if r['rejected'] else 'current')
+                    witness['current_owner'] = person(r['person'])
+                yield vector(r), (r['scan'], r['cue']), witness, keys
     worst, count, seen = None, 0, (set(), set())
     from collections import Counter
     measured = 0
@@ -133,9 +141,9 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
     if min(map(len, sides)) > 1024:
         return dict(complete=False, reason='witness_limit')
     flip = len(sides[0]) < len(sides[1])
-    right = list(rows(sides[0 if flip else 1]))
+    right = list(rows(0 if flip else 1))
     allowed = {b['id'] for _,_,b,_ in right if not excluded(1-int(flip),b)}
-    for x, first, a, ax in rows(sides[1 if flip else 0]):
+    for x, first, a, ax in rows(1 if flip else 0):
         keep = not excluded(int(flip),a)
         check_cancelled()
         for y, second, b, by in right:

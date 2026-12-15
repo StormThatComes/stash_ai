@@ -149,7 +149,15 @@ def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False,trace_mo
             components = groups
             membership = {p: i for i, group in enumerate(groups) for p in group}
             search.trace_modes = trace_modes and not compact
-            rivals,goal_rivals=search.nearest([membership,focus],pairs)
+            lanes = [membership, focus]
+            if search.trace_modes:
+                # The pair under review already vetoes itself. Keep every other
+                # owner, including other fragments of the same requested group.
+                lanes.append({owner:i for i,owner in enumerate(sorted(focus))})
+            rivals, goal_rivals, *review = search.nearest(lanes, pairs)
+            if review:
+                result['veto_rivals'] = review[0]
+                reserve(size(review[0]))
             result['nearest_competitors']=list(goal_rivals.values())
             for index,people in enumerate(components):
                 blockers=[];nearest=-1.;tightest=None

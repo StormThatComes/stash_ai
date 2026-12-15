@@ -74,7 +74,10 @@ def gap(db, expected, owner, identifier):
               'contract_mismatch' if not row['projection'] and row['other'] else
               'projection_missing' if not row['projection'] else
               'projection_unavailable' if row['projection']!='ready' else 'reference_admission')
-    return dict(reason=reason, scene=row['scene'])
+    from .fragmentation_records import person
+    return dict(reason=reason, scene=row['scene'], current_owner=person(row['person']),
+                owner_changed=row['person'] is not None and row['person'] != owner,
+                active=bool(row['active'] and row['status']=='complete'))
 
 
 def modes(rows, settings):
