@@ -46,6 +46,36 @@ def test_production_rebuild_creates_faceless_identity_and_reuses_label(tmp_path)
         assert state.connection.execute('SELECT COUNT(*) FROM members').fetchone()[0]==0
 
 
+def test_rebuild_stages_unlinked_face_veto(tmp_path):
+    from tests.helpers.recognition import FACE
+    from tests.test_recognition_crowded_tracks import pose
+
+    config = configuration(tmp_path)
+    config.data['clustering']['max_anchor_pose_deviation'] = None
+    config.data['sapiensid']['identities']['attach_min_support'] = 1
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        item, (seed, conflict, control) = scene(db, config)
+        db.execute("INSERT INTO people VALUES ('owner','scope','ns',1,NULL,'token')")
+        for cue, face in enumerate(('seed', 'unlinked')):
+            db.execute("INSERT INTO observations VALUES (?,?,?,?,'vtt',?,?,'{}',NULL,2,?,NULL)",
+                       (face, item['scan'], cue, cue, encoded(FACE.box), encoded(FACE.row),
+                        np.asarray([1, 0], dtype='<f4').tobytes()))
+            db.execute("INSERT INTO members VALUES (?,'owner')", (face,))
+        db.execute("UPDATE body_observations SET face='seed' WHERE id=?", (seed,))
+        other = pose(190)
+        other['keypoints'][:2] = [[191, 15], [194, 11]]
+        db.execute('UPDATE body_observations SET geometry=? WHERE id=?', (encoded(other), conflict))
+        db.commit()
+
+        rebuild(state, [item], config, {item['scan']: []})
+
+        row = db.execute('SELECT person,status,proof FROM body_members WHERE observation=?', (conflict,)).fetchone()
+        assert row['person'] is None and row['status'] == 'withheld'
+        assert json.loads(row['proof'])['claim_review'] == 'unlinked_face_head_mismatch'
+        assert db.execute('SELECT person FROM body_members WHERE observation=?', (control,)).fetchone()[0] == 'owner'
+
+
 def test_copresent_people_do_not_join_and_provisional_not_published(tmp_path):
     c=configuration(tmp_path)
     with FaceDatabase(c.database) as state:

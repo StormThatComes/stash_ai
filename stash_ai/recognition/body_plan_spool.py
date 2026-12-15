@@ -16,7 +16,11 @@ class Plans:
     def append(self,plan):
         scan,rows,decisions=plan
         ids = encoded([r['id'] for r in rows])
-        value = encoded([dict(scan), decisions])
+        # Replay needs only scan identity. Planning inputs such as unlinked
+        # face detections have already been evaluated and are not JSON data.
+        keys = scan.keys()
+        identity = {key: scan[key] for key in ('id', 'scene', 'scope', 'namespace') if key in keys}
+        value = encoded([identity, decisions])
         charge = len(ids.encode()) + len(value.encode())
         if charge+len(rows)*128>self.limit:
             raise ResourceLimit('One person scene plan exceeds sapiensid.execution.plan_bytes.')
