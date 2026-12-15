@@ -198,9 +198,9 @@ def decision(row, payload, expected, *, body):
                     result[field]['attachment_review'] = dict(reason=code(check.get('reason')),
                         **numbers(check, ('eligible','contact_limit','head_limit','head_points','head_error',
                             'probe_count','inside_count','anatomy_min','anatomy_support','corridor_min',
-                            'corridor_support','gap_limit','max_gap','strong_gap_geometry')))
-                if item.get('attachment') == 'geometry_and_mask':
-                    result[field]['attachment'] = 'geometry_and_mask'
+                            'corridor_support','gap_limit','max_gap','strong_gap_geometry','head_mask_connected')))
+                if item.get('attachment') in ('geometry_and_mask','exclusive_head_connected_mask'):
+                    result[field]['attachment'] = item['attachment']
             for name in ('same_frame', 'crowding', 'temporal'):
                 if isinstance(item.get(name), dict):
                     result[field][name] = comparison(item[name])
