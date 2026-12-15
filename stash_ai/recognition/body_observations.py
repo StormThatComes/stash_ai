@@ -106,7 +106,7 @@ def compatible_contracts(config):
             current.extend((prior, *_previous_contracts(config)))
             config = old
     current.extend(_previous_contracts(config))
-    for version in ('contact-head-ownership-v17', 'contact-head-ownership-v16', 'contact-head-ownership-v15', 'contact-head-ownership-v14', 'contact-head-ownership-v13', 'contact-head-ownership-v12', 'contact-head-ownership-v11', 'contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
+    for version in ('contact-head-ownership-v18', 'contact-head-ownership-v17', 'contact-head-ownership-v16', 'contact-head-ownership-v15', 'contact-head-ownership-v14', 'contact-head-ownership-v13', 'contact-head-ownership-v12', 'contact-head-ownership-v11', 'contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
         with previous_version(version):
             current.extend((contract(config), *_previous_contracts(config)))
     return list(dict.fromkeys(current))

@@ -86,3 +86,44 @@ def test_mask_gap_is_audited_without_inheriting_the_wider_peer_limit():
     assert not eligible(check)
     upper['peers'][0]['face_fraction']=.005
     assert eligible(check)
+
+
+def test_exclusive_head_with_missing_shoulders_needs_connected_body_and_clear_peers():
+    from stash_ai.recognition.contact_attachment import assessment
+    from tests.test_recognition_contact_upper_body import get_mask
+    face, own, peer = paired_scene(hips=True)
+    own['keypoints'][0] = [81.,100.]
+    own['keypoints'][5:7] = [[-1.,-1.]] * 2
+
+    def assess():
+        local = measure(face,own,[own,peer],face_id='f',faces=[face])
+        assert not local['confirmed']
+        return dict(same_frame=local, temporal=dict(reason='insufficient_torso_points'))
+
+    check = assess()
+    assert assessment(check)['reason'] == 'exclusive_head_connected_mask'
+    d = {1:dict(person=None, status='withheld',reason='unconfirmed_contact_face')}
+    attach([dict(id=1,scan=1,cue=1,face_person='a')], d, {1:check}, {'a':'p'})
+    assert d[1]['reference_scope'] == 'none' and d[1]['role'] == 'auxiliary'
+    for k in ('competing_head', 'competing_face'):
+        bad = deepcopy(check)
+        upper = bad['same_frame']['upper_body']
+        if k == 'competing_face':
+            upper[k] = {'face_index':2}
+        else:
+            upper['peers'][0][k] = True
+        assert not eligible(bad)
+    mask = get_mask(own)
+    mask[123:126,:] = False
+    set_mask(own,mask)
+    assert not eligible(assess())
+
+
+def test_separate_head_failures_keep_their_reason():
+    from stash_ai.recognition.contact_attachment import assessment
+    for changes, reason in [(dict(head_error=.12),'head_error_limit'),
+                            (dict(head_points=[0]),'insufficient_head_points'),
+                            (dict(head_error=None),'head_error_unavailable')]:
+        check = evidence((76,96))
+        check['same_frame']['upper_body'].update(changes)
+        assert assessment(check)['reason'] == reason

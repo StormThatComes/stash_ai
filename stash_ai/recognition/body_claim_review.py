@@ -2,17 +2,35 @@
 from .body_attempts import transition
 
 
-def aligned(check):
+def alignment_failure(check):
     local = check.get('same_frame', {})
     upper = local.get('upper_body', {})
     tests = upper.get('checks', {})
+    if check.get('temporal', {}).get('reason') == 'temporal_identity_conflict':
+        return 'temporal_identity_conflict'
+    if any(v.get('competing_face') for v in (local, upper)) or tests.get('faces') == 'competing_face_claim':
+        return 'competing_face_claim'
+    if any(p.get('competing_head') for v in (local, upper) for p in v.get('peers', ())):
+        return 'competing_pose_head'
+    if tests.get('mask') == 'mask_conflict':
+        return 'mask_conflict'
+    if tests.get('head') == 'head_landmark_mismatch':
+        return 'head_landmark_mismatch'
+    if len(set(upper.get('head_points', ()))) < 2:
+        return 'insufficient_head_points'
+    if tests.get('head') != 'confirmed':
+        return 'head_not_confirmed'
+    if tests.get('faces') != 'confirmed':
+        return 'face_competition_unknown'
     error = upper.get('head_error')
-    return (check.get('temporal', {}).get('reason') != 'temporal_identity_conflict'
-            and tests.get('head') == tests.get('faces') == 'confirmed'
-            and tests.get('mask') != 'mask_conflict'
-            and len(set(upper.get('head_points', ()))) >= 2
-            and error is not None and error <= .10
-            and not any(p.get('competing_head') for v in (local, upper) for p in v.get('peers', ())))
+    if error is None:
+        return 'head_error_unavailable'
+    if not 0 <= error <= .10:
+        return 'head_error_limit'
+
+
+def aligned(check):
+    return alignment_failure(check) is None
 
 
 def review(rows, decisions, checks, roots, graph):

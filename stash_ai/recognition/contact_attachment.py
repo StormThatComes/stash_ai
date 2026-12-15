@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from .body_attempts import transition
-from .body_claim_review import aligned
+from .body_claim_review import alignment_failure
 
 
 def assessment(check):
@@ -25,10 +25,18 @@ def assessment(check):
     def rejected(reason):
         return dict(info, reason=reason)
 
-    if temporal == 'temporal_identity_conflict':
-        return rejected('temporal_identity_conflict')
-    if not aligned(check):
-        return rejected('head_or_face_not_exclusive')
+    if failure := alignment_failure(check):
+        return rejected(failure)
+    if tests.get('shoulders') == 'insufficient_shoulder_points':
+        info['head_mask_connected'] = upper.get('head_mask_connected') is True
+        if not (info['head_mask_connected'] and info['head_points'] == 3 and info['head_error'] <= .08
+                and upper.get('mask_available') and tests.get('mask') == 'geometry_unavailable'
+                and local.get('reason') == 'insufficient_shoulder_points'
+                and local.get('full_body_reason') == 'insufficient_torso_points'
+                and upper.get('peers') and all(p.get('reason') in ('separated_peer_box','peer_mask_clear')
+                                               for p in peers)):
+            return rejected('missing_shoulder_support')
+        return dict(info, eligible=True, reason='exclusive_head_connected_mask')
     if tests.get('shoulders') != 'confirmed':
         return rejected('shoulders_not_confirmed')
     if local.get('reason') not in ('peer_mask_contact', 'mask_upper_body_gap', 'disconnected_head_shoulder'):
@@ -92,4 +100,4 @@ def attach(rows, decisions, checks, roots):
         transition(d, person=address[-1], status='accepted', role='auxiliary',
                    reason='contact_face_attachment', reference_scope='none')
         d.pop('track_blocker', None)
-        checks[key]['attachment'] = 'geometry_and_mask'
+        checks[key]['attachment'] = checks[key]['attachment_review']['reason']

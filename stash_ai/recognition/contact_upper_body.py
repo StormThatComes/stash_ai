@@ -248,6 +248,23 @@ def _distinct_pairs(aligned):
                for i, a in enumerate(aligned) for b in aligned[i+1:])
 
 
+def _head_connection(person, mask, points, landmarks, scale):
+    """Require the measured head and a distant limb or hip on the same foreground."""
+    import cv2
+    probes = [points[k] for k in (0, 1, 2)] + list(landmarks)
+    if not all(_membership(person, mask, probes)):
+        return False
+    remote = [points[k] for k in (7, 8, 11, 12) if k in points and math.dist(points[k], points[0]) >= scale]
+    if not remote:
+        return False
+    left, top = person['bounds'][:2]
+    _, components = cv2.connectedComponents(np.asarray(mask, dtype=np.uint8), connectivity=8)
+    def label(point):
+        return components[int(point[1] - top), int(point[0] - left)]
+    target = label(points[0])
+    return bool(target and all(label(p) == target for p in probes) and any(label(p) == target for p in remote))
+
+
 def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMITS['head_error'],
             full_body_reason=None):
     points = pose_points(person)
@@ -326,6 +343,14 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
                 support = sum(inside)/len(inside)
                 result['face_landmark_mask_support'] = support
                 checks['face_landmark_mask'] = 'confirmed' if support == 1. else 'face_landmarks_outside_mask'
+    # Retain this evidence only for the final non-training attachment check.
+    # Do not mark the original torso or shoulder geometry as confirmed.
+    if (checks['shoulders'] == 'insufficient_shoulder_points' and not shoulders
+            and own_mask is not None and checks['mask'] == 'geometry_unavailable'
+            and indices == [0,1,2] and error is not None and error <= .08
+            and landmarks is not None and len(landmarks) == 5 and _distinct_pairs(aligned)
+            and any(other is face for other in faces)):
+        result['head_mask_connected'] = _head_connection(person, own_mask[0], points, landmarks, scale)
     rival = competing_face(face, faces, points, error, head_error, profile=not independent)
     checks['faces'] = 'competing_face_claim' if rival is not None else 'confirmed'
     if rival is not None:
