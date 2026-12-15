@@ -203,11 +203,31 @@ def body(image, mask=None, encoder_mask=None, resize=BodyResize(), *, points=Non
     import torch
     from .sapiensid_v1 import quality_input
     from .sharpness_preview import body_recipe
-    gray, valid = body_input(image, mask, encoder_mask, resize, quality_input)
-    value = records(batch(gray[None], valid[None], torch).tolist(), diagnostics=True)[0]
-    pixels, support = gray.numpy(), valid.numpy()
-    preview = body_recipe(pixels, support, mask is not None, encoder_mask is not None, resize)
-    evidence = _body_edges(image, mask, encoder_mask, resize, pixels, support, preview)
+    from .profiling import pipeline_timing
+    from .body_quality_cache import parts
+
+    prepared = None
+    def inputs():
+        nonlocal prepared
+        if prepared is None:
+            with pipeline_timing('body_quality_prepare'):
+                prepared = body_input(image, mask, encoder_mask, resize, quality_input)
+        return prepared
+
+    def blur():
+        gray, valid = inputs()
+        with pipeline_timing('body_quality_detail'):
+            return records(batch(gray[None], valid[None], torch).tolist(), diagnostics=True)[0]
+
+    def edges():
+        gray, valid = inputs()
+        with pipeline_timing('body_quality_edges'):
+            pixels, support = gray.numpy(), valid.numpy()
+            preview = body_recipe(pixels, support, mask is not None, encoder_mask is not None, resize)
+            evidence = _body_edges(image, mask, encoder_mask, resize, pixels, support, preview)
+            return evidence, preview
+
+    value, (evidence, preview) = parts(image, mask, encoder_mask, resize, blur, edges)
     return dict(value, sharpness_preview=preview, body_edge_width=evidence,
                 sharpness_space=SPACE, sharpness_input_size=[384, 384],
                 sharpness_source_size=list(image.size), sharpness_scale=384/resize.square_side(*image.size))

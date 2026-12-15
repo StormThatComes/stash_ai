@@ -5,6 +5,29 @@ from stash_ai.recognition.resource_errors import ResourceLimit
 from tests.test_recognition_compute import configured
 
 
+def test_parallel_bulk_insert_leaves_scratch_for_other_trials(tmp_path, monkeypatch):
+    from contextlib import closing
+    from types import SimpleNamespace
+    from stash_ai.recognition import solver_execution
+    from stash_ai.recognition.scratch_ledger import reserve
+
+    mib = 1024**2
+    limit = 256*mib
+    config = configured(rebuild_scratch_directory=str(tmp_path), rebuild_scratch_bytes=limit)
+    monkeypatch.setenv('RECOGNITION_WORK_ROOT', str(tmp_path))
+    monkeypatch.setattr(scratch_space.shutil, 'disk_usage', lambda path: SimpleNamespace(free=1024*mib))
+    # Seven peers hold their shares. A tiny INSERT SELECT must still fit in the eighth.
+    reserve('peers', 7*limit//8, limit)
+    with solver_execution.scope(SimpleNamespace(trials=8)), scratch_space.scope(config) as budget:
+        with closing(scratch_space.connect()) as db:
+            db.execute('CREATE TABLE samples(value INTEGER)')
+            db.execute('INSERT INTO samples SELECT 1')
+            assert db.execute('SELECT value FROM samples').fetchall() == [(1,)]
+            assert budget.peak <= limit//8
+            assert budget.used == 2*db.page*db.execute('PRAGMA page_count').fetchone()[0]
+        assert budget.used == 0
+
+
 def test_files_and_databases_share_capacity_and_cleanup(tmp_path):
     config=configured(rebuild_scratch_directory=str(tmp_path),rebuild_scratch_bytes=32*1024**2)
     with scratch_space.scope(config) as budget:

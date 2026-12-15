@@ -263,7 +263,11 @@ def pipeline_scope(enabled, *, cuda_sample_every=0, sapiens_pose_batch_size=None
                                   'inference_person_detection_'))}
                     from .sapiens_pose_profile import TIMERS
                     host = {key:dict(state.stages[key]) for key in TIMERS if key in state.stages}
+                    workers = {key:dict(row) for key, row in state.worker_stages.items()
+                               if key.startswith('body_quality_')}
                 capture.inference_profile = dict(counts=counts, host_stages=host)
+                if workers:
+                    capture.inference_profile['body_quality_worker_stages'] = workers
                 if pose_report:
                     capture.inference_profile['sapiens_pose'] = capture.sapiens_pose.report(counts)
                 if state.cuda_sample_every:

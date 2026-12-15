@@ -24,7 +24,9 @@ def admission_overlap(quality):
 
 
 def cue_masks(people):
-    return {id(person): foreground_mask(person) for person in people}
+    from .profiling import pipeline_timing
+    with pipeline_timing('body_quality_cue_masks'):
+        return {id(person): foreground_mask(person) for person in people}
 
 
 def measure(person, people, *, report_above=None, masks=None):
