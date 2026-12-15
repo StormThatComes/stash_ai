@@ -49,18 +49,45 @@ def finalize(database, config, mapping, history):
     merged = {p for pair in db.execute('SELECT source,target FROM identity_merges') for p in pair}
     retry = {}
     proposals = []
+    from .subcomponent_review import Review, blocker
+    review = Review(db, mapping)
+
+    def rejected(people):
+        return blocker(db, config, people, local, protected, mapping)
+
+    def simulate(parent, plans, allowed, available):
+        # The planner already checks every eligible outsider. Only examine
+        # newly selected complete sets, without feeding them into proposals.
+        from .view_plan_review import alternatives
+        from .global_views import _cooccurs
+        from itertools import combinations
+        variants = alternatives(plans)
+        for plan in plans:
+            group = plan['people']
+            if group in allowed or not variants[group]['selected']:
+                continue
+            reason = rejected(set(group))
+            if not available:
+                reason = 'graph_incomplete'
+            if not reason and any(_cooccurs(db, a, b, config) for a,b in combinations(group, 2)):
+                reason = 'face_copresence'
+            review.note(plan, reason or 'passed_frozen_checks', simulated=True)
+
     for bank, policy in ((summaries, strict), (views, config)):
-        for decision in consolidation_plan(db, bank, policy):
+        tracing = policy is config and config.data['execution'].get('profile_rebuild', False)
+        for decision in consolidation_plan(db, bank, policy, trace=simulate if tracing else None,
+                                            review_rivals=tracing):
             people = set(decision['people'])
-            if decision['outcome'] == 'merge' and people <= local and not people.intersection(protected):
-                from itertools import combinations
-                if config.data['sapiensid']['identities']['enabled']:
-                    from .view_diagnostics import physical_overlap
-                    if any(physical_overlap(db, pair)=='distinct_or_unresolved' for pair in combinations(sorted(people), 2)):
-                        continue
+            if decision['outcome'] == 'merge':
+                reason = rejected(people)
+                if reason:
+                    review.note(decision, reason)
+                    continue
                 if decision['partition_strategy'] == 'complete_component':
                     if (people & (merged | auxiliary) or not all(p in original for p in people)
                             or not set.intersection(*(original[p] for p in people))):
+                        review.note(decision, 'existing_alias' if people & merged else
+                                    'auxiliary_member' if people & auxiliary else 'different_origin')
                         continue
                     retry.setdefault(decision['people'], []).append((bank, policy, decision))
                     continue
@@ -68,12 +95,15 @@ def finalize(database, config, mapping, history):
                     from itertools import combinations
                     from .global_views import _cooccurs
                     if any(_cooccurs(db, a, b, config) for a, b in combinations(sorted(people), 2)):
+                        review.note(decision, 'face_copresence')
                         continue
                 proposals.append((bank, policy, decision))
     for entries in retry.values():
         if len(entries) == 2:
             bank, policy, decision = entries[0]
             proposals.append((bank, policy, dict(decision, partition_strategy='post_alias_dual_confirmation')))
+        else:
+            review.note(entries[0][2], 'missing_dual_confirmation')
     # Different frozen routes must not claim overlapping incompatible repairs.
     conflicted = set()
     for _, _, left in proposals:
@@ -83,12 +113,20 @@ def finalize(database, config, mapping, history):
     applied = set()
     for bank, policy, decision in proposals:
         pair = decision['people']
-        if pair in applied or conflicted.intersection(pair):
+        if conflicted.intersection(pair):
+            review.note(decision, 'overlapping_proposals')
+            continue
+        if pair in applied:
             continue
         merge_views(database, bank, policy, matching_policy(config), plan=(decision,),
                     evidence_field='final_subcomponent_merge')
+        # merge_views may refuse the frozen plan if a current witness disappeared.
+        roots = {canonical(db, p) for p in pair}
+        if len(roots) != 1:
+            review.note(decision, 'commit_evidence_failed')
+            continue
         applied.add(pair)
-        target = canonical(db, pair[0])
+        target = roots.pop()
         # Binding already selected stable labels. Keep the oldest real label,
         # using the deterministic replay order only for newly born identities.
         def age(person):
@@ -97,4 +135,5 @@ def finalize(database, config, mapping, history):
                 'SELECT created FROM people WHERE id=?', (person,)).fetchone()[0], mapping[person])
         survivor = min(pair, key=age)
         mapping[target] = mapping[survivor]
+    review.save()
     return bool(applied)
