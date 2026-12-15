@@ -50,7 +50,7 @@ def local_policy(config):
     from .clustering import matching_policy
     identities = config.data['sapiensid']['identities']
     inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config),
-              identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1']
+              identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1', 'singleton-rival-proof-v1']
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
@@ -521,7 +521,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             proof = decisions[row['id']]
             proof['failed_checks'] = failures(proof)
             if rival is not None:
-                proof['rival_evidence'] = frozen.rival_modes[rival]
+                proof['rival_evidence'] = frozen.rival_proof(proof, ranked)
             cue_choices[row['id']] = ranked
             if not good and anchor(row,settings):
                 borderline.append(row)

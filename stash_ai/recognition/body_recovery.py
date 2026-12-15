@@ -68,7 +68,7 @@ def recover(database,selected,config):
                     proof.get('reason') in reasons and not anchor(row,settings) or
                     proof.get('reason') in ambiguous and competition_changed(proof)):
                 queries.append(row)
-        from .merged_rivals import resolved, original_anchor
+        from .merged_rivals import resolved, original_anchor, margin_attempt
         from functools import lru_cache
 
         @lru_cache(maxsize=256)
@@ -86,8 +86,8 @@ def recover(database,selected,config):
         # A weak rival remains a veto until an actual merge joins both owners.
         ties, sources, recovered = {}, set(), {}
         for query in queries:
-            proof = decisions[query['id']]
-            if proof.get('failed_checks') == ['margin']:
+            proof = margin_attempt(decisions[query['id']])
+            if proof:
                 owner = resolved(proof, root)
                 if owner is not None:
                     ties[query['id']] = owner
@@ -121,7 +121,7 @@ def recover(database,selected,config):
                 continue
             rooted_owner = prior.get('open_face_root', {}).get('owner')
             target = ties.get(row['id'])
-            if prior.get('failed_checks') == ['margin'] and target is None:
+            if margin_attempt(prior) and target is None:
                 continue
             current = joined_modes if target is not None else modes
             ranking = current.rank(row,guard)

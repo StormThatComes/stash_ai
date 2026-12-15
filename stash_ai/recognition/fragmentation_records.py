@@ -140,7 +140,12 @@ def comparison(record):
             result[field] = obs(record[field])
     if isinstance(rival := record.get('rival_evidence'), dict):
         result['rival_evidence'] = numbers(rival, ('score','minimum','independent_support','admissible',
-                                                    'owner_admissible','copresent'))
+                                                    'owner_admissible','copresent','witness_cue',
+                                                    'runner_without_mode','margin_without_mode','would_pass_margin'))
+        if isinstance(rival.get('witness'), str):
+            result['rival_evidence'].update(witness=obs(rival['witness']),
+                witness_quality=numbers(rival.get('witness_quality', {}), (
+                    'width','height','keypoints','overlap','sharpness','detected_people')))
     votes = record.get('query_votes')
     if isinstance(votes, dict):
         result['query_votes'] = dict(numbers(votes, ('independent_support', 'minimum_query_support', 'duplicate_count')),
