@@ -74,6 +74,9 @@ class Decoder:
         if target is not None and not conflict and all(a[3] for a in assessments):
             from .rf_mask_lifecycle import alternative
             state.trace[index].setdefault('first_rejection', assessments[0][3])
+            weak = assessments[0][4].get('recovery_check')
+            if weak:
+                state.trace[index].setdefault('recovery_check', weak)
             other = alternative(state, index, target, positive, record)
             if other is not None:
                 self.pool = [other]
@@ -81,6 +84,21 @@ class Decoder:
                 count += extra
                 if any(a[3] is None for a in checks):
                     return candidates, checks, count
+            if weak and assessments[0][3] == 'weak_recovery_mask':
+                from .rf_mask_lifecycle import retry_weak
+                local_result = retry_weak(state, index, positive, record, weak)
+                if local_result:
+                    proposal, roi, retry = local_result
+                    self.pool = [proposal]
+                    candidates, checks, extra = select_instances(self, assess, positive, negative)
+                    count += extra
+                    if checks[0][3] is None:
+                        record['rf_roi'] = roi
+                        retry['result'] = 'matched'
+                        from .profiling import pipeline_count
+                        pipeline_count('rf_retry_weak_mask_matched')
+                        return candidates, checks, count
+                    retry.update(result='rejected', reason=checks[0][3])
         if (
             s['rf_sam_fallback']
             and 'rf_seed' not in record

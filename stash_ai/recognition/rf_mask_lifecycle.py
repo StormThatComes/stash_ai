@@ -40,4 +40,39 @@ def trace(details, foreground, kim):
                 fallback=bool(details.get('rf_sam')), replacement=target is not None and
                 chosen is not None and chosen!=target, mask_valid=bool(details.get('mask_valid')),
                 foreground=foreground is not None, attempts=details.get('mask_attempts',0),
-                first_rejection=pose.get('first_rejection'))
+                recovery_check=pose.get('recovery_check') or details.get('recovery_check'),
+                mask_score=details.get('mask_score'), first_rejection=pose.get('first_rejection'))
+
+
+def retry_weak(state, index, positive, record, check):
+    """Try a fresh local mask once. The caller must run the full validator again."""
+    from . import rf_instances
+    from .refinement_budget import budget
+    from .rf_workflow import isolated_mask_policy, extract
+    from .mask_cleanup import inside
+    from .profiling import pipeline_timing
+    policy = isolated_mask_policy(getattr(state.workflow, 'config', None))
+    trace = state.trace[index]
+    if (not policy or len(state.bounds) != 1 or 'local_retry' in trace or 'rf_seed' in record
+            or 'face_prompt' in record or record.get('temporal_prompts') or not check['foreign_clear']
+            or check['own'] < 2 or check['regions'] < 2 or not len(positive)):
+        return None
+    l, t, r, b = state.bounds[index]
+    if min(r-l, b-t) < policy[1]:
+        return None
+    roi = rf_instances.roi_for(state.bounds, state.size, state.settings['rf_roi_padding'])
+    if roi == [0, 0, *state.size]:
+        return None
+    retry = trace['local_retry'] = dict(kind='weak_mask', result='budget')
+    pipeline_count('rf_retry_weak_mask_eligible')
+    if not budget(state.image, state.settings).admit('rf_local', record=record):
+        return None
+    pipeline_count('rf_retry_weak_mask_jobs')
+    with pipeline_timing('rf_retry_weak_mask'):
+        pool = extract(state.workflow, state.image, roi)
+        matches, _ = rf_instances.match(state.bounds, pool, state.settings, evidence={index: positive})
+    proposal = matches.get(index)
+    if proposal is None or not inside(proposal.mask, positive).all():
+        retry['result'] = 'no_match'
+        return None
+    return proposal, roi, retry
