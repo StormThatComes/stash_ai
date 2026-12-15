@@ -43,6 +43,7 @@ class FrozenSeeds:
     def rank(self,row,guard):
         from .body_identity import copresent
         self.rival_modes = {}
+        self.singleton_modes = {}
         settings=self.settings;ranked=[]
         for person,modes in self.modes.items():
             allowed=not copresent([row],self.seeds[person]) and guard.allows(row,self.seeds[person],person)
@@ -72,8 +73,29 @@ class FrozenSeeds:
             self.rival_modes[person] = dict(score=best[0], minimum=best[1],
                 independent_support=self.support[id(best[3])], admissible=bool(best[4]),
                 owner_admissible=bool(chosen[4]), copresent=False)
+            if len(best[3]) == 1:
+                self.singleton_modes[person] = (best[3][0], max(
+                    (c[0] for c in choices if c is not best), default=-1.))
             ranked.append((*chosen,best[0]))
         return sorted(ranked,key=lambda c:(-c[0],c[2]))
+
+
+    def rival_proof(self, proof, ranked):
+        """Report a leave-one-mode-out score without changing the actual winner."""
+        from .body_identity import quality
+        rival = proof['rival']
+        evidence = self.rival_modes[rival].copy()
+        if rival in self.singleton_modes and proof['failed_checks'] == ['margin']:
+            witness, alternate = self.singleton_modes[rival]
+            q = quality(witness)
+            runner = max([alternate] + [e[5] for e in ranked if e[2] not in (proof['query_owner'], rival)])
+            delta = proof['score'] - runner
+            evidence.update(witness=witness['id'], witness_cue=witness['cue'],
+                            witness_quality={k:q[k] for k in ('width', 'height', 'keypoints', 'overlap',
+                                                             'sharpness', 'detected_people') if k in q},
+                            runner_without_mode=runner, margin_without_mode=delta,
+                            would_pass_margin=delta >= proof['required_margin'])
+        return evidence
 
 
 def paired_order(rows, settings, scores, guard):

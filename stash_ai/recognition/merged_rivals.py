@@ -1,6 +1,16 @@
 """Re-evaluate a former bank tie only after a real identity alias is present."""
 
 
+def margin_attempt(proof):
+    """The latest bank comparison is authoritative. Never search past a later failure."""
+    bank = 'ambiguous_or_insufficient_face_body_bank'
+    if proof.get('reason') == 'anonymous_body_track':
+        proof = next((p for p in reversed(proof.get('previous_attempts', ()))
+                      if p.get('reason') == bank), {})
+    if proof.get('reason') == bank and proof.get('failed_checks') == ['margin']:
+        return proof
+
+
 def resolved(proof, canonical):
     if (proof.get('reason') != 'ambiguous_or_insufficient_face_body_bank'
             or proof.get('failed_checks') != ['margin']):
