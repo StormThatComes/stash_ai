@@ -149,7 +149,7 @@ class Comparisons:
                                            reason='strict_references_unavailable')
                 continue
             result = self.optional(name, lambda: report(db, config, scope, namespace, focus=focus,
-                **({'trace_modes': True} if name == 'body_global' else {})))
+                trace_modes=True))
             if not result.get('enabled'):
                 if self.coverage[name]['complete']:
                     self.coverage[name] = dict(enabled=False)
@@ -179,10 +179,12 @@ class Comparisons:
                             self.coverage.pop('veto_sources')
                         sides = [{r['id']: audit.body_origin(db,r,p,clustering)
                                   for r in banks.get(p, {}).get('faces', ())} for p in (a, b)]
+                    from .isolated_face_veto import competition
+                    item['veto_review'] = competition(result, pair, row)
                     item['face_veto'] = audit.veto(db, sides if a < b else sides[::-1],
                                                     hybrid['face_floor'], self.veto_remaining,
                                                     match_threshold=config.data['recognition']['match_threshold'],
-                                                    restrictions_by_side=[excluded[focus[p]] for p in pair])
+                                                    restrictions_by_side=[excluded[focus[p]] for p in pair], owners=pair)
                     self.veto_remaining -= item['face_veto'].get('comparisons', 0)
                 if name == 'body_global':
                     policy = config.data['sapiensid']['global_matching']
@@ -321,6 +323,9 @@ class Comparisons:
                                    result.get('strict_core', {}).get('body_overlap')=='distinct_or_unresolved'),
                     protected=bool(self.split_ids.intersection(result['people'])),
                     control=relation == 'different_group_control')
+                if candidate['single_veto_trials']:
+                    from .isolated_face_veto import replay
+                    replay(self.db, (a,b), candidate)
         core = result.get('strict_core', {})
         if common and 'mean' in core:
             pair = dict(cross_mean=core['mean'], cross_minimum=core['minimum'], co_present_observed=core['cooccurring'])

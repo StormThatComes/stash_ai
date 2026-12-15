@@ -56,3 +56,59 @@ def simulate(route, proof, *, copresent=False, protected=False, control=False):
                            blockers=sorted(blockers), eligible_for_replay=not blockers,
                            requires_replay=['history_protection','current_mapping','competing_owners']))
     return trials
+
+
+def competition(result, pair, row):
+    """Project the strongest remaining competition without exporting owner IDs."""
+    from .fragmentation_records import person
+    measurement = result.get('veto_rivals')
+    rivals = [(r['score'], p, r['rival']) for p in pair if (r := (measurement or {}).get(p))]
+    info = dict(measured=measurement is not None and row['blockers'] == ['face_contradiction'],
+                missing_sources=sum(len(side) for side in row.get('missing_original_cores', ())),
+                recovered_sources=sum(len(side) for side in row.get('recovered_vetoes', ())),
+                incomplete_history=bool(result.get('incomplete_reference_scenes')
+                                        or result.get('incompatible_body_reference_scenes')))
+    if rivals:
+        score, owner, rival = max(rivals)
+        info.update(score=score, owner=person(owner), rival=person(rival))
+    return info
+
+
+def replay(db, pair, candidate):
+    """Counterfactual on frozen banks only. Never remove an actual guard or change a plan."""
+    from .fragmentation_records import person
+    from .identity_merges import canonical
+    from .view_diagnostics import physical_overlap
+    check = candidate['veto_review']
+    mapping = [canonical(db, p) for p in pair]
+    inside = candidate.get('score', candidate.get('body', {}).get('mean'))
+    margin = candidate['ambiguity_margin']
+    gap = inside - check['score'] if check['measured'] and inside is not None and 'score' in check else None
+    blocked = set()
+    if not check['measured'] or inside is None:
+        blocked.add('competition_unmeasured')
+    elif gap is not None and gap < margin:
+        blocked.add('competing_owner')
+    if check['missing_sources'] or check['incomplete_history']:
+        blocked.add('incomplete_history')
+    if list(pair) != mapping or len(set(mapping)) != 2:
+        blocked.add('owner_redirected')
+    if physical_overlap(db,pair) == 'distinct_or_unresolved':
+        blocked.add('copresence')
+    if any(db.execute("SELECT 1 FROM identity_merges WHERE (target=? OR source=?) AND status='pending' LIMIT 1",
+                      (p,p)).fetchone() for p in pair):
+        blocked.add('pending_history')
+    check.update(current_mapping=list(map(person,mapping)), gap=gap, required_margin=margin)
+    endpoints = candidate['face_veto']['weakest']['witnesses']
+    for trial in candidate['single_veto_trials']:
+        omitted = endpoints[trial['side']]
+        reasons = blocked.union(trial['blockers'])
+        state = omitted.get('source_state')
+        if state != 'current':
+            reasons.add('source_' + (state or 'unknown'))
+        if omitted['origin'] == 'historical':
+            reasons.add('historical_guard')
+        # A current contradiction remains a live veto even when omitting it
+        # would pass all simulated tests. No result authorizes publication.
+        trial['frozen_replay'] = dict(blockers=sorted(reasons), passes=not reasons,
+            source=state, current_contradiction=state=='current', diagnostic_only=True)

@@ -57,3 +57,49 @@ def test_measured_outlier_is_report_only_and_controls_stay_protected(tmp_path):
         assert control['passes_evidence_checks'] and not control['eligible_for_replay']
         assert control['blockers'] == ['different_group_control']
         assert veto(db, sides, 0., 9)['violations'] == 3
+
+
+def test_replay_preserves_history_and_competition_without_changing_live_veto(tmp_path):
+    from stash_ai.recognition.database import FaceDatabase
+    from stash_ai.recognition.isolated_face_veto import competition, replay
+    from tests.test_recognition_merge_report import seeded
+
+    config, people = seeded(tmp_path, [[1.,0.], [1.,0.]])
+    pair = tuple(people)
+    blocker = ['face_contradiction']
+    row = dict(blockers=blocker, missing_original_cores=[[],[]])
+    rivals = {people[0]:dict(rival='outside',score=.89)}
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        before = db.total_changes
+        def run(score, origin='strict', source='current'):
+            review = competition(dict(veto_rivals=rivals),pair,row)
+            candidate = dict(score=score,ambiguity_margin=.02,veto_review=review,
+                blockers=blocker, single_veto_trials=[dict(side=0,blockers=[])],
+                face_veto=dict(weakest=dict(witnesses=[dict(origin=origin,source_state=source)])))
+            replay(db,pair,candidate)
+            assert candidate['blockers']==['face_contradiction']
+            assert 'outside' not in str(review)
+            return candidate['single_veto_trials'][0]['frozen_replay']
+        assert run(.90)['blockers'] == ['competing_owner']
+        assert run(.95)['passes'] and run(.95)['diagnostic_only']
+        assert run(.95, 'historical')['blockers'] == ['historical_guard']
+        assert run(.95, source='different_owner')['blockers'] == ['source_different_owner']
+        row['missing_original_cores'] = [['missing'],[]]
+        assert run(.95)['blockers'] == ['incomplete_history']
+        assert db.total_changes == before
+
+
+def test_veto_competition_includes_outsiders_without_changing_hybrid_plan(monkeypatch):
+    from types import SimpleNamespace
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.hybrid_evidence import plan
+    from tests.test_recognition_hybrid_evidence import identity
+    monkeypatch.setattr('stash_ai.recognition.global_views._cooccurs',lambda *a:False)
+    cfg = SimpleNamespace(data=defaults())
+    bank = [identity('a'),identity('b',2),identity('other',.1)]
+    before = plan(None,cfg,bank,focus=['a','b'])
+    after = plan(None,cfg,bank,focus=['a','b'],trace_modes=True)
+    rivals = after.pop('veto_rivals')
+    assert before == after
+    assert rivals['a']['rival'] == 'other'

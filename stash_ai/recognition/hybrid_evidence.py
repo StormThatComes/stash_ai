@@ -182,7 +182,7 @@ def pair(left,right,settings,*,copresent=False,reflection_threshold=1.):
         thresholds=dict(settings),cooccurring=copresent)
 
 
-def plan(db,config,identities,*,focus=None,compact=False):
+def plan(db,config,identities,*,focus=None,compact=False,trace_modes=False):
     """Complete frozen components; all outsiders remain competitors.
 
     Candidate nomination accepts either face or person similarity. Exact paired
@@ -270,7 +270,14 @@ def plan(db,config,identities,*,focus=None,compact=False):
               for p,d in eligible.items()}
     from .hybrid_modes import RivalBounds
     bounds=RivalBounds(min(limits['reference_bytes']//32,8*1024**2))
-    with tracking(lookup.pairs(incident=set(eligible)),'Check hybrid competitors',unit='nominated pair') as comparisons:
+    # Diagnostics inspect vetoed pairs as well as approved components. The
+    # positive graph and its ordinary competitor decisions remain unchanged.
+    review = {p for pair, proof in proofs.items() if proof['blockers']==['face_contradiction']
+              and all(i in focus for i in pair) for p in pair} if trace_modes and focus else set()
+    review_rivals = {}
+    if used + len(review)*512 > limits['plan_bytes']:
+        raise ResourceLimit('Hybrid veto review exceeds the plan budget.')
+    with tracking(lookup.pairs(incident=set(eligible) | review),'Check hybrid competitors',unit='nominated pair') as comparisons:
         for a,b,face_mean,person_mean in comparisons:
             # Known face contradiction is distinct from unknown body evidence.
             key=tuple(sorted((a,b)))
@@ -283,14 +290,19 @@ def plan(db,config,identities,*,focus=None,compact=False):
             from .hybrid_modes import competitor_score
             rivals=[(person,eligible[person]['nearest_rival']) for person,rival in ((a,b),(b,a))
                     if person in eligible and rival not in eligible[person]['people']]
-            if not rivals:continue
-            if all(known is not None for _,known in rivals) and owned[a].body_modes and owned[b].body_modes:
+            inspect = a in review or b in review
+            if not rivals and not inspect:continue
+            if not inspect and all(known is not None for _,known in rivals) and owned[a].body_modes and owned[b].body_modes:
                 upper=bounds.upper(owned[a],owned[b])
                 if upper is not None and all(internal[person]-upper>known['gap'] for person,known in rivals):continue
             score=competitor_score(owned[a],owned[b],person_mean)
             if score is None and face_mean is not None and face_mean>=face_threshold:score=1.
             if score is None:continue
             for person,rival in ((a,b),(b,a)):
+                if person in review:
+                    previous = review_rivals.get(person)
+                    if previous is None or (-score,rival) < (-previous['score'],previous['rival']):
+                        review_rivals[person] = dict(identity=person, rival=rival, score=score)
                 decision=eligible.get(person)
                 if decision is None or rival in decision['people']:continue
                 gap=internal[person]-score
@@ -303,16 +315,17 @@ def plan(db,config,identities,*,focus=None,compact=False):
         if nearest is not None and nearest['gap']<settings['ambiguity_margin']:
             decision.update(outcome='blocked',blockers=['competing_identity'])
     return dict(format=1,kind='hybrid_identity_plan',decisions=decisions,
+                **({'veto_rivals': review_rivals} if trace_modes else {}),
                 candidate_pairs=candidates,proof_bytes=used,comparison_block=64,
                 pairs=[] if compact else [v for (a,b),v in proofs.items() if focus is None or a in focus or b in focus],
                 identities=len(owned),enabled=config.data['sapiensid']['enabled'])
 
 
-def report(db,config,scope,namespace,*,focus=None,compact=False):
+def report(db,config,scope,namespace,*,focus=None,compact=False,trace_modes=False):
     if not config.data['sapiensid']['enabled']:
         return dict(enabled=False)
     from .incomplete_rivals import protect
-    return protect(db,scope,namespace,plan(db,config,catalogue(db,config,scope,namespace),focus=focus,compact=compact))
+    return protect(db,scope,namespace,plan(db,config,catalogue(db,config,scope,namespace),focus=focus,compact=compact,trace_modes=trace_modes))
 
 
 def catalogue(db, config, scope, namespace):
