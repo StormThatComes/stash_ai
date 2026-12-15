@@ -17,20 +17,41 @@ from .view_prototypes import confirmed_views, pose_view, pose_matches
 from .replay_addresses import address
 
 
-def contested_entry(db, row, ranked, settings):
-    if len(ranked) < 2:
+def contested_entry(db, row, ranked, settings, qualifying=None):
+    """A sole, just-above-threshold remote witness needs corroboration."""
+    if not ranked:
         return False
     score, owner, group, _ = ranked[0]
-    runner, rival = ranked[1][:2]
-    if (len(group.sample_ids) != 1 or runner < settings['match_threshold']
-            or score - runner >= 2 * settings['ambiguity_margin']):
+    if len(group.sample_ids) != 1:
+        return False
+    threshold, margin = settings['match_threshold'], settings['ambiguity_margin']
+    borderline = score < threshold + margin
+    close_rival = (len(ranked) > 1 and ranked[1][0] >= threshold
+                   and score - ranked[1][0] < 2 * margin)
+    if not borderline and not close_rival:
         return False
     from .reference_roles import strict_sql
+    rival = ranked[1][1] if close_rival else None
     local = {r[0] for r in db.execute(
         'SELECT DISTINCT m.person FROM observations o JOIN members m ON m.observation=o.id '
         'WHERE o.scan=? AND o.id!=? AND o.rejected IS NULL AND m.person IN (?,?) AND ' + strict_sql(),
         (row['scan'], row['id'], owner, rival))}
-    return rival in local and owner not in local
+    if owner in local:
+        return False
+    if rival in local:
+        return True
+    if not borderline:
+        return False
+    # Another independently matched view may have been collapsed by rank_person.
+    # Require distinct times AND pixels, never another query awaiting publication.
+    from .independent_evidence import count
+    ids = set((qualifying or {}).get(owner, ())) | set(group.sample_ids)
+    ids.discard(row['id'])
+    witnesses = list(db.execute(
+        'SELECT o.scan,o.seconds,o.quality FROM observations o '
+        'WHERE o.id IN (SELECT value FROM json_each(?)) AND o.rejected IS NULL',
+        (encoded(sorted(ids)),)))
+    return not any(w['scan'] == row['scan'] for w in witnesses) and count(witnesses) < 2
 
 
 def apply_auxiliary(database, selected, config, *, progress=None, reference_groups=None, reference_views=(),
@@ -88,6 +109,7 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
                 elif grouping['auxiliary_matching'] and groups:
                     query = cache.vector(row) if cache is not None else vector(row)
                     ranked = []
+                    qualifying = {}
                     for group, mean, low in contributions(
                             groups, query, frozen, len(groups),
                             settings['match_threshold'] - settings['ambiguity_margin'],
@@ -97,13 +119,15 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
                             ranking[group.identifier] = dict(owner=group.identifier, score=mean, minimum=low,
                                                              support=len(group.sample_ids))
                         if low >= grouping['cohesion_threshold']:
+                            if mean >= settings['match_threshold']:
+                                qualifying.setdefault(group.identifier, set()).update(group.sample_ids)
                             from .global_views import rank_person
                             rank_person(ranked, (mean, group.identifier, group, low))
                     scores = [entry[0] for entry in ranked[:2]]
                     if ranked and ranked[0][0] >= settings['match_threshold']:
                         if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < settings['ambiguity_margin']:
                             reason = 'auxiliary_ambiguous'
-                        elif contested_entry(db, row, ranked, settings):
+                        elif contested_entry(db, row, ranked, settings, qualifying):
                             reason = 'auxiliary_unconfirmed_entrant'
                         elif co_presence_allows(db, row, ranked[0][2], groups, query, config):
                             from .anchor_views import _competing_anchor
