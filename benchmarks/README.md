@@ -338,3 +338,13 @@ default uses the full head. Switching the projection isolates its cached results
 ```bash
 python -m benchmarks.benchmark_sapiens_head --config facial_recognition.yml --crop person1.png --crop person2.png --export coco17.pt
 ```
+
+### Replaying edited Builder plans
+
+Run `python -m benchmarks.compare_fragmentation before.zip after.zip --fixed-controls`.
+In addition to the original split tests, `frozen_builder` reports physical sample
+exclusions, scene exclusions and positive labels from the first archive. Only
+uniquely matched independent samples vote for an owner's baseline group.
+A missing assignment, a changed measurement or an owner with conflicting
+labels cannot prove a correction. Scene exclusions also inspect new claims.
+Keep the ZIPs and the resulting locations local.

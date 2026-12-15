@@ -1,0 +1,97 @@
+"""Replay frozen Builder labels through independently matched, unlabelled witnesses."""
+from collections import Counter, defaultdict
+from hashlib import sha256
+import json
+from zipfile import ZipFile
+
+from benchmarks.fixed_controls import location, samples
+
+
+def _index(path):
+    rows, counts = {}, Counter()
+    with ZipFile(path) as archive:
+        for row in samples(archive):
+            loc = location(row)
+            counts[loc] += 1
+            rows[row['id']] = loc, (row.get('quality') or {}).get('kim'), row.get('member')
+    return rows, counts
+
+
+def freeze_builder(path):
+    with ZipFile(path) as archive:
+        goals = json.loads(archive.read('goals.json'))
+    rows, counts = _index(path)
+    groups = {m['identity']: g['index'] for g in goals.get('groups', ())
+              for m in g['members'] + g.get('excluded_members', [])}
+    labels, held = [], set()
+    scenes = {(item['group'], item['scene']) for item in goals.get('scene_exclusions', ())}
+
+    def address(oid):
+        loc, kim, _ = rows.get(oid, (None, None, None))
+        return loc, kim, counts[loc]
+
+    for kind in ('observation_exclusions', 'positive_observations'):
+        for item in goals.get(kind, ()):
+            ids = item.get('physical_sample') or item['requested']
+            held.update(ids)
+            labels.append((kind, item['group'], item['scene'], [address(i) for i in ids]))
+    for group, scene in sorted(scenes):
+        # Also keep the offending samples: losing them is not proof of correction.
+        previous = [address(i) for i, (loc, _, owner) in rows.items()
+                    if loc and loc[0] == scene and groups.get(owner) == group]
+        labels.append(('scene_exclusions', group, scene, previous))
+    witnesses = [(groups[owner], address(i)) for i, (loc, _, owner) in rows.items()
+                 if i not in held and loc and owner in groups and (groups[owner], loc[0]) not in scenes]
+    return dict(labels=labels, witnesses=witnesses)
+
+
+def evaluate_builder(frozen, path):
+    rows, counts = _index(path)
+    current = {loc: (kim, owner) for loc, kim, owner in rows.values() if loc}
+    scenes = defaultdict(set)
+    for loc, _, owner in rows.values():
+        if loc and owner:
+            scenes[loc[0]].add(owner)
+
+    def match(address):
+        loc, kim, count = address
+        if not loc or loc not in current:
+            return None, 'missing'
+        if count != 1 or counts[loc] != 1:
+            return None, 'ambiguous'
+        measurement, owner = current[loc]
+        if kim is not None and kim != measurement:
+            return None, 'changed_measurement'
+        return (owner, None) if owner else (None, 'unassigned')
+
+    mapping = defaultdict(set)
+    for group, address in frozen['witnesses']:
+        owner, _ = match(address)
+        if owner:
+            mapping[owner].add(group)
+    controls, totals = [], defaultdict(Counter)
+    for kind, group, scene, addresses in frozen['labels']:
+        owners, flags = set(), set()
+        for address in addresses:
+            owner, flag = match(address)
+            if flag:
+                flags.add(flag)
+            else:
+                owners.add(owner)
+        if kind == 'scene_exclusions':
+            owners.update(scenes[scene])
+        if not owners:
+            flags.add('no_assignment')
+        violation = False
+        for owner in owners:
+            targets = mapping[owner]
+            if len(targets) != 1:
+                flags.add('mixed_owner' if targets else 'unknown_owner')
+            elif (group in targets) != (kind == 'positive_observations'):
+                violation = True
+        outcome = 'violation' if violation else 'unscored' if flags else 'satisfied'
+        totals[kind][outcome] += 1
+        controls.append(dict(kind=kind, group=group, scene=scene, outcome=outcome, flags=sorted(flags),
+                             locations=[loc[:3] if loc else None for loc, _, _ in addresses]))
+    return dict(control_sha256=sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest(),
+                counts=dict(totals), controls=controls)
