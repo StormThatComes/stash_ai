@@ -116,3 +116,22 @@ def test_sparse_pose_replays_the_validated_local_mask():
             restored, score = replay.predict_record(record, [], [])
             np.testing.assert_array_equal(restored, mask())
             assert score > .8
+
+
+def test_previous_isolated_masks_remain_competitors_only(monkeypatch):
+    from stash_ai.recognition import rf_workflow
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.body_observations import contract, compatible_contracts
+    from stash_ai.recognition.person_association import previous_version
+    config = SimpleNamespace(data=defaults())
+    body = config.data['sapiensid']
+    body['collection'].update(enabled=True, measure_kim_blur=True)
+    body['pose'].update(backend='pmpose', detector='rfdetr_xl')
+    body['pose']['refinement'].update(enabled=True, backend='rfdetr_seg_large', mode='all',
+                                      rf_mask_first=True, rf_local_retry=True, mask_sharpness=True)
+    with monkeypatch.context() as patch, previous_version('contact-head-ownership-v18'):
+        patch.setattr(rf_workflow, 'isolated_mask_policy',
+                      lambda cfg: ('isolated-contact-kim-v3', body['collection']['min_person_pixels']))
+        old = contract(config)
+    compatible = compatible_contracts(config)
+    assert compatible[0] == contract(config) != old and old in compatible[1:]

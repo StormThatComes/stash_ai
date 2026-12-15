@@ -39,7 +39,8 @@ def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,
               legacy_mask_overlap=True,legacy_foreground_sharpness=True,legacy_drift_mask=True,legacy_mask_prompts=True,
               legacy_pair_fallback=False,legacy_contact_masks=True,legacy_sharpness=True,legacy_input_sharpness=True,
               legacy_split_sharpness=True,legacy_split_profiles=False,legacy_selective_pose=True,legacy_mask_precision=True,legacy_tile_fit=False,legacy_directional=True,legacy_regional=True,legacy_edge_width=True,detail_gate_version=1,legacy_kim=True,
-              kim_admission=kim_policy.ADMISSION, previous_directional_admission=False):
+              kim_admission=kim_policy.ADMISSION, previous_directional_admission=False,
+              previous_isolated_retry=False):
     from .person_signal import contract as person_contract
     settings=plain(config.data['sapiensid']['collection']);settings.pop('enabled')
     if legacy_kim or not settings.get('measure_kim_blur'):
@@ -69,11 +70,13 @@ def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,
                                           legacy_directional=legacy_directional,legacy_regional=legacy_regional,
                                           legacy_edge_width=legacy_edge_width,detail_gate_version=detail_gate_version,legacy_kim=legacy_kim,
                                           kim_admission=kim_admission,
+                                          previous_isolated_retry=previous_isolated_retry,
                                           previous_directional_admission=previous_directional_admission),settings])
 
 
 def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False, legacy_edge_width=False, legacy_detail_gate=False, detail_gate_version=None, legacy_kim=False,
-             previous_kim_admission=False, kim_admission=kim_policy.ADMISSION, previous_directional_admission=False):
+             previous_kim_admission=False, kim_admission=kim_policy.ADMISSION, previous_directional_admission=False,
+             previous_isolated_retry=False):
     legacy_directional = legacy_directional or legacy_tile_fit or legacy_mask_precision
     legacy_regional = legacy_regional or legacy_directional
     return _contract(config,'independent-person-v12-equal-span-sharpness',legacy_selective_pose=False,legacy_split_sharpness=False,legacy_mask_overlap=False,
@@ -82,6 +85,7 @@ def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, lega
                      legacy_mask_precision=legacy_mask_precision, legacy_tile_fit=legacy_tile_fit,
                      legacy_directional=legacy_directional, legacy_regional=legacy_regional,
                      kim_admission=None if previous_kim_admission else kim_admission,
+                     previous_isolated_retry=previous_isolated_retry,
                      previous_directional_admission=previous_directional_admission,
                      legacy_kim=(legacy_kim or legacy_regional or legacy_edge_width or legacy_detail_gate or detail_gate_version is not None
                                  or 'max_edge_width_px' not in config.data['sapiensid']['collection']),
@@ -97,6 +101,13 @@ def compatible_contracts(config):
     body = config.data['sapiensid']
     pose = body['pose']
     mask = pose.get('refinement', {})
+    # Keep prior RF evidence eligible as a frozen competitor only.
+    if mask.get('rf_mask_first'):
+        from .rf_workflow import isolated_mask_policy
+        if isolated_mask_policy(config):
+            current.append(contract(config, previous_isolated_retry=True))
+            with previous_version('contact-head-ownership-v18'):
+                current.append(contract(config, previous_isolated_retry=True))
     if mask.get('enabled') and mask.get('limb_drift_fraction'):
         from types import SimpleNamespace
         previous = dict(pose, refinement=dict(mask, limb_drift_fraction=0))
