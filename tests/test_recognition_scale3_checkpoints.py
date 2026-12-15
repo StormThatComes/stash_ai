@@ -25,6 +25,7 @@ def test_incremental_prefix_writes_only_changed_rows_and_resumes_identically(tmp
         calls=count_replay(monkeypatch)
         result=rebuild.rebuild_selected(state,selected,config)
         assert calls==[selected[-1]['scan']]
+        assert state.last_rebuild_profile['stages']['checkpoint_restore']['calls'] >= 1
         expected=grouping(state.connection)
         invalidate_warm(state)
         config.data['execution']['rebuild_checkpoint_scenes']=0
@@ -82,5 +83,10 @@ def test_corrupt_parent_is_rejected_before_any_grouping_is_imported(tmp_path,mon
         with sqlite3.connect(first) as db:db.execute("UPDATE candidates SET payload='{}'")
         with memory_replay(config) as (replay,_):
             rebuild._copy_selection(state,replay,selected,'scope','ns')
-            assert checkpoints.restore(replay)==(0,1)
+            from stash_ai.recognition.profiling import profile
+            with profile(state, True):
+                assert checkpoints.restore(replay)==(0,1)
+            counters = state.last_rebuild_profile['counts']
+            assert counters['checkpoint_rejections'] == counters['checkpoint_rejected_delta_checksum'] == 1
+            assert state.last_rebuild_profile['stages']['checkpoint_restore']['errors'] == 1
             assert replay.execute('SELECT COUNT(*) FROM candidates').fetchone()[0]==0
