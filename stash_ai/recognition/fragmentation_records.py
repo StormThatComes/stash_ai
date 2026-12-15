@@ -235,6 +235,11 @@ def decision(row, payload, expected, *, body):
         result['scene_fragment'] = person(row['decision_owner'] or proof.get('anonymous_fragment') or row['id'])
         result['prior_attempts'] = [comparison(a) for a in proof.get('previous_attempts', ())]
     else:
+        if isinstance(payload.get('final_view_review'), list):
+            result['final_view_review'] = [dict(reason=code(r.get('reason')),
+                component=key('v', r.get('component')), mapped=person(r.get('mapped')),
+                current=person(r.get('current')), **numbers(r, ('size', 'simulated')))
+                for r in payload['final_view_review'][:8] if isinstance(r, dict)]
         result['reference_role'] = code(payload.get('reference_role'))
         selected = payload.get('reference_selected')
         if isinstance(payload.get('owner_ranking'), list):

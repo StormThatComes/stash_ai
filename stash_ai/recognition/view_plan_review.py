@@ -16,6 +16,7 @@ def alternatives(plans):
 
 
 def checks(db, config, people):
+    from .identity_merges import canonical
     from .view_diagnostics import physical_overlap
     from .global_views import _cooccurs
     from .reference_roles import strict_sql
@@ -34,7 +35,11 @@ def checks(db, config, people):
             warnings.add('body_copresence')
         if _cooccurs(db,*pair,config):
             warnings.add('face_copresence')
-    return dict(observed=sorted(warnings), requires_replay=['history_protection','current_mapping'])
+    mapping = [dict(owner=person(p), current=person(canonical(db,p))) for p in sorted(people)]
+    if len({r['current'] for r in mapping}) != len(mapping):
+        warnings.add('shared_mapping')
+    return dict(observed=sorted(warnings), current_mapping=mapping,
+                requires_replay=['history_protection','current_mapping'])
 
 
 def rebuild(db,config,scope,namespace,focus,labels):
