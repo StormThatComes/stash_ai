@@ -139,3 +139,27 @@ def test_certified_body_keeps_only_complete_immutable_vectors():
     assert certified_body(validated) and body_embedding(validated) is validated
     assert not certified_body(validated[::-1]) and not certified_body(validated.copy())
     assert validated.tobytes() == normalized_embedding(normalized_embedding(row,4096),4096).tobytes()
+
+
+def test_profile_cache_lookup_failures_and_quota_causes(tmp_path, monkeypatch):
+    from collections import Counter
+    from hashlib import sha256
+    from stash_ai.recognition import profiling
+    counts = Counter()
+    monkeypatch.setattr(profiling, 'pipeline_count', lambda k, n=1: counts.update({k:n}))
+    with closing(Store(tmp_path/'cache.sqlite', 1024**2)) as store:
+        store.put('bad-checksum', 1)
+        store.put('bad-decode', 2)
+        store.db.execute("UPDATE entries SET checksum='damaged' WHERE key='bad-checksum'")
+        store.db.execute("UPDATE entries SET payload=?,checksum=? WHERE key='bad-decode'",
+                         (b'!', sha256(b'!').hexdigest()))
+        assert store.get_many(['absent', 'absent', 'bad-checksum', 'bad-decode']) == {}
+        assert counts['inference_cache_miss_absent'] == 1
+        assert counts['inference_cache_miss_checksum'] == counts['inference_cache_miss_decode'] == 1
+        store.put('large', 'x'*110000, 'pose')
+        store.put('first', 'x'*60000, 'pose')
+        store.put('second', 'x'*60000, 'pose')
+        assert counts['inference_cache_skipped_oversize'] == 1
+        assert counts['inference_cache_evicted_stage_quota'] == 1
+        store.prune(768*1024)
+        assert counts['inference_cache_evicted_global_budget'] == 3

@@ -154,3 +154,26 @@ def test_committed_cache_metadata_does_not_invalidate_evidence(tmp_path):
         assert run_cache.database_key(db)!=first
         db.commit()
         assert run_cache.database_key(db)==first
+
+
+def test_cache_pressure_reasons_and_denied_matrix_reservation(monkeypatch):
+    from collections import Counter
+    from types import SimpleNamespace
+    counts = Counter()
+    monkeypatch.setattr(run_cache, 'count', lambda k: counts.update([k]))
+    cache = run_cache.Cache(1600, 800)
+    cache.get(('matrix', 0))
+    cache.put(('matrix', 1), 1, 150)
+    cache.get(('matrix', 2))
+    cache.put(('matrix', 2), 2, 150)
+    cache.put(('metadata', 3), 3, 500)
+    cache.configure_working(1600, 1600)
+    cache.reserve('test', 800)
+    assert counts['ram_evictions'] == 3
+    assert counts['ram_evicted_matrix_capacity'] == counts['ram_evicted_capacity'] == 1
+    assert counts['ram_evicted_working_budget'] == 1
+    assert counts['ram_miss_empty'] == counts['ram_miss_not_resident'] == 1
+    cache.host = SimpleNamespace(available=lambda: 1500, replace=lambda *args: False)
+    assert cache.put(('matrix', 4), 4, 150) == 4
+    assert counts['ram_admission_host_budget'] == 1
+    assert not cache.matrices and not cache.entries and cache.matrix_bytes == cache.size == 0
