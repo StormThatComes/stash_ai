@@ -204,7 +204,8 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
              legacy_mask_overlap=False,legacy_foreground_sharpness=False,legacy_drift_mask=False,legacy_mask_prompts=False,
              legacy_pair_fallback=False,legacy_contact_masks=False,legacy_sharpness=False,legacy_input_sharpness=False,
              legacy_split_sharpness=False,legacy_split_profiles=False,legacy_selective_pose=False,legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False, legacy_edge_width=False, legacy_detail_gate=False, detail_gate_version=None, legacy_kim=False,
-             previous_kim_admission=False, kim_admission=kim_policy.ADMISSION, previous_directional_admission=False):
+             previous_kim_admission=False, kim_admission=kim_policy.ADMISSION, previous_directional_admission=False,
+             previous_isolated_retry=False):
     """Version collected evidence; omit paths, identity thresholds and budgets."""
     if previous_kim_admission:
         kim_admission = None
@@ -274,7 +275,7 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     if refinement.get('rf_mask_first'):
         from .rf_workflow import isolated_mask_policy
         if retry := isolated_mask_policy(config):
-            evidence['isolated_mask_retry'] = retry
+            evidence['isolated_mask_retry'] = ('isolated-contact-kim-v3', retry[1]) if previous_isolated_retry else retry
     if not refinement.get('mask_sharpness', True):
         evidence['body_sharpness_source'] = 'source-person-crop-v1'
     pre_contact_switch = (legacy_contact_masks or legacy_boundaries or legacy_association or legacy_mask_quality

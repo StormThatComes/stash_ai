@@ -98,9 +98,12 @@ def quality_record(quality):
     if isinstance(rf := quality.get('rf_quality'),dict):
         result['rf_quality'] = dict(stage=code(rf.get('stage')), reason=code(rf.get('reason')),
             first_rejection=code(rf.get('first_rejection')),
-            **numbers(rf, ('matched','fallback','replacement','mask_valid','foreground','attempts')))
+            **numbers(rf, ('matched','fallback','replacement','mask_valid','foreground','attempts','mask_score')))
+        if isinstance(check := rf.get('recovery_check'), dict):
+            result['rf_quality']['recovery_check'] = numbers(check, (
+                'score','floor','explicit','own','independent','bilateral','regions','foreign_clear'))
     if isinstance(retry := quality.get('rf_local_retry'),dict):
-        result['rf_local_retry'] = dict(kind=code(retry.get('kind')),result=code(retry.get('result')),
+        result['rf_local_retry'] = dict(kind=code(retry.get('kind')),result=code(retry.get('result')), reason=code(retry.get('reason')),
             **numbers(retry,('mask_valid','face_linked','kim_available')))
     kim = quality.get('kim_blur')
     if isinstance(kim, dict):

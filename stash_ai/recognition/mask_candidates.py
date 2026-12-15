@@ -213,17 +213,21 @@ def _assessment(raw, score, i, indices, positive, foreign, bounds, peers, points
         unilateral = len(body) >= 3 and len({k % 2 for k in body}) == 1
         weak_expansion = peers and (outside or unilateral) and not inside(clean, points[i, holdout]).any()
         floor = settings.get('min_recovery_mask_score')
-        if reason is None and (sparse or weak_expansion) and score < (
-                floor if floor is not None else (1 + settings['min_mask_score']) / 2):
+        required = floor if floor is not None else (1 + settings['min_mask_score']) / 2
+        if reason is None and (sparse or weak_expansion) and score < required:
             scale = np.hypot(box[2]-box[0], box[3]-box[1])
             own = [k for k in reliable if inside(clean, [points[i,k]])[0]]
             independent = [k for k in own if k not in indices and
                            np.linalg.norm(positive-points[i,k], axis=1).min() > max(3., .06*scale)]
             # Overriding a user-specified recovery floor is never permitted.
             bilateral_core = {5,6}.issubset(own) or {11,12}.issubset(own)
-            supported = (floor is None and independent and bilateral_core and
-                         _regions(own, points[i], max(3., .09*scale)) >= 3 and
-                         not inside(clean, foreign).any())
+            regions = _regions(own, points[i], max(3., .09*scale))
+            foreign_clear = not inside(clean, foreign).any()
+            supported = floor is None and independent and bilateral_core and regions >= 3 and foreign_clear
+            if 'rf_pose' in record:
+                edits['recovery_check'] = dict(score=float(score), floor=float(required),
+                    explicit=floor is not None, own=len(own), independent=len(independent),
+                    bilateral=bilateral_core, regions=int(regions), foreign_clear=foreign_clear)
             if not supported:
                 reason = 'weak_recovery_mask'
     rank = (reason is None, -int(inside(target, foreign).sum()),
@@ -427,6 +431,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 record.pop('bridge_cuts', None)
                 record.pop('rf_sam', None)
                 record.pop('mask_instance', None)
+                record.pop('recovery_check', None)
                 record.update(edits)
                 if peers:
                     record['negative_points'] = np.asarray(negative).tolist()
