@@ -19,6 +19,9 @@ PASSES = (
 )
 TIMERS = (
     'rf_retry_isolated', 'rf_retry_contact', 'rf_retry_targeted_contact',
+    'rf_targeted_extract', 'rf_targeted_match', 'pixel_wait/body_quality',
+    'body_quality_cue_masks', 'body_quality_masks', 'body_quality_prepare',
+    'body_quality_detail', 'body_quality_edges', 'body_quality_portrait', 'body_quality_signature',
     'frame_materialize', 'person_detection', 'pose_estimation', 'rf_mask_extraction',
     'rf_rotation_predict', 'rf_keypoint_verification', 'rf_fallback_sam', 'rf_temporal_window',
     'pose_neighbour_context', 'pose_collision_retry', 'pmpose_masked_second_pass', 'sapiens_pose_forward',

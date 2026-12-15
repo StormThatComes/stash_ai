@@ -1,6 +1,6 @@
 """Bounded CPU preparation/JPEG work around one caller-owned inference stage."""
 from .encoder_resize import face_filter
-from .profiling import pipeline_bind, pipeline_stage, file_stage
+from .profiling import pipeline_bind, pipeline_stage, file_stage, pipeline_timing
 from contextlib import contextmanager
 from contextvars import ContextVar
 from collections import deque
@@ -42,7 +42,7 @@ class OwnedFuture(Future):
     @pipeline_stage('pixel_result_wait')
     def result(self,timeout=None):
         try:
-            with file_stage('pixel_wait/' + self.task):
+            with pipeline_timing('pixel_wait/' + self.task):
                 return super().result(timeout)
         finally:
             if self.done():self.stage.retire(self)
