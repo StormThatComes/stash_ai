@@ -7,10 +7,15 @@ from zipfile import ZipFile
 
 
 def inventory(path):
+    if __package__:
+        from .bank_rivals import BankRivals
+    else:
+        from bank_rivals import BankRivals
     counts, decisions, contact = Counter(), {}, Counter()
     coverage, claims, links, addresses = set(), set(), [], {}
     with ZipFile(path) as archive:
         goals = json.loads(archive.read('goals.json'))
+        rivals = BankRivals(goals)
         scenes = json.loads(archive.read('scenes.json'))
         summary = json.loads(archive.read('summary.json'))
         if summary['kind'] != 'recognition_fragmentation_review':
@@ -20,6 +25,7 @@ def inventory(path):
                 row = json.loads(line)
                 if not row.get('contract_matches_current', True):
                     continue
+                rivals.observe(row)
                 place = row['scene'], row['cue']
                 addresses[row['id']] = (*place, row['kind'])
                 decision = row.get('decision') or {}
@@ -68,7 +74,7 @@ def inventory(path):
                    boundaries=sum(len(s.get('fragment_boundaries', [])) for s in scenes))
     return dict(plan=fingerprint, missing_labels=len(missing), scenes=len(scenes),
                 incomplete=sum(not s.get('complete') or s.get('superseded_since_run', False) for s in scenes),
-                metrics=metrics, contact=dict(contact))
+                metrics=metrics, contact=dict(contact), bank_rivals=rivals.report())
 
 
 def compare(before, after):
