@@ -1,6 +1,7 @@
 """Person instance masks from RF-DETR-Seg Large, associated by pose prompts."""
 from importlib.metadata import version
 from .mask_backends import FrameSegmenter
+from .rfdetr_logging import backbone_diagnostics
 
 VERSION = '1.11.2'
 NAME = 'rf-detr-seg-large.pt'
@@ -36,7 +37,8 @@ def load(config, device):
     # Published Large weights contain 300 queries (3900 with group_detr=13),
     # while rfdetr 1.11.2's constructor defaults to 200. Match the checkpoint.
     architecture = getattr(architectures, constructor)(pretrain_weights=str(path.resolve()), num_classes=90, num_queries=300, num_select=300, device='cpu')
-    model = build_model_from_config(architecture)
+    with backbone_diagnostics('RF-DETR-Seg', patch_size=architecture.patch_size):
+        model = build_model_from_config(architecture)
     # Detection/segmentation checkpoints predate the optional keypoint buffer.
     if hasattr(model, '_kp_active_mask'):
         if tuple(model._kp_active_mask.shape) != (0, 0):

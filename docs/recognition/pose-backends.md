@@ -777,9 +777,11 @@ No independent backbone download occurs. We construct the detection architecture
 locally, then load the hash-verified file using `weights_only=True` and strict
 state-dict matching. Only the generated empty keypoint-schema buffer is excluded
 from persistence; no learned weights are omitted or randomly reinitialized.
-The two expected upstream notices about positional encodings and patch size 20
+The two expected upstream notices about positional encodings and patch size
 skipping standalone DINOv2 weights appear only in verbose diagnostics (DEBUG
-logging without a console report). They occur while building the XL architecture,
+logging without a console report). This applies to RF-DETR-XL (patch size 20),
+RF-DETR-Seg Large/XL/2XL and Keypoint Preview (patch size 12). Only the exact
+notices for the selected architecture are filtered while building that model,
 before the complete RF-DETR checkpoint is loaded. Other warnings and errors,
 including weight-loading failures, remain visible.
 
