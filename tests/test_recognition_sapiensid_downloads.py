@@ -2,7 +2,10 @@ import errno
 import hashlib
 import io
 from pathlib import Path
+import sys
+from threading import Thread
 from types import SimpleNamespace
+import warnings
 import zipfile
 import zlib
 
@@ -254,7 +257,6 @@ def test_switching_variant_uses_separate_default_directories(upstream, monkeypat
 
 
 def test_encoder_passes_selected_integrity_to_weight_loader(upstream, monkeypatch):
-    import sys
     from stash_ai.recognition import sapiensid_loading as loading
     model = object()
     calls = []
@@ -268,6 +270,72 @@ def test_encoder_passes_selected_integrity_to_weight_loader(upstream, monkeypatc
     obj, path, integrity = calls[0]
     assert obj is model and path.read_bytes() == upstream.weights
     assert integrity == dict(expected_size=len(upstream.weights), expected_sha256=sha(upstream.weights))
+
+
+@pytest.mark.parametrize('fail_import', [False, True])
+def test_encoder_quiets_only_known_import_notices(upstream, monkeypatch, capsys, fail_import):
+    from stash_ai.recognition import sapiensid_loading as loading
+
+    timm = 'Importing from timm.models.layers is deprecated, please import via timm.layers'
+    rpe = ('[WARNING] The module `rpe_ops` is not built. '
+           'For better training performance, please build `rpe_ops`.')
+    notice = 'Failed to import cuda/cpp RPEIndexFunction'
+    module = 'src.models.sapiens_id.rpe.RPE'
+    stdout = sys.stdout
+
+    def emit(message, category, source):
+        warnings.warn_explicit(message, category, 'upstream.py', 12, module=source)
+
+    def import_model(name):
+        assert name == 'src.models.sapiens_id'
+        emit(timm, FutureWarning, 'timm.models.layers')
+        print(notice)
+        emit('\x1b[91m\n' + rpe + '\x1b[00m', UserWarning, module)
+        emit(rpe, UserWarning, module)
+        emit(timm, FutureWarning, 'other.module')
+        emit(rpe, RuntimeWarning, module)
+        emit('Unexpected RPE configuration', UserWarning, module)
+        print(notice + ' (unexpected failure)')
+        worker = Thread(target=print, args=(notice,))
+        worker.start()
+        worker.join()
+        print('CUDA diagnostic', file=sys.stderr)
+        if fail_import:
+            print('Partial diagnostic', end='')
+            raise OSError('CUDA DLL failed to load')
+        stream = sys.stdout
+
+        def construct(cfg):
+            # Even a stream retained by a dependency must pass through after import.
+            assert sys.stdout is stdout
+            emit(timm, FutureWarning, 'timm.models.layers')
+            print(notice, file=stream)
+            return object()
+
+        return SimpleNamespace(SapiensModel=SimpleNamespace(from_config=construct))
+
+    monkeypatch.setitem(sys.modules, 'omegaconf', SimpleNamespace(OmegaConf=SimpleNamespace(create=dict)))
+    monkeypatch.setattr(loading, 'importlib', SimpleNamespace(import_module=import_model))
+    monkeypatch.setattr(loading, 'load_verified_weights', lambda *a, **k: None)
+    monkeypatch.setattr(loading, 'SapiensIDV1Encoder', lambda obj, *a, **k: obj)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter('always')
+        if fail_import:
+            with pytest.raises(OSError, match='CUDA DLL failed to load'):
+                loading.load_encoder(upstream.config)
+        else:
+            loading.load_encoder(upstream.config)
+        assert sys.stdout is stdout
+        emit(rpe, UserWarning, module)
+
+    expected = [timm, rpe, 'Unexpected RPE configuration']
+    if not fail_import:
+        expected.append(timm)
+    assert [str(w.message) for w in seen] == expected + [rpe]
+    captured = capsys.readouterr()
+    assert captured.out == (notice + ' (unexpected failure)\n' + notice + '\n' +
+                            ('Partial diagnostic' if fail_import else notice + '\n'))
+    assert captured.err == 'CUDA diagnostic\n'
 
 
 def test_other_variants_weights_in_custom_directory_fail_before_loading(upstream, monkeypatch):
@@ -300,7 +368,6 @@ def test_offline_missing_assets_do_not_fetch_or_create_destination(upstream, tmp
 
 @pytest.mark.parametrize('backend', ['yolo', 'vitpose_plus_large', 'sapiens', 'pmpose'])
 def test_pose_only_path_does_not_download_source_or_identity_weights(upstream, monkeypatch, backend):
-    import sys
     loaded = []
 
     def yolo(path, *, task):
@@ -325,7 +392,6 @@ def test_pose_only_path_does_not_download_source_or_identity_weights(upstream, m
 
 @pytest.mark.parametrize('version',['8.3.0','8.4.0','8.4.188'])
 def test_pose_requires_runtime_with_explicit_nms_head_selection(upstream,monkeypatch,version):
-    import sys
     def unexpected(*args,**kwargs):pytest.fail('incompatible runtime loaded weights')
     monkeypatch.setitem(sys.modules,'ultralytics',SimpleNamespace(YOLO=unexpected,__version__=version))
     with pytest.raises(RuntimeError,match='install requirements-cpu.txt or requirements-gpu.txt'):

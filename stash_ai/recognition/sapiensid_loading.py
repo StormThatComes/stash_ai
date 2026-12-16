@@ -1,17 +1,76 @@
 """Revision-pinned SapiensID construction with lazy missing-asset downloads."""
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 import hashlib
 import importlib
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import RLock, get_ident
+import warnings
 
 from .config import parse_yaml
 from .pose_crop_policy import TOP_DOWN
 from .sapiensid_inference import SapiensIDV1Encoder, load_verified_weights
-
 from .sapiensid_registry import UPSTREAM_COMMIT, MODELS
+
+
+_source_lock = RLock()
+_RPE_NOTICE = 'Failed to import cuda/cpp RPEIndexFunction'
+
+
+class _ImportOutput:
+    """Drop the optional RPE extension's print only on the importing thread."""
+
+    def __init__(self, stream):
+        self.stream, self.owner = stream, get_ident()
+        self.pending = ''
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+    def write(self, text):
+        if get_ident() != self.owner:
+            return self.stream.write(text)
+        # print() writes the message and newline separately.
+        self.pending += text
+        while '\n' in self.pending:
+            line, _, self.pending = self.pending.partition('\n')
+            if line.removesuffix('\r') != _RPE_NOTICE:
+                self.stream.write(line + '\n')
+        return len(text)
+
+    def drain(self):
+        if self.pending:
+            self.stream.write(self.pending)
+            self.pending = ''
+
+    def flush(self):
+        if get_ident() == self.owner:
+            self.drain()
+        self.stream.flush()
+
+
+def _import_model_type():
+    # The pinned encoder uses torch.gather for KPRPE. Both extension notices
+    # come from imports, before model construction or checkpoint loading.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            'ignore', r'Importing from timm\.models\.layers is deprecated, please import via timm\.layers\Z',
+            FutureWarning, r'timm\.models\.layers\Z')
+        warnings.filterwarnings(
+            'ignore', r'(?:\x1b\[91m)?\s*\[WARNING\] The module `rpe_ops` is not built\. '
+            r'For better training performance, please build `rpe_ops`\.(?:\x1b\[00m)?\Z',
+            UserWarning, r'src\.models\.sapiens_id\.rpe\.RPE\Z')
+        output = _ImportOutput(sys.stdout) if sys.stdout is not None else None
+        try:
+            with redirect_stdout(output):
+                return importlib.import_module('src.models.sapiens_id').SapiensModel
+        finally:
+            if output is not None:
+                # Imported libraries may retain a reference to the stream.
+                output.owner = None
+                output.drain()
 
 
 def local_path(config, value):
@@ -97,9 +156,10 @@ def load_encoder(config):
         raise ValueError(f"SapiensID {settings['variant']} checkpoint at {directory / 'model.pth'}: {error} "
                          'Check sapiensid.model.variant and checkpoint_directory; existing files are not replaced.') from error
     try:
-        with source_imports(root):
+        # Avoid overlapping changes to sys.path, stdout and warning filters.
+        with _source_lock, source_imports(root):
             from omegaconf import OmegaConf
-            model_type = importlib.import_module('src.models.sapiens_id').SapiensModel
+            model_type = _import_model_type()
             cfg.update(start_from='', pretrained_path='', freeze=True)
             model = model_type.from_config(OmegaConf.create(cfg))
         load_verified_weights(model, directory / 'model.pth', **integrity)
