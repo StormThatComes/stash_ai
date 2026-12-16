@@ -4,6 +4,7 @@ from .decision_evidence import REASONS
 from .inspection_bank_checks import bank_checks
 
 BODY_REASONS = {
+    'body_owner_unconfirmed': 'This uncertain crop or weak unopposed match lacks two independent measured endpoints.',
     'unconfirmed_contact_face': 'The overlapping body/face link lacks independent ownership confirmation or has conflicting evidence.',
     'measured_face_association': 'This body was associated with an assigned face in the same cue.',
     'face_rooted_body_view': 'The body matched a view supported by tracks with identified face endpoints.',

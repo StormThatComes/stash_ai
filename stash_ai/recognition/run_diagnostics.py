@@ -17,7 +17,7 @@ REASONS = frozenset("""
     person_pixels person_keypoints person_overlap person_sharpness_mask_unavailable
     person_face_association_unavailable person_face_association_ambiguous
     person_mask_conflict person_too_small person_sharpness person_blur
-    unconfirmed_contact_face insufficient_head_points insufficient_torso_points
+    body_owner_unconfirmed unconfirmed_contact_face insufficient_head_points insufficient_torso_points
 """.split()) | frozenset(
     prefix + '_' + metric
     for prefix in ('face', 'person', 'body')
