@@ -246,6 +246,9 @@ def decision(row, payload, expected, *, body):
         if isinstance(split := proof.get('track_split'), dict):
             result['track_split'] = dict(reason=code(split.get('reason')),
                 **numbers(split, ('tracks', 'supported', 'untracked', 'between')))
+        if isinstance(proof.get('owner_probe'), dict):
+            from .owner_probe import export
+            result['owner_probe'] = export(proof['owner_probe'])
         if proof.get('contested_by'):
             result['contested_by'] = obs(proof['contested_by'])
         if isinstance(core := proof.get('small_core'),dict):

@@ -139,7 +139,8 @@ def _publish_selection(database, client, report, config, scope, namespace, selec
 
 def execute(args, config, *, services=None):
     from .work_locations import invocation
-    with invocation(config):
+    from .owner_probe import scope as owner_audit
+    with invocation(config), owner_audit(config):
         return _run(args, config, services)
 
 

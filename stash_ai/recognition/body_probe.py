@@ -37,16 +37,22 @@ def interior(person, people, masks, points):
 
 def prepare(mode, model, image, value, person, people, masks, metadata, resize):
     q = metadata['quality']
-    if (mode=='off' or value is None or q.get('query_only') or
+    if mode=='off' or value is None:
+        return
+    extra = mode=='audit' and (q.get('query_only') or q.get('contact_face_evidence')
+            or not any(min(p) >= 0 for p in value[1][:3]))
+    if (not extra and (q.get('query_only') or
             not (max(q.get('box_overlap',0),q.get('overlap',0))>=.25
-                 or q.get('expected_people',0)>len(people) or q.get('merged_pose_risk'))):
+                 or q.get('expected_people',0)>len(people) or q.get('merged_pose_risk')))):
         return
     from .person_geometry import encoder_crop
     from .sapiensid_v1 import prepare_person_input
     bounds, points, *_ = value
     mask = interior(person,people,masks,points)
     q['foreground_probe'] = dict(mode=mode, status='unavailable', extra_calls=0)
-    if mask is None:
+    if mode == 'audit' and q.get('embedding_foreground') == 'masked':
+        mask = None  # The retained input already supplies the masked side.
+    elif mask is None:
         return
     # Keep ordinary inputs in the original batches, including in audit mode.
     with pipeline_timing('body_foreground_probe'), encoder_crop(image,bounds,mask) as crop:
@@ -58,12 +64,15 @@ def prepare(mode, model, image, value, person, people, masks, metadata, resize):
 
 def resolve(records):
     """Compare self and other measured bodies in this cue. Never persist probe vectors."""
-    for _,meta,original,_ in records:
+    for oid,meta,original,_ in records:
         vector = meta.pop('_probe',None)
         if vector is None:
             continue
         q = meta['quality']
         proof = q['foreground_probe']
+        if proof['mode']=='audit':
+            from .owner_probe import remember
+            remember(oid, body_embedding(original), vector)
         score = float(vector @ body_embedding(original))
         rival = max((float(vector @ body_embedding(v)) for _,other,v,_ in records
                      if other is not meta and v is not None and '_body' in other),default=None)
