@@ -238,7 +238,7 @@ class Comparisons:
                 continue
             index = len(self.components[name])
             entry = component(row)
-            if name in ('strict_core','confirmed_views') and row['outcome']=='merge':
+            if name in ('strict_core','confirmed_views','hybrid') and row['outcome']=='merge':
                 entry['execution_checks'] = self.check_plan(row['people'])
             self.components[name].append(entry)
             for p in targets:
@@ -310,6 +310,12 @@ class Comparisons:
             if name == 'confirmed_views' and self.rebuilt:
                 result[name]['reselected_after_exclusions'] = audit.screen(self.db,self.config,self.rebuilt,a,b)
             result[name]['stage'] = audit.stage(result[name])
+            if name == 'hybrid' and result[name]['planned_merge']:
+                # These are observed barriers at export time, not historical causes.
+                checks = [d['execution_checks'] for d in decisions if 'execution_checks' in d]
+                result[name]['execution_review'] = dict(
+                    observed=sorted({b for check in checks for b in check['observed']}),
+                    state='still_distinct_at_export', requires_replay=True)
         if common and 'body_global' in result and self.config.data['sapiensid']['identities']['enabled']:
             from .view_diagnostics import overlap_examples
             result['body_global']['same_cue_examples'] = overlap_examples(self.db, (a,b))

@@ -77,6 +77,7 @@ class GoalBuilder:
         self.exclude_scene_button = ttk.Button(plan_actions, text='Exclude group from scene…',
                                                command=lambda: self.edit(self.exclude_group_scene))
         self.exclude_scene_button.pack(side='left')
+        ttk.Button(plan_actions,text='Shared cues…',command=self.shared_cues).pack(side='left')
         ttk.Button(plan_actions, text='Remove selected item', command=lambda: self.edit(self.remove)).pack(side='left')
         bottom = ttk.Frame(window, padding=5)
         bottom.pack(fill='x')
@@ -181,6 +182,16 @@ class GoalBuilder:
         if isinstance(group, str):
             raise ValueError('Select the destination merge group.')
         return group
+
+    def shared_cues(self):
+        from .builder_collisions import collisions, show
+        try:
+            group = deepcopy(self.group())
+        except ValueError as error:
+            self.message.set(str(error))
+            return
+        self.gallery.zoom_worker.request(partial(collisions,self.catalogue,group),
+                                         partial(show,self), self.gallery.failed)
 
     def move(self):
         target = self.group()
