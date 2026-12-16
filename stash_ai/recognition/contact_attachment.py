@@ -37,6 +37,9 @@ def assessment(check):
                                                for p in peers)):
             return rejected('missing_shoulder_support')
         return dict(info, eligible=True, reason='exclusive_head_connected_mask')
+    from .contact_anatomy import supported
+    if fallback := supported(check, upper, peers, info):
+        return fallback
     if tests.get('shoulders') != 'confirmed':
         return rejected('shoulders_not_confirmed')
     if local.get('reason') not in ('peer_mask_contact', 'mask_upper_body_gap', 'disconnected_head_shoulder'):

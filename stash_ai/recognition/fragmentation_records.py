@@ -203,6 +203,9 @@ def decision(row, payload, expected, *, body):
         if isinstance(item, dict):
             result[field] = comparison(item)
             if field == 'contact_confirmation':
+                if item.get('attachment') in ('corroborated_short_gap', 'corroborated_torso_axis',
+                                              'head_over_shoulder_axis'):
+                    result[field]['attachment'] = item['attachment']
                 if item.get('competing_body'):
                     result[field]['competing_body'] = obs(item['competing_body'])
                 if isinstance(check := item.get('attachment_review'), dict):
