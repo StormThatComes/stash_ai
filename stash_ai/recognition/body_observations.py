@@ -202,9 +202,6 @@ def save_records(db, config, records):
     cold=cold_available(db)
     projection = person_contract(config)
     shared = shared_available(db)
-    from .body_probe import resolve
-    records = list(records)
-    resolve(records)
     for identity,metadata,vector,crop in records:
         marker=metadata.get('_body_cue')
         if marker is not None:

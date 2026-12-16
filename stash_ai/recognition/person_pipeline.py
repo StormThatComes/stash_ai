@@ -148,6 +148,11 @@ class PreparedCollector:
             if not wait and any(not future.done() for _, future in crops):
                 return
             self._take_crops(cue)
+            # A checkpoint writer can combine multiple cues. Resolve probes
+            # while this cue is isolated and release their temporary vectors.
+            if any('_probe' in record[1] for record in cue['rows']):
+                from .body_probe import resolve
+                resolve(cue['rows'])
             if self.writer is not None:self.writer(self.db,cue['rows'])
             else:
                 with self.db:

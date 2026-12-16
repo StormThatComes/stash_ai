@@ -305,7 +305,8 @@ def matching_policy(config):
            or config.data['sapiensid']['identities']['enabled'] else {}),
         **({'assignment_guards': 4} if config.data['sapiensid']['enabled'] else {}),
         **({'hybrid': {'contract': contract(config), 'original_guard_version': 3,
-                      'collection_quality':config.data['sapiensid']['collection'],
+                      'collection_quality':{k:v for k,v in config.data['sapiensid']['collection'].items()
+                                            if k!='foreground_probe' or v!='off'},
                       'matching': config.data['sapiensid']['matching']}} if config.data['sapiensid']['enabled'] else {}),
         **({'body_anchor_quality':{k:config.data['sapiensid']['identities'][k] for k in
               ('anchor_min_person_pixels','anchor_min_keypoints','anchor_min_sharpness',

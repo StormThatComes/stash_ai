@@ -56,3 +56,23 @@ def test_probe_is_risk_gated_and_does_not_change_nominal_embedding():
     resolve([('sample',meta,original,None)])
     assert meta['quality']['foreground_probe']['status']=='inconsistent'
     assert not meta['quality'].get('query_only') and original[0]==1
+
+
+def test_deferred_checkpoints_cannot_turn_other_cues_into_rivals():
+    from collections import deque
+    from stash_ai.recognition.person_pipeline import PreparedCollector
+    original = np.eye(1,4096,dtype=np.float32)[0]
+    pipeline = PreparedCollector.__new__(PreparedCollector)
+    pipeline.db = None
+    deferred = []
+    pipeline.writer = lambda db,records: deferred.extend(records)
+    pipeline.cues = deque()
+    for i in range(2):
+        meta = dict(_body={'cue':i},quality=dict(foreground_probe=dict(mode='enforce')),_probe=original)
+        pipeline.cues.append(dict(sealed=True,remaining=0,rows=[[str(i),meta,original,None]]))
+    pipeline.commit()
+    assert len(deferred)==2
+    for _,meta,_,_ in deferred:
+        assert '_probe' not in meta
+        assert meta['quality']['foreground_probe']['rival_score'] is None
+        assert not meta['quality'].get('query_only')
