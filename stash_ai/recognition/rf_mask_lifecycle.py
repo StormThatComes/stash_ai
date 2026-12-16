@@ -130,8 +130,44 @@ def retry_supported(state, index, positive, negative, record, reason):
     if candidate is None or not inside(candidate.mask,positive).all():
         trial['result']='no_match'
         return
-    if (len(negative) and inside(candidate.mask,negative).any() or
-            any(np.any(candidate.mask & p.mask) for i,p in state.matches.items() if i!=index)):
+    if len(negative) and inside(candidate.mask,negative).any():
         trial['result']='shared_foreground'
         return
+    neighbours = [p.mask for i,p in state.matches.items() if i!=index]
+    if any(np.any(candidate.mask & mask) for mask in neighbours):
+        trial['result']='shared_foreground'
+        candidate = exclude_peers(state, index, roi, neighbours, positive, negative, record)
+        if candidate is None:
+            return
+        trial['kind']='kim_peer_excluded'
     return candidate,roi,trial
+
+
+def exclude_peers(state, index, roi, neighbours, positive, negative, record):
+    """Ask for a new instance, never subtract pixels from a disqualified prediction."""
+    import numpy as np
+    from PIL import Image
+    from .rf_workflow import extract
+    from . import rf_instances
+    from .mask_cleanup import inside
+    from .refinement_budget import budget
+    from .profiling import pipeline_timing
+
+    if not neighbours or any(inside(mask,positive).any() for mask in neighbours):
+        return
+    if not budget(state.image,state.settings).admit('rf_local',record=record):
+        return
+    pipeline_count('rf_kim_peer_exclusion_jobs')
+    with pipeline_timing('rf_kim_peer_exclusion'), state.image.copy() as image:
+        for mask in neighbours:
+            with Image.fromarray(mask.astype(bool,copy=False)) as matte:
+                image.paste('white', (0,0,*image.size), matte)
+        pool = extract(state.workflow,image,roi)
+        matches,_ = rf_instances.match([state.bounds[index]],pool,state.settings,evidence={0:positive})
+    candidate = matches.get(0)
+    if (candidate is None or not inside(candidate.mask,positive).all()
+            or inside(candidate.mask,negative).any()
+            or any(np.any(candidate.mask & mask) for mask in neighbours)):
+        return
+    pipeline_count('rf_kim_peer_exclusion_candidates')
+    return candidate

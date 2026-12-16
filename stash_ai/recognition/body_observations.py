@@ -116,6 +116,7 @@ def compatible_contracts(config):
     if mask.get('rf_mask_first'):
         from .rf_workflow import isolated_mask_policy
         if isolated_mask_policy(config):
+            current.append(contract(config, previous_isolated_retry='v5'))
             current.append(contract(config, previous_isolated_retry='v4'))
             current.append(contract(config, previous_isolated_retry=True))
             with previous_version('contact-head-ownership-v18'):
