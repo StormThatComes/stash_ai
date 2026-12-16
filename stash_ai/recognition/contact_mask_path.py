@@ -89,6 +89,15 @@ class ContactRegion:
     def intersects_box(self, bounds):
         return _intersection(bounds, self.face) is not None or _intersection(bounds, self.pose) is not None
 
+    def face_edge_only(self, bounds, mask):
+        """For a known face hit, exclude any foreground in the central rectangle."""
+        left, top, right, bottom = self.face
+        pad = max(1, math.ceil(.15 * min(right-left, bottom-top)))
+        if min(right-left, bottom-top) <= 2*pad:
+            return False
+        core = _intersection(bounds, (left+pad, top+pad, right-pad, bottom-pad))
+        return core is None or not np.any(_crop(mask, bounds, core))
+
     def mask_hits(self, bounds, mask):
         face = _intersection(bounds, self.face)
         pose = _intersection(bounds, self.pose)

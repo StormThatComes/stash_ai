@@ -1,8 +1,30 @@
 """Last-pass, non-training associations. Never use an attachment as a witness."""
+import math
 from collections import defaultdict
 
 from .body_attempts import transition
 from .body_claim_review import alignment_failure
+
+
+def edge_contact(upper, peers):
+    """The wider allowance applies to face borders only, never the pose band."""
+    if (upper.get('head_mode') != 'nose_eyes' or set(upper.get('head_points', ())) != {0, 1, 2}
+            or upper.get('checks', {}).get('mask') != 'confirmed'):
+        return False
+    for p in peers:
+        if p.get('reason') == 'separated_peer_box':
+            continue
+        error = p.get('head_error')
+        if (error is None or not math.isfinite(error) or error <= .25
+                or p.get('competing_head') is not False):
+            return False
+        if p.get('reason') == 'peer_mask_clear':
+            continue
+        if (p.get('reason') != 'peer_mask_contact' or p.get('face_edge_only') is not True
+                or p.get('landmark_contact') is not False or not 0 < p.get('face_fraction', 0) <= .10
+                or not 0 <= p.get('pose_fraction', 1) <= .01):
+            return False
+    return True
 
 
 def assessment(check):
@@ -68,7 +90,10 @@ def assessment(check):
             return rejected('peer_landmarks_or_unknown')
         peak = max(peer.get('face_fraction',1),peer.get('pose_fraction',1))
         if peak > cap:
-            return rejected('excessive_contact')
+            if gap or not edge_contact(upper, peers):
+                return rejected('excessive_contact')
+            return dict(info, eligible=True, reason='peripheral_face_contact', contact_limit=.10,
+                        pose_limit=.01)
         if peak > .01 and peer.get('competing_head') is not False:
             return rejected('unmeasured_rival_head')
     return dict(info, eligible=True, reason='geometry_and_mask')
