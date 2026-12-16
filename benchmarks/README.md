@@ -348,3 +348,11 @@ uniquely matched independent samples vote for an owner's baseline group.
 A missing assignment, a changed measurement or an owner with conflicting
 labels cannot prove a correction. Scene exclusions also inspect new claims.
 Keep the ZIPs and the resulting locations local.
+
+### Review body anchors excluded in Builder
+
+Run `python -m benchmarks.replay_body_exclusions REPORT.zip --config POLICY.yml --database DB`.
+This requires the matching retained scans. It takes a read-only backup and repeats body
+planning and arbitration in a temporary copy with excluded bodies barred from voting.
+Face memberships remain frozen. Differences from stored memberships can include policy
+changes. Output uses report aliases. Nothing is published.
