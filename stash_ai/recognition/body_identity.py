@@ -50,7 +50,7 @@ def local_policy(config):
     from .clustering import matching_policy
     identities = config.data['sapiensid']['identities']
     inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config),
-              identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1', 'singleton-rival-proof-v1']
+              identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1', 'singleton-rival-proof-v2']
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
@@ -370,7 +370,7 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     rows=[];cost=0
     # The scene pass recomputes contact corrections; never reuse an old decision.
     for raw in db.execute('SELECT '+body_face_sql(settings=config.data['sapiensid']['identities'],respect_corrections=False)+',b.id,b.scan,b.cue,b.seconds,b.contract,b.face,b.geometry,b.quality,b.rejected,b.embedding,'
-            'o.quality AS face_quality,o.dimensions AS face_dimensions,o.embedding AS face_embedding,o.rejected AS face_rejected,'
+            'o.geometry AS linked_geometry,o.quality AS face_quality,o.dimensions AS face_dimensions,o.embedding AS face_embedding,o.rejected AS face_rejected,'
             'm.person AS face_person,'+strict_sql()+' AS strict_face,'+same_scene_face_sql()+' AS same_scene_face,'
             'CASE WHEN o.id IS NOT NULL THEN '+anchor_sql('o',config.data['clustering'])+
             ' ELSE 0 END AS face_quality_ok FROM body_observations b '
@@ -682,6 +682,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         if q.get('query_only'):
             decisions[row['id']]['query_only_reason'] = q.get('query_only_reason','uncertain_body_geometry')
             decisions[row['id']]['retry_when'] = 'confirmed_core_changes'
+    from .singleton_challenge import challenge
+    from .person_association import head_error_limit
+    challenge(rows, decisions, head_error_limit(config))
     newly_excluded = {oid:d['view_exclusion'] for oid,d in decisions.items()
                       if oid not in exclusions and d.get('view_exclusion')}
     if newly_excluded:
