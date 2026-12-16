@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v8-anonymous-rival-retry'
+GLOBAL_POLICY_VERSION = 'body-global-v9-final-view-retry'
 
 
 def key(selected,config):

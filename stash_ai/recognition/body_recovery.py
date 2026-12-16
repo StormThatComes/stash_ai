@@ -55,7 +55,8 @@ def recover(database,selected,config):
                 return (peers[0]['status']=='accepted' and (peers[1]['person']==peers[0]['person']
                         or peers[1]['status']=='withheld'))
             owner,rival=proof.get('query_owner'),proof.get('rival')
-            return bool(owner and rival and canonical(db,owner)==canonical(db,rival))
+            # Defer the real alias check until all confirmed scene banks are known.
+            return bool(owner and rival and proof.get('failed_checks')==['margin'])
         for row in rows:
             proof=decisions[row['id']]
             if row['person'] is not None and not proof.get('view_exclusion') and anchor(row,settings) and (
@@ -69,10 +70,16 @@ def recover(database,selected,config):
                     proof.get('reason') in ambiguous and competition_changed(proof)):
                 queries.append(row)
         from .merged_rivals import resolved, original_anchor, margin_attempt
+        from .merged_rivals import view_bindings, view_anchor
+        wanted = {p for q in queries if (attempt := margin_attempt(decisions[q['id']]))
+                  for p in (attempt.get('query_owner'),attempt.get('rival')) if p}
+        bindings = view_bindings(db, confirmed, wanted-confirmed)
         from functools import lru_cache
 
         @lru_cache(maxsize=256)
         def root(person):
+            if person in bindings:
+                return bindings[person]
             owner = canonical(db, person)
             # Do not unlock a tie through an unconfirmed external redirect.
             while person != owner:
@@ -95,8 +102,10 @@ def recover(database,selected,config):
         if ties:
             for row in rows:
                 if (row['person'] in confirmed and row['role']=='auxiliary' and
-                        original_anchor(row, json.loads(row['proof']), sources, root) and anchor(row,settings)):
+                        (original_anchor(row, json.loads(row['proof']), sources, root) or
+                         view_anchor(db,row,json.loads(row['proof']),sources,bindings)) and anchor(row,settings)):
                     recovered.setdefault(row['person'], []).append(row)
+        queries = [q for q in queries if q['id'] in ties or not margin_attempt(decisions[q['id']])]
         if queries:
             from itertools import chain,islice
             needed = iter(chain(queries, *banks.values(), *recovered.values()))
