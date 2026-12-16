@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v9-final-view-retry'
+GLOBAL_POLICY_VERSION = 'body-global-v10-retired-veto'
 
 
 def key(selected,config):

@@ -46,7 +46,10 @@ def recover(database,selected,config):
         from .masked_face_claims import reservations
         for cue, owner, _ in reservations(db, item['scan'], contract(config)):
             occupied[cue].add(owner)
+        from .confirmed_fragments import lost_veto, stable
         def competition_changed(proof):
+            if lost_veto(proof, decisions):
+                return True
             if proof['reason']=='body_group_competing_identity':
                 peers=[by_id.get(k) for k in proof.get('competing_witnesses',())]
                 if len(peers)!=2 or not all(peers):
@@ -159,6 +162,10 @@ def recover(database,selected,config):
                     len(refs)<=prior.get('independent_support',0)):
                 continue
             runner,rival = max(((item[5],item[2]) for item in ranking if item[2]!=person), default=(-1., None))
+            recovering = lost_veto(prior, decisions)
+            if recovering and (root(prior['query_owner']) != person or not stable(
+                    row, witnesses, scores, settings, decisions, runner)):
+                continue
             if (rooted_owner in (None,person) and person in confirmed and mean>=settings['match_threshold'] and minimum>=settings['cohesion_threshold']
                     and mean-runner>=settings['ambiguity_margin']):
                 proposed[row['id']] = dict(person=person,status='accepted',role='auxiliary',
@@ -167,6 +174,8 @@ def recover(database,selected,config):
                     threshold=settings['match_threshold'],cohesion_threshold=settings['cohesion_threshold'],
                     required_margin=settings['ambiguity_margin'],reference_count=len(witnesses),
                     witness_ids=[w['id'] for w in witnesses[:8]])
+                if recovering:
+                    proposed[row['id']].update(claim_review='retired_minimum_rechecked', reference_scope='none')
                 if target is not None:
                     proposed[row['id']]['resolved_bank_rival'] = True
         commit(rows, decisions, proposed, settings, scores)
