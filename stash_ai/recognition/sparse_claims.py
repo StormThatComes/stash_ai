@@ -1,5 +1,6 @@
 """A disputed head may withhold a competing claim without granting ownership."""
 import json
+import math
 from .body_claim_review import alignment_failure
 from .face_pose_points import pose_points
 from .fragment_claim_review import _withdraw
@@ -11,6 +12,22 @@ def unsupported(row):
     pose = json.loads(row.get('geometry') or '{}')
     return (isinstance(pose, dict) and bool(pose.get('bounds')) and bool(pose.get('keypoints'))
             and not pose_points(pose, count=3) and bool(pose_points(pose)))
+
+
+def displaced_head(check, key, limit):
+    """Compare two poses to the *same* detected face, never their own face fits."""
+    from .person_association import RIVAL_MARGIN
+    local = check.get('same_frame', {})
+    upper = local.get('upper_body', {})
+    if set(upper.get('head_points', ())) != {0, 1, 2}:
+        return False
+    own = upper.get('head_error')
+    peers = [p for stage in (local, upper) for p in stage.get('peers', ())
+             if p.get('observation') == key and p.get('head_error') is not None]
+    return bool(peers and own is not None and 0 <= own <= limit
+                and all(p.get('competing_head') is False and math.isfinite(p['head_error'])
+                        and p['head_error'] > limit and p['head_error'] - own >= RIVAL_MARGIN
+                        for p in peers))
 
 
 def defended(graph, decisions, settings, cuts):
@@ -53,10 +70,16 @@ def review(rows, decisions, checks, roots, graph, faces, settings, limit, cuts):
         owner = row['cue'], d.get('person')
         if (owner not in reserved or d.get('status')!='accepted' or d.get('role')!='auxiliary'
                 or d['reason'] not in ('frozen_face_body_bank','fragment_body_attachment')
-                or key in protected or not unsupported(row)):
+                or key in protected or row.get('face_person')):
             continue
         peer = reserved[owner]
+        displaced = peer is not None and displaced_head(checks[peer], key, limit)
+        if not displaced and not unsupported(row):
+            continue
         if peer is not None:
             d['contested_by'] = peer
             checks[peer]['competing_body'] = key
+        if displaced:
+            _withdraw(d, 'displaced_peer_head')
+            continue
         _withdraw(d,'reserved_peer_head' if peer is not None else 'unlinked_face_missing_head')
