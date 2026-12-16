@@ -105,6 +105,9 @@ def quality_record(quality):
     if isinstance(retry := quality.get('rf_local_retry'),dict):
         result['rf_local_retry'] = dict(kind=code(retry.get('kind')),result=code(retry.get('result')), reason=code(retry.get('reason')),
             **numbers(retry,('mask_valid','face_linked','kim_available')))
+    if isinstance(probe := quality.get('foreground_probe'),dict):
+        result['foreground_probe'] = dict(mode=code(probe.get('mode')), status=code(probe.get('status')),
+            **numbers(probe, ('extra_calls','self_score','rival_score')))
     kim = quality.get('kim_blur')
     if isinstance(kim, dict):
         result['kim'] = dict(status=code(kim.get('status')), **numbers(kim, ('blur', 'motion', 'defocus', 'sharp')))

@@ -24,7 +24,7 @@ def defaults():
     from .sharpness_gates import defaults as sharpness_defaults
     from .kim_policy import DEFAULTS as kim_defaults
     return dict(**sharpness_defaults(), **kim_defaults, enabled=False, min_person_pixels=64, min_sharpness=10., max_edge_width_px=0.,
-                min_keypoints=4, max_overlap=.65)
+                min_keypoints=4, max_overlap=.65, foreground_probe='off')
 
 
 def enabled(config):
@@ -43,6 +43,8 @@ def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,
               previous_isolated_retry=False):
     from .person_signal import contract as person_contract
     settings=plain(config.data['sapiensid']['collection']);settings.pop('enabled')
+    if settings.get('foreground_probe')=='off':
+        settings.pop('foreground_probe')
     if legacy_kim or not settings.get('measure_kim_blur'):
         from .kim_policy import DEFAULTS as kim_settings
         for key in kim_settings:
@@ -200,6 +202,9 @@ def save_records(db, config, records):
     cold=cold_available(db)
     projection = person_contract(config)
     shared = shared_available(db)
+    from .body_probe import resolve
+    records = list(records)
+    resolve(records)
     for identity,metadata,vector,crop in records:
         marker=metadata.get('_body_cue')
         if marker is not None:

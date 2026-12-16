@@ -339,6 +339,9 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         value=model.person_geometry(image,person,usable_face) if reason is None else None
         if value is not None and refinement.get('encoder_mask'):
             value = (*value, refinement['encoder_mask'])
+        if (probe := settings.get('foreground_probe','off'))!='off':
+            from .body_probe import prepare
+            prepare(probe, model, image, value, person, people, masks, metadata, resize)
         items.append((record,value))
     marker=[None,dict(_body_cue=(scan,expected,cue)),None,None]
     pipeline.collect_items(db,image,items+[ (marker,None) ])
