@@ -6,12 +6,33 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import RLock
+import warnings
+
+from stash_ai.runtime.stdout_filter import suppress_stdout_line
 
 from .config import parse_yaml
 from .pose_crop_policy import TOP_DOWN
 from .sapiensid_inference import SapiensIDV1Encoder, load_verified_weights
-
 from .sapiensid_registry import UPSTREAM_COMMIT, MODELS
+
+
+_source_lock = RLock()
+_RPE_NOTICE = 'Failed to import cuda/cpp RPEIndexFunction'
+
+
+def _import_model_type():
+    # The pinned encoder uses torch.gather for KPRPE. Both extension notices
+    # come from imports, before model construction or checkpoint loading.
+    with suppress_stdout_line(_RPE_NOTICE), warnings.catch_warnings():
+        warnings.filterwarnings(
+            'ignore', r'Importing from timm\.models\.layers is deprecated, please import via timm\.layers\Z',
+            FutureWarning, r'timm\.models\.layers\Z')
+        warnings.filterwarnings(
+            'ignore', r'(?:\x1b\[91m)?\s*\[WARNING\] The module `rpe_ops` is not built\. '
+            r'For better training performance, please build `rpe_ops`\.(?:\x1b\[00m)?\Z',
+            UserWarning, r'src\.models\.sapiens_id\.rpe\.RPE\Z')
+        return importlib.import_module('src.models.sapiens_id').SapiensModel
 
 
 def local_path(config, value):
@@ -97,9 +118,10 @@ def load_encoder(config):
         raise ValueError(f"SapiensID {settings['variant']} checkpoint at {directory / 'model.pth'}: {error} "
                          'Check sapiensid.model.variant and checkpoint_directory; existing files are not replaced.') from error
     try:
-        with source_imports(root):
+        # Keep the source path stable through import and model construction.
+        with _source_lock, source_imports(root):
             from omegaconf import OmegaConf
-            model_type = importlib.import_module('src.models.sapiens_id').SapiensModel
+            model_type = _import_model_type()
             cfg.update(start_from='', pretrained_path='', freeze=True)
             model = model_type.from_config(OmegaConf.create(cfg))
         load_verified_weights(model, directory / 'model.pth', **integrity)
