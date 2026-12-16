@@ -54,7 +54,7 @@ def local_policy(config):
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
-    inputs.append('light-contact-auxiliary-v2')
+    inputs.append('light-contact-auxiliary-v3-disputed-head')
     return digest(inputs)
 
 
@@ -702,6 +702,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     resolve_claims(rows,decisions,config,scores=scores)
     from .fragment_claim_review import recheck
     from .person_association import head_error_limit
+    from . import sparse_claims
+    sparse_claims.review(rows, decisions, contact_checks, roots, graph, record.get('unlinked_faces', ()),
+                         settings, head_error_limit(config), starts)
     recheck(rows, decisions, contact_checks, roots, frozen, guard, settings,
             record.get('unlinked_faces', ()), head_error_limit(config))
     from .contact_attachment import attach as attach_contact
