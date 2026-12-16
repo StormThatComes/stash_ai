@@ -49,7 +49,7 @@ def local_policy(config):
     from .rooted_witnesses import VIEW_POLICY
     from .clustering import matching_policy
     identities = config.data['sapiensid']['identities']
-    inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config),
+    inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config), 'three-head-points-v1',
               identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1', 'singleton-rival-proof-v2']
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.

@@ -2,7 +2,7 @@
 from .body_attempts import transition
 
 
-def alignment_failure(check):
+def alignment_failure(check, *, head_limit=.10):
     local = check.get('same_frame', {})
     upper = local.get('upper_body', {})
     tests = upper.get('checks', {})
@@ -25,7 +25,7 @@ def alignment_failure(check):
     error = upper.get('head_error')
     if error is None:
         return 'head_error_unavailable'
-    if not 0 <= error <= .10:
+    if not 0 <= error <= head_limit:
         return 'head_error_limit'
 
 
