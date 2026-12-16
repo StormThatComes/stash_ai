@@ -126,7 +126,9 @@ def compatible_contracts(config):
         old = SimpleNamespace(data=dict(config.data, sapiensid=dict(body, pose=previous)))
         prior = contract(old)
         if prior != current[0]:
-            current.extend((prior, *_previous_contracts(config)))
+            # The direct per-limb predecessor takes precedence over older RF and contact variants.
+            current.insert(1, prior)
+            current.extend(_previous_contracts(config))
             config = old
     current.extend(_previous_contracts(config))
     for version in ('contact-head-ownership-v18', 'contact-head-ownership-v17', 'contact-head-ownership-v16', 'contact-head-ownership-v15', 'contact-head-ownership-v14', 'contact-head-ownership-v13', 'contact-head-ownership-v12', 'contact-head-ownership-v11', 'contact-head-ownership-v10', 'contact-head-ownership-v9', 'contact-head-ownership-v8'):
