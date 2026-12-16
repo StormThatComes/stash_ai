@@ -101,6 +101,22 @@ class Decoder:
                         pipeline_count('rf_retry_weak_mask_matched')
                         return candidates, checks, count
                     retry.update(result='rejected', reason=checks[0][3])
+        if not conflict and all(a[3] for a in assessments):
+            from .rf_mask_lifecycle import retry_supported
+            extra = retry_supported(state,index,positive,negative,record,assessments[0][3])
+            if extra:
+                proposal, roi, retry = extra
+                self.pool,self.others = [proposal],[]
+                candidates, checks, additional = select_instances(self, assess, positive, negative)
+                count += additional
+                if checks[0][3] is None:
+                    record.update(rf_roi=roi,rf_peers=[])
+                    retry['result']='matched'
+                    from .profiling import pipeline_count
+                    pipeline_count('rf_kim_supported_matched')
+                    return candidates,checks,count
+                retry.update(result='rejected',reason=checks[0][3])
+                self.others = [p for k,p in state.matches.items() if k!=index and k not in local]
         if (
             s['rf_sam_fallback']
             and 'rf_seed' not in record

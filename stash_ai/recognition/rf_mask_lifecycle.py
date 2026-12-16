@@ -25,6 +25,8 @@ def trace(details, foreground, kim):
     chosen = details.get('mask_instance')
     if details.get('mask_conflict'):
         stage = 'owner_conflict'
+    elif details.get('reason') in ('foreign_core_in_mask','shared_mask_pixels','negative_prompt_in_mask'):
+        stage = 'owner_conflict'
     elif not details.get('mask_valid'):
         stage = 'validation' if target is not None or retry.get('result')=='matched' else 'no_valid_proposal'
     elif foreground is None:
@@ -76,3 +78,60 @@ def retry_weak(state, index, positive, record, check):
         retry['result'] = 'no_match'
         return None
     return proposal, roi, retry
+
+
+def retry_supported(state, index, positive, negative, record, reason):
+    """Retry a recoverable KIM mask loss once, preserving every physical veto."""
+    from .rf_workflow import isolated_mask_policy, extract
+    from .refinement_budget import budget
+    from . import rf_instances
+    from .mask_cleanup import inside
+    from .profiling import pipeline_timing
+    import numpy as np
+    if reason not in ('missing_prompt_support','missing_independent_support','empty_mask',
+                      'low_mask_score','no_person_instances'):
+        return
+    policy = isolated_mask_policy(getattr(state.workflow,'config',None))
+    if not policy or 'rf_seed' in record or record.get('temporal_prompts') or record.get('mask_conflict'):
+        return
+    trace = state.trace[index]
+    last = trace.get('local_retry',{})
+    if trace.get('merged_signal') or last and last.get('kind')!='contact':
+        return
+    l,t,r,b = state.bounds[index]
+    if min(r-l,b-t)<policy[1]:
+        return
+    own = set(record.get('support_indices',()))
+    face = record.get('face_prompt')
+    shoulders, hips = own & {5,6}, own & {11,12}
+    if not (shoulders and (hips or face or own & {0,1,2})) or len(positive)<2:
+        return
+    if 'first_pass_pixels' in record:
+        failed = 0
+        for bits in record.get('point_exclusions',{}).values():
+            failed |= bits
+        if 17-failed.bit_count()<policy[2]:
+            pipeline_count('rf_kim_retry_other_gate')
+            return
+    roi = rf_instances.roi_for([state.bounds[index]],state.size,state.settings['rf_roi_padding'])
+    if roi==[0,0,*state.size] or roi==getattr(state,'roi',None):
+        return
+    if len(state.bounds)>1 and any(i!=index and i not in state.matches for i in range(len(state.bounds))):
+        return
+    trace.setdefault('first_rejection',reason)
+    trial = trace['local_retry'] = dict(kind='kim_supported',result='budget')
+    if not budget(state.image,state.settings).admit('rf_local',record=record):
+        return
+    pipeline_count('rf_kim_supported_jobs')
+    with pipeline_timing('rf_kim_supported_retry'):
+        pool = extract(state.workflow,state.image,roi)
+        matches,_ = rf_instances.match([state.bounds[index]],pool,state.settings,evidence={0:positive})
+    candidate = matches.get(0)
+    if candidate is None or not inside(candidate.mask,positive).all():
+        trial['result']='no_match'
+        return
+    if (len(negative) and inside(candidate.mask,negative).any() or
+            any(np.any(candidate.mask & p.mask) for i,p in state.matches.items() if i!=index)):
+        trial['result']='shared_foreground'
+        return
+    return candidate,roi,trial
