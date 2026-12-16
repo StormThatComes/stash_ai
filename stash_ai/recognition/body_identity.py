@@ -15,7 +15,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v64-fragment-review'
+LOCAL_POLICY_VERSION = 'body-local-v65-bank-evidence'
 
 
 def defaults():
@@ -176,6 +176,7 @@ class Scores:
         from collections import OrderedDict
         self.mask_penalty=config.data['sapiensid'].get('identities',{}).get('mixed_mask_score_penalty',0.)
         self.count=0;self.limit=config.data['sapiensid']['execution']['max_witness_comparisons']
+        self.trace = None
         self.banks={};self.cache=OrderedDict()
         self.fingerprints=OrderedDict()
         self.cache_limit=max(1,min(4096,config.data['sapiensid']['execution']['reference_bytes']//65536))
@@ -277,6 +278,8 @@ class Scores:
             for witness, witness_domain, witness_fresh in right:
                 raw = self.face_similarity(query, witness)
                 score = domain_adjusted_score(raw, query_domain, witness_domain, self.mask_penalty)
+                if self.trace is not None:
+                    self.trace[self._digest(witness), witness_domain] = score
                 minimum = min(minimum, score)
                 if query_fresh and witness_fresh:
                     total += score
@@ -339,6 +342,8 @@ class Scores:
                     score=dot(value,sample,self._charge);self.cache[key]=score
                     if len(self.cache)>self.cache_limit:self.cache.popitem(last=False)
                 else:self.cache.move_to_end(key)
+                if self.trace is not None:
+                    self.trace[other, None] = score
                 total+=score*weight*fresh;count+=weight*fresh;minimum=min(minimum,score)
         return (total/count,minimum) if count else (-1.,-1.)
 
@@ -500,8 +505,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     remaining=[]
     borderline=[]
     cue_choices={}
+    from . import bank_evidence
     for row in queries:
-        ranked=frozen.rank(row,guard)
+        ranked, trace = bank_evidence.rank(row, frozen, guard)
         if ranked and max(r[5] for r in ranked)>=settings['match_threshold']-settings['ambiguity_margin']:
             choices=[r for r in ranked if r[4]]
             # If every owner failed, explain the strongest competitor with
@@ -521,6 +527,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                 reference_count=len(bank), witness_ids=[w['id'] for w in bank[:8]])
             from .body_retry import failures
             proof = decisions[row['id']]
+            proof['bank_evidence'] = bank_evidence.describe(scores, bank, trace)
             proof['failed_checks'] = failures(proof)
             if rival is not None:
                 proof['rival_evidence'] = frozen.rival_proof(proof, ranked)
