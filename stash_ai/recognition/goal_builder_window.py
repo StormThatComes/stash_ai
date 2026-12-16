@@ -349,24 +349,37 @@ class GoalBuilder:
                                            filetypes=[('Solver draft', '*.json')])
         if path:
             try:
-                self.plan.save(path, self.catalogue.context)
+                from .builder_labels import freeze
+                self.plan.save(path, self.catalogue.context, fingerprints=freeze(self.plan,self.catalogue))
                 self.saved = deepcopy(self.plan)
                 self.message.set('Saved draft · '+Path(path).name)
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, sqlite3.Error) as error:
                 self.message.set(str(error))
 
     def open_draft(self):
         path = filedialog.askopenfilename(parent=self.window, filetypes=[('Solver draft', '*.json')])
         if path:
             try:
-                plan = Plan.read(path, self.catalogue.context)
+                from .builder_labels import restore
+                moved, review = 0, []
+                def rebind(plan, frozen):
+                    nonlocal moved, review
+                    moved, review = restore(plan,self.catalogue,frozen)
+                plan = Plan.read(path, self.catalogue.context, rebind=rebind)
                 if self.discard():
                     self.plan = plan
                     self.saved = deepcopy(plan)
                     self.gallery.selected_people.clear()
                     self.gallery.browse(None)
                     self.refresh()
-            except (ValueError, OSError) as error:
+                    if moved:
+                        self.saved = None
+                        self.message.set(f'Rematched {moved} draft labels. Save to persist the new IDs.')
+                    if review:
+                        messagebox.showwarning('Review draft labels',
+                            f'{len(review)} labels could not be verified. Original IDs kept for review.\n'
+                            + '\n'.join(review[:20]),parent=self.window)
+            except (ValueError, OSError, sqlite3.Error) as error:
                 self.message.set(str(error))
 
     def settings(self):
