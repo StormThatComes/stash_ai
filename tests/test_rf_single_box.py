@@ -50,3 +50,32 @@ def test_distinct_unused_proposal_and_verified_two_lane_transition():
     prior = (('s',0,1,'',False),people)
     assert converging([prior],(('s',1,1,'',True),[]),box)
     assert not converging([prior],(('s',1,2,'',True),[]),box)
+
+
+def test_ordered_retry_protects_two_converging_torsos_without_temporal_limbs():
+    import numpy as np
+    from stash_ai.recognition.crowded_retry import retry_people
+    from tests.test_recognition_crowded_tracks import pose
+    from stash_ai.recognition.crowd_context import attach_context,remember
+    class Empty:
+        def __init__(self,shape): self.shape=shape
+        def cpu(self): return self
+        def detach(self): return self
+        def numpy(self): return np.empty(self.shape)
+    boxes=SimpleNamespace(xyxy=Empty((0,4)),conf=Empty((0,)))
+    settings=dict(max_people_per_frame=3,score_threshold=.5,
+                  refinement=pipeline(rf_temporal_limbs=False).settings)
+    model=SimpleNamespace(config=SimpleNamespace(data=dict(sapiensid=dict(pose=settings))),
+                          pose_refiner=object(),_predict_pose=lambda crop:[SimpleNamespace(boxes=boxes)])
+    original=[dict(bounds=[0,0,160,100],pose_refinement={'rf_pose':{}})]
+    with Image.new('RGB',(160,100)) as image:
+        for i in range(3):
+            image._recognition_cue_signature=(i,0,'')
+            attach_context(model,image,'s',i,i)
+            if i<2:
+                remember(model,image,[pose(42),pose(115)])
+        [result]=retry_people(model,image,[],original)
+        quality={}
+        protect(result['pose_refinement'],quality)
+        assert quality['query_only'] and quality['merged_pose_risk']=='converging_tracks'
+        assert original[0]['pose_refinement']['rf_pose']=={}
