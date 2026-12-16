@@ -76,14 +76,15 @@ def test_onnx_preload_keeps_messages_above_live_recognition_rows(monkeypatch, wo
             else:
                 _execution_providers(ort, SimpleNamespace(device='cuda'))
             lines = visible_rows(owner.call(stream.getvalue), 120)
-            assert lines[:3] == ['Phase: Recognition VTT', notice, 'DLL diagnostic']
-            assert lines[3].startswith('Recognition scenes: 0/28')
-            assert lines[4].startswith('VTT scene 30: 0/289')
-            assert lines[5:7] == ['Status: Recognition VTT', 'Stage: load model']
+            assert notice not in stream.getvalue()
+            assert lines[:2] == ['Phase: Recognition VTT', 'DLL diagnostic']
+            assert lines[2].startswith('Recognition scenes: 0/28')
+            assert lines[3].startswith('VTT scene 30: 0/289')
+            assert lines[4:6] == ['Status: Recognition VTT', 'Stage: load model']
             assert lines[-1] == 'DISK: ' + disk
             assert sum('10240.00 GiB' in line for line in lines) == 1
         owner.finish_rendering()
-    assert visible_rows(stream.getvalue(), 120) == ['Phase: Recognition VTT', notice, 'DLL diagnostic',
+    assert visible_rows(stream.getvalue(), 120) == ['Phase: Recognition VTT', 'DLL diagnostic',
                                                     'Phase: Recognition VTT complete']
 
 
