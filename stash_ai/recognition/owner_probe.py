@@ -1,0 +1,101 @@
+"""Run-local counterfactual body rankings. Never publish alternate vectors."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+from hashlib import sha256
+import numpy as np
+
+from .body_numeric import domain, domain_adjusted_score, pixel
+
+_active = ContextVar('owner_probes', default=None)
+
+
+@contextmanager
+def scope(config):
+    body = config.data.get('sapiensid', {})
+    if body.get('collection', {}).get('foreground_probe') != 'audit':
+        yield
+        return
+    limit = min(64 << 20, body['execution']['reference_bytes']//8)
+    token = _active.set((limit//17408, {}))
+    try:
+        yield
+    finally:
+        _active.get()[1].clear()
+        _active.reset(token)
+
+
+def remember(oid, original, alternate):
+    state = _active.get()
+    if state is None or len(state[1]) >= state[0]:
+        return
+    state[1][oid] = sha256(original.astype('<f4', copy=False)).digest(), alternate.astype('<f4').tobytes()
+
+
+def supply(row):
+    state = _active.get()
+    if state and (value := state[1].get(row['id'])) and sha256(row['embedding']).digest() == value[0]:
+        row['_owner_probe'] = value[1]
+
+
+def challenge(row, alternate, frozen):
+    """Vote on the same frozen appearance modes, excluding this cue and duplicate crops."""
+    domains = [domain(row), 'full' if domain(row)=='masked' else 'masked']
+    vectors = [row['_vector'], np.frombuffer(alternate, '<f4')]
+    penalty = frozen.settings.get('mixed_mask_score_penalty', 0.)
+    ranks = [{}, {}]
+    for owner, modes in frozen.modes.items():
+        for mode in modes:
+            seen = set()
+            sums = [0., 0.]
+            for ref in mode:
+                digest = pixel(ref) or ref['id']
+                if ref['cue'] == row['cue'] or digest in seen or (pixel(row) and digest == pixel(row)):
+                    continue
+                seen.add(digest)
+                target = domain(ref)
+                for i, vector in enumerate(vectors):
+                    sums[i] += domain_adjusted_score(float(vector @ ref['_vector']), domains[i], target, penalty)
+            if seen:
+                for votes, total in zip(ranks, sums):
+                    votes[owner] = max(votes.get(owner, -float('inf')), total / len(seen))
+    result = dict(penalty=penalty)
+    for name, votes in zip(domains, ranks):
+        if not votes:
+            return dict(status='no_references')
+        order = sorted(votes, key=lambda k: (-votes[k], k))
+        winner = order[0]
+        rival = order[1] if len(order)>1 else None
+        result[name] = dict(owner=winner, rival=rival, score=votes[winner],
+                            margin=votes[winner]-votes[rival] if rival is not None else None)
+    result['status'] = 'same' if result['full']['owner']==result['masked']['owner'] else 'changed'
+    return result
+
+
+def review(rows, decisions, frozen, *, seeds=None, config=None):
+    unavailable = 'no_references'
+    if frozen is None and seeds and any('_owner_probe' in row for row in rows):
+        # A face-only scene may have evidence but no production bank queries.
+        # Build diagnostic modes *after* identity decisions, with a separate budget.
+        from .body_identity import Scores
+        from .body_seed_modes import FrozenSeeds
+        from .resource_errors import ResourceLimit
+        try:
+            frozen = FrozenSeeds(seeds, Scores(config), config.data['sapiensid']['identities'])
+        except ResourceLimit:
+            unavailable = 'comparison_budget'
+
+    for row in rows:
+        value = row.pop('_owner_probe', None)
+        if value is not None:
+            decisions[row['id']]['owner_probe'] = (challenge(row, value, frozen) if frozen
+                and domain(row) in ('full','masked') else dict(status=unavailable))
+
+
+def export(proof):
+    from .fragmentation_records import code, numbers, person
+    result = dict(status=code(proof.get('status')), **numbers(proof, ('penalty',)))
+    for k in ('full','masked'):
+        if isinstance(v := proof.get(k), dict):
+            result[k] = dict(owner=person(v.get('owner')), rival=person(v.get('rival')),
+                             **numbers(v, ('score','margin')))
+    return result

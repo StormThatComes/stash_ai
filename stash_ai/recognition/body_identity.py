@@ -397,6 +397,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         cost+=len(row['embedding'])*3+len(row['quality'])+len(row['geometry'])+len(row['linked_geometry'] or '')+len(row['anchor_face'] or '')+4096
         if cost>config.data['sapiensid']['execution']['reference_bytes']:
             raise ResourceLimit('Person scene references exceed sapiensid.execution.reference_bytes.')
+        from .owner_probe import supply
+        supply(row)
         rows.append(row)
     if prepare_vectors:
         _prepare_vectors(rows,stats)
@@ -737,6 +739,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         decisions[oid]['track_split'] = evaluation
     for oid, proof in contact_checks.items():
         decisions[oid]['contact_confirmation'] = proof
+    from .owner_probe import review as audit_owners
+    audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
     return record,rows,decisions
 
 
