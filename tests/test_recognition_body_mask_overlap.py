@@ -176,6 +176,11 @@ def test_contract_refreshes_old_overlap_but_keeps_legacy_banks_recognizable(mask
     pose['refinement'].update(enabled=False,masked_identity_crop=False)
     assert 'quality_mask' not in pose_contract(config)[1]
     assert person_contract(config,legacy_sharpness=True) == person_contract(config,legacy_mask_overlap=True)
+    # The disabled probe must preserve the exact pre-probe v12 collection stamp.
+    disabled_contract = contract(config)
+    probe = data['sapiensid']['collection'].pop('foreground_probe')
+    assert probe == 'off'
+    assert disabled_contract == contract(config)
     current_collection=plain(data['sapiensid']['collection']);current_collection.pop('enabled')
     current_collection.pop('min_regional_sharpness')  # Historical floor excluded from new body collection contracts.
     assert contract(config) == digest(['independent-person-v12-equal-span-sharpness',person_contract(config),current_collection])
