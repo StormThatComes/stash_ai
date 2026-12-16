@@ -55,6 +55,19 @@ def retry_people(model, image, faces, people):
             or math.dist(*heads) < max(4., separation)):
         return people
 
+    # The ordered collection pass also sees the two previous torsos when
+    # temporal limb recovery is disabled. A failed split leaves the original
+    # crop disputed. Do not mutate the cached, frame-local pose.
+    mask = settings.get('refinement',{})
+    if temporal and mask.get('enabled') and mask.get('rf_mask_first') and mask.get('rf_local_retry'):
+        from .profiling import pipeline_count
+        pipeline_count('rf_single_box_temporal_jobs')
+        details = people[0].get('pose_refinement',{})
+        trace = dict(details.get('rf_pose',{}))
+        trace.setdefault('merged_signal','converging_tracks')
+        trace.setdefault('local_retry',dict(kind='temporal_split',result='unresolved'))
+        people = [dict(people[0],pose_refinement=dict(details,rf_pose=trace))]
+
     # A padded crop changes detector scale while preserving both heads. Only
     # replace the original after two independent poses confirm the two faces.
     candidates = []

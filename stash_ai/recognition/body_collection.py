@@ -298,6 +298,9 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             measured['query_only'] = True
         if ambiguous and separated:
             measured['query_only'] = True
+        if 'rf_pose' in refinement:
+            from .rf_single_box import protect
+            protect(refinement,measured)
         if refinement.get('contact_pose_recovered'):
             measured.update(query_only=True,query_only_reason='contact_pose_recovered')
         if person.get('future_torso_retry'):

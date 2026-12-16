@@ -103,6 +103,15 @@ def compatible_contracts(config):
     body = config.data['sapiensid']
     pose = body['pose']
     mask = pose.get('refinement', {})
+    # Restore the actual previous encoder contract as well as the retry policy.
+    # These hashes may veto a match but cannot train a new identity.
+    if mask.get('enabled') and mask.get('rf_mask_first') and mask.get('rf_local_retry'):
+        from .pose_refinement_config import previous_rf_pipeline
+        with previous_rf_pipeline():
+            current.append(contract(config))
+            current.append(contract(config,previous_isolated_retry='v4'))
+            with previous_version('contact-head-ownership-v18'):
+                current.append(contract(config,previous_isolated_retry=True))
     # Keep prior RF evidence eligible as a frozen competitor only.
     if mask.get('rf_mask_first'):
         from .rf_workflow import isolated_mask_policy

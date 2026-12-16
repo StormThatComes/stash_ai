@@ -1,5 +1,20 @@
 """Optional SAM-pose2seg refinement settings; importable without ML packages."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 from .pose_crop_policy import TOP_DOWN
+
+
+_rf_pipeline = ContextVar('rf_pipeline', default=3)
+
+
+@contextmanager
+def previous_rf_pipeline():
+    token = _rf_pipeline.set(1)
+    try:
+        yield
+    finally:
+        _rf_pipeline.reset(token)
 
 
 # Omitted keys retain the historical mask and its inference fingerprint.
@@ -92,7 +107,7 @@ def contract(settings, *, generic=False):
         for name in RF_DEFAULTS:
             active.pop(name, None)
     else:
-        active['rf_pipeline'] = 1
+        active['rf_pipeline'] = _rf_pipeline.get() if settings.get('rf_local_retry') else 1
         if settings['rf_keypoint_check']:
             from .rf_keypoints import SHA256
             active['rf_keypoint_weights'] = SHA256
