@@ -230,7 +230,8 @@ def _assessment(raw, score, i, indices, positive, foreign, bounds, peers, points
                     bilateral=bilateral_core, regions=int(regions), foreign_clear=foreign_clear)
             if not supported:
                 reason = 'weak_recovery_mask'
-    rank = (reason is None, -int(inside(target, foreign).sum()),
+    edits.update(foreign_core_points=len(foreign), foreign_prompt_hits=int(inside(target, foreign).sum()))
+    rank = (reason is None, -edits['foreign_prompt_hits'],
             int(inside(target, evidence[i]).sum()), float(score))
     return rank, clean, crop, reason, edits
 

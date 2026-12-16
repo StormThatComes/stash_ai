@@ -92,6 +92,9 @@ MEASUREMENTS = (*BODY_MEASUREMENTS, 'ranking_score', 'minimum_query_support', 'b
 
 def quality_record(quality):
     result = numbers(quality, QUALITY)
+    for field in ('embedding_foreground', 'embedding_mask_reason'):
+        if value := code(quality.get(field)):
+            result[field] = value
     if isinstance(quality.get('collection_failures'), list):
         result['collection_failures'] = [code(c) for c in quality['collection_failures'][:16]
                                          if code(c) and c.startswith('person_')]
@@ -133,6 +136,11 @@ def comparison(record):
     for field in ('reason', 'stage', 'attachment_blocker', 'full_body_reason', 'mode'):
         if value := code(record.get(field)):
             result[field] = value
+    if isinstance(bank := record.get('bank_evidence'), dict) and bank.get('bank_size'):
+        result['bank_evidence'] = dict(
+            bank=key('b',bank.get('bank_key')), weakest=obs(bank.get('weakest_id')),
+            strongest=obs(bank.get('strongest_id')),
+            **numbers(bank, ('bank_size','strongest_score','weakest_score')))
     if isinstance(record.get('failed_checks'), list):
         result['failed_checks'] = [c for c in record['failed_checks'] if c in ('score','minimum','support','margin')]
     for field in ('rival', 'candidate_owner', 'rival_cluster', 'query_owner'):
@@ -226,6 +234,12 @@ def decision(row, payload, expected, *, body):
                             for n in contact['neighbours'][:2]]
     if body:
         result['measurements'].update(comparison({k:proof.get(k) for k in ('failed_checks','query_owner','rival','rival_evidence')}))
+        if proof.get('bank_evidence'):
+            result['measurements'].update(comparison({'bank_evidence': proof['bank_evidence']}))
+        size = proof.get('reference_count')
+        if type(size) is int:
+            result.update(reference_count=size, examples_shown=len(result['witnesses']),
+                          witnesses_truncated=size > len(result['witnesses']) or result['witnesses_truncated'])
         if isinstance(split := proof.get('track_split'), dict):
             result['track_split'] = dict(reason=code(split.get('reason')),
                 **numbers(split, ('tracks', 'supported', 'untracked', 'between')))
@@ -300,7 +314,7 @@ class Records:
             return
         anchor = body_face_sql(settings=self.config.data['sapiensid']['identities'])
         rows = self.db.execute(
-            "SELECT b.id,b.cue,b.seconds,b.quality,b.rejected,b.face,b.contract,m.status,m.role,m.proof,m.policy,"
+            "SELECT b.id,b.cue,b.seconds,b.quality,b.geometry,b.rejected,b.face,b.contract,m.status,m.role,m.proof,m.policy,"
             "m.person AS decision_owner,CASE WHEN m.status='accepted' THEN m.person END AS person,"+anchor+
             ' FROM body_observations b LEFT JOIN body_members m ON m.observation=b.id '
             'WHERE b.scan=? ORDER BY b.cue,b.id', (scan['id'],))
@@ -310,7 +324,9 @@ class Records:
             admission = admission_report.person(metadata, self.config, self.policies, row['contract'],
                                                  independent=True, face_evidence=row['anchor_face'])
             recorded = decision(row, json.loads(row['proof'] or '{}'), self.body_policy, body=True)
+            from .bank_evidence import mask_stats
             yield self.record(row, metadata.get('quality', {}), admission, recorded, 'body',
+                              mask_stats=mask_stats(json.loads(row['geometry'] or '{}')),
                               face=obs(row['face']), contract_matches_current=row['contract'] == self.contract,
                               anchor_reason=code(admission['anchor_gate'].get('reason')))
 
