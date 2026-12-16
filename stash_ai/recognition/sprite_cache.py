@@ -95,17 +95,25 @@ class SpriteCache:
                     return crop(sheet, cue)
             # Different sprites may decode concurrently. Only one decoder for
             # a digest runs at once; decoded owners are published atomically.
+            from .profiling import sprite_seen
+            sprite_seen(digest,decoded=True)
             pipeline_count('sprite_decodes')
             with pipeline_timing('sprite_decode'), open_image(BytesIO(data)) as raw:
                 size = raw.width * raw.height * 3
                 if size + 512 > self.limit or maximum is not None and size > maximum:
-                    return crop(raw, cue)
+                    pipeline_count('sprite_skip_cache_limit' if size+512>self.limit else 'sprite_skip_portrait_limit')
+                    images = crop(raw, cue)
+                    if isinstance(cue,list) and len(cue)>1:
+                        pipeline_count('portrait_sheet_avoided_decodes',len(cue)-1)
+                    return images
                 sheet = raw.convert('RGB')
             retained = False
             try:
                 with self.lock:
                     if self.generation == generation:
                         retained = self._put(('pixels', digest), sheet, size)
+                        if not retained:
+                            pipeline_count('sprite_skip_shared_budget')
                     return crop(sheet, cue)
             finally:
                 if not retained:

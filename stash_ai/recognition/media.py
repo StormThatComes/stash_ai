@@ -224,7 +224,37 @@ class SpriteInput:
                 if (data := self.sprites.compressed(digest)) is not None]
 
     def thumbnail(self, index):
+        from .profiling import sprite_seen
+        sprite_seen(self.hashes[self.cues[index].image])
         return self._cue_image(index, maximum=self.portrait_sheet_bytes)
+
+    @pipeline_stage('frame_materialize')
+    def thumbnail_group(self, indices):
+        """Decode a verified sheet once even when it cannot remain resident."""
+        from .profiling import sprite_seen, pipeline_count
+        cues = [self.cues[i] for i in indices]
+        first = cues[0]
+        digest = self.hashes[first.image]
+        if any(self.hashes[c.image]!=digest or isinstance(self.cache.get(c.image),bytes) for c in cues):
+            raise ValueError('A grouped portrait read requires a single verified sheet.')
+        sprite_seen(digest)
+        pipeline_count('portrait_sheet_grouped_crops',len(cues))
+
+        def extract(sheet, batch):
+            images = []
+            try:
+                for cue in batch:
+                    images.append(self._thumbnail_crop(sheet,cue))
+                return images
+            except BaseException:
+                for image in images:
+                    image.close()
+                raise
+        cached = self.sprites.cached_crop(digest,cues,extract)
+        if cached is not None:
+            return cached
+        return self.sprites.crop(digest,self._sheet(first.image),cues,extract,
+                                 maximum=self.portrait_sheet_bytes)
 
     @pipeline_stage('frame_materialize')
     def _cue_image(self, index, *, maximum=None):
