@@ -72,6 +72,10 @@ Enable **Show body masks** above the samples to highlight the selected person's 
 
 **Settings…** controls the trial and resource budgets, goal-first screening, checkpoint/resume, report path and full or diff YAML export. **Save draft…** stores the editable goals and settings in a JSON file for the current catalogue. You can save a split while still picking its examples. **Copy command** checks the goals against retained evidence and copies the command for PowerShell or Bash. Run it from the repository directory when ready.
 
+When you reopen a draft after a rescan, the builder can move an **Include** or **Exclude** label to a new ID only if the sample and any linked counterpart have a unique, exact pixel match in the same scene and cue. If pixels are missing or duplicated, the builder checks the original IDs and their link within the saved scan. For example, an accepted body may have a linked face that failed quality checks and has no retained crop.
+
+Older drafts may lack fingerprints for those samples. Reopen the draft while the original scan is current and save it again to record the links. If a label still needs review, the builder keeps the original ID. Check that observation before copying the command.
+
 Choose **Export fragmentation…** to review your merge groups against retained run decisions before running the solver. The [text-only ZIP](reports.md#review-builder-groups-against-recognition-runs) includes the current plan, even if you have unsaved edits. With no merge or split goals the button reads **Export latest run…** and exports the last retained rebuild without labels.
 
 ## Split a performer containing different people
