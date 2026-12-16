@@ -55,6 +55,7 @@ def local_policy(config):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
     inputs.append('light-contact-auxiliary-v3-disputed-head')
+    inputs.append('two-anchor-attachment-review-v1')
     return digest(inputs)
 
 
@@ -721,6 +722,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     attach_contact(rows, decisions, contact_checks, roots)
     if settings['anchor_min_person_pixels'] is not None:
         for row in rows:decisions[row['id']]['anchor_pixel_gate']=pixel_gate(row['quality'],settings)
+    from .small_core_review import review as review_small
+    review_small(rows, decisions, banks, scores, settings, graph, starts)
     for oid, evaluation in track_splits.items():
         decisions[oid]['track_split'] = evaluation
     for oid, proof in contact_checks.items():

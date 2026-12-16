@@ -248,6 +248,9 @@ def decision(row, payload, expected, *, body):
                 **numbers(split, ('tracks', 'supported', 'untracked', 'between')))
         if proof.get('contested_by'):
             result['contested_by'] = obs(proof['contested_by'])
+        if isinstance(core := proof.get('small_core'),dict):
+            result['small_core'] = dict(scores=[v for v in core.get('scores',[])[:2] if numeric(v)],
+                **numbers(core, ('continuous','face_conflict','attachments')))
         if proof.get('claim_review'):
             result['claim_review'] = code(proof['claim_review'])
         result['role'] = code(row['role'])
