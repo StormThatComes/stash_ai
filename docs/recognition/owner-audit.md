@@ -18,3 +18,15 @@ one eighth of the reference budget up to 64 MiB. Entries require the original
 observation and embedding to match. Evicted, reused or unmeasurable crops can
 lack an owner comparison. Neither alternate vectors nor images enter the
 fragmentation report. A cached plan may show results of the original audit.
+
+Use a matching fragmentation archive and optional profile from the same run.
+
+```sh
+python -m benchmarks.owner_audit fragmentation.zip --profile run.json
+```
+
+The summary counts each exclusion once, even when it also includes a face.
+It separates unchanged owners, changes, unavailable comparisons and ambiguous
+links. The profile measures the whole run. The two timing scopes can overlap,
+so keep them separate. Older exports lack owner rankings and are reported as
+`not_compared`.

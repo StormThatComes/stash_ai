@@ -740,7 +740,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     for oid, proof in contact_checks.items():
         decisions[oid]['contact_confirmation'] = proof
     from .owner_probe import review as audit_owners
-    audit_owners(rows, decisions, frozen)
+    audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
     return record,rows,decisions
 
 

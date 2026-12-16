@@ -71,12 +71,24 @@ def challenge(row, alternate, frozen):
     return result
 
 
-def review(rows, decisions, frozen):
+def review(rows, decisions, frozen, *, seeds=None, config=None):
+    unavailable = 'no_references'
+    if frozen is None and seeds and any('_owner_probe' in row for row in rows):
+        # A face-only scene may have evidence but no production bank queries.
+        # Build diagnostic modes *after* identity decisions, with a separate budget.
+        from .body_identity import Scores
+        from .body_seed_modes import FrozenSeeds
+        from .resource_errors import ResourceLimit
+        try:
+            frozen = FrozenSeeds(seeds, Scores(config), config.data['sapiensid']['identities'])
+        except ResourceLimit:
+            unavailable = 'comparison_budget'
+
     for row in rows:
         value = row.pop('_owner_probe', None)
         if value is not None:
             decisions[row['id']]['owner_probe'] = (challenge(row, value, frozen) if frozen
-                and domain(row) in ('full','masked') else dict(status='no_references'))
+                and domain(row) in ('full','masked') else dict(status=unavailable))
 
 
 def export(proof):
