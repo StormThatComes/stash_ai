@@ -13,13 +13,17 @@ def _worker(payload):
         with unpack(frozen[1]) as packed:
             rows = [dict(metadata, embedding=vector) for metadata, vector in packed]
         frozen = (frozen[0], rows, *frozen[2:])
-    _prepare_vectors(frozen[1])
+    # Return numeric counters, never a borrowed coordinator profile.
+    measured = {} if frozen[0].pop('_measure_copies',False) else None
+    _prepare_vectors(frozen[1],measured)
     hints = []
     plan = _plan(None, config, *frozen,
                  capture_hints=lambda groups, seeds, modes: hints.append((groups, seeds, modes)) if wanted else None)
     if compact and not hints:
         record, rows, decisions = plan
         plan = record, [{'id': row['id']} for row in rows], decisions
+    if measured is not None:
+        plan[0]['_copy_stats'] = measured
     return plan, hints
 
 
@@ -105,7 +109,9 @@ def planned(db, items, config, *, ids_only=False):
     expected = contract(config)
     settings = config.data['sapiensid']['identities']
     from .face_landmark_fallback import needed
-    face_charge = '+8*COALESCE(length(o.geometry)+length(o.quality),0)' if needed(settings) else ''
+    face_charge = '+8*COALESCE(length(o.geometry),0)'
+    if needed(settings):
+        face_charge += '+8*COALESCE(length(o.geometry)+length(o.quality),0)'
     # Every scene in this planning pass reads the same frozen memberships.
     witness_generation = object()
     from functools import lru_cache
@@ -133,6 +139,8 @@ def planned(db, items, config, *, ids_only=False):
                 frozen = (record, packed, *rest)
         return Work(ordinal, key, (worker_config, (*frozen,faces), wanted, ids_only), size)
 
+    from .body_reads import metrics
+
     def prepare(ordinal, scan, key, size, room, wanted):
         if size > pool.limit:
             return Work(ordinal,key,(scene_plan(db,scan,config),[]),size,ready=True)
@@ -145,8 +153,10 @@ def planned(db, items, config, *, ids_only=False):
                       and row['face_anchor']}
             faces, admitted = _witnesses(db, owners, room, cache, witness_generation, charge)
             if faces is None:
-                _prepare_vectors(rows)
+                _prepare_vectors(rows,metrics(scan,'scene_inputs'))
                 return Work(ordinal,key,(_plan(db,config,*frozen),[]),size,ready=True)
+        if metrics(scan,'scene_inputs') is not None:
+            frozen[0]['_measure_copies'] = True
         return job(ordinal,key,size-room+admitted,frozen,faces,wanted)
 
     def jobs():
@@ -194,6 +204,12 @@ def planned(db, items, config, *, ids_only=False):
     with closing(results, name='finish body scene plans') as ordered:
         for key, (plan, hints) in ordered:
             record, rows, decisions = plan
+            if '_copy_stats' in record.keys():
+                summary = record.pop('_copy_stats')
+                entry = metrics(record['id'],'scene_inputs')
+                if entry is not None:
+                    for name,value in summary.items():
+                        entry[name] = entry.get(name,0)+value
             if hints:
                 from .local_body_hints import observe
                 from .body_guards import FaceGuard

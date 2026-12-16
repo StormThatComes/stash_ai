@@ -18,13 +18,12 @@ def recover(database,selected,config):
     from .body_retry import locked, retryable, commit, supplement
     retry_reasons={'anonymous_body_track','body_copresence_conflict'}
     ambiguous={'body_group_competing_identity','ambiguous_or_insufficient_face_body_bank'}
-    for item in selected:
-        if not db.execute("SELECT 1 FROM body_members m JOIN body_observations b ON b.id=m.observation "
-                "WHERE b.scan=? AND m.status IN ('withheld','provisional') AND (json_extract(m.proof,'$.reason') IN "
-                "(SELECT value FROM json_each(?)) OR json_extract(m.proof,'$.retry_when')='confirmed_core_changes') LIMIT 1",(item['scan'],encoded(sorted(reasons|ambiguous|retry_reasons)))).fetchone():continue
+    from .body_reads import metrics, stream, recoverable
+    columns = ','.join('b.'+r[1] for r in db.execute('PRAGMA table_info(body_observations)') if r[1] not in ('embedding','crop'))
+    for item in recoverable(db,selected,reasons|ambiguous|retry_reasons):
         rows=[];decisions={};cost=0
-        columns = ','.join('b.'+r[1] for r in db.execute('PRAGMA table_info(body_observations)') if r[1] not in ('embedding','crop'))
-        for raw in db.execute('SELECT '+body_face_sql(settings=config.data['sapiensid']['identities'])+','+columns+',m.person,m.status,m.role,m.proof,o.dimensions AS face_dimensions,'
+        stats = metrics(item['scan'],'recovery_inputs')
+        for raw in stream(db,stats,'SELECT '+body_face_sql(settings=config.data['sapiensid']['identities'])+','+columns+',m.person,m.status,m.role,m.proof,o.dimensions AS face_dimensions,'
                 'o.quality AS face_quality,o.embedding AS face_embedding,o.rejected AS face_rejected FROM body_observations b '
                 'JOIN body_members m ON m.observation=b.id LEFT JOIN observations o ON o.id=b.face '
                 'WHERE b.scan=? AND b.contract=? AND b.rejected IS NULL AND b.embedding IS NOT NULL AND m.policy=?',
@@ -113,8 +112,10 @@ def recover(database,selected,config):
                 cost += len(batch)*4096*4*3
                 if cost > config.data['sapiensid']['execution']['reference_bytes']:
                     raise ResourceLimit('Person recovery references exceed sapiensid.execution.reference_bytes.')
-                for raw in db.execute('SELECT id,embedding FROM body_observations WHERE id IN (SELECT value FROM json_each(?))',(encoded(list(batch)),)):
-                    batch[raw['id']]['_vector'] = vector(raw)
+                stats = metrics(item['scan'],'recovery_vectors')
+                for raw in stream(db,stats,'SELECT id,embedding FROM body_observations WHERE id IN (SELECT value FROM json_each(?))',
+                                  (encoded(list(batch)),),batch=16):
+                    batch[raw['id']]['_vector'] = vector(raw,stats=stats)
         scores=Scores(config);guard=FaceGuard(db,config,scores=scores)
         from .body_seed_modes import FrozenSeeds
         modes = FrozenSeeds(banks,scores,settings) if queries else None

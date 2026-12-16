@@ -68,11 +68,18 @@ def policy(config):
     return local
 
 
-def vector(row):
+def vector(row, *, stats=None):
     from .models import normalized_embedding
     data=row['embedding']
     if data is None or len(data)!=4096*4:raise ValueError('Invalid retained person embedding.')
-    return np.frombuffer(normalized_embedding(np.frombuffer(data,dtype='<f4'),4096).tobytes(),dtype='<f4')
+    value = normalized_embedding(np.frombuffer(data,dtype='<f4'),4096)
+    if stats is None:
+        return np.frombuffer(value.tobytes(),dtype='<f4')
+    start = time.perf_counter()
+    result = np.frombuffer(value.tobytes(),dtype='<f4')
+    stats['copy_seconds'] = stats.get('copy_seconds',0.)+(time.perf_counter()-start)
+    stats['copied_bytes'] = stats.get('copied_bytes',0)+result.nbytes
+    return result
 
 
 def quality(row):
@@ -349,13 +356,13 @@ class Scores:
         return (total/count,minimum) if count else (-1.,-1.)
 
 
-def _prepare_vectors(rows):
+def _prepare_vectors(rows, stats=None):
     from functools import lru_cache
     from .clustering import vector as face_vector
 
     @lru_cache(maxsize=16)
     def normalized(blob):
-        result = vector({'embedding': blob})
+        result = vector({'embedding': blob},stats=stats)
         result.flags.writeable = False
         return result
 
@@ -374,8 +381,10 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     from .reference_roles import same_scene_face_sql, strict_sql
     from .pose_policy import anchor_sql
     rows=[];cost=0
+    from .body_reads import metrics, stream
+    stats = metrics(scan,'scene_inputs')
     # The scene pass recomputes contact corrections; never reuse an old decision.
-    for raw in db.execute('SELECT '+body_face_sql(settings=config.data['sapiensid']['identities'],respect_corrections=False)+',b.id,b.scan,b.cue,b.seconds,b.contract,b.face,b.geometry,b.quality,b.rejected,b.embedding,'
+    for raw in stream(db,stats,'SELECT '+body_face_sql(settings=config.data['sapiensid']['identities'],respect_corrections=False)+',b.id,b.scan,b.cue,b.seconds,b.contract,b.face,b.geometry,b.quality,b.rejected,b.embedding,'
             'o.geometry AS linked_geometry,o.quality AS face_quality,o.dimensions AS face_dimensions,o.embedding AS face_embedding,o.rejected AS face_rejected,'
             'm.person AS face_person,'+strict_sql()+' AS strict_face,'+same_scene_face_sql()+' AS same_scene_face,'
             'CASE WHEN o.id IS NOT NULL THEN '+anchor_sql('o',config.data['clustering'])+
@@ -385,12 +394,12 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
             (scan,expected)):
         row=dict(raw)
         row['face_anchor'] = bool(row.pop('strict_face') and row['face_quality_ok'])
-        cost+=len(row['embedding'])*3+len(row['quality'])+len(row['geometry'])+len(row['anchor_face'] or '')+4096
+        cost+=len(row['embedding'])*3+len(row['quality'])+len(row['geometry'])+len(row['linked_geometry'] or '')+len(row['anchor_face'] or '')+4096
         if cost>config.data['sapiensid']['execution']['reference_bytes']:
             raise ResourceLimit('Person scene references exceed sapiensid.execution.reference_bytes.')
         rows.append(row)
     if prepare_vectors:
-        _prepare_vectors(rows)
+        _prepare_vectors(rows,stats)
     from .body_origins import origins_for_scene, ordered_owners
     roots={p:canonical(db,p) for p in {r['face_person'] for r in rows if r['face_person'] is not None}}
     origins=origins_for_scene(db,record,rows)
@@ -770,8 +779,8 @@ def rebuild(database,selected,config,result):
             if not db.in_transaction:db.execute('BEGIN')
             db.execute('CREATE TEMP TABLE desired_body_members(id TEXT PRIMARY KEY)')
             db.executemany('INSERT INTO desired_body_members VALUES (?)',((oid,) for oid in plans.identifiers()))
-            for item in selected:
-                scan=db.execute('SELECT * FROM scans WHERE id=?',(item['scan'],)).fetchone()
+            from .body_reads import scans
+            for item,scan in scans(db,selected):
                 removed=db.execute('DELETE FROM body_members WHERE observation IN (SELECT b.id FROM body_observations b '
                     'JOIN scans s ON s.id=b.scan WHERE s.scope=? AND s.namespace=? AND s.scene=?) '
                     'AND observation NOT IN (SELECT id FROM desired_body_members)',
@@ -803,8 +812,7 @@ def rebuild(database,selected,config,result):
                         'OR body_members.proof IS NOT excluded.proof', memberships).rowcount
                 if updated:
                     changed.add(scan['scene'])
-            for item in selected:
-                scan=db.execute('SELECT scope,namespace,scene FROM scans WHERE id=?',(item['scan'],)).fetchone()
+            for item,scan in scans(db,selected):
                 enqueue(db,scan['scope'],scan['namespace'],item,config,scan['scene'] in changed,'body_scene_rebuild')
             if plans:
                 from .body_global import reconcile
