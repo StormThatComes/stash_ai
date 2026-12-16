@@ -25,7 +25,9 @@ def assessment(check):
     def rejected(reason):
         return dict(info, reason=reason)
 
-    if failure := alignment_failure(check):
+    from .head_ownership import auxiliary_limit
+    info['head_limit'] = auxiliary_limit(local, upper, peers)
+    if failure := alignment_failure(check, head_limit=info['head_limit']):
         return rejected(failure)
     if tests.get('shoulders') == 'insufficient_shoulder_points':
         info['head_mask_connected'] = upper.get('head_mask_connected') is True
@@ -87,6 +89,8 @@ def attach(rows, decisions, checks, roots):
             occupied.add((*frame, d['person']))
         elif d['reason'] == 'unconfirmed_contact_face' and key in checks:
             evaluation = checks[key]['attachment_review'] = assessment(checks[key])
+            if evaluation['eligible'] and checks[key].get('competing_body') is not None:
+                evaluation.update(eligible=False, reason='disputed_body_claim')
             if evaluation['eligible']:
                 proposed[*frame, roots[row['face_person']]].append(key)
     for address, keys in proposed.items():
