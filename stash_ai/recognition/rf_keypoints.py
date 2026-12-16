@@ -13,7 +13,7 @@ SHA256 = '2b70ddf51d2b9e026b340030c7d9bd2cdca2532d081ec16fce8d1695b0ce6d98'
 
 
 def load(config, device):
-    from .rfdetr_detector import _backbone_diagnostics
+    from .rfdetr_logging import backbone_diagnostics
     from .rfdetr_masks import VERSION
     from .sapiensid_assets import _require_download
     from .sapiensid_downloads import install
@@ -31,7 +31,7 @@ def load(config, device):
     cfg = RFDETRKeypointPreviewConfig(
         pretrain_weights=str(path.resolve()), num_classes=1, num_keypoints_per_class=[0, 17], device='cpu'
     )
-    with _backbone_diagnostics():
+    with backbone_diagnostics('RF-DETR Keypoint Preview', patch_size=cfg.patch_size):
         model = build_model_from_config(cfg)
 
     # 1.11.2 GroupPose no longer consumes the preview's standalone projection.

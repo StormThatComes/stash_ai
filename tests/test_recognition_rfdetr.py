@@ -135,7 +135,8 @@ def test_loader_constructs_locally_and_strictly_loads_verified_weights(tmp_path,
         assert architecture.num_classes == 90 and architecture.device == 'cpu'
         calls.append(architecture)
         return model
-    monkeypatch.setitem(sys.modules, 'rfdetr_plus.models.detection', SimpleNamespace(RFDETRXLargeConfig=SimpleNamespace))
+    monkeypatch.setitem(sys.modules, 'rfdetr_plus.models.detection',
+                        SimpleNamespace(RFDETRXLargeConfig=lambda **kwargs: SimpleNamespace(patch_size=20, **kwargs)))
     monkeypatch.setitem(sys.modules, 'rfdetr.models', SimpleNamespace(build_model_from_config=build))
     if incomplete:
         with pytest.raises(RuntimeError, match='Missing key'):
