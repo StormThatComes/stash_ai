@@ -45,6 +45,16 @@ def recheck(db, selected, config):
     from .body_observations import contract
     current, stamp = contract(config), policy(config)
     root = lru_cache(maxsize=4096)(lambda person: canonical(db, person))
+    @lru_cache(maxsize=4096)
+    def committed(person):
+        target = root(person)
+        while person != target:
+            person, status = db.execute('SELECT target,status FROM identity_merges WHERE source=?',
+                                        (person,)).fetchone()
+            if status == 'pending':
+                return None
+        return target
+
     for item in recoverable(db, selected, {'unconfirmed_contact_face'}):
         scan = item['scan']
         pending = []
@@ -62,6 +72,8 @@ def recheck(db, selected, config):
             """, (scan, current, stamp)):
             owner = root(person)
             claims[cue, owner] += 1
+            if committed(person) is None:
+                continue
             if evidence := conflicts(json.loads(payload), face, cue):
                 source, peers = evidence
                 pending.append((oid, cue, owner, source, peers))
@@ -73,7 +85,7 @@ def recheck(db, selected, config):
         targets = {p[2] for p in pending}
         bindings = view_bindings(db, targets, {s for s in wanted if root(s) not in targets})
         def resolved(source):
-            return bindings.get(source, root(source))
+            return bindings.get(source, committed(source))
         occupied = {(cue, root(person)) for cue, person in db.execute(
             'SELECT b.cue,d.person FROM body_observations b JOIN body_members d ON d.observation=b.id '
             'WHERE b.scan=? AND b.contract=? AND d.person IS NOT NULL', (scan, current))}
@@ -94,7 +106,7 @@ def recheck(db, selected, config):
                       AND json_extract(d.proof,'$.view_exclusion') IS NULL
                       AND NOT coalesce(json_extract(b.quality,'$.quality.query_only'),0)
                     """, (scan, current, other, body, face, stamp)).fetchone()
-                if not row or root(row[0]) != owner:
+                if not row or committed(row[0]) != owner:
                     break
             else:
                 proof = json.loads(db.execute('SELECT proof FROM body_members WHERE observation=?',
@@ -104,6 +116,8 @@ def recheck(db, selected, config):
                 proof.pop('track_blocker', None)
                 check = proof['contact_confirmation']
                 check['attachment'] = 'resolved_temporal_rival'
+                if 'attachment_review' in check:
+                    check['prior_attachment_review'] = check['attachment_review']
                 check['attachment_review'] = dict(eligible=True, reason='resolved_temporal_rival')
                 db.execute("UPDATE body_members SET status='accepted',role='auxiliary',person=?,proof=? "
                            "WHERE observation=? AND status='withheld' AND person IS NULL",

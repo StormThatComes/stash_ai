@@ -49,7 +49,7 @@ def test_unresolved_then_committed_rivals_can_only_be_attachments(tmp_path):
 
 
 @pytest.mark.parametrize('block', ['occupied', 'rival_changed', 'missing_local', 'different_face',
-                                   'second_rival', 'query_only', 'lost_member', 'duplicate_claim'])
+                                   'second_rival', 'query_only', 'lost_member', 'duplicate_claim', 'pending', 'pending_chain'])
 def test_committed_alias_cannot_override_local_or_current_conflicts(tmp_path, block):
     cfg, faces, groups, owners = linked_fixture(tmp_path)
     bodies = groups[0]
@@ -57,7 +57,12 @@ def test_committed_alias_cannot_override_local_or_current_conflicts(tmp_path, bl
         db = state.connection
         selected = withheld(db, faces, bodies, owners, 0, 1, confirmed=block!='missing_local')
         alias(db, owners)
-        if block == 'occupied':
+        if block == 'pending':
+            db.execute("UPDATE identity_merges SET status='pending' WHERE source=?", (owners[1],))
+        elif block == 'pending_chain':
+            db.execute("UPDATE identity_merges SET target=? WHERE source=?", (owners[2], owners[1]))
+            db.execute("INSERT INTO identity_merges VALUES (?,?,1,'{}','pending')", (owners[2], owners[0]))
+        elif block == 'occupied':
             db.execute("UPDATE body_observations SET cue=0 WHERE id=?", (bodies[2],))
         elif block == 'rival_changed':
             db.execute("UPDATE members SET person=? WHERE observation=?", (owners[2], faces[1]))
