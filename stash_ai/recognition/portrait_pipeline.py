@@ -73,7 +73,9 @@ class SourceOwner:
         from .sprite_cache import use as use_sprites
         with use(self.cancel), use_sprites(self.sprite_cache):return fn(*args)
 
-    def submit(self,fn,*args):return self.executor.submit(self._call,fn,*args)
+    def submit(self,fn,*args):
+        from .profiling import pipeline_bind
+        return self.executor.submit(pipeline_bind(self._call),fn,*args)
 
     def preflight(self,targets):
         reader=self._reader();result={}
@@ -109,6 +111,44 @@ class SourceOwner:
         while len(self.scenes)>32:self.scenes.popitem(last=False)
         return value
 
+    def _materialize(self,source,scene,row):
+        from .media import SpriteInput
+        # A custom source can override thumbnail() to change availability or pixels.
+        if not self.lookahead or type(source) is not SpriteInput or 'thumbnail' in vars(source):
+            return source.thumbnail(row['cue'])
+        first = source.cues[row['cue']]
+        digest = source.hashes[first.image]
+        available = self.limit//4-self.image_bytes-first.rect[2]*first.rect[3]*3
+        siblings = {}
+        for other,sample,*_ in self.lookahead[:128]:
+            if available<=0 or len(siblings)+len(self.images)>=7:
+                break
+            if other!=scene or sample['id']==row['id']:
+                continue
+            try:
+                verify_portrait_cue(source,sample)
+                cue = source.cues[sample['cue']]
+                key = signature(sample)
+                size = cue.rect[2]*cue.rect[3]*3
+                if (source.hashes[cue.image]!=digest or size>available or
+                        key in self.images or key in siblings):
+                    continue
+                siblings[key] = sample['cue']
+                available -= size
+            except (KeyError,ValueError,TypeError):
+                continue  # Preserve individual verification on demand.
+        if siblings:
+            try:
+                image,*others = source.thumbnail_group([row['cue'],*siblings.values()])
+            except (ValueError,OSError):
+                # A bad lookahead rectangle must not disqualify an earlier winner.
+                return source.thumbnail(row['cue'])
+            for key,other in zip(siblings,others):
+                self.images[key]=other
+                self.image_bytes+=other.width*other.height*3
+            return image
+        return source.thumbnail(row['cue'])
+
     def thumbnail(self,scene,row):
         self.cancel.check()
         if scene in self.changed_scenes:raise ChangedPortraitSource('VTT source could not be verified.')
@@ -131,7 +171,7 @@ class SourceOwner:
                         if raw.width*raw.height*4>self.limit//4:
                             raise Capacity('Decoded portrait sheet exceeds preparation allowance.')
             verify_portrait_cue(source,row)
-            image=source.thumbnail(row['cue'])
+            image=self._materialize(source,scene,row)
             if image.width*image.height*3>self.limit//4:
                 image.close();raise Capacity('Portrait thumbnail exceeds preparation allowance.')
             cost=sum(len(data) for data in getattr(source,'cached_bytes',getattr(source,'cache',{}).values()))
@@ -438,7 +478,8 @@ class Pipeline:
             if needs_visible(self.config.data['portraits']) or extra_measurements(self.config):self.visibility.prepare_assets()
             if needs_expression(self.config.data['portraits']):self.expression.prepare_assets()
             self.completed=0
-            future=self.preparer.submit(self._prepare,descriptors)
+            from .profiling import pipeline_bind
+            future=self.preparer.submit(pipeline_bind(self._prepare),descriptors)
             from .progress import work
             with work('Prepare VTT quality batches',len(descriptors),unit='observation') as progress:
                 while True:
@@ -497,7 +538,8 @@ class Pipeline:
             if needs_expression(self.config.data['portraits']):self.expression.prepare_assets()
             self.sources.submit(self.sources.prime,self.upcoming)
             self.completed=0;self.pending_total=len(self.upcoming)
-            self.pending=self.preparer.submit(self._prepare,self.upcoming)
+            from .profiling import pipeline_bind
+            self.pending=self.preparer.submit(pipeline_bind(self._prepare),self.upcoming)
             self.upcoming=[]
         except Exception:
             self.upcoming=[]  # An optional future target cannot fail current publication.

@@ -260,7 +260,8 @@ def pipeline_scope(enabled, *, cuda_sample_every=0, sapiens_pose_batch_size=None
                                   'pmpose_batch_', 'vitpose_batch_', 'rf_', 'refinement_retry_jobs_rf_',
                                   'refinement_budget_skipped_rf_', 'inference_raw_pmpose_', 'inference_pose_',
                                   'inference_body_embedding_', 'inference_kim_measurement_', 'inference_body_quality_',
-                                  'inference_person_detection_'))}
+                                  'inference_person_detection_', 'sprite_', 'portrait_sheet_',
+                                  'body_foreground_probe_'))}
                     from .sapiens_pose_profile import TIMERS
                     host = {key:dict(state.stages[key]) for key in TIMERS if key in state.stages}
                     workers = {key:dict(row) for key, row in state.worker_stages.items()
@@ -309,6 +310,28 @@ def pipeline_count(name, amount=1):
         with state.lock:
             if not state.closed:
                 state.counts[name] = state.counts.get(name, 0) + amount
+
+
+def sprite_seen(digest, *, decoded=False):
+    """Bounded per-run cardinality. Export counts only, never content hashes."""
+    state = _pipeline.get()
+    if state is None:
+        return
+    name = 'sprite_decoded' if decoded else 'portrait_sheet'
+    with state.lock:
+        if state.closed:
+            return
+        if not hasattr(state,'sheets'):
+            state.sheets = {}
+        seen = state.sheets.setdefault(name,set())
+        if digest in seen:
+            counter = name+'_repeated'
+            state.counts[counter] = state.counts.get(counter,0)+1
+        elif len(seen)<65536:
+            seen.add(digest)
+            state.counts[name+'_unique'] = len(seen)
+        else:
+            state.counts[name+'_unique_truncated'] = 1
 
 
 def pipeline_max(name, value):
