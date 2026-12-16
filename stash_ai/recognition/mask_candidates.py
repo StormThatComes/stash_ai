@@ -458,6 +458,10 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 record['mask_boundary_fraction'] = boundary_fraction(mask)
                 pixels = record['mask_pixels'] = int(mask.sum())
                 if len(bounds) == 1:
+                    retry = record.get('rf_pose',{}).get('local_retry',{})
+                    if (retry.get('kind')=='single_box' and retry.get('result')=='matched'
+                            and edits.get('mask_instance')==record['rf_pose'].get('query')):
+                        record['separated'] = True
                     phases.mask(image, 'Selected mask for pose', i, mask, record, rejected=False)
                     yield i, box, mask, indices
                     continue

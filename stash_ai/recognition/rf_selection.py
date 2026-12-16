@@ -8,6 +8,8 @@ from .refinement_budget import budget
 
 
 def finish(state, owner, image, bounds, prediction, *, defer=None):
+    from .rf_single_box import retry
+    retry(state,prediction)
     plan = owner._plan(bounds, prediction, image)
     _, records, cores, jobs = plan
     planned = {i for i, *_ in jobs}

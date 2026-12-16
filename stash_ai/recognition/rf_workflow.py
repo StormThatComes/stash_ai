@@ -366,6 +366,9 @@ class Frame:
         prediction = combine(raw)
         phases.pose(self.image, 'RF first pass · conditioned poses', self.bounds, prediction, reset=True)
         temporal = self.adjacent(prediction)
+        if len(self.bounds)==1 and self.settings['rf_local_retry']:
+            from .rf_single_box import converging
+            self.converging = converging(*temporal,self.bounds[0])
         for i, (view, (box,)) in enumerate(frames):
             if i not in self.active:
                 continue

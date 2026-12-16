@@ -1,0 +1,52 @@
+from types import SimpleNamespace
+import pytest
+from PIL import Image
+from tests.test_recognition_rf_workflow import mask, pipeline, BOX
+from stash_ai.recognition.prompt_recovery import face_inputs
+from stash_ai.recognition.rf_single_box import protect
+
+
+@pytest.mark.parametrize('count',[1,2])
+def test_extra_head_retries_and_blocks_full_crop(monkeypatch,count):
+    from stash_ai.recognition import rf_workflow as rf
+    model = pipeline([(1,mask(20,60),.99)],rf_rotation='off')
+    calls = []
+    original = rf.extract
+    def extract(workflow,image,roi):
+        if roi is None:
+            return original(workflow,image,roi)
+        calls.append(roi)
+        return []
+    monkeypatch.setattr(rf,'extract',extract)
+    faces = [SimpleNamespace(box=[x,13,9,10],landmarks=[]) for x in (29,47)[:count]]
+    with Image.new('RGB',(160,100)) as image,face_inputs([(image,faces)]):
+        record = model.predict(image,[BOX])[3][0]
+        q = {}
+        protect(record,q)
+        assert len(calls)==count-1
+        assert bool(q.get('query_only'))==(count==2)
+
+
+def test_separated_retry_requires_certified_actual_input():
+    record=dict(rf_pose=dict(merged_signal='extra_proposal',query=3,
+                local_retry=dict(kind='single_box',result='matched')),mask_instance=3,mask_valid=True)
+    q={}
+    protect(record,q)
+    assert q['query_only']
+    q={}
+    protect(dict(record,encoder_mask='valid'),q)
+    assert not q.get('query_only')
+
+
+def test_distinct_unused_proposal_and_verified_two_lane_transition():
+    from stash_ai.recognition.rf_single_box import signals, converging
+    from stash_ai.recognition.rf_instances import Proposal
+    model = pipeline()
+    state = SimpleNamespace(settings=model.settings, image=object(),
+                            pool=[Proposal(2,mask(20,60),.99),Proposal(1,mask(60,100),.99)])
+    box = [20,10,100,90]
+    assert signals(state,box)[0]=='extra_proposal'
+    people = [(BOX,{5:[x,32],6:[x+3,31]}) for x in (35,75)]
+    prior = (('s',0,1,'',False),people)
+    assert converging([prior],(('s',1,1,'',True),[]),box)
+    assert not converging([prior],(('s',1,2,'',True),[]),box)

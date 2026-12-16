@@ -92,7 +92,7 @@ def contract(settings, *, generic=False):
         for name in RF_DEFAULTS:
             active.pop(name, None)
     else:
-        active['rf_pipeline'] = 1
+        active['rf_pipeline'] = 2 if settings.get('rf_local_retry') else 1
         if settings['rf_keypoint_check']:
             from .rf_keypoints import SHA256
             active['rf_keypoint_weights'] = SHA256
