@@ -5,6 +5,10 @@ import os
 from dataclasses import dataclass
 
 from stash_ai.runtime.console import external_console_output
+from stash_ai.runtime.stdout_filter import suppress_stdout_line
+
+
+_TORCH_PRELOAD_NOTICE = "Skip loading CUDA and cuDNN DLLs since torch is imported."
 
 
 @dataclass(frozen=True)
@@ -31,7 +35,7 @@ def _execution_providers(ort, settings):
             import torch  # noqa: F401
         except ImportError:
             pass
-        with external_console_output():
+        with external_console_output(), suppress_stdout_line(_TORCH_PRELOAD_NOTICE):
             ort.preload_dlls()
     providers = (
         ["CUDAExecutionProvider", "CPUExecutionProvider"]

@@ -36,10 +36,16 @@ def test_explicit_cuda_request_fails_before_preloading_when_provider_is_absent()
         _execution_providers(ort, SimpleNamespace(device='cuda'))
 
 
-def test_cuda_preload_error_is_not_silently_ignored(monkeypatch):
+def test_cuda_preload_error_is_not_silently_ignored(monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, 'torch', None)
+    stdout = sys.stdout
+    notice = 'Skip loading CUDA and cuDNN DLLs since torch is imported.'
 
     def preload():
+        print(notice)
+        print('WARNING: ' + notice)
+        print('Failed to load CUDA DLL', file=sys.stderr)
+        print('Partial DLL diagnostic', end='')
         raise OSError('CUDA library could not be loaded')
 
     ort = SimpleNamespace(get_available_providers=lambda: ['CUDAExecutionProvider'],
@@ -47,3 +53,8 @@ def test_cuda_preload_error_is_not_silently_ignored(monkeypatch):
 
     with pytest.raises(OSError, match='CUDA library could not be loaded'):
         _execution_providers(ort, SimpleNamespace(device='auto'))
+
+    assert sys.stdout is stdout
+    captured = capsys.readouterr()
+    assert captured.out == 'WARNING: ' + notice + '\nPartial DLL diagnostic'
+    assert captured.err == 'Failed to load CUDA DLL\n'

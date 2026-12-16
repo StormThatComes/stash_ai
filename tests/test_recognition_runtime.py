@@ -62,6 +62,35 @@ def test_face_runtime_reuses_application_cuda_preload_and_requires_actual_provid
         session(config, b'model', runtime_info=info)
 
 
+@pytest.mark.parametrize('device,fail_preload', [('auto', False), ('cuda', False), ('cuda', True)])
+def test_preload_does_not_flush_unrelated_stdout(monkeypatch, device, fail_preload):
+    from io import StringIO
+
+    class DisconnectedOutput(StringIO):
+        def flush(self):
+            raise BrokenPipeError('unrelated buffered output')
+
+    def preload():
+        print('Skip loading CUDA and cuDNN DLLs since torch is imported.')
+        if fail_preload:
+            raise OSError('CUDA DLL preload failed')
+
+    one_variant(monkeypatch)
+    providers = ['CUDAExecutionProvider', 'CPUExecutionProvider']
+    ort = SimpleNamespace(get_available_providers=lambda: providers, preload_dlls=preload)
+    monkeypatch.setitem(sys.modules, 'onnxruntime', ort)
+    config = SimpleNamespace(data={'models': {'device': device}})
+    with monkeypatch.context() as patch:
+        stream = DisconnectedOutput()
+        patch.setattr(sys, 'stdout', stream)
+        if fail_preload:
+            with pytest.raises(OSError, match='CUDA DLL preload failed'):
+                runtime(config)
+        else:
+            assert runtime(config)[1] == providers
+        assert sys.stdout is stream and stream.getvalue() == ''
+
+
 def test_only_explicit_auto_allows_failed_cuda_initialization_to_use_cpu(tmp_path, monkeypatch):
     one_variant(monkeypatch)
     calls = []
