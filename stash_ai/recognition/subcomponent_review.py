@@ -28,27 +28,36 @@ class Review:
     def __init__(self, db, mapping):
         self.db = db
         self.mapping = mapping
+        self.before = dict(mapping)
         self.records = defaultdict(list)
 
     def note(self, decision, reason, *, simulated=False):
         count(('subgroup_trial_' if simulated else 'subgroup_commit_') + reason)
         people = decision['people']
         for p in people:
-            if len(self.records[p]) < 8:
-                self.records[p].append(dict(reason=reason, simulated=simulated,
-                    component=decision['component_context'], size=len(people), mapped=self.mapping.get(p)))
+            entry = dict(reason=reason, simulated=simulated, component=decision['component_context'],
+                         size=len(people), mapped=self.before.get(p))
+            if reason=='applied':
+                self.records[p].insert(0,entry)
+                del self.records[p][8:]
+            elif len(self.records[p])<8:
+                self.records[p].append(entry)
 
     def save(self):
         if not self.records:
             return
-        # Prefer an observation belonging to the original owner. Merged owners
-        # have already been redirected, so their successful merges have separate proofs.
-        ids = self.db.execute('SELECT person, MIN(id) FROM candidates WHERE person IN '
-                              '(SELECT value FROM json_each(?)) GROUP BY person', (encoded(sorted(self.records)),))
-        updates = []
-        for owner, cid in ids:
+        # Redirected sources have no remaining candidate. Keep pre-merge labels
+        # on the surviving owner, together with the actual final binding.
+        groups = defaultdict(list)
+        for owner in sorted(self.records):
             root = canonical(self.db, owner)
-            entries = [dict(r, current=self.mapping.get(root)) for r in self.records[owner]]
-            updates.append((encoded(entries), cid))
+            for record in self.records[owner]:
+                groups[root].append(dict(record,current=self.mapping.get(root)))
+        ids = self.db.execute('SELECT person, MIN(id) FROM candidates WHERE person IN '
+                              '(SELECT value FROM json_each(?)) GROUP BY person', (encoded(sorted(groups)),))
+        updates = []
+        for owner,cid in ids:
+            entries = sorted(groups[owner],key=lambda r:(r['reason']!='applied',r['simulated']))
+            updates.append((encoded(entries[:8]), cid))
         self.db.executemany("UPDATE candidates SET payload=json_set(payload,'$.final_view_review',json(?)) "
                             "WHERE id=?", updates)

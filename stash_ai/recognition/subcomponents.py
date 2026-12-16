@@ -71,13 +71,15 @@ def finalize(database, config, mapping, history):
                 reason = 'graph_incomplete'
             if not reason and any(_cooccurs(db, a, b, config) for a,b in combinations(group, 2)):
                 reason = 'face_copresence'
-            review.note(plan, reason or 'passed_frozen_checks', simulated=True)
+            review.note(plan, reason or plan.get('blocker') or 'simulation_only', simulated=True)
 
     for bank, policy in ((summaries, strict), (views, config)):
-        tracing = policy is config and config.data['execution'].get('profile_rebuild', False)
+        tracing = policy is config
         for decision in consolidation_plan(db, bank, policy, trace=simulate if tracing else None,
                                             review_rivals=tracing):
             people = set(decision['people'])
+            if decision['outcome'] != 'merge':
+                review.note(decision, decision.get('blocker') or 'not_selected')
             if decision['outcome'] == 'merge':
                 reason = rejected(people)
                 if reason:
@@ -125,6 +127,7 @@ def finalize(database, config, mapping, history):
         if len(roots) != 1:
             review.note(decision, 'commit_evidence_failed')
             continue
+        review.note(decision,'applied')
         applied.add(pair)
         target = roots.pop()
         # Binding already selected stable labels. Keep the oldest real label,
