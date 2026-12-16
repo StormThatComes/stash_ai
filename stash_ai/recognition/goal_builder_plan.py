@@ -172,7 +172,7 @@ class Plan:
             args.append('--resume')
         return args
 
-    def save(self, path, context):
+    def save(self, path, context, *, fingerprints=None):
         path = Path(path)
         if path.resolve() in {Path(value).resolve() for value in (context['database'], context['yaml']) if value}:
             raise ValueError('Choose a separate JSON file for the draft.')
@@ -181,14 +181,17 @@ class Plan:
         try:
             with tempfile.NamedTemporaryFile('w', dir=path.parent, encoding='utf-8', delete=False) as out:
                 temporary = Path(out.name)
-                json.dump(dict(version=1, context=context, **asdict(self)), out, indent=2)
+                data = dict(version=1, context=context, **asdict(self))
+                if fingerprints is not None:
+                    data['label_fingerprints'] = fingerprints
+                json.dump(data, out, indent=2)
             os.replace(temporary, path)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
     @classmethod
-    def read(cls, path, context):
+    def read(cls, path, context, *, rebind=None):
         data = json.loads(Path(path).read_text(encoding='utf-8'))
         if not isinstance(data, dict) or data.get('version') != 1 or data.get('context') != context:
             raise ValueError('Open a version 1 draft for this database, input YAML and Stash scope.')
@@ -222,6 +225,8 @@ class Plan:
                 setattr(result, key, data[key])
         except (KeyError, TypeError, AttributeError) as error:
             raise ValueError('Invalid solver draft structure.') from error
+        if rebind and 'label_fingerprints' in data:
+            rebind(result, data['label_fingerprints'])
         return result
 
 
