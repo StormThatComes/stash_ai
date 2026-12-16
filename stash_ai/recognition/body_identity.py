@@ -51,6 +51,7 @@ def local_policy(config):
     identities = config.data['sapiensid']['identities']
     inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config),
               identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1', 'singleton-rival-proof-v2']
+    inputs.append('committed-contact-rival-v1')
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
@@ -755,6 +756,8 @@ def rebuild(database,selected,config,result):
                     db.execute('BEGIN')
                 reconcile(database,selected,config)
                 recover(database,selected,config)
+                from .merged_contacts import recheck as recheck_contacts
+                recheck_contacts(db, selected, config)
                 cache_stamp(db,selected,config)
         database.body_rebuild_mode='warm' if enabled(config) else 'disabled'
         return results(db,selected,result) if getattr(database, 'collect_publication_results', True) else result
@@ -819,6 +822,8 @@ def rebuild(database,selected,config,result):
                 reconcile(database,selected,config)
                 from .body_recovery import recover
                 recover(database,selected,config)
+                from .merged_contacts import recheck as recheck_contacts
+                recheck_contacts(db, selected, config)
                 from .rear_recovery import recover as recover_rear
                 recover_rear(db,selected,config)
             cache_stamp(db,selected,config)

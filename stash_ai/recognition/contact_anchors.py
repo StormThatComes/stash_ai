@@ -130,7 +130,11 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
                     if not shoulders_only and neighbour.get('gap_seconds',0)<=2:
                         supported = True
                 neighbour['credible_rival'] = bool(rival_id is not None and rival >= threshold)
+                if neighbour['credible_rival']:
+                    competitor = next(p for p, _ in clean[cue] if p['id'] == rival_id)
+                    neighbour.update(rival_owner=competitor['face_person'], rival_face=competitor.get('face'))
                 if neighbour['credible_rival'] and own-rival<settings['ambiguity_margin']:
+                    temporal['original_owner'] = row['face_person']
                     conflicted = True
             if not supported and confirmations:
                 from .independent_evidence import body_vote, count
