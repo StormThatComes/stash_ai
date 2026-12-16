@@ -48,3 +48,25 @@ def test_previous_collection_can_still_veto_but_is_not_current():
         old = contract(cfg)
     keys = compatible_contracts(cfg)
     assert keys[0] == contract(cfg) != old and old in keys[1:]
+
+
+def test_contact_collection_keeps_separately_deployed_probe_and_rf_versions():
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.body_observations import contract, compatible_contracts
+    from stash_ai.recognition.person_association import previous_version
+    from stash_ai.recognition.rf_workflow import isolated_mask_policy
+    cfg = SimpleNamespace(data=defaults())
+    body = cfg.data['sapiensid']
+    body['collection'].update(enabled=True, measure_kim_blur=True, foreground_probe='audit')
+    body['pose'].update(backend='pmpose', detector='rfdetr_xl')
+    body['pose']['refinement'].update(enabled=True, backend='rfdetr_seg_large', mode='all',
+                                      rf_mask_first=True, rf_local_retry=True, mask_sharpness=True)
+    live = contract(cfg)
+    keys = compatible_contracts(cfg)
+    assert keys[0] == live and len(set(keys)) == len(keys)
+    with previous_version('contact-head-ownership-v19'):
+        for old_probe in (True, False):
+            assert contract(cfg, previous_probe=old_probe) in keys[1:]
+            if isolated_mask_policy(cfg)[0] == 'peer-exclusion-kim-v6':
+                assert contract(cfg, previous_probe=old_probe, previous_isolated_retry='v5') in keys[1:]
+    assert contract(cfg) == live

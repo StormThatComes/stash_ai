@@ -40,7 +40,7 @@ def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,
               legacy_pair_fallback=False,legacy_contact_masks=True,legacy_sharpness=True,legacy_input_sharpness=True,
               legacy_split_sharpness=True,legacy_split_profiles=False,legacy_selective_pose=True,legacy_mask_precision=True,legacy_tile_fit=False,legacy_directional=True,legacy_regional=True,legacy_edge_width=True,detail_gate_version=1,legacy_kim=True,
               kim_admission=kim_policy.ADMISSION, previous_directional_admission=False,
-              previous_isolated_retry=False):
+              previous_isolated_retry=False, previous_probe=False):
     from .person_signal import contract as person_contract
     settings=plain(config.data['sapiensid']['collection']);settings.pop('enabled')
     if settings.get('foreground_probe')=='off':
@@ -72,13 +72,13 @@ def _contract(config,version,*,legacy_boundaries=False,legacy_association=False,
                                           legacy_directional=legacy_directional,legacy_regional=legacy_regional,
                                           legacy_edge_width=legacy_edge_width,detail_gate_version=detail_gate_version,legacy_kim=legacy_kim,
                                           kim_admission=kim_admission,
-                                          previous_isolated_retry=previous_isolated_retry,
+                                          previous_isolated_retry=previous_isolated_retry, previous_probe=previous_probe,
                                           previous_directional_admission=previous_directional_admission),settings])
 
 
 def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, legacy_directional=False, legacy_regional=False, legacy_edge_width=False, legacy_detail_gate=False, detail_gate_version=None, legacy_kim=False,
              previous_kim_admission=False, kim_admission=kim_policy.ADMISSION, previous_directional_admission=False,
-             previous_isolated_retry=False):
+             previous_isolated_retry=False, previous_probe=False):
     legacy_directional = legacy_directional or legacy_tile_fit or legacy_mask_precision
     legacy_regional = legacy_regional or legacy_directional
     return _contract(config,'independent-person-v12-equal-span-sharpness',legacy_selective_pose=False,legacy_split_sharpness=False,legacy_mask_overlap=False,
@@ -87,7 +87,7 @@ def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, lega
                      legacy_mask_precision=legacy_mask_precision, legacy_tile_fit=legacy_tile_fit,
                      legacy_directional=legacy_directional, legacy_regional=legacy_regional,
                      kim_admission=None if previous_kim_admission else kim_admission,
-                     previous_isolated_retry=previous_isolated_retry,
+                     previous_isolated_retry=previous_isolated_retry, previous_probe=previous_probe,
                      previous_directional_admission=previous_directional_admission,
                      legacy_kim=(legacy_kim or legacy_regional or legacy_edge_width or legacy_detail_gate or detail_gate_version is not None
                                  or 'max_edge_width_px' not in config.data['sapiensid']['collection']),
@@ -96,10 +96,21 @@ def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, lega
 
 
 def compatible_contracts(config):
-    from .person_association import previous_version
+    from .person_association import VERSION, previous_version
+    from .rf_workflow import isolated_mask_policy
+    # Contact, foreground auditing and RF retries can be rolled out separately.
+    # Preserve each real combination as a rival without making it a cache hit.
     current = [contract(config)]
-    with previous_version('contact-head-ownership-v19'):
-        current.append(contract(config))
+    audit = config.data['sapiensid']['collection'].get('foreground_probe') == 'audit'
+    retry = isolated_mask_policy(config)
+    prior_retry = bool(retry and retry[0] == 'peer-exclusion-kim-v6')
+    for version in (VERSION, 'contact-head-ownership-v19'):
+        with previous_version(version):
+            for old_probe in ((False, True) if audit else (False,)):
+                if old_probe or version != VERSION:
+                    current.append(contract(config, previous_probe=old_probe))
+                if prior_retry:
+                    current.append(contract(config, previous_probe=old_probe, previous_isolated_retry='v5'))
     # Frozen rivals predate per-limb selection. Keep the new collection hash
     # first and reconstruct old hashes without changing the live config.
     body = config.data['sapiensid']
@@ -113,7 +124,7 @@ def compatible_contracts(config):
             current.append(contract(config))
             current.append(contract(config,previous_isolated_retry='v4'))
             with previous_version('contact-head-ownership-v19'):
-                current.append(contract(config,previous_isolated_retry='v4'))
+                current.append(contract(config, previous_isolated_retry='v4', previous_probe=True))
             with previous_version('contact-head-ownership-v18'):
                 current.append(contract(config,previous_isolated_retry=True))
     # Keep prior RF evidence eligible as a frozen competitor only.
