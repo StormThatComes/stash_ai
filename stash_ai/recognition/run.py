@@ -162,13 +162,14 @@ def _run(args, config, services):
     from .profiling import pipeline_scope
     from tqdm import tqdm
     from .run_display import RunDisplay
+    from .runtime import shared_cpu_sessions
     report = RunReport(args.progress_style == 'verbose', tqdm.write)
     display = RunDisplay(report)
     body = config.data['sapiensid']
     pose_batch = (body['pose']['sapiens_batch_size']
                   if body['enabled'] and body['pose']['backend'] == 'sapiens' else None)
     try:
-        with present(report, args.progress_style, status_position=2), pipeline_scope(config.data['execution']['profile_rebuild'],
+        with shared_cpu_sessions(), present(report, args.progress_style, status_position=2), pipeline_scope(config.data['execution']['profile_rebuild'],
                 cuda_sample_every=config.data['execution']['profile_cuda_every'], sapiens_pose_batch_size=pose_batch):
             _execute(args, config, services=services, display=display)
     except BaseException as error:

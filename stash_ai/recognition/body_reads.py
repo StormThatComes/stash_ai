@@ -1,8 +1,12 @@
 """Bounded coordinator reads and per-scan measurements for body planning."""
+from contextvars import ContextVar
 from time import perf_counter, thread_time
 
 from .database import encoded
 from .profiling import _active
+
+
+scene_batch = ContextVar('scene_body_read_batch', default=64)
 
 
 def metrics(scan, query):

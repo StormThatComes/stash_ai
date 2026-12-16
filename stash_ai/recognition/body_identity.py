@@ -381,7 +381,7 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     from .reference_roles import same_scene_face_sql, strict_sql
     from .pose_policy import anchor_sql
     rows=[];cost=0
-    from .body_reads import metrics, stream
+    from .body_reads import metrics, stream, scene_batch
     stats = metrics(scan,'scene_inputs')
     # The scene pass recomputes contact corrections; never reuse an old decision.
     for raw in stream(db,stats,'SELECT '+body_face_sql(settings=config.data['sapiensid']['identities'],respect_corrections=False)+',b.id,b.scan,b.cue,b.seconds,b.contract,b.face,b.geometry,b.quality,b.rejected,b.embedding,'
@@ -391,7 +391,7 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
             ' ELSE 0 END AS face_quality_ok FROM body_observations b '
             'LEFT JOIN observations o ON o.id=b.face LEFT JOIN members m ON m.observation=o.id '
             'WHERE b.scan=? AND b.contract=? AND b.rejected IS NULL AND b.embedding IS NOT NULL ORDER BY b.seconds,b.id',
-            (scan,expected)):
+            (scan,expected),batch=scene_batch.get()):
         row=dict(raw)
         row['face_anchor'] = bool(row.pop('strict_face') and row['face_quality_ok'])
         cost+=len(row['embedding'])*3+len(row['quality'])+len(row['geometry'])+len(row['linked_geometry'] or '')+len(row['anchor_face'] or '')+4096

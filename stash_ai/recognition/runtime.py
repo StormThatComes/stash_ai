@@ -1,5 +1,9 @@
 """One application ORT distribution and shared CUDA library/provider policy."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+from hashlib import sha256
 from importlib import metadata
+from weakref import WeakValueDictionary
 from .profiling import pipeline_stage
 from types import SimpleNamespace
 
@@ -31,11 +35,35 @@ def runtime(config):
     return ort, providers
 
 
+_live_cpu = ContextVar('recognition_live_cpu_sessions',default=None)
+
+
+@contextmanager
+def shared_cpu_sessions():
+    # Keep no session alive after its owning model releases it. Never pool CUDA.
+    token = _live_cpu.set(WeakValueDictionary())
+    try:
+        yield
+    finally:
+        _live_cpu.reset(token)
+
+
 @pipeline_stage('onnx_session_create')
 def session(config, model, *, runtime_info=None, cpu_fallback=True, cpu_threads=1):
     if type(cpu_threads) is not int or not 1<=cpu_threads<=16:
         raise ValueError('Recognition CPU session threads must be between one and sixteen.')
     ort, providers = runtime_info or runtime(config)
+    live = _live_cpu.get()
+    key = None
+    if (live is not None and isinstance(model,bytes) and list(providers)==['CPUExecutionProvider']
+            and config.data['models']['device']!='cuda'):
+        from threading import get_ident
+        key = (get_ident(),id(ort),sha256(model).digest(),cpu_threads,cpu_fallback)
+        cached = live.get(key)
+        if cached is not None:
+            from .profiling import pipeline_count
+            pipeline_count('onnx_session_reused')
+            return cached,'cpu'
     options = ort.SessionOptions()
     options.intra_op_num_threads = cpu_threads
     options.inter_op_num_threads = 1
@@ -55,4 +83,9 @@ def session(config, model, *, runtime_info=None, cpu_fallback=True, cpu_threads=
     if config.data['models']['device'] == 'cuda' and device != 'cuda':
         result = None
         raise ValueError('Recognition CUDA initialization fell back to CPU; requested GPU was not met. Check CUDA/cuDNN libraries.')
+    if key is not None and device=='cpu':
+        try:
+            live[key] = result
+        except TypeError:
+            pass  # Some runtime wrappers cannot be weakly referenced.
     return result, device

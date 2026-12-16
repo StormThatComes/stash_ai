@@ -18,6 +18,7 @@ class PreparedCollector:
         self.stage=CpuStage(settings['scan_cpu_workers'],settings['scan_queue_bytes']//2)
         self.step=max(1,min(config.data['sapiensid']['execution']['batch_size'],
                             self.stage.limit//(2*(3*384*384*4+384*384+config.data['storage']['max_crop_bytes']+4096))))
+        self.probes = []
         self.cues=deque();self.jobs=[];self.db=None
 
     @cached_property
@@ -99,6 +100,30 @@ class PreparedCollector:
                 self._submit(cue, record, image, value)
         self.finish_cue(cue)
 
+    def queue_probe(self, prepared):
+        # A ticket survives replacement of crop metadata when a crop is omitted.
+        ticket = []
+        self.probes.append((ticket,prepared))
+        if len(self.probes) >= self.step:
+            self._flush_probes()
+        return ticket
+
+    def _flush_probes(self):
+        if not self.probes:
+            return
+        from .models import body_embedding
+        from .profiling import pipeline_count
+        with pipeline_timing('body_foreground_batch'):
+            vectors = self.model.embed_inputs([p for _,p in self.probes])
+            if len(vectors) != len(self.probes):
+                raise ValueError('SapiensID probe batch returned an invalid feature count.')
+            ready = [body_embedding(v) for v in vectors]
+        pipeline_count('body_foreground_probe_calls')
+        pipeline_count('body_foreground_probe_inputs', len(ready))
+        for (ticket,_), vector in zip(self.probes,ready):
+            ticket.append(vector)
+        self.probes.clear()
+
     def collect_items(self,db,image,items):
         if self.db is not None and self.db is not db:raise RuntimeError('Person pipeline database owner changed.')
         self.db=db;cue=dict(rows=[],remaining=0,sealed=False);self.cues.append(cue)
@@ -147,6 +172,14 @@ class PreparedCollector:
             crops = cue.get('crops', ())
             if not wait and any(not future.done() for _, future in crops):
                 return
+            pending = [m for _,m,_,_ in cue['rows'] if '_pending_probe' in m]
+            if any(not m['_pending_probe'] for m in pending):
+                if not wait:
+                    return
+                self._flush_probes()
+            for meta in pending:
+                [meta['_probe']] = meta.pop('_pending_probe')
+                meta['quality']['foreground_probe']['extra_calls'] = 1
             self._take_crops(cue)
             # A checkpoint writer can combine multiple cues. Resolve probes
             # while this cue is isolated and release their temporary vectors.
@@ -161,9 +194,10 @@ class PreparedCollector:
             self.cues.popleft()
 
     def flush(self):
+        self._flush_probes()
         while self.jobs:self.infer()
         self.commit(wait=True)
 
     def close(self):
         try:self.stage.close()
-        finally:self.jobs.clear();self.cues.clear();self.db=None
+        finally:self.jobs.clear();self.probes.clear();self.cues.clear();self.db=None

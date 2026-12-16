@@ -35,7 +35,7 @@ def interior(person, people, masks, points):
     return base64.b64encode(np.packbits(core).tobytes()).decode('ascii')
 
 
-def prepare(mode, model, image, value, person, people, masks, metadata, resize):
+def prepare(mode, model, image, value, person, people, masks, metadata, resize, *, queue=None):
     q = metadata['quality']
     if mode=='off' or value is None:
         return
@@ -56,7 +56,11 @@ def prepare(mode, model, image, value, person, people, masks, metadata, resize):
         return
     # Keep ordinary inputs in the original batches, including in audit mode.
     with pipeline_timing('body_foreground_probe'), encoder_crop(image,bounds,mask) as crop:
-        [vector] = model.embed_inputs([prepare_person_input(crop,points,resize)])
+        prepared = prepare_person_input(crop,points,resize)
+        if mode == 'audit' and queue is not None:
+            metadata['_pending_probe'] = queue(prepared)
+            return
+        [vector] = model.embed_inputs([prepared])
         metadata['_probe'] = body_embedding(vector)
     pipeline_count('body_foreground_probe_calls')
     q['foreground_probe']['extra_calls'] = 1
