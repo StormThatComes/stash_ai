@@ -130,6 +130,8 @@ def peer_evidence(region, person, people, cache, face, error, head_error):
             evidence['reason'] = 'peer_mask_unavailable'
             continue
         face_pixels, pose_pixels = region.mask_hits(bounds, mask[0])
+        if face_pixels:
+            evidence['face_edge_only'] = region.face_edge_only(bounds, mask[0])
         if face_pixels or pose_pixels:
             targets = _face_landmarks(face)
             if targets is not None:

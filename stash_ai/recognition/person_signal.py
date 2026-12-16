@@ -356,6 +356,13 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
                     masks = (evidence.get('pose_mask',{}),evidence.get('pose_refiner',{}).get('refinement',{}))
                     if any(mask.get('enabled') and mask.get('pose_second_pass') for mask in masks):
                         evidence['masked_second_pass'] = 'isolated-complete-skeleton-v1'
+    # Frozen v19 rivals used the original interior probe and supported KIM retry.
+    if evidence.get('face_person_association', {}).get('version') == 'contact-head-ownership-v19':
+        if 'foreground_probe' in evidence:
+            evidence['foreground_probe'] = ('unshared-interior-v1', probe)
+        retry = evidence.get('isolated_mask_retry')
+        if retry and retry[0] == 'peer-exclusion-kim-v6':
+            evidence['isolated_mask_retry'] = ('supported-mask-kim-v5', *retry[1:])
     return digest(evidence)
 
 

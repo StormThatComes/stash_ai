@@ -207,10 +207,10 @@ def decision(row, payload, expected, *, body):
                     result[field]['competing_body'] = obs(item['competing_body'])
                 if isinstance(check := item.get('attachment_review'), dict):
                     result[field]['attachment_review'] = dict(reason=code(check.get('reason')),
-                        **numbers(check, ('eligible','contact_limit','head_limit','head_points','head_error',
+                        **numbers(check, ('eligible','contact_limit','pose_limit','head_limit','head_points','head_error',
                             'probe_count','inside_count','anatomy_min','anatomy_support','corridor_min',
                             'corridor_support','gap_limit','max_gap','strong_gap_geometry','head_mask_connected')))
-                if item.get('attachment') in ('geometry_and_mask','exclusive_head_connected_mask'):
+                if item.get('attachment') in ('geometry_and_mask','exclusive_head_connected_mask','peripheral_face_contact'):
                     result[field]['attachment'] = item['attachment']
             for name in ('same_frame', 'crowding', 'temporal'):
                 if isinstance(item.get(name), dict):
@@ -227,7 +227,7 @@ def decision(row, payload, expected, *, body):
                                 result[field][name][prefix+'peers'] = [
                                     dict(reason=code(p.get('reason')), observation=obs(p.get('observation')),
                                          **numbers(p, ('face_pixels','pose_pixels','pose_radius_pixels','face_fraction',
-                                                       'pose_fraction','mask_available','head_error','competing_head','landmark_contact')))
+                                                       'pose_fraction','mask_available','head_error','competing_head','landmark_contact','face_edge_only')))
                                     for p in source['peers'][:16]]
                     if name=='temporal' and contact.get('neighbours'):
                         result[field][name]['neighbours'] = [

@@ -98,6 +98,8 @@ def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, lega
 def compatible_contracts(config):
     from .person_association import previous_version
     current = [contract(config)]
+    with previous_version('contact-head-ownership-v19'):
+        current.append(contract(config))
     # Frozen rivals predate per-limb selection. Keep the new collection hash
     # first and reconstruct old hashes without changing the live config.
     body = config.data['sapiensid']
@@ -110,6 +112,8 @@ def compatible_contracts(config):
         with previous_rf_pipeline():
             current.append(contract(config))
             current.append(contract(config,previous_isolated_retry='v4'))
+            with previous_version('contact-head-ownership-v19'):
+                current.append(contract(config,previous_isolated_retry='v4'))
             with previous_version('contact-head-ownership-v18'):
                 current.append(contract(config,previous_isolated_retry=True))
     # Keep prior RF evidence eligible as a frozen competitor only.
