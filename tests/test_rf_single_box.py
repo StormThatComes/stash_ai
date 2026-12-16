@@ -79,3 +79,23 @@ def test_ordered_retry_protects_two_converging_torsos_without_temporal_limbs():
         protect(result['pose_refinement'],quality)
         assert quality['query_only'] and quality['merged_pose_risk']=='converging_tracks'
         assert original[0]['pose_refinement']['rf_pose']=={}
+
+
+def test_prior_pipeline_plus_kim_policy_is_a_frozen_rival_only(monkeypatch):
+    from stash_ai.recognition import rf_workflow
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.body_observations import contract, compatible_contracts
+    from stash_ai.recognition.pose_refinement_config import previous_rf_pipeline
+    config=SimpleNamespace(data=defaults())
+    body=config.data['sapiensid']
+    body['collection'].update(enabled=True,measure_kim_blur=True)
+    body['pose'].update(backend='pmpose',detector='rfdetr_xl')
+    body['pose']['refinement'].update(enabled=True,backend='rfdetr_seg_large',mode='all',
+                                      rf_mask_first=True,rf_local_retry=True,mask_sharpness=True)
+    active=contract(config)
+    with previous_rf_pipeline(),monkeypatch.context() as patch:
+        patch.setattr(rf_workflow,'isolated_mask_policy',
+                      lambda cfg: ('isolated-weak-mask-kim-v4',body['collection']['min_person_pixels']))
+        old=contract(config)
+    keys=compatible_contracts(config)
+    assert keys[0]==active==contract(config) and old!=active and old in keys[1:]
