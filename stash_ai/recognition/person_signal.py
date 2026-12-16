@@ -275,7 +275,8 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     if refinement.get('rf_mask_first'):
         from .rf_workflow import isolated_mask_policy
         if retry := isolated_mask_policy(config):
-            evidence['isolated_mask_retry'] = ('isolated-contact-kim-v3', retry[1]) if previous_isolated_retry else retry
+            previous = 'isolated-weak-mask-kim-v4' if previous_isolated_retry=='v4' else 'isolated-contact-kim-v3'
+            evidence['isolated_mask_retry'] = (previous, retry[1]) if previous_isolated_retry else retry
     if not refinement.get('mask_sharpness', True):
         evidence['body_sharpness_source'] = 'source-person-crop-v1'
     pre_contact_switch = (legacy_contact_masks or legacy_boundaries or legacy_association or legacy_mask_quality
