@@ -53,7 +53,7 @@ _GROUPS = (
     ('body', 'sapiensid', 'enabled'),
     ('body.encoder', 'sapiensid.model', 'variant upscale downscale source_directory checkpoint_directory model_yaml_sha256'),
     ('body.encoder', 'sapiensid.execution', 'batch_size'),
-    ('body.collection', 'sapiensid.collection', 'enabled min_person_pixels measure_kim_blur max_kim_blur max_kim_motion max_kim_defocus min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_directional_sharpness min_regional_sharpness max_edge_width_px min_keypoints max_overlap'),
+    ('body.collection', 'sapiensid.collection', 'enabled min_person_pixels measure_kim_blur max_kim_blur max_kim_motion max_kim_defocus min_sharpness sharpness_mode min_focus_sharpness min_motion_sharpness min_directional_sharpness min_regional_sharpness max_edge_width_px min_keypoints max_overlap foreground_probe'),
     ('body.collection', 'sapiensid', 'max_head_landmark_error'),
 
     ('matching.face', 'recognition', 'metric match_threshold ambiguity_margin'),

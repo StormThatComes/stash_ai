@@ -89,6 +89,8 @@ def validate(settings, *, detection_preview=False):
     if not detection_preview or pose['backend']=='pmpose':
         validate_deduplication(pose)
     collection=settings['collection']
+    if collection.get('foreground_probe','off') not in ('off','audit','enforce'):
+        raise ValueError('body.collection.foreground_probe must be off, audit or enforce.')
     if type(collection['enabled']) is not bool:
         raise ValueError('sapiensid.collection.enabled must be boolean.')
     if collection['enabled'] and not settings['enabled']:
@@ -272,6 +274,8 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
     from .inference_precision import contract as precision_contract
     evidence.update(precision_contract(config))
     refinement = s['pose'].get('refinement',{})
+    if (probe := s['collection'].get('foreground_probe','off'))!='off':
+        evidence['foreground_probe'] = ('unshared-interior-v1',probe)
     if refinement.get('rf_mask_first'):
         from .rf_workflow import isolated_mask_policy
         if retry := isolated_mask_policy(config):
