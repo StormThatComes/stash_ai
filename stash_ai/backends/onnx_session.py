@@ -2,44 +2,13 @@
 from __future__ import annotations
 
 import os
-import sys
-from contextlib import redirect_stdout
 from dataclasses import dataclass
-from threading import RLock, get_ident
 
 from stash_ai.runtime.console import external_console_output
+from stash_ai.runtime.stdout_filter import suppress_stdout_line
 
 
 _TORCH_PRELOAD_NOTICE = "Skip loading CUDA and cuDNN DLLs since torch is imported."
-_preload_lock = RLock()
-
-
-class _PreloadOutput:
-    """Keep ORT diagnostics, omitting only its redundant torch preload notice."""
-
-    def __init__(self, stream):
-        self.stream, self.thread = stream, get_ident()
-        self.pending = ""
-
-    def __getattr__(self, name):
-        return getattr(self.stream, name)
-
-    def write(self, text):
-        if get_ident() != self.thread:
-            return self.stream.write(text)
-        # print() writes the message and newline separately.
-        self.pending += text
-        while "\n" in self.pending:
-            line, _, self.pending = self.pending.partition("\n")
-            if line.removesuffix("\r") != _TORCH_PRELOAD_NOTICE:
-                self.stream.write(line + "\n")
-        return len(text)
-
-    def flush(self):
-        if get_ident() == self.thread and self.pending:
-            self.stream.write(self.pending)
-            self.pending = ""
-        self.stream.flush()
 
 
 @dataclass(frozen=True)
@@ -66,16 +35,8 @@ def _execution_providers(ort, settings):
             import torch  # noqa: F401
         except ImportError:
             pass
-        # stdout is process-wide; serialize redirects from model workers while
-        # forwarding their unrelated output and retaining all preload errors.
-        with _preload_lock, external_console_output():
-            output = _PreloadOutput(sys.stdout) if sys.stdout is not None else None
-            with redirect_stdout(output):
-                try:
-                    ort.preload_dlls()
-                finally:
-                    if output is not None:
-                        output.flush()
+        with external_console_output(), suppress_stdout_line(_TORCH_PRELOAD_NOTICE):
+            ort.preload_dlls()
     providers = (
         ["CUDAExecutionProvider", "CPUExecutionProvider"]
         if use_cuda else ["CPUExecutionProvider"]
