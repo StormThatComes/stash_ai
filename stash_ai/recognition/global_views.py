@@ -199,6 +199,7 @@ def cohort_evidence(db, left, right, config, *, cooccurs=None):
     minimum=1 if strict else settings['min_merge_support']
     copresent=(cooccurs or (lambda a,b:_cooccurs(db,a,b,config)))(left.group.identifier,right.group.identifier)
     blockers=[]
+    floor = None
     if min(len(left.examples), len(right.examples)) >= 2 and grouping.get('anchor_view_matching'):
         from .clustering import core_floor
         floor = min(core_floor(left.examples, threshold), core_floor(right.examples, threshold))
@@ -218,7 +219,7 @@ def cohort_evidence(db, left, right, config, *, cooccurs=None):
         authority='strict_core' if strict else 'strict_view',
         support=[left.support_count,right.support_count],support_ids=[left.support,right.support],
         minimum_cross_similarity=low,mean_cross_similarity=mean,match_score=score,
-        threshold=threshold,blockers=blockers)
+        threshold=threshold,internal_floor=floor,blockers=blockers)
 
 
 @scoped
