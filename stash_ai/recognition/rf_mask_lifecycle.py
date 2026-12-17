@@ -131,7 +131,8 @@ def retry_supported(state, index, positive, negative, record, reason):
         trial['result']='no_match'
         return
     if len(negative) and inside(candidate.mask,negative).any():
-        trial['result']='shared_foreground'
+        trial.update(result='shared_foreground',peer_result='negative_prompt_veto')
+        pipeline_count('rf_kim_peer_result_negative_prompt_veto')
         return
     neighbours = [p.mask for i,p in state.matches.items() if i!=index]
     if any(np.any(candidate.mask & mask) for mask in neighbours):

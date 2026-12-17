@@ -13,19 +13,24 @@ def stages(record):
         yield 'supported.budget'
         return
     yield 'supported.attempt'
-    yield 'supported.'+(result if result in ('matched','no_match','rejected','shared_foreground') else 'unknown')
+    # A peer retry can succeed only after the supported candidate shared foreground.
+    initial = 'shared_foreground' if retry['kind']=='kim_peer_excluded' else result
+    yield 'supported.'+(initial if initial in ('matched','no_match','rejected','shared_foreground') else 'unknown')
     peer = retry.get('peer_result')
     if peer:
-        if peer not in ('budget','contested'):
+        attempted = ('no_match','lost_prompt','negative','overlap','candidate')
+        if peer in attempted:
             yield 'peer.attempt'
-        yield 'peer.'+(peer if peer in ('budget','contested','no_match','lost_prompt','negative','overlap',
-                                          'candidate') else 'unknown')
+        known = (*attempted,'budget','contested','negative_prompt_veto')
+        yield 'peer.'+(peer if peer in known else 'unknown')
     elif retry['kind']=='kim_peer_excluded':
         yield 'peer.attempt'
         yield 'peer.candidate'
     elif result=='shared_foreground':
         yield 'peer.history_unknown'
     route = 'peer' if retry['kind']=='kim_peer_excluded' else 'direct'
+    if route=='peer':
+        yield 'peer.'+('matched' if result=='matched' else 'rejected' if result=='rejected' else 'unverified')
     if result!='matched' or (q.get('rf_quality') or {}).get('fallback'):
         return
     yield route+'.selected'
