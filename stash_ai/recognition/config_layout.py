@@ -46,6 +46,13 @@ _GROUPS = (
      'sharpness=mask_sharpness body_encoder_input=masked_identity_crop pose_refinement=pose_second_pass '
      'keypoint_filtering=mask_keypoint_filtering box_expansion=expand_boxes '
      'overlap=mask_overlap body_admission=mask_body_admission contact_confirmation=mask_contact_confirmation'),
+    ('pose.mask.rf_negative_mask', 'sapiensid.pose.refinement',
+     'enabled=rf_negative_enabled backend=rf_negative_backend mode=rf_negative_mode '
+     'strategy=rf_negative_strategy use_peer_keypoints=rf_negative_use_peer_keypoints '
+     'use_unassigned_faces=rf_negative_use_unassigned_faces '
+     'use_unassigned_instances=rf_negative_use_unassigned_instances '
+     'min_mask_score=rf_negative_min_mask_score max_removed_fraction=rf_negative_max_removed_fraction '
+     'protect_own_keypoints=rf_negative_protect_own_keypoints'),
     ('pose.deduplication', 'sapiensid.pose.deduplication',
      'enabled box_context_retry box_context_retention partial_pose_recovery partial_min_overlap partial_point_distance partial_min_shared_points max_contact_attempts contact_crop_variants contact_min_iou contact_max_iou min_keypoint_score min_presence min_visibility min_shared_points max_point_distance '
      'min_match_fraction'),

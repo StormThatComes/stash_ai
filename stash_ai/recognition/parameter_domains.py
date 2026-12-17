@@ -33,6 +33,8 @@ MASK = {
                      'rf_rival', 'rf_roi_padding', 'rf_min_score', 'rf_sam_score'), PROBABILITY),
     'rf_min_joints': NumericDomain(1, 17, int),
     'rf_max_instances': NumericDomain(2, 64, int),
+    'rf_negative_min_mask_score': PROBABILITY,
+    'rf_negative_max_removed_fraction': PROBABILITY,
     **dict.fromkeys(('overlap_threshold', 'min_mask_score', 'min_recovery_mask_score',
                      'min_prompt_coverage', 'max_foreign_coverage', 'min_island_fraction',
                      'max_island_gap_fraction', 'max_bridge_lobe_fraction', 'min_limb_path_coverage'), PROBABILITY),
@@ -95,6 +97,7 @@ DETECTION_FIELDS = {
     **{f'{group}.{field}': SHARPNESS for group in ('face.quality', 'body.collection')
        for field in ('min_focus_sharpness', 'min_motion_sharpness', 'min_directional_sharpness', 'min_regional_sharpness')},
     **{f'pose.point_quality.{name}': domain for name, domain in POINTS.items()},
-    **{f'pose.mask.{name}': domain for name, domain in MASK.items()},
+    **{'pose.mask.' + name.replace('rf_negative_', 'rf_negative_mask.', 1): domain
+       for name, domain in MASK.items()},
     **{f'pose.deduplication.{name}': domain for name, domain in DEDUPLICATION.items()},
 }
