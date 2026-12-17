@@ -7,6 +7,7 @@ import numpy as np
 from .pose_refinement_config import LEGACY_CLEANUP
 
 LOCAL_KEYS = frozenset(LEGACY_CLEANUP) | {
+    'rf_clip_to_detection_box', 'rf_detection_box_padding',
     'min_mask_score', 'min_prompt_coverage', 'max_foreign_coverage', 'max_box_area_ratio', 'max_side_expansion'}
 LOCAL_PATHS = frozenset('pose.mask.' + key for key in LOCAL_KEYS)
 
