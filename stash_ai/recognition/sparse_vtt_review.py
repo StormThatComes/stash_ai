@@ -69,13 +69,32 @@ def _window(block, owner, anchors, cuts, settings):
                 scores=scores, max_gap=max(gaps), threshold=threshold, witnesses=[block[0]['id'], block[3]['id']])
 
 
-def _contact(row, owner, check, clean, occupied, settings):
+def _continuity(row, selected, cuts):
+    from .body_identity import quality
+    if len(selected) != 2:
+        return 'insufficient_anchors'
+    block = [row, *selected]
+    cues = [r['cue'] for r in block]
+    if any(min(cues) < c <= max(cues) for c in cuts):
+        return 'different_shot'
+    meta = [quality(r) for r in block]
+    if any(q.get('view_shot') is None or not q.get('frame_signature') for q in meta):
+        return 'missing_continuity'
+    if len({q['view_shot'] for q in meta}) != 1:
+        return 'different_shot'
+    return 'same_shot'
+
+
+def _contact(row, owner, check, clean, occupied, settings, cuts):
     trial = check.get('attachment_review', {}).get('calibration', {})
     temporal = check.get('temporal', {})
-    if (not owner or check.get('competing_body') or (row['cue'], owner) in occupied
-            or temporal.get('reason') == 'temporal_identity_conflict'
-            or any(n.get('credible_rival') for n in temporal.get('neighbours', ()))):
-        return dict(reason='disputed')
+    for veto, blocked in (
+            ('unresolved_face', not owner), ('competing_body', check.get('competing_body')),
+            ('occupied', (row['cue'], owner) in occupied),
+            ('temporal_conflict', temporal.get('reason') == 'temporal_identity_conflict'),
+            ('credible_rival', any(n.get('credible_rival') for n in temporal.get('neighbours', ())))):
+        if blocked:
+            return dict(reason='disputed', veto=veto)
     if trial.get('blockers') != ['independent_neighbour']:
         return dict(reason='other_blockers')
     if len(clean) > 512:
@@ -87,7 +106,7 @@ def _contact(row, owner, check, clean, occupied, settings):
             continue
         score = _score(row, peer, settings)
         if person != owner:
-            rivals.append(score)
+            rivals.append((score, peer['id']))
         elif score >= threshold:
             own.append((score, peer))
     selected, scores = [], []
@@ -97,12 +116,14 @@ def _contact(row, owner, check, clean, occupied, settings):
             scores.append(score)
             if len(selected) == 2:
                 break
-    rival = max(rivals, default=None)
+    rival, rival_id = max(rivals, default=(None, None))
     reason = ('insufficient_anchors' if len(selected) < 2 else
               'competing_anchor' if rival is not None and min(scores)-rival < settings['ambiguity_margin']
               else 'auxiliary_candidate')
     return dict(reason=reason, scores=scores, rival=rival, threshold=threshold,
-                witnesses=[r['id'] for r in selected])
+                witnesses=[r['id'] for r in selected], rival_witness=rival_id,
+                continuity=_continuity(row, selected, cuts), required_margin=settings['ambiguity_margin'],
+                observed_margin=min(scores)-rival if scores and rival is not None else None)
 
 
 def review(rows, decisions, checks, roots, settings, cuts):
@@ -138,7 +159,7 @@ def review(rows, decisions, checks, roots, settings, cuts):
     for row in rows:
         oid = row['id']
         if decisions[oid].get('reason') == 'unconfirmed_contact_face':
-            result = (_contact(row, roots.get(row.get('face_person')), checks.get(oid, {}), clean, occupied, settings)
+            result = (_contact(row, roots.get(row.get('face_person')), checks.get(oid, {}), clean, occupied, settings, cuts)
                       if budget >= len(clean) else dict(reason='budget'))
             if 'scores' in result:
                 budget -= len(clean)
@@ -150,4 +171,6 @@ def export(record):
     return dict(route=code(record.get('route')), reason=code(record.get('reason')), diagnostic_only=True,
                 witnesses=[obs(i) for i in record.get('witnesses', ())[:2]],
                 scores=[v for v in record.get('scores', ())[:5] if numeric(v)],
-                **numbers(record, ('rival', 'threshold', 'max_gap')))
+                continuity=code(record.get('continuity')), veto=code(record.get('veto')),
+                rival_witness=obs(record.get('rival_witness')),
+                **numbers(record, ('rival', 'threshold', 'max_gap', 'required_margin', 'observed_margin')))
