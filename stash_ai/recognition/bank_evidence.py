@@ -39,7 +39,7 @@ def mask_stats(geometry):
         return {}
     result = {}
     for key in ('mask_pixels', 'mask_boundary_fraction', 'separated', 'mask_valid',
-                'box_expanded', 'foreign_core_points', 'foreign_prompt_hits'):
+                'box_expanded', 'foreign_core_points', 'foreign_prompt_hits', 'rf_peer_preserved'):
         value = refinements.get(key)
         if type(value) in (float, int, bool):
             result[key] = value

@@ -93,11 +93,15 @@ class Decoder:
                 variant, check = revised
                 options, checks = [variant], [check]
                 original = assessments[0]
+                report = record['rf_negative_check']
+                report['alternative'] = ('original_rejected' if original[3] else 'single_person')
                 if original[3] is None and len(state.indices) > 1:
                     # Only offer the very same RF query, with its own validation
                     # and cleanup edits. Never replay a SAM cut on the original.
                     joints = correction.xy[i, correction.valid[i]]
-                    if not (inside(check[1], joints) & ~inside(original[1], joints)).any():
+                    lost = int((inside(check[1], joints) & ~inside(original[1], joints)).sum())
+                    report.update(alternative='lost_joints' if lost else 'available', alternative_lost_joints=lost)
+                    if not lost:
                         options.append(variants[0])
                         checks.append((*original[:4], dict(original[4], rf_original_fallback=True)))
                 return options, checks, count + 1

@@ -507,6 +507,13 @@ def negative_mask(geometry):
     report = {k: check[k] for k in fields if numeric(check.get(k))}
     if 'after_pixels' not in report and 'removed_pixels' in report and 'before_pixels' in report:
         report['after_pixels'] = report['before_pixels'] - report['removed_pixels']
+    if 'supported_joints' in report and 'retained_joints' in report:
+        report['lost_joints'] = report['supported_joints'] - report['retained_joints']
+    if alternative := code(check.get('alternative')):
+        report.update(alternative=alternative, **numbers(check, ('alternative_lost_joints',)))
+    if isinstance(joint := record.get('rf_joint_check'), dict):
+        report['joint_check'] = dict(result=code(joint.get('result')),
+                                     **numbers(joint, ('overlap_pixels', 'peer_preserved')))
     return dict(report, source=source, result=outcome, rf_reason=code(check.get('rf_reason')),
                 scores=[v if numeric(v) else None for v in scores] if paired else None,
                 final=choice, final_reason=code(record.get('reason')),

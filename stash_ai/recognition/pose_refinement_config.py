@@ -6,6 +6,16 @@ from .pose_crop_policy import TOP_DOWN
 
 
 _rf_pipeline = ContextVar('rf_pipeline', default=3)
+_ownership = ContextVar('rf_negative_ownership', default='joint-withdrawal-v2')
+
+
+@contextmanager
+def previous_negative_ownership():
+    token = _ownership.set('validated-original-v1')
+    try:
+        yield
+    finally:
+        _ownership.reset(token)
 
 
 @contextmanager
@@ -135,7 +145,7 @@ def contract(settings, *, generic=False):
         for name in NEGATIVE_DEFAULTS:
             active.pop(name, None)
     else:
-        active['rf_negative_ownership'] = 'validated-original-v1'
+        active['rf_negative_ownership'] = _ownership.get()
     active.pop('generic_second_pass', None)
     # Keep old pose and body cache keys when there is no competing view.
     rotations = active.get('rf_mask_first') and active['rf_rotation'] != 'off'
