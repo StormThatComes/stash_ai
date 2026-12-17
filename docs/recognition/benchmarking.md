@@ -490,3 +490,15 @@ For PMPose, compare sampled device times for `pmpose_forward` and
 `pmpose_validation_reduce` with the host's `pmpose_validation_readback`.
 The latter can include pending model work and is part of
 `pmpose_output_validation`. The timing split adds no scalar transfers.
+
+## Measuring body anchor influence
+
+Choose the hashed IDs of accepted body anchors from `observations.jsonl` in a fragmentation export. Keep the report, config and matching database together locally.
+
+```sh
+python -m benchmarks.replay_body_exclusions report.zip --config facial_recognition.yml --database recognition.db --anchor "$FIRST" --anchor "$SECOND" --singles
+```
+
+The source opens read-only. Allow temporary space for two SQLite snapshots. The command rebuilds a no-omission control and each variant on fresh copies. It rejects stale anchor owners. Use `--by-shot` to expand each selection to the same owner, scan and shot. Omit anchor flags to replay the marked exclusions, or use `--only` for one exclusion.
+
+Check `control.changed` first. The remaining deltas use that control as the baseline. Review switches independently. Dropping an excluded sample does not establish that its new owner is correct.
