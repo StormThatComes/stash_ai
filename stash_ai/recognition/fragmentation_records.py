@@ -220,7 +220,13 @@ def decision(row, payload, expected, *, body):
                         **numbers(check, ('eligible','contact_limit','pose_limit','head_limit','head_points','head_error',
                             'probe_count','inside_count','anatomy_min','anatomy_support','corridor_min',
                             'corridor_support','gap_limit','max_gap','strong_gap_geometry','head_mask_connected')))
-                if item.get('attachment') in ('geometry_and_mask','exclusive_head_connected_mask','peripheral_face_contact'):
+                    if isinstance(cal := check.get('calibration'), dict):
+                        result[field]['attachment_review']['calibration'] = dict(
+                            trial=code(cal.get('trial')),
+                            blockers=[code(k) for k in cal.get('blockers',[])[:24] if code(k)],
+                            **numbers(cal, ('trial_head_limit',)))
+                if item.get('attachment') in ('geometry_and_mask','exclusive_head_connected_mask',
+                        'peripheral_face_contact','corroborated_shoulder_axis','corroborated_face_contact'):
                     result[field]['attachment'] = item['attachment']
             for name in ('same_frame', 'crowding', 'temporal'):
                 if isinstance(item.get(name), dict):
