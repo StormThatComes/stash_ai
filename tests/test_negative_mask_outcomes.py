@@ -77,3 +77,19 @@ def test_joint_withdrawal_only_preserves_independently_verified_peer():
         assert result['joint_check']['overlap_pixels'] == 200
         assert result['joint_check']['peer_preserved'] == (scenario == 'safe')
         assert result['alternative'] == 'original_rejected' and result['lost_joints'] == 0
+
+
+def test_negative_ownership_changes_cache_key_and_keeps_old_rivals():
+    from types import SimpleNamespace
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.pose_refinement_config import previous_negative_ownership
+    from stash_ai.recognition.body_observations import contract, compatible_contracts
+    cfg = SimpleNamespace(data=defaults())
+    body = cfg.data['sapiensid']
+    body['collection'].update(enabled=True, measure_kim_blur=True)
+    body['pose'].update(backend='pmpose', detector='rfdetr_xl')
+    body['pose']['refinement'].update(enabled=True, backend='rfdetr_seg_large', mode='all',
+                                      rf_mask_first=True, rf_local_retry=True, rf_negative_enabled=True)
+    with previous_negative_ownership():
+        old = contract(cfg)
+    assert old != contract(cfg) and old in compatible_contracts(cfg)[1:]
