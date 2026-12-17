@@ -35,4 +35,6 @@ def select_instances(source, assess, positive, negative, *, limit=3, rerank=None
         variant = (np.zeros(source.size[::-1], dtype=bool), 0.)
         rank, mask, box, _, edits = assess(variant)
         retained.append((variant, (rank, mask, box, 'no_person_instances', edits)))
+    if rerank is not None:
+        rerank.report(retained[0][1][4], count)
     return [item[0] for item in retained], [item[1] for item in retained], count

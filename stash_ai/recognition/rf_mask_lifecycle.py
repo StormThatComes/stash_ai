@@ -38,7 +38,14 @@ def trace(details, foreground, kim):
     else:
         stage = 'measured'
     pipeline_count('rf_quality_'+stage)
+    ranking = pose.get('ranking') or {}
+    sam = details.get('rf_fallback') or {}
+    retained = bool(details.get('mask_valid') and chosen is not None
+                    and chosen == ranking.get('selected') and not details.get('rf_sam')
+                    and not details.get('rf_roi')) if ranking else None
     return dict(stage=stage, reason=details.get('reason'), matched=target is not None,
+                ranking=ranking, ranked_retained=retained, rerank_skip=pose.get('rerank_skip'),
+                sam_reason=sam.get('reason'), sam_score=sam.get('score'), sam_checked=bool(sam),
                 fallback=bool(details.get('rf_sam')), replacement=target is not None and
                 chosen is not None and chosen!=target, mask_valid=bool(details.get('mask_valid')),
                 foreground=foreground is not None, attempts=details.get('mask_attempts',0),
