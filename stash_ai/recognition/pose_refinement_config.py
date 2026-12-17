@@ -134,6 +134,8 @@ def contract(settings, *, generic=False):
     if not active.get('rf_negative_enabled'):
         for name in NEGATIVE_DEFAULTS:
             active.pop(name, None)
+    else:
+        active['rf_negative_ownership'] = 'validated-original-v1'
     active.pop('generic_second_pass', None)
     # Keep old pose and body cache keys when there is no competing view.
     rotations = active.get('rf_mask_first') and active['rf_rotation'] != 'off'

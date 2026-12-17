@@ -138,7 +138,13 @@ def shared_masks(candidates, evidence):
                 continue
             a = candidate.crop()[y-ay:b-ay, x-ax:r-ax]
             d = other.crop()[y-by:b-by, x-bx:r-bx]
-            if np.count_nonzero(a & d) <= .15 * min(candidate.pixels, other.pixels):
+            overlap = np.count_nonzero(a & d)
+            if overlap and (candidate.edits.get('rf_original_fallback') or
+                            other.edits.get('rf_original_fallback')):
+                # Restoring pixels must not dilute an ownership conflict.
+                shared.update((i, j))
+                continue
+            if overlap <= .15 * min(candidate.pixels, other.pixels):
                 continue
             own_i, own_j = evidence[i], evidence[j]
             def decisive(winner, rival, own, foreign):
@@ -305,7 +311,8 @@ def _resolve_group(candidates, options, evidence, maximum):
                 if key not in pair_cache:
                     pair_cache[key]=shared_masks({i:proposal[i],j:proposal[j]},evidence)
                 conflicts.update(pair_cache[key])
-        rank = (-len(conflicts), sum(c.edits.get('rf_core_hits', 0) for c in choices),
+        rank = (-len(conflicts), -sum(bool(c.edits.get('rf_original_fallback')) for c in choices),
+                sum(c.edits.get('rf_core_hits', 0) for c in choices),
                 -sum(c.edits.get('rf_spill', 0) for c in choices),
                 sum(int(c.hits(evidence[i]).sum()) for i,c in proposal.items()),
                 sum(c.quality for c in choices))
@@ -416,7 +423,8 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                         record['retry_mask_choices'] = len(variants)
                 if instance_source is None:
                     assessed = [assess(item) for item in variants]
-                order = sorted(range(len(variants)), key=lambda v: assessed[v][0], reverse=True)
+                order = sorted(range(len(variants)), key=lambda v: (
+                    not assessed[v][4].get('rf_original_fallback'), assessed[v][0]), reverse=True)
                 best = order[0]
                 raw, score = variants[best]
                 history = phases.active(image)
@@ -443,6 +451,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 record.pop('component_edits', None)
                 record.pop('bridge_cuts', None)
                 record.pop('rf_negative', None)
+                record.pop('rf_original_fallback', None)
                 record.pop('rf_sam', None)
                 record.pop('mask_instance', None)
                 record.pop('rf_core_hits', None)
@@ -544,6 +553,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 records[i].pop('component_edits', None)
                 records[i].pop('bridge_cuts', None)
                 records[i].pop('rf_negative', None)
+                records[i].pop('rf_original_fallback', None)
                 records[i].update(candidate.edits)
                 observer = mask_observer(image, records[i])
                 if observer is not None:
