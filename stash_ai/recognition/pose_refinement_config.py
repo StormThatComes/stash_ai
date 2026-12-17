@@ -31,7 +31,7 @@ RF_DEFAULTS = dict(
     rf_pixel_margin=.15, rf_background=.75, rf_rival=.15, rf_mask_dedup=True,
     rf_rotation='adaptive', rf_min_joints=6, rf_local_retry=True, rf_roi_padding=.12,
     rf_keypoint_check=False, rf_min_score=.5, rf_sam_fallback=False, rf_sam_score=.7,
-    rf_temporal_limbs=False, rf_max_instances=12,
+    rf_temporal_limbs=False, rf_max_instances=12, rf_rerank_candidates=False,
 )
 
 
@@ -111,6 +111,8 @@ def contract(settings, *, generic=False):
             active.pop(name, None)
     else:
         active['rf_pipeline'] = _rf_pipeline.get() if settings.get('rf_local_retry') else 1
+        if not active.get('rf_rerank_candidates'):
+            active.pop('rf_rerank_candidates', None)
         if settings['rf_keypoint_check']:
             from .rf_keypoints import SHA256
             active['rf_keypoint_weights'] = SHA256

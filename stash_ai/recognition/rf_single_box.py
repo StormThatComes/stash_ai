@@ -50,7 +50,8 @@ def signals(state, box):
 
 def retry(state, prediction):
     from .rf_workflow import extract
-    if len(state.bounds)!=1 or 0 not in state.active or not state.settings['rf_local_retry']:
+    rerank = state.settings.get('rf_rerank_candidates')
+    if len(state.bounds)!=1 or 0 not in state.active or not (state.settings['rf_local_retry'] or rerank):
         return
     kind,heads = signals(state,state.bounds[0])
     if not kind:
@@ -58,7 +59,16 @@ def retry(state, prediction):
     details = state.trace[0]
     details['merged_signal'] = kind
     pipeline_count('rf_single_box_'+kind)
-    if 'local_retry' in details:
+    valid = eligible(*prediction,state.bounds,state.settings)[0][0]
+    xy = prediction[0][0]
+    core = [k for k in (0,1,2,3,4,5,6,11,12) if valid[k]]
+    if rerank:
+        from .rf_rerank import splits
+        separate = splits(state.pool, state.bounds[0], state.settings, xy, core, heads)
+        if separate:
+            details['separate_queries'] = [int(p.query) for p in separate]
+            return
+    if 'local_retry' in details or not state.settings['rf_local_retry']:
         return
     report = details['local_retry'] = dict(kind='single_box',result='budget')
     roi = rf.roi_for(state.bounds,state.size,state.settings['rf_roi_padding'])
@@ -69,16 +79,16 @@ def retry(state, prediction):
         return
     pipeline_count('rf_single_box_jobs')
     pool = extract(state.workflow,state.image,roi)
-    valid = eligible(*prediction,state.bounds,state.settings)[0][0]
-    xy = prediction[0][0]
-    core = [k for k in (0,1,2,3,4,5,6,11,12) if valid[k]]
     report['result'] = 'unresolved'
     if (not any(k<5 for k in core) or not any(k in core for k in (5,6))
             or not any(k in core for k in (11,12))):
         return
     strong = [p for p in pool if p.score>=state.settings['min_mask_score']
               and p.mask.sum()>=state.settings['min_island_pixels']]
-    matches,margins = rf.match(state.bounds,strong,state.settings,faces_for(state.image),
+    # A merged proposal may have the highest box IoU. Filter before assignment
+    # so it cannot hide a valid pair in the local crop.
+    options = splits(strong, state.bounds[0], state.settings, xy, core, heads) if rerank else strong
+    matches,margins = rf.match(state.bounds,options,state.settings,faces_for(state.image),
                                evidence={0:xy[core]})
     target = matches.get(0)
     if target is None or not inside(target.mask,xy[core]).all():
@@ -96,13 +106,20 @@ def retry(state, prediction):
     pipeline_count('rf_single_box_matched')
 
 
+def separated(refinement):
+    trace = refinement.get('rf_pose', {})
+    query = refinement.get('mask_instance')
+    retry = trace.get('local_retry', {})
+    return query is not None and (query in trace.get('separate_queries', ()) or
+            (retry.get('kind') == 'single_box' and retry.get('result') == 'matched'
+             and query == trace.get('query')))
+
+
 def protect(refinement, quality):
     trace = refinement.get('rf_pose',{})
     if not trace.get('merged_signal'):
         return
     quality['merged_pose_risk'] = trace['merged_signal']
     # A validated mask cannot certify a full rectangular encoder input.
-    if not (trace.get('local_retry',{}).get('kind')=='single_box'
-            and trace['local_retry']['result']=='matched' and refinement.get('mask_valid')
-            and refinement.get('encoder_mask') and refinement.get('mask_instance')==trace.get('query')):
+    if not (separated(refinement) and refinement.get('mask_valid') and refinement.get('encoder_mask')):
         quality.update(query_only=True,query_only_reason='unresolved_single_box')

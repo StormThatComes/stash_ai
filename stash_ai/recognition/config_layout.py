@@ -37,7 +37,7 @@ _GROUPS = (
      'rf_clip_to_detection_box rf_detection_box_padding '
      'rf_mask_first rf_soft_masks rf_match_margin rf_min_coverage rf_pixel_margin rf_background rf_rival '
      'rf_mask_dedup rf_rotation rf_min_joints rf_local_retry rf_roi_padding rf_keypoint_check rf_min_score '
-     'rf_sam_fallback rf_sam_score rf_temporal_limbs rf_max_instances '
+     'rf_sam_fallback rf_sam_score rf_temporal_limbs rf_max_instances rf_rerank_candidates '
      'max_retry_jobs_per_cue max_retry_jobs_per_scene max_mask_combinations bidirectional_prompts negative_limb_prompts joint_limb_ownership max_limb_length_ratio max_decoder_attempts limb_drift_fraction limb_peer_distance_fraction limb_peer_min_pixels limb_contact_reach_ratio min_keypoint_score min_presence min_visibility '
      'min_recovery_mask_score adaptive_decoder_retries recover_prompt_points min_prompt_points max_prompt_points max_negative_prompt_points_per_neighbor min_mask_score min_prompt_coverage max_foreign_coverage '
      'min_island_pixels min_island_fraction max_island_gap_fraction bridge_radius_pixels max_bridge_lobe_fraction '

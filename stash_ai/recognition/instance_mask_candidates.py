@@ -4,7 +4,7 @@ import numpy as np
 from .mask_cleanup import inside
 
 
-def select_instances(source, assess, positive, negative, *, limit=3):
+def select_instances(source, assess, positive, negative, *, limit=3, rerank=None):
     """Inspect every proposal, retaining only the best few full-frame masks.
 
     `assess` supplies the same cleanup, geometry and pose-ownership checks used
@@ -24,7 +24,10 @@ def select_instances(source, assess, positive, negative, *, limit=3):
             elif inside(mask, negative).any():
                 reason = 'negative_prompt_in_mask'
         rank = (reason is None, *rank[1:])
-        assessment = (rank, mask, box, reason, dict(edits, mask_instance=int(instance)))
+        edits = dict(edits, mask_instance=int(instance))
+        if rerank is not None:
+            rank = rerank(instance, mask, rank, edits)
+        assessment = (rank, mask, box, reason, edits)
         retained.append((variant, assessment))
         retained.sort(key=lambda item: item[1][0], reverse=True)
         del retained[limit:]

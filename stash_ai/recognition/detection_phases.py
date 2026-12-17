@@ -150,6 +150,10 @@ def _details(person, record):
         note += f" | candidate={record['mask_variant']}"
     if 'mask_instance' in record:
         note += f" | instance={record['mask_instance']}"
+    if 'rf_core_hits' in record:
+        original = record.get('rf_pose', {}).get('query')
+        note += (f" | RF rerank from {original}, core={record['rf_core_hits']}"
+                 f" spill={record['rf_spill']}")
     for field in ('component_edits', 'bridge_cuts'):
         if record.get(field):
             note += f" | {field}: {len(record[field])}"
