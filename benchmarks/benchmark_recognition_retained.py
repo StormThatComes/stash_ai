@@ -3,6 +3,8 @@ import argparse
 from contextlib import closing, contextmanager
 from dataclasses import replace
 import hashlib
+from itertools import product
+from statistics import median
 from pathlib import Path
 import platform
 import sqlite3
@@ -163,8 +165,34 @@ def semantic_hash(db):
     return h.hexdigest()
 
 
+def summarize(trials):
+    """Use medians of whole trials. Worker totals overlap coordinator time."""
+    buckets = {}
+    for trial in trials:
+        key = trial['requested_workers'], trial['read_batch'], trial['mode']
+        buckets.setdefault(key, []).append(trial)
+
+    def totals(trial, table, fields):
+        return sum(row.get(k, 0.) for row in trial['profile'].get(table, {}).values() for k in fields)
+
+    result = []
+    for (workers, batch, mode), runs in buckets.items():
+        rss = [r['memory']['sampled_peak_bytes'] for r in runs if r['memory']['sampled_peak_bytes'] is not None]
+        result.append(dict(workers=workers, read_batch=batch, mode=mode, repeats=len(runs),
+            median_wall_seconds=median(r['wall_seconds'] for r in runs),
+            median_peak_rss_bytes=median(rss) if rss else None,
+            median_coordinator_read_seconds=median(totals(r, 'body_reads', ('execute_seconds','fetch_seconds')) for r in runs),
+            median_worker_seconds_sum=median(totals(r, 'body_workers', ('worker_wall_seconds',)) for r in runs),
+            median_worker_cpu_seconds_sum=median(totals(r, 'body_workers', ('worker_cpu_seconds',)) for r in runs),
+            identical_semantics=len({r['semantic_sha256'] for r in runs}) == 1))
+    return result
+
+
 def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
-        workers=(1, 2), repeats=1, database=None, validation=None):
+        workers=(1, 2), repeats=1, database=None, validation=None, read_batches=(64,)):
+    from stash_ai.recognition.body_reads import batch_size
+    if not read_batches or len(read_batches) != len(set(read_batches)):
+        raise ValueError('Require distinct read batches.')
     if repeats < 1 or not workers or len(workers) != len(set(workers)):
         raise ValueError('Require positive repeats and distinct worker budgets.')
     annotations = None
@@ -218,7 +246,7 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
             population = resolve_holdout_labels(seed, config, scans, samples, visible)
         snapshot_seconds = time.perf_counter()-started
         trials = []
-        for requested in workers:
+        for requested, batch in product(workers, read_batches):
             for repeat in range(repeats):
                 data = plain(config.data)
                 data['execution'].update(rebuild_workers=requested, profile_rebuild=True, rebuild_checkpoint_scenes=0)
@@ -227,7 +255,7 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
                 with _trial_state(trial_config,seed,installation,labelled=population is not None) as state:
                     target = state.connection
                     for mode in ('cold', 'cached'):
-                        with sampled_rss() as memory:
+                        with batch_size(batch), sampled_rss() as memory:
                             start, cpu = time.perf_counter(), time.process_time()
                             rebuild_selected(state, selected, trial_config)
                             wall, used = time.perf_counter()-start, time.process_time()-cpu
@@ -247,7 +275,7 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
                         trials.append(dict(quality=quality,
                             sqlite_select_statements=sum(row['calls'] for k,row in sql.items() if k.startswith('select:')),
                             sqlite_rows_fetched=sum(row['rows'] for row in fetches.values()),
-                            requested_workers=requested, repeat=repeat, mode=mode,
+                            requested_workers=requested, read_batch=batch, repeat=repeat, mode=mode,
                             wall_seconds=wall, process_cpu_seconds=used, memory=memory,
                             semantic_sha256=semantic_hash(target), profile=state.last_rebuild_profile))
         return dict(format=1, scope='local-retained-evidence-rebuild-only', manifest=manifest,
@@ -256,7 +284,7 @@ def run(config, scenes=None, *, all_scenes=False, scope=None, namespace=None,
                 native_libraries=[{k: library.get(k) for k in ('internal_api', 'prefix', 'version')}
                                   for library in threadpool_info()],
                 sqlite=sqlite3.sqlite_version, gil_enabled=getattr(sys, '_is_gil_enabled', lambda: True)()),
-            identical_semantics=len({t['semantic_sha256'] for t in trials}) == 1, trials=trials)
+            identical_semantics=len({t['semantic_sha256'] for t in trials}) == 1, trials=trials, summary=summarize(trials))
 
 
 def main():
@@ -271,12 +299,14 @@ def main():
     parser.add_argument('--scope')
     parser.add_argument('--namespace')
     parser.add_argument('--workers', type=int, nargs='+', default=[1, 2])
+    parser.add_argument('--read-batches', type=int, nargs='+', default=[64],
+                        help='Coordinator SQLite fetch sizes to cross with worker counts')
     parser.add_argument('--repeats', type=int, default=1)
     args = parser.parse_args()
     try:
         result = run(load(args.config), args.scene_id, all_scenes=args.all_scenes,
             scope=args.scope, namespace=args.namespace, workers=tuple(args.workers),
-            repeats=args.repeats, database=args.database, validation=args.validation)
+            repeats=args.repeats, read_batches=tuple(args.read_batches), database=args.database, validation=args.validation)
     except (ValueError, sqlite3.DatabaseError) as error:
         parser.exit(2, f'Benchmark failed: {error}\n')
     print(json.dumps(result, indent=2))

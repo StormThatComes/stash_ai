@@ -4,6 +4,30 @@ from .run_cache import current, MISSING
 from .solver_shared import current as shared_current, key as shared_key
 
 
+class Reduction(tuple):
+    """Preserve the two-score API. Positions refer to this ordered bank only."""
+    def __new__(cls, mean, minimum, indices):
+        result = super().__new__(cls, (mean, minimum))
+        result.indices = indices
+        return result
+
+    def __getnewargs__(self):
+        return (*self, self.indices)
+
+
+def _pack(result):
+    indices = getattr(result, 'indices', None)
+    return (*result, *indices) if indices is not None else tuple(result)
+
+
+def _unpack(values):
+    mean, minimum, *indices = values
+    if not indices:
+        return float(mean), float(minimum)
+    i, j = indices
+    return Reduction(float(mean), float(minimum), (int(i), int(j)))
+
+
 def vector_digest(value):
     from hashlib import sha256
     cache = current()
@@ -98,7 +122,7 @@ def lookup(left, right, kind, votes=(None, None), *, adjustment=None):
     cache, shared = current(), shared_current()
     arrays = tuple(left) + tuple(right)
     from .config import digest
-    extra = (kind, len(left), len(right))
+    extra = ('first-minimum-v1', kind, len(left), len(right))
     if adjustment is not None:
         # Equal embeddings can represent different masked/full-domain sequences.
         extra += ('mixed-mask-v1', digest(adjustment))
@@ -120,14 +144,14 @@ def lookup(left, right, kind, votes=(None, None), *, adjustment=None):
     if found is MISSING and store:
         durable=digest([extra,[(v.dtype.str,v.shape,vector_digest(v).hex()) for v in arrays]])
         result=store.get('body-witness',durable)
-        if result is not None:found=tuple(result)
+        if result is not None:found=_unpack(result)
     if found is MISSING and shared and profitable:
         signature = shared_key('ordered-witness-digests-f32-v2',
                                [np.frombuffer(vector_digest(v),dtype=np.uint8) for v in arrays],
                                (extra,[(v.dtype.str,v.shape) for v in arrays]))
         value = shared.get(signature)
         if value is not None:
-            found = tuple(float(v) for v in value)
+            found = _unpack(value)
             if cache and key is not None:
                 cache.put(key,found,sum(len(v[2])+256 for v in key[2])+256)
     return (key, signature, durable), None if found is MISSING else found
@@ -137,12 +161,12 @@ def publish(identity, result):
     key, signature, durable = identity
     shared, cache = shared_current(), current()
     if shared and signature is not None:
-        result = tuple(float(v) for v in shared.put(signature, np.asarray(result, dtype='<f8')))
+        result = _unpack(shared.put(signature, np.asarray(_pack(result), dtype='<f8')))
     if cache and key is not None:
         cache.put(key, result, sum(len(v[2])+256 for v in key[2])+256)
     if durable is not None:
         from .derived_cache import current as derived
-        derived().put('body-witness',durable,result)
+        derived().put('body-witness',durable,_pack(result))
     return result
 
 

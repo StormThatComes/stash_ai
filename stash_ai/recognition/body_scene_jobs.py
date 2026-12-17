@@ -9,12 +9,15 @@ def _worker(payload):
     from .body_identity import _plan, _prepare_vectors
     config, frozen, wanted, compact = payload
     from .shared_payload import Rows, unpack
+    measured = {} if frozen[0].pop('_measure_copies',False) else None
+    if measured is not None:
+        from time import perf_counter, thread_time
+        started, cpu = perf_counter(), thread_time()
     if isinstance(frozen[1], Rows):
         with unpack(frozen[1]) as packed:
             rows = [dict(metadata, embedding=vector) for metadata, vector in packed]
         frozen = (frozen[0], rows, *frozen[2:])
     # Return numeric counters, never a borrowed coordinator profile.
-    measured = {} if frozen[0].pop('_measure_copies',False) else None
     _prepare_vectors(frozen[1],measured)
     hints = []
     from .body_plan_timing import worker_scope
@@ -25,6 +28,7 @@ def _worker(payload):
         record, rows, decisions = plan
         plan = record, [{'id': row['id']} for row in rows], decisions
     if measured is not None:
+        measured.update(worker_wall_seconds=perf_counter()-started, worker_cpu_seconds=thread_time()-cpu)
         plan[0]['_copy_stats'] = measured
     return plan, hints
 
@@ -208,10 +212,15 @@ def planned(db, items, config, *, ids_only=False):
             record, rows, decisions = plan
             if '_copy_stats' in record.keys():
                 summary = record.pop('_copy_stats')
-                entry = metrics(record['id'],'scene_inputs')
-                if entry is not None:
+                from .body_reads import worker_metrics
+                worker = worker_metrics(record['id'])
+                if worker is not None:
+                    # Keep the byte count for existing profile consumers.
+                    # Worker intervals overlap and never belong to SQLite time.
+                    entry = metrics(record['id'],'scene_inputs')
+                    entry['copied_bytes'] = entry.get('copied_bytes',0)+summary.get('copied_bytes',0)
                     for name,value in summary.items():
-                        entry[name] = entry.get(name,0)+value
+                        worker[name] = worker.get(name,0)+value
             if hints:
                 from .local_body_hints import observe
                 from .body_guards import FaceGuard

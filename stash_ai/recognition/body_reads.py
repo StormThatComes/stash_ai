@@ -1,5 +1,6 @@
 """Bounded coordinator reads and per-scan measurements for body planning."""
 from contextvars import ContextVar
+from contextlib import contextmanager
 from time import perf_counter, thread_time
 
 from .database import encoded
@@ -7,6 +8,28 @@ from .profiling import _active
 
 
 scene_batch = ContextVar('scene_body_read_batch', default=64)
+
+
+@contextmanager
+def batch_size(size):
+    if type(size) is not int or not 1 <= size <= 4096:
+        raise ValueError('Body read batches must contain 1 to 4096 rows.')
+    token = scene_batch.set(size)
+    try:
+        yield
+    finally:
+        scene_batch.reset(token)
+
+
+def worker_metrics(scan):
+    profile = _active.get()
+    if profile is not None:
+        from .fragmentation_records import key
+        table = profile.setdefault('body_workers', {})
+        address = key('s', scan)
+        if len(table) >= 512 and address not in table:
+            address = 'other'
+        return table.setdefault(address, {})
 
 
 def metrics(scan, query):
@@ -37,7 +60,9 @@ def stream(db, stats, sql, args, *, batch=1):
         stats[label] = stats.get(label,0.)+elapsed
         # Wall minus this thread's CPU includes scheduling and I/O. It is
         # not a measurement of SQLite lock contention.
-        stats['wait_estimate_seconds'] = stats.get('wait_estimate_seconds',0.)+max(0.,elapsed-(thread_time()-cpu))
+        elapsed_cpu = thread_time() - cpu
+        stats['read_cpu_seconds'] = stats.get('read_cpu_seconds', 0.) + elapsed_cpu
+        stats['wait_estimate_seconds'] = stats.get('wait_estimate_seconds',0.)+max(0.,elapsed-elapsed_cpu)
     record('execute_seconds')
     stats['statements'] = stats.get('statements',0)+1
     while True:

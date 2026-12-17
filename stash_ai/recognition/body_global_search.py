@@ -123,7 +123,7 @@ class Evidence:
             return self._reduce(left, right, kind, key, in_memory, votes)
 
     def _reduce(self, left, right, kind, key, in_memory, votes):
-        from .body_numeric import vote_count
+        from .body_numeric import Reduction, vote_count
         count=len(left)*len(right)
         left_votes, right_votes = votes
         if in_memory:
@@ -136,7 +136,7 @@ class Evidence:
             else:self.stats['score_cache_hits']+=1
             self.remember(key,found)
             return found
-        total=0.;minimum=float('inf')
+        total=0.;minimum=float('inf');indices=None
         from .body_numeric import domain
         penalized = kind=='body' and self.mask_penalty
         small_domains = None
@@ -163,9 +163,10 @@ class Evidence:
                         score-=self.mask_penalty
                     if vote and (right_votes is None or right_votes[offset+j]):
                         total += score
-                    minimum=min(minimum,score)
+                    if score < minimum:
+                        minimum, indices = score, (i, offset+j)
         voters = vote_count(left, left_votes) * vote_count(right, right_votes)
-        result=(total/voters,minimum) if voters else (-1.,-1.)
+        result=Reduction(total/voters,minimum,indices) if voters else (-1.,-1.)
         # Keep the cache small even for large inherited veto banks.
         if key is not None:
             self.remember(key,result)
@@ -529,33 +530,43 @@ def exact_pairs(pairs,bank,config,evidence,*,compact=False,trace_focus=None):
             if first['faces'] and second['faces']:
                 yield (a,b,'face'),first['faces'],second['faces'],'face'
     remaining = [min(100_000, evidence.limit)] if trace_focus else [0]
-    def finish(a, b, source, values):
+    def finish(a, b, source, values, indices):
         result = _pair_result(a,b,bank,config,**values)
         if trace_focus and a in trace_focus and b in trace_focus:
             from .body_domain_audit import global_minimum
             left, right = bank[a]['refs'],bank[b]['refs']
             if source is not None:
                 left,right = bank[a]['cores'][source[0]], bank[b]['cores'][source[1]]
-            result['input_pair'] = global_minimum(evidence,left,right,values['minimum'],remaining)
+            if indices is not None:
+                from .body_domain_audit import explain
+                i, j = indices
+                result['input_pair'] = dict(status='measured',
+                    **explain(left[i], right[j], values['minimum'], evidence.mask_penalty))
+            else:
+                # Third-party or older two-number reductions have no argmin.
+                result['input_pair'] = global_minimum(evidence,left,right,values['minimum'],remaining)
         return result
 
     current=None;summary=None
-    for (a,b,kind),(mean,minimum) in comparisons(evidence,requests()):
+    for (a,b,kind),reduction in comparisons(evidence,requests()):
+        mean, minimum = reduction
         if current != (a,b):
             if current is not None:
-                yield finish(*current,source,summary)
+                yield finish(*current,source,summary,indices)
             current=(a,b)
             source=None
+            indices=getattr(reduction, 'indices', None)
             summary=dict(mean=mean,minimum=minimum,face_min=None,core_blocked=False)
         if isinstance(kind,tuple):
             if minimum < summary['minimum']:
                 summary['minimum'] = minimum
                 source = kind
+                indices = getattr(reduction, 'indices', None)
             settings=config.data['sapiensid']['global_matching']
             summary['core_blocked'] |= mean<settings['match_threshold'] or minimum<settings['cohesion_threshold']
         elif kind=='face':summary['face_min']=minimum
     if current is not None:
-        yield finish(*current,source,summary)
+        yield finish(*current,source,summary,indices)
 
 
 def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked):
