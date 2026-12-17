@@ -102,6 +102,14 @@ def quality_record(quality):
         result['rf_quality'] = dict(stage=code(rf.get('stage')), reason=code(rf.get('reason')),
             first_rejection=code(rf.get('first_rejection')), kim_retry_skip=code(rf.get('kim_retry_skip')),
             **numbers(rf, ('matched','fallback','replacement','mask_valid','foreground','attempts','mask_score')))
+        projection = result['rf_quality']
+        if isinstance(ranking := rf.get('ranking'), dict) and ranking:
+            projection['ranking'] = numbers(ranking, ('considered', 'changed', 'peer_signal',
+                'face_signal', 'split_signal', 'core_points', 'core_hits', 'spill'))
+        for field in ('rerank_skip', 'sam_reason'):
+            if value := code(rf.get(field)):
+                projection[field] = value
+        projection.update(numbers(rf, ('ranked_retained', 'sam_score', 'sam_checked')))
         if isinstance(check := rf.get('recovery_check'), dict):
             result['rf_quality']['recovery_check'] = numbers(check, (
                 'score','floor','explicit','own','independent','bilateral','regions','foreign_clear'))

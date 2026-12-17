@@ -45,11 +45,21 @@ def other_heads(image, own_head):
 
 class Ranker:
     def __init__(self, state, index, own, head, peers):
+        self.trace = state.trace[index]
         self.own = own
         self.peers = peers
         self.heads = other_heads(state.image, head)
         self.separate = state.trace[index].get('separate_queries', ())
         self.original = getattr(state.matches.get(index), 'query', None)
+
+    def report(self, selected, count):
+        query = selected.get('mask_instance')
+        self.trace['ranking'] = dict(
+            considered=count, original=self.original, selected=query,
+            changed=bool(self.original != query) if None not in (query, self.original) else None,
+            peer_signal=bool(self.peers), face_signal=bool(self.heads), split_signal=bool(self.separate),
+            core_points=len(self.own), core_hits=selected.get('rf_core_hits'),
+            spill=selected.get('rf_spill'))
 
     def __call__(self, query, mask, rank, edits):
         # Admission always wins. Preserve reliable core support before looking
@@ -68,10 +78,14 @@ def prepare(state, points, cores):
     """Keep local crops isolated and leave geometric-only seeds with their original query."""
     state.rankers = {}
     if len(state.pool) < 2:
+        for index in state.indices:
+            state.trace[index]['rerank_skip'] = 'single_or_empty_pool'
         return
     local = getattr(state, 'local_rois', {})
     for i, index in enumerate(state.indices):
         if index in local or index not in state.active or len(cores[i]) < 2:
+            state.trace[index]['rerank_skip'] = ('local_query' if index in local else
+                'inactive' if index not in state.active else 'insufficient_core')
             continue
         own = points[i, cores[i]]
         head = points[i, [k for k in cores[i] if k < 5]]
