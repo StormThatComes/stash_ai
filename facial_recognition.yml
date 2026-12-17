@@ -390,6 +390,30 @@ pose:
       # Use validated masks to confirm face/body ownership in crowded frames, independently of overlap and
       # body_admission. Requires original pose support; conflicts and missing masks remain blockers. Default:
       # true.
+    rf_negative_mask:
+      # Use a second segmenter to remove pixels exclusive to a rival inside an RF mask. Requires rf_mask_first.
+      enabled: false
+      # Enable Negative Mask independently of rf_sam_fallback. Two decoder jobs share the SAM image embedding.
+      # Downloads separate weights on first use.
+      backend: sam_pose2seg
+      # Prompted model for the two ownership masks. Currently sam_pose2seg.
+      mode: adaptive
+      # adaptive checks accepted and rejected RF masks containing rival evidence. rejected limits correction to
+      # rejected candidates.
+      strategy: exclusive_subtract
+      # exclusive_subtract removes only rival SAM pixels outside the target SAM mask. Never adds foreground.
+      use_peer_keypoints: true
+      # Use distinct reliable head and torso points from a second pose.
+      use_unassigned_faces: true
+      # Allow a second face without a pose when the target head matches a different face.
+      use_unassigned_instances: true
+      # Allow a substantial unused RF instance inside the mask with no target joint support.
+      min_mask_score: 0.8
+      # Minimum SAM quality for both predictions. Independent of RF person confidence. Range 0..1.
+      max_removed_fraction: 0.5
+      # Reject a cut that would remove more than this fraction of the candidate. Range 0..1.
+      protect_own_keypoints: true
+      # Reject cuts that lose any reliable target joint, including limbs. Target prompts are always protected.
   deduplication:
     # Optional suppression of duplicate top-down pose predictions.
     enabled: true

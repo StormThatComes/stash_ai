@@ -26,7 +26,18 @@ LEGACY_CLEANUP = dict(min_island_pixels=4, min_island_fraction=.001,
 
 RF_ROTATIONS = ('off', 'targeted', 'quarter', 'adaptive', 'all')
 
+NEGATIVE_DEFAULTS = dict(
+    rf_negative_enabled=False, rf_negative_backend='sam_pose2seg',
+    rf_negative_mode='adaptive', rf_negative_strategy='exclusive_subtract',
+    rf_negative_use_peer_keypoints=True, rf_negative_use_unassigned_faces=True,
+    rf_negative_use_unassigned_instances=True, rf_negative_min_mask_score=.8,
+    rf_negative_max_removed_fraction=.5, rf_negative_protect_own_keypoints=True,
+)
+NEGATIVE_CHOICES = dict(backend=('sam_pose2seg',), mode=('adaptive', 'rejected'),
+                        strategy=('exclusive_subtract',))
+
 RF_DEFAULTS = dict(
+    **NEGATIVE_DEFAULTS,
     rf_mask_first=False, rf_soft_masks=True, rf_match_margin=.08, rf_min_coverage=.65,
     rf_pixel_margin=.15, rf_background=.75, rf_rival=.15, rf_mask_dedup=True,
     rf_rotation='adaptive', rf_min_joints=6, rf_local_retry=True, rf_roi_padding=.12,
@@ -63,6 +74,9 @@ def validate(pose):
     for name, value in RF_DEFAULTS.items():
         if isinstance(value, bool) and type(settings[name]) is not bool:
             raise ValueError(prefix + name + ' must be boolean.')
+    for key, choices in NEGATIVE_CHOICES.items():
+        if settings['rf_negative_' + key] not in choices:
+            raise ValueError('pose.mask.rf_negative_mask.' + key + ' must be one of ' + ', '.join(choices))
     if settings['rf_rotation'] not in RF_ROTATIONS:
         raise ValueError(prefix + 'rf_rotation must be one of ' + ', '.join(RF_ROTATIONS) + '.')
     if settings['enabled'] and settings['rf_mask_first']:
@@ -117,6 +131,9 @@ def contract(settings, *, generic=False):
             from .rf_keypoints import SHA256
             active['rf_keypoint_weights'] = SHA256
     active['pose_second_pass'] = applications(settings, generic=generic)['pose_refinement']
+    if not active.get('rf_negative_enabled'):
+        for name in NEGATIVE_DEFAULTS:
+            active.pop(name, None)
     active.pop('generic_second_pass', None)
     # Keep old pose and body cache keys when there is no competing view.
     rotations = active.get('rf_mask_first') and active['rf_rotation'] != 'off'

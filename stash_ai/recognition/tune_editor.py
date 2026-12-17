@@ -6,7 +6,7 @@ from tkinter import ttk
 
 from .mask_backends import BACKENDS
 from .pose_crop_policy import TOP_DOWN
-from .pose_refinement_config import RF_ROTATIONS
+from .pose_refinement_config import NEGATIVE_CHOICES, RF_ROTATIONS
 from .config import defaults
 from .config_help import HELP
 from .encoder_resize import DOWNSCALE, UPSCALE
@@ -32,6 +32,7 @@ CHOICES = {
     'pose.estimator.pmpose.variant': ('b', 'l', 'h'),
     'pose.estimator.sapiens.variant': ('0.3b', '0.6b', '1b'),
     'pose.mask.backend': BACKENDS,
+    **{'pose.mask.rf_negative_mask.' + key: values for key, values in NEGATIVE_CHOICES.items()},
     'pose.mask.rf_rotation': RF_ROTATIONS,
     'pose.mask.mode': ('all', 'overlap'),
 }
@@ -104,6 +105,7 @@ class Settings:
                    'pose.detector.' + ('dfine' if box.startswith('dfine') else box),
                    'pose.estimator', 'pose.estimator.' + estimator]
         if estimator in TOP_DOWN:
+            allowed.append('pose.mask.rf_negative_mask')
             allowed.extend(('pose.estimator.first_pass', 'pose.point_quality', 'pose.mask', 'pose.deduplication'))
         elif estimator == 'rtmo':
             allowed.extend(('pose.point_quality', 'pose.mask'))

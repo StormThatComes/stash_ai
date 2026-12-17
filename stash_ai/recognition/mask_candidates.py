@@ -442,6 +442,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                               mask_variant=best)
                 record.pop('component_edits', None)
                 record.pop('bridge_cuts', None)
+                record.pop('rf_negative', None)
                 record.pop('rf_sam', None)
                 record.pop('mask_instance', None)
                 record.pop('rf_core_hits', None)
@@ -542,6 +543,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                                   mask_pixels=candidate.pixels, separated=False)
                 records[i].pop('component_edits', None)
                 records[i].pop('bridge_cuts', None)
+                records[i].pop('rf_negative', None)
                 records[i].update(candidate.edits)
                 observer = mask_observer(image, records[i])
                 if observer is not None:

@@ -142,6 +142,10 @@ def _details(person, record):
             note += " | local RF crop"
         if record.get('rf_sam'):
             note += " | SAM fallback"
+        if correction := record.get('rf_negative') or record.get('rf_negative_check'):
+            note += f" | Negative Mask {correction['source']} {correction['result']}"
+            if 'rf_negative' in record:
+                note += f" (-{correction['removed_pixels']} px)"
         if 'rf_seed' in record:
             note += " | mask only, geometric seed"
     if 'mask_score' in record:

@@ -584,3 +584,31 @@ def test_all_numeric_tuner_fields_have_typed_domains():
     for path, value in settings.base.items():
         if value is None or type(value) in (float, int):
             assert path in DETECTION_FIELDS
+
+
+def test_rf_negative_mask_controls_and_yaml_diff(root):
+    import yaml
+    from stash_ai.recognition.config import load
+    from stash_ai.recognition.tune_editor import ParameterEditor, Settings
+
+    settings = Settings(load(Path(__file__).resolve().parents[1] / 'facial_recognition.yml'))
+    changes = []
+    editor = ParameterEditor(root, settings, changes.append, pytest.fail)
+    editor.pack()
+    prefix = 'pose.mask.rf_negative_mask.'
+    for key in ('enabled', 'mode', 'max_removed_fraction'):
+        editor.query.set(prefix + key)
+        root.update()
+        assert editor.path == prefix + key
+        if key == 'enabled':
+            editor.toggle.invoke()
+        elif key == 'mode':
+            assert tuple(editor.value_input.cget('values')) == ('adaptive', 'rejected')
+            editor.commit('rejected')
+        else:
+            assert editor.scale.grid_info()
+            editor.commit('0.4')
+    editor.copy_diff()
+    assert yaml.safe_load(root.clipboard_get()) == {'pose': {'mask': {'rf_negative_mask': {
+        'enabled': True, 'mode': 'rejected', 'max_removed_fraction': .4}}}}
+    assert settings.effective().data['sapiensid']['pose']['refinement']['rf_negative_max_removed_fraction'] == .4

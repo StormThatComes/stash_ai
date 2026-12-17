@@ -13,6 +13,9 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
     plan = owner._plan(bounds, prediction, image)
     _, records, cores, jobs = plan
     planned = {i for i, *_ in jobs}
+    if state.settings.get('rf_negative_enabled'):
+        from .rf_negative_mask import NegativeMask
+        state.negative_mask = NegativeMask(state, bounds, prediction, cores)
     for i, record in enumerate(records):
         index = state.indices[i]
         record['rf_pose'] = state.trace[index]
@@ -83,6 +86,12 @@ class Decoder:
         variants, assessments, count = select_instances(self, assess, positive, negative, rerank=ranker)
         s = state.settings
         conflict = record.pop('rf_retry_conflict', False)
+        correction = getattr(state, 'negative_mask', None)
+        if correction is not None and not conflict:
+            revised = correction.correct(i, variants[0], assessments[0], assess, positive, negative, record)
+            if revised is not None:
+                variant, check = revised
+                return [variant], [check], count + 1
         if target is not None and not conflict and all(a[3] for a in assessments):
             from .rf_mask_lifecycle import alternative
             state.trace[index].setdefault('first_rejection', assessments[0][3])
@@ -192,4 +201,10 @@ class Replay:
         if target is None or any(k not in self.pool for k in rivals):
             return None
         peers = [self.pool[k] for k in rivals]
-        return instances.owned_mask(target, peers, self.workflow.settings), target.score
+        mask = instances.owned_mask(target, peers, self.workflow.settings)
+        if details.get('rf_negative'):
+            from .rf_negative_mask import replay
+            mask = replay(self.workflow, self.image, mask, details['rf_negative'])
+            if mask is None:
+                return None
+        return mask, target.score

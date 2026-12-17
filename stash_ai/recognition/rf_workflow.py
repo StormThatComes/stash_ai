@@ -145,7 +145,14 @@ class Workflow:
     def mask_frame(self, image):
         from .rf_selection import Replay
 
-        yield Replay(self, image)
+        with ExitStack() as stack:
+            # Backfill has no active first-pass frame. Share the lazy SAM
+            # embedding between both prompts and all corrected people here.
+            if self.settings.get('rf_negative_enabled') and not hasattr(image, '_rf_state'):
+                image._rf_state = Frame(self, image, [])
+                image._rf_state.prompt_stack = stack
+                stack.callback(delattr, image, '_rf_state')
+            yield Replay(self, image)
 
     def predict(self, image, bounds):
         return self.predict_many([(image, bounds)])[0]

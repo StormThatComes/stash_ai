@@ -1089,6 +1089,7 @@ Detection when testing its cost and quality.
 | --- | --- |
 | `rf_keypoint_check` | Runs RF-DETR Keypoint Preview on the full cue, matches COCO17 observations one-to-one and scores agreement. `rf_min_score` gates people and joints. The primary estimator still supplies the final points. |
 | `rf_sam_fallback` | Tries SAM-pose2seg once for a rejected or conflicting RF mask with real prompts. `rf_sam_score` gates this candidate independently. Prompt and pair checks still apply. |
+| `rf_negative_mask.enabled` | Checks a merged RF proposal against two prompted SAM masks. Can run independently of `rf_sam_fallback`. |
 | `rf_temporal_limbs` | Scores limb hypotheses using adjacent cues in the same scan and shot with an unambiguous torso match. With keypoint filtering, a current PMPose secondary peak can replace a foreign limb. No coordinates are copied across cues. Requires a VTT source. |
 
 The verifier and fallback download their pinned models under the normal
@@ -1119,6 +1120,35 @@ mask-conditioned pose. Missing or uncertain neighbours still go through
 the source reader. With `rf_sam_fallback`, all prompts for one cue share
 a lazy SAM image embedding. The embedding is released before a second
 pose pass.
+
+### Negative Mask for overlapping people
+
+With RF mask-first active, merge these options into the existing policy.
+
+```yaml
+pose:
+  mask:
+    rf_negative_mask:
+      enabled: true
+      mode: adaptive
+      min_mask_score: 0.8
+      max_removed_fraction: 0.5
+      protect_own_keypoints: true
+```
+
+In Tune Detection, open `pose.mask.rf_negative_mask` and use **Run detection**.
+Adaptive mode can correct an already accepted RF mask. Choose `rejected`
+to try only eligible failures. The correction needs a supported target torso
+and an identifiable rival inside the mask. The three source switches allow
+peer joints, an unassigned face distinct from the target head, or an unused
+RF instance without target joints. Without a clear prompt the RF result stands.
+
+SAM-pose2seg receives the two prompt sets in opposite roles. The two decoder
+jobs share the cue embedding and count against the retry budget. First use may
+download SAM weights. The correction removes only rival pixels outside the
+target SAM mask. Shared pixels stay with RF. Both scores, the removal limit,
+protected joints and the normal admission checks must pass. The mask phase
+shows the rival source and outcome. This procedure never creates a second pose.
 
 With the inference cache enabled, a repeated scan can reuse final RF poses
 and masks when all inputs are local to the cue. A change to a Kim blur
