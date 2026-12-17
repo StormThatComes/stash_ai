@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 import json
 from zipfile import ZipFile
 
+from benchmarks.builder_cohort import audit
 from benchmarks.fixed_controls import samples, location
 from stash_ai.recognition.builder_review import probe_warning
 
@@ -30,10 +31,9 @@ def read(path):
 
 
 def compare(before,after):
-    _,old,counts,_=read(before)
+    _,old,counts,previous=read(before)
     groups,new,totals,occupied=read(after)
     matches=[]
-    movement=Counter()
     for location_key,left in old.items():
         right=new.get(location_key)
         if not right or counts[location_key]!=1 or totals[location_key]!=1 or left['kim']!=right['kim']:
@@ -41,21 +41,13 @@ def compare(before,after):
         if (left['group'] is not None and left['member'] and right['member']
                 and not left['excluded'] and not right['excluded']):
             matches.append((left,right))
-            if right['group'] is not None:
-                movement[left['group'],right['group']]+=1
     old_ids,new_ids=defaultdict(set),defaultdict(set)
     flags=defaultdict(set)
     for left,right in matches:
         group=left['group']
         old_ids[group].add(left['member'])
         new_ids[group].add(right['member'])
-        votes=Counter({b:n for (a,b),n in movement.items() if a==group})
-        if votes:
-            top=votes.most_common(2)
-            if len(top)==2 and top[0][1]==top[1][1]:
-                flags[right['id']].add('ambiguous_group_mapping')
-            elif right['group'] is not None and right['group']!=top[0][0]:
-                flags[right['id']].add('group_changed')
+    metrics = audit(matches, previous, occupied, flags)
     owners=defaultdict(set)
     for owner,group in groups.items():
         owners[group].add(owner)
@@ -72,7 +64,7 @@ def compare(before,after):
                     group=row['group'],excluded=row['excluded'],reasons=sorted(reasons)))
     return dict(matched=len(matches),before_excess=sum(len(v)-1 for v in old_ids.values()),
                 after_excess=sum(len(v)-1 for v in new_ids.values()),groups=len(old_ids),
-                warnings=review)
+                warnings=review, **metrics)
 
 
 if __name__=='__main__':
