@@ -41,7 +41,7 @@ def describe(check):
     lines.append('Same-cue face/body evidence: '+local['reason'])
     if local.get('evidence_gap'):
         lines.append('Local measurement unavailable (' + local['evidence_gap'] + ').')
-    if local.get('measurement_stage'):
+    if local.get('measurement_stage') == 'retained_cue':
         lines.append('Rechecked after face recovery with retained cue geometry.')
     if local.get('disabled_mask_settings'):
         lines.append('Own contact mask disabled by: '+', '.join(local['disabled_mask_settings']))

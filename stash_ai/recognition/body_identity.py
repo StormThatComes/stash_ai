@@ -405,6 +405,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     from .late_contact import refresh
     from .person_association import head_error_limit
     refresh(db, rows, head_error_limit(config))
+    from .contact_inputs import supply as contact_inputs
+    contact_inputs(db, rows, config, config.data['sapiensid']['execution']['reference_bytes']-cost)
     if prepare_vectors:
         _prepare_vectors(rows,stats)
     from .body_origins import origins_for_scene, ordered_owners
@@ -732,10 +734,10 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     from . import sparse_claims
     sparse_claims.review(rows, decisions, contact_checks, roots, graph, record.get('unlinked_faces', ()),
                          settings, head_error_limit(config), starts)
-    recheck(rows, decisions, contact_checks, roots, frozen, guard, settings,
-            record.get('unlinked_faces', ()), head_error_limit(config))
     from .late_contact import arbitrate
     arbitrate(rows, decisions, contact_checks, roots, graph, starts, frozen, settings)
+    recheck(rows, decisions, contact_checks, roots, frozen, guard, settings,
+            record.get('unlinked_faces', ()), head_error_limit(config))
     from .contact_attachment import attach as attach_contact
     attach_contact(rows, decisions, contact_checks, roots)
     if settings['anchor_min_person_pixels'] is not None:

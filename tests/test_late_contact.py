@@ -68,3 +68,46 @@ def test_comparison_does_not_transfer_a_missing_link(owner,lead,temporal,held):
     if held:
         assert d['b']['claim_review']=='stronger_linked_body'
         assert checks['a']['competing_body']=='b'
+
+
+def test_two_inputs_can_be_reviewed_without_a_live_audit(tmp_path):
+    import numpy as np
+    from stash_ai.recognition.contact_inputs import supply, compare, opposite_contract
+    from stash_ai.recognition.body_observations import contract
+    from stash_ai.recognition.contact_face_evidence import VERSION
+    from stash_ai.recognition.fragmentation_records import decision, obs
+    from tests.test_recognition_body_identity import configuration
+
+    c = configuration(tmp_path)
+    c.data['sapiensid']['collection']['foreground_probe']='off'
+    c.data['sapiensid']['pose']['refinement']['masked_identity_crop']=False
+    other = opposite_contract(c)
+    assert contract(c)!=other
+    u,v = np.eye(2,4096,dtype='<f4')
+    rows = [body('first',1,40,'p',detected_people=2,embedding_foreground='full'),
+            body('second',1,140,detected_people=2,embedding_foreground='full')]
+    ref = dict(id='witness',_vector=u,embedding_foreground='full')
+    with sqlite3.connect(':memory:') as db:
+        db.execute('CREATE TABLE body_observations(scan,cue,contract,geometry,quality,embedding,rejected)')
+        for r, original, alternate in zip(rows,(u,v),(v,u)):
+            r['_vector']=original
+            q = dict(quality=dict(source_pixel_digest=r['id'],embedding_foreground='masked'))
+            db.execute("INSERT INTO body_observations VALUES ('s',1,?,?,?,?,NULL)",
+                       (other,r['geometry'],json.dumps(q),alternate.tobytes()))
+        supply(db,rows,c,1<<20)
+        result = compare(*rows,[[ref]],.1)
+        assert result['full']==dict(linked=1.,inferred=0.)
+        assert result['masked']==dict(linked=-.1,inferred=.9)
+        check = dict(compared_body='internal',input_comparison=result,same_frame=dict(version=VERSION))
+        view = decision(dict(status='withheld',policy='a',id='first',decision_owner=None,face=None,role=None),
+                        dict(reason='unconfirmed_contact_face',contact_confirmation=check),'a',body=True)
+        exported = view['contact_confirmation']
+        assert exported['input_comparison']==result and exported['compared_body']==obs('internal')
+        assert exported['same_frame']['version']==VERSION
+        assert 'internal' not in json.dumps(exported)
+        for r in rows:
+            del r['_contact_input']
+        db.execute("UPDATE body_observations SET quality=json_set(quality,'$.quality.source_pixel_digest','x')")
+        supply(db,rows,c,1<<20)
+        assert compare(*rows,[[ref]],.1)==dict(status='alternate_unavailable')
+    db.close()

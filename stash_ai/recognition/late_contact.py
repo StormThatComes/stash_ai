@@ -116,11 +116,12 @@ def arbitrate(rows, decisions, checks, roots, graph, starts, frozen, settings):
             continue
         linked = candidates[0]
         # Compare both bodies with exactly the same owner references even without audit vectors.
-        comparisons, rivals = [], []
+        comparisons, rivals, modes = [], [], []
         for mode in frozen.modes.get(owner, ()):
             refs = [r for r in mode if r['cue'] != row['cue']]
             if not refs:
                 continue
+            modes.append(refs)
             # A stronger mode of the incumbent can veto a change, even with one witness.
             rivals.append(frozen.scores.compare([row], refs)[0])
             if len(independent(refs, settings)) >= settings['attach_min_support']:
@@ -129,8 +130,12 @@ def arbitrate(rows, decisions, checks, roots, graph, starts, frozen, settings):
             continue
         left, floor = max(comparisons)
         right = max(rivals)
+        from .contact_inputs import compare
+        check = checks[linked['id']]
+        check.update(linked_score=left, inferred_score=right, compared_body=key,
+                     input_comparison=compare(linked,row,modes,settings.get('mixed_mask_score_penalty',0.)))
         if (left >= settings['match_threshold'] and floor >= settings['cohesion_threshold']
                 and left > right + settings['ambiguity_margin']):
             _withdraw(d, 'stronger_linked_body')
             d['contested_by'] = linked['id']
-            checks[linked['id']].update(competing_body=key, linked_score=left, inferred_score=right)
+            check['competing_body'] = key
