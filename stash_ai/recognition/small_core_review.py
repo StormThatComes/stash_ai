@@ -8,7 +8,7 @@ from .face_pose_points import pose_points
 
 def review(rows, decisions, banks, scores, settings, graph, cuts):
     from .unopposed_claims import review as corroborate
-    corroborate(rows, decisions, graph, settings, cuts)
+    corroborate(rows, decisions, graph, settings, cuts, scores=scores)
     from .body_identity import independent, quality
     attachments = defaultdict(list)
     for row in rows:

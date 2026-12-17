@@ -57,7 +57,7 @@ def local_policy(config):
         inputs.append('contact-correction-original-face-v1')
     inputs.append('auxiliary-anatomy-corroboration-v1')
     inputs.append('light-contact-auxiliary-v3-disputed-head')
-    inputs.append('two-anchor-attachment-review-v2-unopposed')
+    inputs.append('two-anchor-attachment-review-v3-contiguous')
     return digest(inputs)
 
 

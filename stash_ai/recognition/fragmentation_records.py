@@ -276,6 +276,9 @@ def decision(row, payload, expected, *, body):
         if isinstance(core := proof.get('small_core'),dict):
             result['small_core'] = dict(scores=[v for v in core.get('scores',[])[:2] if numeric(v)],
                 **numbers(core, ('continuous','face_conflict','attachments')))
+        if isinstance(link := proof.get('endpoint_review'), dict):
+            result['endpoint_review'] = dict(endpoints=[obs(i) for i in link['endpoints'][:2]],
+                                             scores=[v for v in link['scores'][:2] if numeric(v)])
         if proof.get('claim_review'):
             result['claim_review'] = code(proof['claim_review'])
         result['role'] = code(row['role'])
