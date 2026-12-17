@@ -37,7 +37,7 @@ class Review:
         for p in people:
             entry = dict(reason=reason, simulated=simulated, component=decision['component_context'],
                          size=len(people), mapped=self.before.get(p))
-            if reason=='applied':
+            if reason=='applied' or reason.startswith('recheck_'):
                 self.records[p].insert(0,entry)
                 del self.records[p][8:]
             elif len(self.records[p])<8:
@@ -57,7 +57,8 @@ class Review:
                               '(SELECT value FROM json_each(?)) GROUP BY person', (encoded(sorted(groups)),))
         updates = []
         for owner,cid in ids:
-            entries = sorted(groups[owner],key=lambda r:(r['reason']!='applied',r['simulated']))
+            entries = sorted(groups[owner],key=lambda r:(r['reason']!='applied',
+                not r['reason'].startswith('recheck_'),r['simulated']))
             updates.append((encoded(entries[:8]), cid))
         self.db.executemany("UPDATE candidates SET payload=json_set(payload,'$.final_view_review',json(?)) "
                             "WHERE id=?", updates)
