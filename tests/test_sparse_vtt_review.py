@@ -88,3 +88,34 @@ def test_contact_replay_keeps_cuts_and_disputes_as_vetoes(cuts, continuity):
     result['reason'] = 'disputed'
     assert trial()['outcome'] == 'blocked'
     assert d['b']['person'] is None
+
+
+def test_local_pair_survives_cut_but_retains_distant_competitors():
+    rows = [body(i, j, 20, 'p') for j, i in enumerate('abcd')]
+    decisions = dict(a=anchor(), b=anchor(), c=dict(reason='unconfirmed_contact_face', person=None), d=anchor())
+    checks = dict(c=dict(attachment_review=dict(calibration=dict(blockers=['independent_neighbour']))))
+    def run(cut):
+        review(rows, decisions, checks, {'p':'p'}, defaults(), {cut})
+        return decisions['c']['sparse_review']
+    proof = run(1)
+    assert proof['continuity'] == 'different_shot'
+    assert proof['same_shot']['witnesses'] == ['b', 'd']
+    assert export(proof)['same_shot']['continuity'] == 'same_shot'
+    assert run(2)['same_shot']['missing_anchors'] == 1
+    decisions['a'] = dict(anchor(), person='other')
+    assert run(1)['same_shot']['reason'] == 'competing_anchor'
+    assert decisions['c']['person'] is None
+
+
+def test_replay_checks_rival_against_final_ownership_and_exclusions():
+    from benchmarks.replay_sparse_contacts import replay
+    local = dict(reason='insufficient_anchors', missing_anchors=1, rival=.3, rival_witness='x')
+    proof = dict(route='contact', reason='auxiliary_candidate', rival=.3, rival_witness='x', same_shot=local)
+    rows = [dict(id='f', scene='s', cue=2, kind='face', member='a'),
+            dict(id='b', scene='s', cue=2, kind='body', face='f',
+                 decision=dict(reason='unconfirmed_contact_face', sparse_review=proof)),
+            dict(id='x', scene='s', cue=1, kind='body', member='c', decision=anchor())]
+    case = replay(rows, {'a':1, 'c':1}, {'x'})['cases'][0]
+    assert {'excluded_rival','same_group_rival'} <= set(case['blockers'])
+    assert 'missing_second_anchor' in case['same_shot']['blockers']
+    assert case['outcome'] == 'blocked'
