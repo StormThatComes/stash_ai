@@ -23,6 +23,12 @@ def test_replacement_diagnostics_require_identical_current_source(tmp_path):
         assert find() == 'ambiguous_match'
         db.execute("UPDATE observations SET seconds=seconds+1 WHERE id='one'")
         assert find() == 'different_owner'
+        details = {}
+        row, reason = resolve(db, old, owners[0], prior['scope'], prior['namespace'],
+                              contract(cfg), '1', diagnostic=details)
+        assert row is None and reason == 'unassigned'
+        assert details['current_owner'] is None and details['cue'] == 0
+        assert details['observation'] != 'two'
         db.execute("UPDATE observations SET geometry='{}' WHERE id='two'")
         db.execute("UPDATE observations SET seconds=seconds+1 WHERE id='two'")
         assert find() == 'no_exact_match'
