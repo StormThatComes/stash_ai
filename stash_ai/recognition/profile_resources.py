@@ -49,6 +49,8 @@ class ResourceProbe:
         self.psutil = psutil
         self.root = psutil.Process()
         self.database_files = [Path(str(database) + suffix) for suffix in ('', '-wal', '-shm', '-journal')]
+        self.inference_files = [Path(str(database)+'.inference-cache.sqlite'+suffix)
+                                for suffix in ('','-journal','-wal','-shm')]
         self.gpu = gpu
         self.windows_memory = windows_memory
         self.include_scratch = include_scratch
@@ -92,6 +94,10 @@ class ResourceProbe:
         delta = self.counter_delta(current)
         try:
             gauges['database_file_bytes'] = sum(file_size(path) for path in self.database_files)
+        except OSError:
+            pass
+        try:
+            gauges['inference_cache_file_bytes'] = sum(file_size(path) for path in self.inference_files)
         except OSError:
             pass
         if self.include_scratch and monotonic() >= self.next_scratch:

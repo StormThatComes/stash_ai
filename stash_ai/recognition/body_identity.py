@@ -1,5 +1,6 @@
 """Scene-local person identities, with frozen face seeds and independent body anchors."""
 from .body_attempts import transition
+from .body_plan_timing import timed as plan_timed
 from .resource_errors import ResourceLimit
 import json
 import time
@@ -305,6 +306,7 @@ class Scores:
                 yield vector, foreground, fresh
                 features.add(feature)
 
+    @plan_timed('body_compare_query')
     def compare_query(self, row, witnesses):
         """Score one query in witness order, including paged banks, without retaining their vectors."""
         from .body_numeric import domain
@@ -327,6 +329,7 @@ class Scores:
             minimum = min(minimum, score)
         return (total / count, minimum) if count else (-1., -1.)
 
+    @plan_timed('body_compare')
     def compare(self,first,second):
         from .body_numeric import pixel
         if self.mask_penalty:

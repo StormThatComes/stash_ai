@@ -17,8 +17,10 @@ def _worker(payload):
     measured = {} if frozen[0].pop('_measure_copies',False) else None
     _prepare_vectors(frozen[1],measured)
     hints = []
-    plan = _plan(None, config, *frozen,
-                 capture_hints=lambda groups, seeds, modes: hints.append((groups, seeds, modes)) if wanted else None)
+    from .body_plan_timing import worker_scope
+    with worker_scope(measured):
+        plan = _plan(None, config, *frozen,
+                     capture_hints=lambda groups, seeds, modes: hints.append((groups, seeds, modes)) if wanted else None)
     if compact and not hints:
         record, rows, decisions = plan
         plan = record, [{'id': row['id']} for row in rows], decisions

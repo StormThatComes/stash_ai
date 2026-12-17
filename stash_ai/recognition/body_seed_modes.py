@@ -1,8 +1,10 @@
 """Frozen complete-link body appearances of an already known face identity."""
 from .body_numeric import body_similarity
+from .body_plan_timing import timed
 
 
 class FrozenSeeds:
+    @timed('body_bank_build')
     def __init__(self,seeds,scores,settings):
         self.seeds,self.scores,self.settings=seeds,scores,settings
         self.modes={}
@@ -40,6 +42,7 @@ class FrozenSeeds:
                     self.modes[owner].append(mode)
                     self.support[id(mode)] = expanded.support[id(mode)]
 
+    @timed('body_bank_rank')
     def rank(self,row,guard):
         from .body_identity import copresent
         self.rival_modes = {}

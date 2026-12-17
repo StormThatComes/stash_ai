@@ -109,7 +109,9 @@ def measure(gray, interior, real, silhouette):
     features = profiles.features(np.where(finite, gray, 0).astype(np.float32))
     inside, inside_marks = _measure(features, interior & finite)
     if silhouette.any() and not silhouette.all():
-        boundary, outline_marks = _measure(features, real & finite, _outline(silhouette))
+        from .body_quality_cache import outline
+        boundary, outline_marks = outline(gray,real,silhouette,
+            lambda: _measure(features, real & finite, _outline(silhouette)))
     else:
         boundary, outline_marks = empty('no_outer_contour'), np.zeros(gray.shape, np.uint8)
     return dict(method=BODY_EDGE_METHOD, interior=inside, outline=boundary), (inside_marks, outline_marks)
