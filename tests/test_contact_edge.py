@@ -67,6 +67,7 @@ def test_contact_collection_keeps_separately_deployed_probe_and_rf_versions():
     with previous_version('contact-head-ownership-v19'):
         for old_probe in (True, False):
             assert contract(cfg, previous_probe=old_probe) in keys[1:]
-            if isolated_mask_policy(cfg)[0] == 'peer-exclusion-kim-v6':
-                assert contract(cfg, previous_probe=old_probe, previous_isolated_retry='v5') in keys[1:]
+            assert isolated_mask_policy(cfg)[0] == 'isolated-foreign-core-kim-v7'
+            for version in ('v5','v6'):
+                assert contract(cfg, previous_probe=old_probe, previous_isolated_retry=version) in keys[1:]
     assert contract(cfg) == live

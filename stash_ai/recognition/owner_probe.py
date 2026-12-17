@@ -91,6 +91,12 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
         if value is not None:
             decisions[row['id']]['owner_probe'] = (challenge(row, value, frozen) if frozen
                 and domain(row) in ('full','masked') else dict(status=unavailable))
+        elif config and config.data['sapiensid']['collection'].get('foreground_probe') == 'audit':
+            from .body_identity import quality
+            probe = quality(row).get('foreground_probe') or {}
+            if probe.get('mode') == 'audit':
+                reason = 'vector_unavailable' if probe.get('extra_calls') else 'input_unavailable'
+                decisions[row['id']]['owner_probe'] = dict(status=reason)
 
 
 def export(proof):

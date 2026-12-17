@@ -100,7 +100,7 @@ def quality_record(quality):
                                          if code(c) and c.startswith('person_')]
     if isinstance(rf := quality.get('rf_quality'),dict):
         result['rf_quality'] = dict(stage=code(rf.get('stage')), reason=code(rf.get('reason')),
-            first_rejection=code(rf.get('first_rejection')),
+            first_rejection=code(rf.get('first_rejection')), kim_retry_skip=code(rf.get('kim_retry_skip')),
             **numbers(rf, ('matched','fallback','replacement','mask_valid','foreground','attempts','mask_score')))
         if isinstance(check := rf.get('recovery_check'), dict):
             result['rf_quality']['recovery_check'] = numbers(check, (
@@ -108,6 +108,9 @@ def quality_record(quality):
     if isinstance(retry := quality.get('rf_local_retry'),dict):
         result['rf_local_retry'] = dict(kind=code(retry.get('kind')),result=code(retry.get('result')), reason=code(retry.get('reason')),
             **numbers(retry,('mask_valid','face_linked','kim_available')))
+        for field in ('prior_kind', 'prior_result'):
+            if value := code(retry.get(field)):
+                result['rf_local_retry'][field] = value
         if peer := code(retry.get('peer_result')):
             result['rf_local_retry']['peer_result'] = peer
     if isinstance(probe := quality.get('foreground_probe'),dict):

@@ -6,16 +6,21 @@ def stages(record):
         return
     q = record.get('quality') or {}
     retry = q.get('rf_local_retry') or {}
-    if retry.get('kind') not in ('kim_supported','kim_peer_excluded'):
+    skip = (q.get('rf_quality') or {}).get('kim_retry_skip')
+    if skip:
+        yield 'skip.' + skip
+    foreign = retry.get('kind') == 'kim_foreign_core'
+    if not foreign and retry.get('kind') not in ('kim_supported','kim_peer_excluded'):
         return
     result = retry.get('result')
-    if result=='budget':
-        yield 'supported.budget'
-        return
-    yield 'supported.attempt'
-    # A peer retry can succeed only after the supported candidate shared foreground.
-    initial = 'shared_foreground' if retry['kind']=='kim_peer_excluded' else result
-    yield 'supported.'+(initial if initial in ('matched','no_match','rejected','shared_foreground') else 'unknown')
+    if not foreign:
+        if result=='budget':
+            yield 'supported.budget'
+            return
+        yield 'supported.attempt'
+        # A peer retry can succeed only after the supported candidate shared foreground.
+        initial = 'shared_foreground' if retry['kind']=='kim_peer_excluded' else result
+        yield 'supported.'+(initial if initial in ('matched','no_match','rejected','shared_foreground') else 'unknown')
     peer = retry.get('peer_result')
     if peer:
         attempted = ('no_match','lost_prompt','negative','overlap','candidate')
@@ -28,7 +33,11 @@ def stages(record):
         yield 'peer.candidate'
     elif result=='shared_foreground':
         yield 'peer.history_unknown'
-    route = 'peer' if retry['kind']=='kim_peer_excluded' else 'direct'
+    route = 'peer' if foreign or retry['kind']=='kim_peer_excluded' else 'direct'
+    if foreign:
+        yield 'foreign_core.' + (peer or 'history_unknown')
+        if peer != 'candidate':
+            return
     if route=='peer':
         yield 'peer.'+('matched' if result=='matched' else 'rejected' if result=='rejected' else 'unverified')
     if result!='matched' or (q.get('rf_quality') or {}).get('fallback'):

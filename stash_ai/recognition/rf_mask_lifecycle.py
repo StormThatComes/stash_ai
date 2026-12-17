@@ -43,7 +43,7 @@ def trace(details, foreground, kim):
                 chosen is not None and chosen!=target, mask_valid=bool(details.get('mask_valid')),
                 foreground=foreground is not None, attempts=details.get('mask_attempts',0),
                 recovery_check=pose.get('recovery_check') or details.get('recovery_check'),
-                mask_score=details.get('mask_score'), first_rejection=pose.get('first_rejection'))
+                kim_retry_skip=pose.get('kim_retry_skip'), mask_score=details.get('mask_score'), first_rejection=pose.get('first_rejection'))
 
 
 def retry_weak(state, index, positive, record, check):
@@ -88,38 +88,77 @@ def retry_supported(state, index, positive, negative, record, reason):
     from .mask_cleanup import inside
     from .profiling import pipeline_timing
     import numpy as np
-    if reason not in ('missing_prompt_support','missing_independent_support','empty_mask',
-                      'low_mask_score','no_person_instances'):
-        return
     policy = isolated_mask_policy(getattr(state.workflow,'config',None))
-    if not policy or 'rf_seed' in record or record.get('temporal_prompts') or record.get('mask_conflict'):
+    if not policy:
         return
     trace = state.trace[index]
-    last = trace.get('local_retry',{})
-    if trace.get('merged_signal') or last and last.get('kind')!='contact':
+
+    def skip(cause):
+        if 'kim_retry_skip' not in trace:
+            trace['kim_retry_skip'] = cause
+            pipeline_count('rf_kim_skip_' + cause)
+
+    if reason not in ('missing_prompt_support','missing_independent_support','empty_mask',
+                      'low_mask_score','no_person_instances','foreign_core_in_mask'):
+        return skip('unsupported_rejection')
+    if 'rf_seed' in record or record.get('temporal_prompts') or record.get('mask_conflict'):
+        return skip('unsafe_prompts')
+    last = trace.get('local_retry', {})
+    foreign = reason == 'foreign_core_in_mask'
+    missing = reason == 'no_person_instances'
+    if trace.get('merged_signal'):
+        return skip('merged_signal')
+    if last and last.get('kind') != 'contact' and not (
+            missing and last.get('kind') in ('isolated', 'targeted_contact')
+            and last.get('result') not in ('budget', 'matched')):
+        if last.get('kind') not in ('kim_supported', 'kim_peer_excluded', 'kim_foreign_core'):
+            skip('prior_retry')
         return
     l,t,r,b = state.bounds[index]
     if min(r-l,b-t)<policy[1]:
-        return
+        return skip('below_size')
     own = set(record.get('support_indices',()))
     face = record.get('face_prompt')
     shoulders, hips = own & {5,6}, own & {11,12}
     if not (shoulders and (hips or face or own & {0,1,2})) or len(positive)<2:
-        return
+        return skip('insufficient_own_support')
     if 'first_pass_pixels' in record:
         failed = 0
         for bits in record.get('point_exclusions',{}).values():
             failed |= bits
         if 17-failed.bit_count()<policy[2]:
             pipeline_count('rf_kim_retry_other_gate')
-            return
+            return skip('other_gate')
     roi = rf_instances.roi_for([state.bounds[index]],state.size,state.settings['rf_roi_padding'])
-    if roi==[0,0,*state.size] or roi==getattr(state,'roi',None):
-        return
-    if len(state.bounds)>1 and any(i!=index and i not in state.matches for i in range(len(state.bounds))):
-        return
+    if missing and (roi == [0,0,*state.size] or roi == getattr(state,'roi',None)
+                    or last.get('kind') in ('isolated','targeted_contact')):
+        # The previous pass may already have tried the entire padded region.
+        tight = rf_instances.roi_for([state.bounds[index]],state.size,0.)
+        if tight == roi and last.get('kind') in ('isolated', 'targeted_contact'):
+            return skip('repeated_roi')
+        roi = tight
+    if roi == [0,0,*state.size] or (not foreign and roi == getattr(state,'roi',None)):
+        return skip('repeated_roi')
+    if any(i!=index and i not in state.matches for i in range(len(state.bounds))):
+        return skip('unresolved_peer')
+    peers = [p for i,p in state.matches.items() if i != index]
+    neighbours = [p.mask for p in peers]
+    if foreign and (not peers or not len(negative) or any(
+            p.score < state.settings['min_mask_score'] or not inside(p.mask,negative).any() for p in peers)):
+        return skip('unverified_peer')
+    trace.pop('kim_retry_skip', None)
     trace.setdefault('first_rejection',reason)
     trial = trace['local_retry'] = dict(kind='kim_supported',result='budget')
+    if last:
+        trial.update(prior_kind=last.get('kind'), prior_result=last.get('result'))
+    if foreign:
+        # Never pass the rejected proposal through to KIM or edit it in place.
+        # Produce a new instance and require every positive and zero peer overlap.
+        trial.update(kind='kim_foreign_core', result='rejected')
+        candidate = exclude_peers(state, index, roi, neighbours, positive, negative, record, trial=trial)
+        if candidate is not None:
+            return candidate, roi, trial
+        return
     if not budget(state.image,state.settings).admit('rf_local',record=record):
         return
     pipeline_count('rf_kim_supported_jobs')
@@ -134,7 +173,6 @@ def retry_supported(state, index, positive, negative, record, reason):
         trial.update(result='shared_foreground',peer_result='negative_prompt_veto')
         pipeline_count('rf_kim_peer_result_negative_prompt_veto')
         return
-    neighbours = [p.mask for i,p in state.matches.items() if i!=index]
     if any(np.any(candidate.mask & mask) for mask in neighbours):
         trial['result']='shared_foreground'
         candidate = exclude_peers(state, index, roi, neighbours, positive, negative, record, trial=trial)
