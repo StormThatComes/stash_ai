@@ -1,0 +1,65 @@
+import json
+
+import pytest
+
+from stash_ai.recognition.body_identity import defaults
+from stash_ai.recognition.sparse_vtt_review import review, export, neighbour_status
+from tests.test_contact_body_claims import body
+
+
+def anchor():
+    return dict(status='accepted', person='p', role='anchor', reason='measured_face_association')
+
+
+@pytest.mark.parametrize('case,reason', [
+    ('supported', 'auxiliary_candidate'), ('repeat', 'dependent_samples'), ('dense', 'dense'),
+    ('cut', 'different_shot'), ('shot', 'different_shot'), ('score', 'insufficient_scores'),
+    ('missing', 'missing_neighbour')])
+def test_sparse_endpoints_never_change_membership(case, reason):
+    rows = [body(i, j, 20, 'p' if i in 'ad' else None) for j, i in enumerate('abcd')]
+    for row in rows:
+        row['seconds'] *= 1 if case == 'dense' else 9
+    if case in ('repeat', 'shot'):
+        q = json.loads(rows[-1]['quality'])
+        q['quality'].update(dict(pixel_digest='a') if case == 'repeat' else dict(view_shot=1))
+        rows[-1]['quality'] = json.dumps(q)
+    if case == 'score':
+        rows[-1]['_vector'] *= -1
+    if case == 'missing':
+        rows.pop()
+    d = dict(a=anchor(), d=anchor())
+    for i in 'bc':
+        d[i] = dict(status='withheld', person=None, reason='body_owner_unconfirmed',
+                    previous_attempts=[dict(status='accepted', person='p', role='auxiliary',
+                        reason='frozen_face_body_bank', score=.10)])
+    review(rows, d, {}, {}, defaults(), {2} if case == 'cut' else set())
+    assert d['b']['sparse_review']['reason'] == reason
+    assert d['b']['person'] is None and d['c']['status'] == 'withheld'
+    assert export(d['b']['sparse_review'])['diagnostic_only']
+
+
+@pytest.mark.parametrize('case,expected', [('clean','auxiliary_candidate'), ('occupied','disputed'),
+    ('contested','disputed'), ('single','insufficient_anchors'), ('rival','competing_anchor')])
+def test_contact_requires_independent_clean_anchors(case, expected):
+    rows = [body(i, j, 20, 'p') for j, i in enumerate('abc')]
+    d = dict(a=anchor(), c=anchor(), b=dict(reason='unconfirmed_contact_face', person=None))
+    check = dict(attachment_review=dict(calibration=dict(blockers=['independent_neighbour'])))
+    if case == 'occupied':
+        d['x'] = anchor()
+        rows.append(body('x', 1, 25, 'p'))
+    if case == 'contested':
+        check['competing_body'] = 'another'
+    if case == 'single':
+        rows.pop()
+    if case == 'rival':
+        rows.append(body('x', 3, 25, 'other'))
+        d['x'] = dict(anchor(), person='other')
+    review(rows, d, {'b': check}, {'p': 'p'}, defaults(), set())
+    assert d['b']['sparse_review']['reason'] == expected
+    assert d['b']['person'] is None
+
+
+def test_neighbour_failures_are_distinct():
+    assert neighbour_status(dict(candidates=1, rejected={'different_shot':1})) == 'different_shot'
+    assert neighbour_status(dict(candidates=1, gap_seconds=8)) == 'long_gap'
+    assert neighbour_status(dict(candidates=0)) == 'missing_neighbour'

@@ -59,6 +59,7 @@ def local_policy(config):
     inputs.append('auxiliary-anatomy-corroboration-v2')
     inputs.append('light-contact-auxiliary-v3-disputed-head')
     inputs.append('two-anchor-attachment-review-v3-contiguous')
+    inputs.append('sparse-vtt-diagnostics-v1')
     return digest(inputs)
 
 
@@ -749,6 +750,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         for row in rows:decisions[row['id']]['anchor_pixel_gate']=pixel_gate(row['quality'],settings)
     from .small_core_review import review as review_small
     review_small(rows, decisions, banks, scores, settings, graph, starts)
+    from .sparse_vtt_review import review as sparse_diagnostics
+    sparse_diagnostics(rows, decisions, contact_checks, roots, settings, starts)
     for oid, evaluation in track_splits.items():
         decisions[oid]['track_split'] = evaluation
     for oid, proof in contact_checks.items():
