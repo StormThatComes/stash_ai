@@ -212,6 +212,17 @@ def frozen_review(record):
             values = pair.get(name)
             if isinstance(values, (list, tuple)) and len(values) == 2:
                 projected[name] = [token(v) for v in values]
+        projected.update(numbers(pair, ('internal_floor',)))
+        counts = pair.get('blocker_counts')
+        if isinstance(counts, dict):
+            projected['blocker_counts'] = {k: v for k, v in list(counts.items())[:12]
+                                            if code(k) and type(v) is int and v >= 0}
+        best = pair.get('best_rejected')
+        if isinstance(best, dict):
+            projected['best_rejected'] = dict(
+                witnesses=[obs(i) for i in best.get('witnesses', ())[:2]],
+                blockers=[code(k) for k in best.get('blockers', ())[:12] if code(k)],
+                **numbers(best, ('score', 'threshold', 'minimum', 'mean', 'internal_floor', 'mean_margin')))
         result['frozen_pair'] = projected
     return result
 

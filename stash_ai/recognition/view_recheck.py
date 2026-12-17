@@ -1,5 +1,5 @@
 """One affected-component pass over the original strict witnesses."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import replace
 from itertools import combinations, product
 
@@ -38,18 +38,33 @@ def _check(db, config, people, originals, by_owner, rejected, audit):
     for a, b in combinations(sources, 2):
         # Keep a single reproducible witness for the first unsupported
         # constituent pair. A later successful view overrides earlier failures.
-        first = None
+        first = best = best_rank = None
+        failures = Counter()
         attempts = 0
         for x, y in product(by_owner[a], by_owner[b]):
             evidence = cohort_evidence(db, x, y, config)
             attempts += 1
             if not evidence['blockers']:
                 break
+            failures.update(evidence['blockers'])
             if first is None:
                 first = evidence
+            # Prefer fewer vetoes, then the best cross-mean margin against
+            # both floors. A tie keeps the initial stable traversal order.
+            floor = evidence.get('internal_floor')
+            required = evidence['threshold'] if floor is None else max(floor, evidence['threshold'])
+            rank = (-len(evidence['blockers']), evidence['mean_cross_similarity'] - required,
+                    evidence['minimum_cross_similarity'], evidence['match_score'])
+            if best_rank is None or rank > best_rank:
+                best_rank = rank
+                best = dict(witnesses=evidence['medoids'], blockers=evidence['blockers'],
+                            score=evidence['match_score'], threshold=evidence['threshold'],
+                            minimum=evidence['minimum_cross_similarity'], mean=evidence['mean_cross_similarity'],
+                            internal_floor=floor, mean_margin=rank[1])
         else:
             audit['frozen_pair'] = dict(owners=[a, b], witnesses=first['medoids'],
                 first_blocker=first['blockers'][0], attempts=attempts,
+                internal_floor=first.get('internal_floor'), blocker_counts=dict(failures), best_rejected=best,
                 score=first['match_score'], threshold=first['threshold'],
                 minimum=first['minimum_cross_similarity'], mean=first['mean_cross_similarity'])
             return 'missing_frozen_pair'

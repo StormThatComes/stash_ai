@@ -83,3 +83,25 @@ def test_frozen_provenance_is_bounded_and_opaque():
     assert result['witnesses'][1] == obs('private-2')
     assert result['attempts'] == 3 and result['first_blocker'] == 'view_threshold'
     assert 'private' not in json.dumps(result) and 'vectors' not in result
+
+
+def test_frozen_proof_keeps_first_and_best_and_all_blockers(monkeypatch):
+    from types import SimpleNamespace
+    from stash_ai.recognition import view_recheck as vr
+    from stash_ai.recognition.fragmentation_records import frozen_review
+    cfg = SimpleNamespace(data={'sapiensid': {'identities': {'enabled': False}}})
+    monkeypatch.setattr(vr, '_cooccurs_sql', lambda *args: False)
+    def evidence(db, x, y, config):
+        return dict(medoids=['private', str(y)], match_score=.8, threshold=.6,
+                    minimum_cross_similarity=.5, mean_cross_similarity=y, internal_floor=.9,
+                    blockers=['internal_floor'] + (['low_mean'] if y < .6 else []))
+    monkeypatch.setattr(vr, 'cohort_evidence', evidence)
+    audit = dict(replay='after_redirect')
+    reason = vr._check(None, cfg, ['a', 'b'], {'a':['a'], 'b':['b']},
+                       {'a':[0], 'b':[.4,.85,.7]}, lambda _: None, audit)
+    assert reason == 'missing_frozen_pair'
+    pair = frozen_review(audit)['frozen_pair']
+    assert pair['mean'] == .4 and pair['attempts'] == 3
+    assert pair['blocker_counts'] == {'internal_floor':3, 'low_mean':1}
+    assert pair['best_rejected']['mean'] == .85 and pair['best_rejected']['internal_floor'] == .9
+    assert 'private' not in str(pair)
