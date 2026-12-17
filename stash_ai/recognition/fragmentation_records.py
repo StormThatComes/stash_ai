@@ -116,7 +116,7 @@ def quality_record(quality):
     if isinstance(retry := quality.get('rf_local_retry'),dict):
         result['rf_local_retry'] = dict(kind=code(retry.get('kind')),result=code(retry.get('result')), reason=code(retry.get('reason')),
             **numbers(retry,('mask_valid','face_linked','kim_available')))
-        for field in ('prior_kind', 'prior_result'):
+        for field in ('prior_kind', 'prior_result', 'face_crop'):
             if value := code(retry.get(field)):
                 result['rf_local_retry'][field] = value
         if peer := code(retry.get('peer_result')):

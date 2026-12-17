@@ -124,6 +124,9 @@ class RefinedPMPose:
             valid, tests = prompt_recovery.eligible(points, scores, probabilities, bounds, settings)
             self.previous_cue = capture(image, bounds, points, valid)
             faces = prompt_recovery.assigned_faces(prompt_recovery.faces_for(image), bounds, points, valid)
+            state = getattr(image, '_rf_state', None)
+            if state is not None and len(getattr(state, 'indices', ())) == len(bounds):
+                state.kim_faces = {state.indices[i]: face for i, face in faces.items()}
         jobs = []
         for i, box in enumerate(bounds):
             if settings['mode'] == 'overlap' and not any(
