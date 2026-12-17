@@ -295,7 +295,9 @@ def _resolve_group(candidates, options, evidence, maximum):
                 if key not in pair_cache:
                     pair_cache[key]=shared_masks({i:proposal[i],j:proposal[j]},evidence)
                 conflicts.update(pair_cache[key])
-        rank = (-len(conflicts),sum(int(c.hits(evidence[i]).sum()) for i,c in proposal.items()),
+        rank = (-len(conflicts), sum(c.edits.get('rf_core_hits', 0) for c in choices),
+                -sum(c.edits.get('rf_spill', 0) for c in choices),
+                sum(int(c.hits(evidence[i]).sum()) for i,c in proposal.items()),
                 sum(c.quality for c in choices))
         if best is None or rank > best:
             best,selected = rank,proposal
@@ -432,6 +434,8 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 record.pop('bridge_cuts', None)
                 record.pop('rf_sam', None)
                 record.pop('mask_instance', None)
+                record.pop('rf_core_hits', None)
+                record.pop('rf_spill', None)
                 record.pop('recovery_check', None)
                 record.update(edits)
                 if peers:
@@ -459,10 +463,9 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 record['mask_boundary_fraction'] = boundary_fraction(mask)
                 pixels = record['mask_pixels'] = int(mask.sum())
                 if len(bounds) == 1:
-                    retry = record.get('rf_pose',{}).get('local_retry',{})
-                    if (retry.get('kind')=='single_box' and retry.get('result')=='matched'
-                            and edits.get('mask_instance')==record['rf_pose'].get('query')):
-                        record['separated'] = True
+                    if 'rf_pose' in record:
+                        from .rf_single_box import separated
+                        record['separated'] = separated(record)
                     phases.mask(image, 'Selected mask for pose', i, mask, record, rejected=False)
                     yield i, box, mask, indices
                     continue

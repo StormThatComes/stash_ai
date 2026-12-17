@@ -45,6 +45,9 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
         peers = [prediction[0][j, ks] for j, ks in enumerate(cores) if j != i]
         foreign = np.concatenate(peers) if peers else np.empty((0, 2))
         jobs.append((i, np.empty(0, dtype=np.intp), foreign))
+    if state.settings.get('rf_rerank_candidates'):
+        from .rf_rerank import prepare
+        prepare(state, prediction[0], cores)
     selected = owner.candidates(image, bounds, prediction, plan, None, decoder=Decoder(state))
     with state.prompts(selected) as masks:
         return owner.refine(image, bounds, prediction, plan=plan, selected=masks, defer=defer)
@@ -70,7 +73,14 @@ class Decoder:
         reserved = {p.query for p in self.others}
         self.pool = [target] if target else [p for p in state.pool if p.query not in reserved]
         record['rf_peers'] = sorted(map(int, reserved))
-        variants, assessments, count = select_instances(self, assess, positive, negative)
+        ranker = getattr(state, 'rankers', {}).get(index)
+        if ranker is not None and 'rf_seed' not in record:
+            # Local queries have a separate ID space. The ranker only operates
+            # over the current shared pool, respecting the other owners.
+            self.pool = [p for p in state.pool if p.query not in reserved]
+        else:
+            ranker = None
+        variants, assessments, count = select_instances(self, assess, positive, negative, rerank=ranker)
         s = state.settings
         conflict = record.pop('rf_retry_conflict', False)
         if target is not None and not conflict and all(a[3] for a in assessments):

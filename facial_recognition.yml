@@ -271,6 +271,9 @@ pose:
     rf_max_instances: 12
     # Maximum instance candidates for early matching per image. Crowded frames above this limit retain ordinary
     # inference.
+    rf_rerank_candidates: false
+    # Recheck available RF proposals after pose estimation. Prefer supported masks that exclude another head,
+    # torso or separate instance. Requires rf_mask_first.
     max_retry_jobs_per_cue: 16
     # Shared maximum person jobs for contact recovery, SAM decoder retries and masked second passes (1-1024).
     max_retry_jobs_per_scene: 4096
