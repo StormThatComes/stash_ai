@@ -211,7 +211,8 @@ jobs:
           Invoke-WebRequest https://aka.ms/getTSS -OutFile $zip
           $bundle = [IO.Compression.ZipFile]::OpenRead($zip)
           try {
-            $entry = $bundle.GetEntry('BIN/Procmon.exe')
+            # TSS changed the filename casing. ZIP entry lookup is case sensitive.
+            $entry = $bundle.GetEntry('BIN/Procmon.exe') ?? $bundle.GetEntry('BIN/procmon.exe')
             if (-not $entry) { throw 'Process Monitor missing from Microsoft TSS' }
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $launcher)
           } finally { $bundle.Dispose() }
