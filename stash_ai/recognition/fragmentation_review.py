@@ -144,8 +144,13 @@ def write_report(archive, db, config, context, plan):
     summary['measurement_coverage'] = comparisons.coverage
     audit = {}
     if focus and config.data['sapiensid']['global_matching']['enabled']:
-        from .global_body_audit import compare
+        from .global_body_audit import compare, changes
         audit = comparisons.optional('global_body_recheck', lambda: compare(db, config, scope, ns, scans))
+        from .fragmentation_records import person as token
+        def pairs(bank):
+            return {tuple(sorted(map(token, pair))): proof for pair, proof in bank.items()}
+        audit['changes'] = changes(audit, {token(p): g for p, g in focus.items()},
+                                   pairs(comparisons.body), pairs(comparisons.hybrid), comparisons.split_ids)
         audit['coverage'] = comparisons.coverage.pop('global_body_recheck')
     document(archive, 'catalogue', dict(global_body_audit=audit, references=comparisons.references(), components=comparisons.components,
                                         subgroup_search=comparisons.subgroups))
