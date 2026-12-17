@@ -377,8 +377,10 @@ class Records:
                                                  independent=True, face_evidence=row['anchor_face'])
             recorded = decision(row, json.loads(row['proof'] or '{}'), self.body_policy, body=True)
             from .bank_evidence import mask_stats
+            geometry = json.loads(row['geometry'] or '{}')
+            check = negative_mask(geometry)
             yield self.record(row, metadata.get('quality', {}), admission, recorded, 'body',
-                              mask_stats=mask_stats(json.loads(row['geometry'] or '{}')),
+                              mask_stats=mask_stats(geometry), **({'negative_mask': check} if check else {}),
                               face=obs(row['face']), contract_matches_current=row['contract'] == self.contract,
                               anchor_reason=code(admission['anchor_gate'].get('reason')))
 
@@ -408,3 +410,41 @@ def tally(counts, record):
             kind['other_matching_policy'] += 1
     elif not record['rejection']:
         kind['no_decision'] += 1
+
+
+def negative_mask(geometry):
+    """Project one paired decode without seeds, coordinates, queries or digests."""
+    record = (geometry or {}).get('pose_refinement') or {}
+    check = record.get('rf_negative_check') or record.get('rf_negative')
+    if not isinstance(check, dict):
+        return None
+    outcome = code(check.get('result')) or 'unknown'
+    source = check.get('source')
+    if source not in ('peer_keypoints', 'unassigned_face', 'unassigned_instance'):
+        source = 'unknown'
+    scores = check.get('scores')
+    paired = isinstance(scores, (list, tuple)) and len(scores) == 2
+    selected = record.get('rf_negative') or {}
+    if record.get('mask_conflict') or record.get('reason') == 'shared_mask_pixels':
+        choice = 'ownership_conflict'
+    elif not record.get('mask_valid'):
+        choice = 'no_valid_mask'
+    elif (outcome == 'applied' and selected.get('digest')
+          and selected.get('digest') == check.get('digest')
+          and selected.get('query') == record.get('mask_instance')):
+        choice = 'corrected'
+    elif record.get('rf_sam'):
+        choice = 'sam_fallback'
+    elif record.get('mask_instance') == check.get('query') and check.get('query') is not None:
+        choice = 'original'
+    else:
+        choice = 'alternative'
+    fields = ('before_pixels', 'before_clean_pixels', 'after_pixels', 'after_clean_pixels',
+              'removed_pixels', 'removed_fraction', 'supported_joints', 'retained_joints')
+    report = {k: check[k] for k in fields if numeric(check.get(k))}
+    if 'after_pixels' not in report and 'removed_pixels' in report and 'before_pixels' in report:
+        report['after_pixels'] = report['before_pixels'] - report['removed_pixels']
+    return dict(report, source=source, result=outcome, rf_reason=code(check.get('rf_reason')),
+                scores=[v if numeric(v) else None for v in scores] if paired else None,
+                final=choice, final_reason=code(record.get('reason')),
+                final_pixels=record.get('mask_pixels') if numeric(record.get('mask_pixels')) else None)

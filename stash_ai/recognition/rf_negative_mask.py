@@ -161,15 +161,22 @@ class NegativeMask:
         self.attempted.add(i)
         source, own, rival = prompts
         report = record['rf_negative_check'] = dict(source=source, result='shared_retry_budget',
-                                                    query=query, rf_reason=reason)
+                                                    query=query, rf_reason=reason, before_pixels=int(raw.sum()),
+                                                    before_clean_pixels=int(support.sum()))
         if not budget(self.state.image, self.settings).admit('rf_negative_mask', 2, record=record):
             return None
         report.update(own=own.tolist(), rival=rival.tolist())
         result = _decode(self.state.workflow, self.state.image, raw, report)
         if result is None:
             return None
+        report['after_pixels'] = int(result.sum())
         new = (result, score)
         rank, mask, box, failure, updated = assess(new)
+        if mask is not None:
+            joints = self.xy[i, self.valid[i]]
+            prior = inside(support, joints)
+            report.update(after_clean_pixels=int(mask.sum()), supported_joints=int(prior.sum()),
+                          retained_joints=int((prior & inside(mask, joints)).sum()))
         if failure is None:
             hits = inside(mask, positive)
             if (not hits.any() or inside(mask, negative).any()
