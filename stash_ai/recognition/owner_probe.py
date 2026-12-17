@@ -44,10 +44,15 @@ def challenge(row, alternate, frozen):
     vectors = [row['_vector'], np.frombuffer(alternate, '<f4')]
     penalty = frozen.settings.get('mixed_mask_score_penalty', 0.)
     ranks = [{}, {}]
+    # Two best modes per owner suffice to remove one witness from a winning
+    # mode. FrozenSeeds partitions each owner's references into disjoint modes.
+    leaders = [{}, {}]
+    runners = [{}, {}]
     for owner, modes in frozen.modes.items():
         for mode in modes:
             seen = set()
             sums = [0., 0.]
+            strongest = [None, None]
             for ref in mode:
                 digest = pixel(ref) or ref['id']
                 if ref['cue'] == row['cue'] or digest in seen or (pixel(row) and digest == pixel(row)):
@@ -55,12 +60,22 @@ def challenge(row, alternate, frozen):
                 seen.add(digest)
                 target = domain(ref)
                 for i, vector in enumerate(vectors):
-                    sums[i] += domain_adjusted_score(float(vector @ ref['_vector']), domains[i], target, penalty)
+                    score = domain_adjusted_score(float(vector @ ref['_vector']), domains[i], target, penalty)
+                    sums[i] += score
+                    if strongest[i] is None or score > strongest[i][0]:
+                        strongest[i] = score, ref['id']
             if seen:
-                for votes, total in zip(ranks, sums):
-                    votes[owner] = max(votes.get(owner, -float('inf')), total / len(seen))
+                for i, (votes, total) in enumerate(zip(ranks, sums)):
+                    mean = total / len(seen)
+                    if owner not in votes or mean > votes[owner]:
+                        if owner in votes:
+                            runners[i][owner] = votes[owner]
+                        votes[owner] = mean
+                        leaders[i][owner] = strongest[i], total, len(seen)
+                    else:
+                        runners[i][owner] = max(runners[i].get(owner, -float('inf')), mean)
     result = dict(penalty=penalty)
-    for name, votes in zip(domains, ranks):
+    for i, (name, votes) in enumerate(zip(domains, ranks)):
         if not votes:
             return dict(status='no_references')
         order = sorted(votes, key=lambda k: (-votes[k], k))
@@ -68,6 +83,19 @@ def challenge(row, alternate, frozen):
         rival = order[1] if len(order)>1 else None
         result[name] = dict(owner=winner, rival=rival, score=votes[winner],
                             margin=votes[winner]-votes[rival] if rival is not None else None)
+        (value, witness), total, count = leaders[i][winner]
+        reduced = runners[i].get(winner)
+        if count > 1:
+            reduced = max((total-value)/(count-1), reduced if reduced is not None else -float('inf'))
+        # Preserve the original ordering, all other modes and every competitor.
+        after = dict(votes)
+        if reduced is None:
+            del after[winner]
+        else:
+            after[winner] = reduced
+        new = min(after, key=lambda k: (-after[k], k), default=None)
+        result[name]['without_anchor'] = dict(witness=witness, support=count, owner=new,
+                                               score=after.get(new), changed=new != winner)
     result['status'] = 'same' if result['full']['owner']==result['masked']['owner'] else 'changed'
     return result
 
@@ -100,10 +128,13 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
 
 
 def export(proof):
-    from .fragmentation_records import code, numbers, person
+    from .fragmentation_records import code, numbers, person, obs
     result = dict(status=code(proof.get('status')), **numbers(proof, ('penalty',)))
     for k in ('full','masked'):
         if isinstance(v := proof.get(k), dict):
             result[k] = dict(owner=person(v.get('owner')), rival=person(v.get('rival')),
                              **numbers(v, ('score','margin')))
+            if isinstance(test := v.get('without_anchor'), dict):
+                result[k]['without_anchor'] = dict(witness=obs(test.get('witness')), owner=person(test.get('owner')),
+                                                   **numbers(test, ('support', 'score', 'changed')))
     return result

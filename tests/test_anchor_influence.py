@@ -55,3 +55,17 @@ def test_only_count_dropped_labels_as_unassigned():
     after = {i:dict(owner='q' if i=='a' else None) for i in 'abc'}
     out = _difference(before,after,{'a','b'},{'c'})
     assert out['excluded_unassigned']==out['positive_lost']==out['switched']==1
+
+
+def test_distinct_detections_on_one_cue_and_missing_legacy_votes():
+    from benchmarks.anchor_votes import review
+    item = dict(owner='a', without_anchor=dict(witness='x', owner='b', changed=True))
+    rows = [dict(id='x', cue=1, member='a', decision=dict(role='anchor',
+                 owner_probe=dict(full=dict(owner='b'), masked=dict(owner='b')))),
+            dict(id='y', cue=1, member='b', decision={}),
+            dict(id='z', cue=2, member='b', decision=dict(owner_probe=dict(full=item, masked=item)))]
+    result = review(rows, {'x'}, 'x')
+    assert result['counts'] == dict(reverse_both=1, both_changed=1)
+    assert [r['excluded'] for r in result['detections']] == [True, False, False]
+    del item['without_anchor']
+    assert review(rows, set(), 'x')['counts']['both_unmeasured'] == 1
