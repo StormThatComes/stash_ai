@@ -1,7 +1,7 @@
 """One affected-component pass over the original strict witnesses."""
 from collections import defaultdict
 from dataclasses import replace
-from itertools import combinations
+from itertools import combinations, product
 
 from .database import encoded
 from .global_views import _cooccurs_sql, cohort_evidence, consolidation_plan
@@ -19,7 +19,7 @@ def _current(db, view, owner):
         (owner, encoded(sorted(witnesses)))).fetchone()[0] == len(witnesses)
 
 
-def _check(db, config, people, originals, by_owner, rejected):
+def _check(db, config, people, originals, by_owner, rejected, audit):
     reason = rejected(set(people))
     if reason:
         return reason
@@ -36,8 +36,22 @@ def _check(db, config, people, originals, by_owner, rejected):
     if any(not by_owner[p] for p in sources):
         return 'missing_frozen_owner'
     for a, b in combinations(sources, 2):
-        if not any(not cohort_evidence(db, x, y, config)['blockers']
-                   for x in by_owner[a] for y in by_owner[b]):
+        # Keep a single reproducible witness for the first unsupported
+        # constituent pair. A later successful view overrides earlier failures.
+        first = None
+        attempts = 0
+        for x, y in product(by_owner[a], by_owner[b]):
+            evidence = cohort_evidence(db, x, y, config)
+            attempts += 1
+            if not evidence['blockers']:
+                break
+            if first is None:
+                first = evidence
+        else:
+            audit['frozen_pair'] = dict(owners=[a, b], witnesses=first['medoids'],
+                first_blocker=first['blockers'][0], attempts=attempts,
+                score=first['match_score'], threshold=first['threshold'],
+                minimum=first['minimum_cross_similarity'], mean=first['mean_cross_similarity'])
             return 'missing_frozen_pair'
     for owner in people:
         for p in originals[owner]:
@@ -67,7 +81,8 @@ def recheck(db, config, views, redirects, rejected, review):
         people = plan['people']
         if not focus.intersection(people):
             continue
-        reason = plan['blocker'] or _check(db, config, people, originals, by_owner, rejected)
+        plan = dict(plan, replay='after_redirect')
+        reason = plan['blocker'] or _check(db, config, people, originals, by_owner, rejected, plan)
         review.note(plan, 'recheck_' + (reason or 'owner_change_supported'))
         if not reason:
             yield bank, dict(plan, partition_strategy='frozen_owner_recheck')
