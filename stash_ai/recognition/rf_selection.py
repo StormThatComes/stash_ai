@@ -119,6 +119,14 @@ class Decoder:
                 self.pool,self.others = [proposal],[]
                 candidates, checks, additional = select_instances(self, assess, positive, negative)
                 count += additional
+                if retry['kind'] in ('kim_foreign_core', 'kim_peer_excluded') and checks[0][3] is None:
+                    cleaned = checks[0][1]
+                    contaminated = (checks[0][4].get('foreign_prompt_hits')
+                                    or any(np.any(cleaned & p.mask) for k, p in state.matches.items() if k != index))
+                    if contaminated or not inside(cleaned, positive).all():
+                        retry.update(result='rejected', reason='foreign_core_in_mask' if contaminated
+                                     else 'missing_prompt_support')
+                        return variants, assessments, count
                 if checks[0][3] is None:
                     record.update(rf_roi=roi,rf_peers=[])
                     retry['result']='matched'
@@ -127,6 +135,8 @@ class Decoder:
                     return candidates,checks,count
                 retry.update(result='rejected',reason=checks[0][3])
                 self.others = [p for k,p in state.matches.items() if k!=index and k not in local]
+        if conflict and all(a[3] for a in assessments):
+            state.trace[index].setdefault('kim_retry_skip', 'ownership_conflict')
         if (
             s['rf_sam_fallback']
             and 'rf_seed' not in record

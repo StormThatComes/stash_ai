@@ -103,13 +103,14 @@ def compatible_contracts(config):
     current = [contract(config)]
     audit = config.data['sapiensid']['collection'].get('foreground_probe') == 'audit'
     retry = isolated_mask_policy(config)
-    prior_retry = bool(retry and retry[0] == 'peer-exclusion-kim-v6')
+    prior_retry = bool(retry and retry[0] == 'isolated-foreign-core-kim-v7')
     for version in (VERSION, 'contact-head-ownership-v19'):
         with previous_version(version):
             for old_probe in ((False, True) if audit else (False,)):
                 if old_probe or version != VERSION:
                     current.append(contract(config, previous_probe=old_probe))
                 if prior_retry:
+                    current.append(contract(config, previous_probe=old_probe, previous_isolated_retry='v6'))
                     current.append(contract(config, previous_probe=old_probe, previous_isolated_retry='v5'))
     # Frozen rivals predate per-limb selection. Keep the new collection hash
     # first and reconstruct old hashes without changing the live config.
