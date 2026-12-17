@@ -83,12 +83,17 @@ def source_imports(sources, namespace='bboxmaskpose'):
         sys.meta_path.remove(loader)
 
 
-@pipeline_stage('sam_model_load')
 def load(config, device):
     backend = config.data['sapiensid']['pose']['refinement'].get('backend', 'sam_pose2seg')
     if backend != 'sam_pose2seg':
-        from .mask_backends import load as load_backend
-        return load_backend(config, device, backend)
+        from .mask_backends import RF_BACKENDS, load as load_backend
+        with pipeline_timing('rf_model_load' if backend in RF_BACKENDS else 'sam_model_load'):
+            return load_backend(config, device, backend)
+    return _load_sam(config, device)
+
+
+@pipeline_stage('sam_model_load')
+def _load_sam(config, device):
     from .inference_precision import validate
     validate(device,config.data['execution']['sam_precision'])
     try:

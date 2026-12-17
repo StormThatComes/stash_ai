@@ -112,8 +112,12 @@ class Workflow:
     def close(self):
         from .resident_models import release
 
-        self.sam = self.verifier = None
-        release(self.pipeline)
+        sam, self.sam = self.sam, None
+        self.verifier = None
+        try:
+            release(sam)
+        finally:
+            release(self.pipeline)
 
     def verify(self, image):
         from . import rf_keypoints
@@ -131,7 +135,19 @@ class Workflow:
             settings = dict(self.settings, backend='sam_pose2seg', directory='', rf_mask_first=False)
             pose = dict(body['pose'], refinement=settings)
             data = dict(self.config.data, sapiensid=dict(body, pose=pose))
-            self.sam = load(replace(self.config, data=data), self.device)
+            from .resident_models import current, PromptStage
+            config = replace(self.config, data=data)
+            pool = current()
+            if pool is not None and pool.limit and str(self.device).startswith('cuda'):
+                execution = data['execution']
+                key = ('rf_prompted_sam', str(config.model_dir), str(self.device),
+                       execution['sam_precision'], execution['sam_frame_batch_size'],
+                       execution['sam_prompt_batch_size'])
+                device = self.device
+                self.sam = PromptStage(key, lambda: load(config, device), device)
+            else:
+                pipeline_count('rf_prompt_sam_loads')
+                self.sam = load(config, self.device)
         state = getattr(image, '_rf_state', None)
         if state is not None and state.prompt_stack is not None:
             if state.decoder is None:
