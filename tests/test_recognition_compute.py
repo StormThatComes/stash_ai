@@ -166,3 +166,25 @@ def test_independent_scenes_submit_by_cost_and_retire_in_scene_order(cpus):
         assert prepared == [1, 2, 0]
         assert [result.value for result in results] == [0, 1, 2]
         assert owner.peak_bytes <= owner.limit
+
+
+def test_prefetch_prepares_only_the_admitted_window_and_releases_budget(cpus):
+    prepared = []
+    def deferred(ordinal, size, excess=0):
+        def prepare():
+            prepared.append(ordinal)
+            return compute.Work(ordinal, 'frozen', ordinal, size+excess)
+        return compute.Work(ordinal, 'frozen', None, size, prepare=prepare)
+
+    with compute.compute_scope(configured(rebuild_workers=3, rebuild_queue_bytes=65536)) as owner:
+        size = owner.limit // 2
+        def worker(n):
+            return n, list(prepared)
+        work = [deferred(i,size) for i in range(3)]
+        results = list(owner.independent_scenes(worker, work, backend='threads', prefetch=True))
+        assert [r.value for r in results] == [(0,[0,1]),(1,[0,1]),(2,[0,1,2])]
+        assert owner.peak_bytes <= owner.limit and not owner.bytes
+        with pytest.raises(ValueError, match='reservation'):
+            list(owner.independent_scenes(worker, [deferred(0,100,1),deferred(1,100)],
+                                          backend='threads', prefetch=True))
+        assert not owner.pending

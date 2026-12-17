@@ -77,3 +77,21 @@ def test_parallel_vectors_fold_into_the_right_scene_without_changing_proofs(tmp_
         assert values['body_owner_audit_calls'] == 1
         assert 'wait_estimate_seconds' not in values
     assert all(item['scan'] not in json.dumps(exported['body_workers']) for item in items)
+
+
+def test_prepared_owner_metadata_preserves_votes_and_vector_storage():
+    from types import SimpleNamespace
+    import numpy as np
+    from stash_ai.recognition import owner_probe as probes
+    def row(oid, x, cue, domain):
+        return dict(id=oid, cue=cue, _vector=np.array(x, dtype='<f4'),
+                    quality=json.dumps(dict(quality=dict(embedding_foreground=domain, pixel_digest=oid))))
+    a = row('a', [1.,0.], 0, 'full')
+    b = row('b', [0.,1.], 1, 'masked')
+    query = row('q',[1.,0.],2,'full')
+    frozen = SimpleNamespace(settings={'mixed_mask_score_penalty':.05}, modes={'p':[[a]], 'r':[[b]]})
+    compact = probes._prepared_bank(frozen)
+    assert compact.modes['p'][0][0]['_vector'] is a['_vector']
+    for alternate in (a, b):
+        value = alternate['_vector'].tobytes()
+        assert probes.challenge(query, value, compact) == probes.challenge(query, value, frozen)

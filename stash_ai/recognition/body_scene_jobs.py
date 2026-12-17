@@ -145,7 +145,7 @@ def planned(db, items, config, *, ids_only=False):
                 frozen = (record, packed, *rest)
         return Work(ordinal, key, (worker_config, (*frozen,faces), wanted, ids_only), size)
 
-    from .body_reads import metrics
+    from .body_reads import metrics, scene_prefetch
 
     def prepare(ordinal, scan, key, size, room, wanted):
         if size > pool.limit:
@@ -206,7 +206,9 @@ def planned(db, items, config, *, ids_only=False):
     if pool is None:
         results = ((work.generation, work.payload) for work in jobs())
     else:
-        results = ((result.generation,result.value) for result in pool.independent_scenes(_worker,jobs(),backend=backend))
+        ordered_jobs = pool.independent_scenes(_worker, jobs(), backend=backend,
+                                               prefetch=scene_prefetch.get() and observer is None)
+        results = ((result.generation,result.value) for result in ordered_jobs)
     with closing(results, name='finish body scene plans') as ordered:
         for key, (plan, hints) in ordered:
             record, rows, decisions = plan
