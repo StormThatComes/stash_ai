@@ -228,6 +228,12 @@ pose:
     # all also repairs isolated tight boxes; overlap limits SAM to overlapping people.
     overlap_threshold: 0.2
     # Minimum intersection / smaller-box area in overlap mode. Range: 0..1.
+    rf_clip_to_detection_box: false
+    # Clip each RF-DETR-Seg mask (including SAM fallback) to its original detector box before cleanup and
+    # validation. Does not crop model inputs.
+    rf_detection_box_padding: 0.0
+    # Extra margin per side for mask clipping, as a fraction of detector width and height. Zero keeps exactly
+    # the detection box. Range 0..1.
     rf_mask_first: false
     # Experimental RF-DETR-Seg workflow for top-down pose. Match instances before estimating joints. Enables the
     # rf_ settings below.

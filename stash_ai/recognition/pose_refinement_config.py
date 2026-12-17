@@ -37,6 +37,7 @@ RF_DEFAULTS = dict(
 
 def defaults():
     return dict(enabled=False, backend='sam_pose2seg', directory='', mode='all', overlap_threshold=.2, generic_second_pass=False,
+                rf_clip_to_detection_box=False, rf_detection_box_padding=0.,
                 pose_second_pass=None, mask_sharpness=True, mask_keypoint_filtering=True,
                 mask_overlap=True, mask_body_admission=True, mask_contact_confirmation=True,
                 max_retry_jobs_per_cue=16, max_retry_jobs_per_scene=4096,
@@ -52,6 +53,8 @@ def validate(pose):
     from .parameter_domains import MASK
     settings = pose['refinement']
     prefix = 'sapiensid.pose.refinement.'
+    if type(settings['rf_clip_to_detection_box']) is not bool:
+        raise ValueError(prefix + 'rf_clip_to_detection_box must be boolean.')
     if type(settings['enabled']) is not bool:
         raise ValueError(prefix + 'enabled must be boolean.')
     if type(settings.get('mask_contact_confirmation', True)) is not bool:
@@ -119,6 +122,10 @@ def contract(settings, *, generic=False):
         active.pop('limb_drift_fraction', None)
     else:
         active['limb_selection'] = 'anchored-chains-v1'
+    from .mask_backends import RF_BACKENDS
+    if not active.get('rf_clip_to_detection_box') or active.get('backend') not in RF_BACKENDS:
+        active.pop('rf_clip_to_detection_box', None)
+        active.pop('rf_detection_box_padding', None)
     backend = active.pop('backend', 'sam_pose2seg')
     if backend != 'sam_pose2seg':
         from .mask_backends import model_contract

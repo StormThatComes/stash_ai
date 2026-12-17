@@ -81,6 +81,8 @@ HELP = {
     'pose.mask.apply_to.overlap': 'Measure overlap using masks when available. False uses boxes for all peers.',
     'pose.mask.apply_to.body_admission': 'Use mask separation/conflicts for body admission and crowd context. Mask validity checks always remain active.',
     'pose.mask.apply_to.contact_confirmation': 'Use validated masks to confirm face/body ownership in crowded frames, independently of overlap and body_admission. Requires original pose support; conflicts and missing masks remain blockers. Default: true.',
+    'pose.mask.rf_clip_to_detection_box': 'Clip each RF-DETR-Seg mask (including SAM fallback) to its original detector box before cleanup and validation. Does not crop model inputs.',
+    'pose.mask.rf_detection_box_padding': 'Extra margin per side for mask clipping, as a fraction of detector width and height. Zero keeps exactly the detection box. Range 0..1.',
     'pose.mask.rf_mask_first': 'Experimental RF-DETR-Seg workflow for top-down pose. Match instances before estimating joints. Enables the rf_ settings below.',
     'pose.mask.rf_soft_masks': 'Use temporary pixel probabilities for conditioning and exclude ambiguous contact pixels from the selected mask.',
     'pose.mask.rf_match_margin': 'Required advantage over the next global box assignment. Ties stay unresolved.',

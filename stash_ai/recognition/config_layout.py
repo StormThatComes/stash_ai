@@ -34,6 +34,7 @@ _GROUPS = (
      'presence_threshold=pmpose_presence_threshold visibility_threshold=pmpose_visibility_threshold'),
     ('pose.mask', 'sapiensid.pose.refinement',
      'enabled backend directory mode overlap_threshold '
+     'rf_clip_to_detection_box rf_detection_box_padding '
      'rf_mask_first rf_soft_masks rf_match_margin rf_min_coverage rf_pixel_margin rf_background rf_rival '
      'rf_mask_dedup rf_rotation rf_min_joints rf_local_retry rf_roi_padding rf_keypoint_check rf_min_score '
      'rf_sam_fallback rf_sam_score rf_temporal_limbs rf_max_instances '

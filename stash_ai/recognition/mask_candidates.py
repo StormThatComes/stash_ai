@@ -38,6 +38,16 @@ def check_mask(mask, score, prompts, foreign, box, settings, size, *, observe=No
         observe('raw', mask)
     if score < settings['min_mask_score']:
         return None, None, 'low_mask_score'
+    if settings.get('rf_clip_to_detection_box'):
+        from .mask_backends import RF_BACKENDS
+        from .rf_instances import roi_for
+
+        if settings['backend'] in RF_BACKENDS:
+            l, t, r, b = roi_for([box], size, settings['rf_detection_box_padding'])
+            # A cached RF query may be evaluated for several people. Keep it intact.
+            clipped = np.zeros_like(mask)
+            clipped[t:b, l:r] = mask[t:b, l:r]
+            mask = clipped
     if not mask.any():
         return None, None, 'empty_mask'
     mask = clean_mask(mask, box, settings, prompts=prompts, own=own, foreign=foreign, limbs=limbs,

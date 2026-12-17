@@ -28,6 +28,7 @@ FACE_SHARPNESS = NumericDomain(0, 100000, slider_max=100)
 BODY_SHARPNESS = NumericDomain(0, 1000000, slider_max=100)
 POINTS = dict.fromkeys(('min_keypoint_score', 'min_presence', 'min_visibility'), PROBABILITY)
 MASK = {
+    'rf_detection_box_padding': PROBABILITY,
     **POINTS,
     **dict.fromkeys(('rf_match_margin', 'rf_min_coverage', 'rf_pixel_margin', 'rf_background',
                      'rf_rival', 'rf_roi_padding', 'rf_min_score', 'rf_sam_score'), PROBABILITY),
