@@ -58,3 +58,22 @@ def test_parallel_vectors_fold_into_the_right_scene_without_changing_proofs(tmp_
         assert all('_copy_stats' not in r[0] for r in plans)
         stats=state.last_rebuild_profile['body_reads']
         assert len(stats)==4 and all(s['copied_bytes']==4096*4 for s in stats.values())
+
+    # Exercise the portable profile boundary, including the coordinator's opaque scan keys.
+    from types import SimpleNamespace
+    from stash_ai.recognition.run_diagnostics import record, file_profile
+    from stash_ai.recognition.fragmentation_records import key
+    capture = SimpleNamespace()
+    token = file_profile.set(capture)
+    try:
+        record(c, state, dict(counts={}, rejections={}, rebuild_profile=state.last_rebuild_profile))
+    finally:
+        file_profile.reset(token)
+    exported = capture.run_diagnostics['rebuild_profile']
+    assert set(exported['body_workers']) == {key('s', item['scan']) for item in items}
+    for values in exported['body_workers'].values():
+        assert values['worker_cpu_seconds'] >= 0
+        assert values['worker_wall_seconds'] >= 0
+        assert values['body_owner_audit_calls'] == 1
+        assert 'wait_estimate_seconds' not in values
+    assert all(item['scan'] not in json.dumps(exported['body_workers']) for item in items)

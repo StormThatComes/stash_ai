@@ -182,6 +182,10 @@ def summarize(trials):
             median_wall_seconds=median(r['wall_seconds'] for r in runs),
             median_peak_rss_bytes=median(rss) if rss else None,
             median_coordinator_read_seconds=median(totals(r, 'body_reads', ('execute_seconds','fetch_seconds')) for r in runs),
+            median_coordinator_cpu_seconds=median(totals(r, 'body_reads', ('read_cpu_seconds',)) for r in runs),
+            median_coordinator_wait_estimate_seconds=median(totals(r, 'body_reads', ('wait_estimate_seconds',)) for r in runs),
+            median_worker_owner_audit_seconds_sum=median(
+                totals(r, 'body_workers', ('body_owner_audit_seconds',)) for r in runs),
             median_worker_seconds_sum=median(totals(r, 'body_workers', ('worker_wall_seconds',)) for r in runs),
             median_worker_cpu_seconds_sum=median(totals(r, 'body_workers', ('worker_cpu_seconds',)) for r in runs),
             identical_semantics=len({r['semantic_sha256'] for r in runs}) == 1))

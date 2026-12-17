@@ -65,6 +65,6 @@ def record(config, database, summary, run=None):
     profile = summary.get('rebuild_profile')
     if profile:
         result['rebuild_profile'] = {
-            k: profile[k] for k in ('environment', 'elapsed_seconds', 'sql', 'sql_fetch', 'body_reads',
+            k: profile[k] for k in ('environment', 'elapsed_seconds', 'sql', 'sql_fetch', 'body_reads', 'body_workers',
                                     'counts', 'stages', 'cpu') if k in profile}
     capture.run_diagnostics = result
