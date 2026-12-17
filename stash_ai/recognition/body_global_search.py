@@ -512,7 +512,7 @@ def exact_pair(a,b,bank,config,evidence):
     return list(exact_pairs(((a,b),),bank,config,evidence))[0]
 
 
-def exact_pairs(pairs,bank,config,evidence,*,compact=False):
+def exact_pairs(pairs,bank,config,evidence,*,compact=False,trace_focus=None):
     """Batch complete proofs across candidates, original cores and face vetoes."""
     if compact:
         from .body_certificates import pairs as certified_pairs
@@ -523,25 +523,39 @@ def exact_pairs(pairs,bank,config,evidence,*,compact=False):
         for a,b in pairs:
             first,second=bank[a],bank[b]
             yield (a,b,'mean'),first['refs'],second['refs'],'body'
-            for left in first['cores']:
-                for right in second['cores']:
-                    yield (a,b,'core'),left,right,'body'
+            for i,left in enumerate(first['cores']):
+                for j,right in enumerate(second['cores']):
+                    yield (a,b,(i,j)),left,right,'body'
             if first['faces'] and second['faces']:
                 yield (a,b,'face'),first['faces'],second['faces'],'face'
+    remaining = [min(100_000, evidence.limit)] if trace_focus else [0]
+    def finish(a, b, source, values):
+        result = _pair_result(a,b,bank,config,**values)
+        if trace_focus and a in trace_focus and b in trace_focus:
+            from .body_domain_audit import global_minimum
+            left, right = bank[a]['refs'],bank[b]['refs']
+            if source is not None:
+                left,right = bank[a]['cores'][source[0]], bank[b]['cores'][source[1]]
+            result['input_pair'] = global_minimum(evidence,left,right,values['minimum'],remaining)
+        return result
+
     current=None;summary=None
     for (a,b,kind),(mean,minimum) in comparisons(evidence,requests()):
         if current != (a,b):
             if current is not None:
-                yield _pair_result(*current,bank,config,**summary)
+                yield finish(*current,source,summary)
             current=(a,b)
+            source=None
             summary=dict(mean=mean,minimum=minimum,face_min=None,core_blocked=False)
-        if kind=='core':
-            summary['minimum']=min(summary['minimum'],minimum)
+        if isinstance(kind,tuple):
+            if minimum < summary['minimum']:
+                summary['minimum'] = minimum
+                source = kind
             settings=config.data['sapiensid']['global_matching']
             summary['core_blocked'] |= mean<settings['match_threshold'] or minimum<settings['cohesion_threshold']
         elif kind=='face':summary['face_min']=minimum
     if current is not None:
-        yield _pair_result(*current,bank,config,**summary)
+        yield finish(*current,source,summary)
 
 
 def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked):

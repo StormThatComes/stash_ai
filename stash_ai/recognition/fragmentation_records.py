@@ -144,6 +144,13 @@ def comparison(record):
             bank=key('b',bank.get('bank_key')), weakest=obs(bank.get('weakest_id')),
             strongest=obs(bank.get('strongest_id')),
             **numbers(bank, ('bank_size','strongest_score','weakest_score')))
+        from .body_domain_audit import export
+        if bank.get('input_pair'):
+            result['bank_evidence']['input_pair'] = export(bank['input_pair'])
+        if bank.get('uniform'):
+            result['bank_evidence']['uniform'] = {
+                name:dict(status=code(v.get('status')), **numbers(v, ('mean','minimum','support')))
+                for name,v in bank['uniform'].items() if name in ('full','masked')}
     if isinstance(record.get('failed_checks'), list):
         result['failed_checks'] = [c for c in record['failed_checks'] if c in ('score','minimum','support','margin')]
     for field in ('rival', 'candidate_owner', 'rival_cluster', 'query_owner'):

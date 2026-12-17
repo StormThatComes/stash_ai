@@ -194,6 +194,9 @@ class Comparisons:
                         item['match_margin'] = item['score'] - policy['match_threshold']
                     if 'minimum' in item:
                         item['cohesion_margin'] = item['minimum'] - policy['cohesion_threshold']
+                    if row.get('input_pair'):
+                        from .body_domain_audit import export
+                        item['input_pair'] = export(row['input_pair'], reverse=a>b)
                     self.body[pair] = item
                 else:
                     item.update(numbers(hybrid, ('min_support', 'person_threshold', 'ambiguity_margin')))

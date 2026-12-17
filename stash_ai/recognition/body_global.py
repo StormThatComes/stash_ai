@@ -86,7 +86,8 @@ def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False,trace_mo
             store = pairs = PairProofs()
 
         with Search(db,config,bank) as search:
-            for pair in exact_pairs(search.nominations(focus),bank,config,search.evidence,compact=compact):
+            for pair in exact_pairs(search.nominations(focus),bank,config,search.evidence,compact=compact,
+                                    trace_focus=focus if trace_modes else None):
                 a,b=pair['people']
                 if decisions_only:
                     reserve(0 if pair['blockers'] else 512)
