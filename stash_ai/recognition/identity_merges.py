@@ -334,7 +334,7 @@ def supported_merges(database, scan, config, groups, policy, *, usage=None,
                             'effective_match_threshold': settings['match_threshold'],
                             'effective_cohesion_threshold': config.data['clustering']['cohesion_threshold'],
                             'cooccurrence_merge_threshold': stronger, 'scan': scan, 'policy': policy,
-                            'support_cues': supporting,
+                            'support_cues': supporting, 'min_merge_support': settings['min_merge_support'],
                             'support_seconds': [item['seconds'] for item in supporting],
                             'scores': scores, 'representative_limit': config.data['clustering']['max_samples_per_person'],
                             'source_created': rows[source]['created'], 'target_created': rows[target]['created'],
@@ -346,7 +346,7 @@ def supported_merges(database, scan, config, groups, policy, *, usage=None,
                                    (source, target, time.time(), encoded(evidence), 'pending'))
                         db.execute('UPDATE members SET person=? WHERE person=?', (target, source))
                         redirect_candidates(db,source,target,field='same_scene_merge' if local_state is not None else None,
-                                            proof=evidence)
+                                            proof=dict(evidence, source=source, target=target))
                         for group in components.pop(source):
                             roots[group.identifier] = target
                             components[target].append(group)

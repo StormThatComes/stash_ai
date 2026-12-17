@@ -216,3 +216,35 @@ def test_local_cohesion_applies_to_each_representative(tmp_path):
     ranked = _rank([group], query, config, cohesion=.55)
     assert len(ranked) == 1
     assert ranked[0][0] == pytest.approx(.63)
+
+
+def test_local_merge_export_keeps_original_edge_and_independent_witnesses(tmp_path):
+    from stash_ai.recognition.fragmentation_records import decision, obs, person
+    config = changed(setup(tmp_path), clustering={'same_scene_match_bonus': .10})
+    with FaceDatabase(config.database) as db:
+        selected = replay(db, config, {'1': _fragmented_vectors()})
+        rows = candidates(db, selected[0]['scan'], config)
+        payload = next(p for _, _, p in rows if 'same_scene_merge' in p)
+    proof = payload['same_scene_merge']
+    row = dict(status='accepted', policy='a', decision_owner='final')
+    out = decision(row, payload, 'a', body=False)['same_scene_merge']
+    assert out['target'] == person(proof['target']) != person('final')
+    assert out['source'] == person(proof['source'])
+    assert out['independent_cues'] >= out['min_merge_support']
+    assert out['scores']['minimum_cross_similarity'] == pytest.approx(.54)
+    assert out['scores']['minimum_cross_mean'] >= out['effective_match_threshold']
+    assert out['effective_cohesion_threshold'] == pytest.approx(.5)
+    assert out['witnesses'] == [obs(v['observation']) for v in proof['support_cues']]
+
+
+def test_local_merge_export_legacy_chain_and_redaction():
+    from stash_ai.recognition.fragmentation_records import local_merge_proof, person
+    proof = dict(scan='private', support_cues=[dict(observation=f'private-{i}') for i in range(25)],
+                 scores=dict(minimum_cross_mean=.7, path='private'), source_constituents=dict(count=2, references='private'))
+    chain = [dict(route='same_scene_merge', evidence=proof, source='private', target='then'),
+             dict(route='strict_merge', target='now')]
+    record = local_merge_proof(proof, dict(replay_merge_chain=chain))
+    assert record['target'] == person('then') and record['source'] == person('private')
+    assert record['witnesses_truncated'] and len(record['witnesses']) == 16
+    assert record['independent_cues'] == 25 and 'private' not in str(record)
+    assert local_merge_proof(proof, {})['target'] is None
