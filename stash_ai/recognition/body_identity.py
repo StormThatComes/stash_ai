@@ -15,7 +15,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v66-measured-rival-head'
+LOCAL_POLICY_VERSION = 'body-local-v67-retained-contact'
 
 
 def defaults():
@@ -402,6 +402,9 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         from .owner_probe import supply
         supply(row)
         rows.append(row)
+    from .late_contact import refresh
+    from .person_association import head_error_limit
+    refresh(db, rows, head_error_limit(config))
     if prepare_vectors:
         _prepare_vectors(rows,stats)
     from .body_origins import origins_for_scene, ordered_owners
@@ -731,6 +734,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                          settings, head_error_limit(config), starts)
     recheck(rows, decisions, contact_checks, roots, frozen, guard, settings,
             record.get('unlinked_faces', ()), head_error_limit(config))
+    from .late_contact import arbitrate
+    arbitrate(rows, decisions, contact_checks, roots, graph, starts, frozen, settings)
     from .contact_attachment import attach as attach_contact
     attach_contact(rows, decisions, contact_checks, roots)
     if settings['anchor_min_person_pixels'] is not None:

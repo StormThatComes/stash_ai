@@ -258,7 +258,10 @@ def ownership_conflict(proof):
 def retained(row, quality):
     proof = quality.get('contact_face_evidence')
     if not isinstance(proof, dict) or proof.get('version') not in READABLE_VERSIONS:
-        return dict(confirmed=False, reason='same_frame_evidence_unavailable')
+        return dict(confirmed=False, reason='same_frame_evidence_unavailable',
+                    evidence_gap='unsupported_version' if isinstance(proof, dict) else
+                    quality.get('contact_evidence_gap', 'not_recorded'),
+                    link_source=quality.get('contact_link_source', 'unknown'))
     if proof.get('face') != row.get('face') or row.get('_contact_correction'):
         return dict(confirmed=False, reason='linked_face_changed')
     if quality.get('query_only') or row.get('face_rejected'):

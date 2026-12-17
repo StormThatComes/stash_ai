@@ -220,6 +220,10 @@ def decision(row, payload, expected, *, body):
                     result[field][name] = comparison(item[name])
                     contact = item[name]
                     if name=='same_frame':
+                        for field_name in ('evidence_gap','link_source','measurement_stage'):
+                            if value := code(contact.get(field_name)):
+                                result[field][name][field_name] = value
+                        result[field].update(numbers(item, ('linked_score','inferred_score')))
                         from .contact_review import signals
                         result[field]['signals'] = signals(item)
                         result[field][name]['upper_checks'] = {
