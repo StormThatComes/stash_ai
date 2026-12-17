@@ -10,6 +10,19 @@ from .profiling import _active
 scene_batch = ContextVar('scene_body_read_batch', default=64)
 
 
+scene_prefetch = ContextVar('scene_body_prefetch', default=False)
+
+
+@contextmanager
+def prefetch_window(enabled):
+    """Opt-in benchmark arm, local to the planning coordinator."""
+    token = scene_prefetch.set(enabled)
+    try:
+        yield
+    finally:
+        scene_prefetch.reset(token)
+
+
 @contextmanager
 def batch_size(size):
     if type(size) is not int or not 1 <= size <= 4096:

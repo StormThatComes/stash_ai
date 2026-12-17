@@ -249,7 +249,7 @@ class Compute:
         self.worker_cpu_seconds += result.cpu_seconds
         return result
 
-    def ordered(self, function, jobs, *, backend='threads', submission_order=True):
+    def ordered(self, function, jobs, *, backend='threads', submission_order=True, reservation=0):
         """Consume a bounded ordered stream, retiring results before advancing.
 
         Exhaust or close the iterator before scheduling another stream. Sizes
@@ -295,7 +295,7 @@ class Compute:
                 while self.pending and (len(self.pending) >= inflight
                                         or self.bytes + job.size > self.limit):
                     yield self._take()
-                self._account_queue(self.bytes+job.size)
+                self._account_queue(max(reservation, self.bytes+job.size))
                 if job.ready:
                     future = Future()
                     future.set_result(ready)
@@ -322,7 +322,7 @@ class Compute:
             lease.__exit__(None, None, None)
             self.publish('stopping' if self.pending else 'coordinator')
 
-    def independent_scenes(self, function, jobs, *, backend):
+    def independent_scenes(self, function, jobs, *, backend, prefetch=False):
         """Cost-first dispatch within one admitted immutable window, ordered retirement."""
         if self.solver_managed or self.workers == 1:
             yield from self.ordered(function, jobs, backend=backend)
@@ -332,7 +332,32 @@ class Compute:
             # All admitted descriptors fit simultaneously. ordered() submits the
             # expensive jobs first and retires the futures by canonical ordinal.
             by_cost = sorted(window, key=lambda job: (-job.size, job.ordinal))
-            yield from self.ordered(function, by_cost, backend=backend, submission_order=False)
+            if not (prefetch and backend == 'threads' and len(window) > 1
+                    and all(job.prepare is not None and not job.ready for job in window)):
+                yield from self.ordered(function, by_cost, backend=backend, submission_order=False)
+                return
+
+            # Prepare just this admitted window before launching its workers.
+            # SQLite stays on the owning thread. No second future queue.
+            reserved = sum(job.size for job in by_cost)
+            def prepared():
+                self._account_queue(reserved)
+                batch = deque()
+                for job in by_cost:
+                    self._owned()
+                    value = job.prepare()
+                    if (value.ordinal != job.ordinal or value.generation != job.generation
+                            or value.size > job.size or value.prepare is not None):
+                        raise ValueError('Prepared scene exceeded its reservation or changed identity.')
+                    batch.append(value)
+                self.preparation['prefetched_scenes'] += len(batch)
+                while batch:
+                    yield batch.popleft()
+            try:
+                yield from self.ordered(function, prepared(), backend=backend,
+                                        submission_order=False, reservation=reserved)
+            finally:
+                self._account_queue(self.bytes)
 
         window = []
         size = 0

@@ -152,3 +152,18 @@ def test_mixed_labels_measure_visible_coverage_and_distinguish_joins_from_splits
     manifest.write_text(json.dumps(labels))
     with pytest.raises(ValueError, match='Label outside VTT range'):
         benchmark.run(cfg, namespace='ns', workers=(1,), validation=manifest)
+
+
+def test_prefetch_uses_identical_frozen_inputs_and_semantics(tmp_path, monkeypatch):
+    from tests.test_recognition_body_identity import configuration, scene
+    from stash_ai.recognition.body_reads import scene_prefetch
+    monkeypatch.setattr('stash_ai.recognition.compute.available_cpus',lambda:4)
+    cfg = configuration(tmp_path)
+    cfg.data['execution']['rebuild_cohort_backend'] = 'threads'
+    with FaceDatabase(cfg.database) as state:
+        for i in range(1,5):
+            scene(state.connection, cfg, str(i))
+        state.connection.commit()
+    result = benchmark.run(cfg, namespace='ns', all_scenes=True, workers=(2,), compare_prefetch=True)
+    assert result['identical_semantics'] and len(result['trials']) == 4 and not scene_prefetch.get()
+    assert any(r['prefetch'] and sum(r['prefetched_scenes']) > 0 for r in result['summary'])
