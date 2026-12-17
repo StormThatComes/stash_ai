@@ -23,7 +23,21 @@ def probe_warning(probe, owner, members):
         return 'Both votes outside group'
 
 
-def review(catalogue, group):
+def prior_exclusions(catalogue, path):
+    from .builder_labels import restore
+    from .goal_builder_plan import Plan
+    verified = set()
+
+    def rebind(plan, frozen):
+        _, unknown = restore(plan, catalogue, frozen)
+        verified.update(oid for group in plan.groups for oid in group.exclude if oid not in unknown)
+
+    Plan.read(path, catalogue.context, rebind=rebind)
+    return verified
+
+
+def review(catalogue, group, *, previous=None):
+    prior = prior_exclusions(catalogue, previous) if previous else set()
     with closing(open_readonly(catalogue.config.database)) as db:
         members = {}
         for performer in group.members:
@@ -56,11 +70,15 @@ def review(catalogue, group):
                 warnings.append('Multiple bodies')
             linked = {r['face'] for r in records if r['face'] and r['id'] in excluded}
             excluded_here = excluded | linked
+            earlier = prior | {r['face'] for r in records if r['face'] and r['id'] in prior}
             for r in records:
                 signal = probe_warning(json.loads(r['probe'] or '{}'),r['person'],members)
-                if warnings or signal:
+                notes = warnings + ([signal] if signal else [])
+                if r['id'] in earlier or r['face'] in prior:
+                    notes.append('Excluded in prior review')
+                if notes:
                     marked = (r['id'] in excluded_here or r['face'] in excluded
                               or r['scene'] in group.excluded_scenes)
                     output.append((r['scene'],r['cue'],r['seconds'],members[r['person']],r['kind'],r['id'],
-                                   marked, ' · '.join(warnings+([signal] if signal else []))))
+                                   marked, ' · '.join(notes)))
         return output

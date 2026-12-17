@@ -61,8 +61,12 @@ def _expand(anchors, baseline):
             and (row['scan'],row['owner'],row['shot']) in shots}
 
 
-def trial(config, archive, *, only=None, anchors=(), by_shot=False, singles=False):
+def trial(config, archive, *, only=None, anchors=(), by_shot=False, singles=False, collision=None):
+    from benchmarks import collision_replay
     anchors = set(anchors)
+    if collision and (by_shot or singles or anchors or only):
+        raise ValueError('Collision analysis requires a single isolated omission.')
+    evidence = []
     if only and anchors:
         raise ValueError('Choose an exclusion or explicit anchors.')
     with ZipFile(archive) as report:
@@ -71,6 +75,8 @@ def trial(config, archive, *, only=None, anchors=(), by_shot=False, singles=Fals
             return {k for e in goals.get(field, ()) for k in (e.get('physical_sample') or e.get('requested', []))}
         excluded, positive = labels('observation_exclusions'), labels('positive_observations')
         scans = {s['scan'] for s in json.loads(report.read('scenes.json'))}
+        if collision:
+            expected = collision_replay.select(report, collision)
         if anchors:
             found = {}
             for line in report.open('observations.jsonl'):
@@ -92,7 +98,9 @@ def trial(config, archive, *, only=None, anchors=(), by_shot=False, singles=Fals
             if not scans or len(selected)!=len(scans):
                 raise ValueError('Some scans are no longer available.')
             original = _members(db,selected,contract(config))
-        wanted = anchors or ({only} if only else excluded & original.keys())
+        if collision and not expected.keys() <= original.keys():
+            raise ValueError('Collision bodies unavailable in the current selection.')
+        wanted = {collision} if collision else anchors or ({only} if only else excluded & original.keys())
         if not wanted or not wanted <= original.keys():
             raise ValueError('No matching body exclusions in current contracts.')
 
@@ -104,11 +112,17 @@ def trial(config, archive, *, only=None, anchors=(), by_shot=False, singles=Fals
                 overrides = plain(config.data)
                 settings = overrides['sapiensid']['identities']
                 settings.pop('_inspection_omit_body_anchors',None)
-                if omit:
+                if omit and not collision:
                     settings['_inspection_omit_body_anchors'] = sorted(original[i]['id'] for i in omit)
                 with FaceDatabase(path) as state:
-                    rebuild(state,selected,replace(config,database=path,data=overrides),{s['scan']:[] for s in selected})
-                    return _members(state.connection,selected,contract(config))
+                    active = replace(config,database=path,data=overrides)
+                    if collision and omit:
+                        collision_replay.omit_auxiliary(state.connection, original[collision]['id'])
+                    rebuild(state,selected,active,{s['scan']:[] for s in selected})
+                    rows = _members(state.connection,selected,contract(config))
+                    if collision and not omit:
+                        evidence.extend(collision_replay.validate(state.connection, rows, expected, collision, active))
+                    return rows
 
         control = run(set())
         if anchors and any(not original[i]['anchor'] or not control[i]['anchor']
@@ -121,6 +135,10 @@ def trial(config, archive, *, only=None, anchors=(), by_shot=False, singles=Fals
             if not omit:
                 raise ValueError('No anchors in the requested shots.')
             after = run(omit)
+            if collision:
+                review = collision_replay.outcome(expected, collision, after)
+                return dict(assignments=evidence, collision=review, omitted=[collision],
+                            **_difference(control,after,excluded,positive))
             return dict(excluded=len(omit), omitted=sorted(omit),
                         **_difference(control,after,excluded,positive))
 
@@ -137,10 +155,11 @@ if __name__=='__main__':
     parser.add_argument('--config',required=True)
     parser.add_argument('--database',required=True)
     choice = parser.add_mutually_exclusive_group()
+    choice.add_argument('--collision', help='Omit one disputed auxiliary body ID in a copy')
     choice.add_argument('--only',help='Replay one excluded body observation ID from the report')
     choice.add_argument('--anchor', action='append',default=[],help='Accepted report body ID. Repeat to omit jointly.')
     parser.add_argument('--by-shot',action='store_true',help='Omit all anchors of the same owner, scan and shot')
     parser.add_argument('--singles',action='store_true',help='Also run each omission independently')
     args = parser.parse_args()
     print(json.dumps(trial(load(args.config,database=args.database),args.report,only=args.only,
-                           anchors=args.anchor,by_shot=args.by_shot,singles=args.singles)))
+                           anchors=args.anchor,collision=args.collision,by_shot=args.by_shot,singles=args.singles)))
