@@ -141,12 +141,15 @@ def comparison(record):
     for field in ('reason', 'stage', 'attachment_blocker', 'full_body_reason', 'mode'):
         if value := code(record.get(field)):
             result[field] = value
-    if isinstance(bank := record.get('bank_evidence'), dict) and bank.get('bank_size'):
+    if isinstance(bank := record.get('bank_evidence'), dict) and (bank.get('bank_size') or bank.get('influence')):
         result['bank_evidence'] = dict(
             bank=key('b',bank.get('bank_key')), weakest=obs(bank.get('weakest_id')),
             strongest=obs(bank.get('strongest_id')),
             **numbers(bank, ('bank_size','strongest_score','weakest_score')))
         from .body_domain_audit import export
+        if bank.get('influence'):
+            from .bank_evidence import export_influence
+            result['bank_evidence']['influence'] = export_influence(bank['influence'])
         if bank.get('input_pair'):
             result['bank_evidence']['input_pair'] = export(bank['input_pair'])
         if bank.get('uniform'):
