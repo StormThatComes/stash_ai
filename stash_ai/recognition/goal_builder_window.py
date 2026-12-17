@@ -77,6 +77,8 @@ class GoalBuilder:
         self.exclude_scene_button = ttk.Button(plan_actions, text='Exclude group from scene…',
                                                command=lambda: self.edit(self.exclude_group_scene))
         self.exclude_scene_button.pack(side='left')
+        ttk.Button(plan_actions, text='Compare prior draft…',
+                   command=partial(self.shared_cues, previous=True)).pack(side='left')
         ttk.Button(plan_actions,text='Shared cues & ownership…',command=self.shared_cues).pack(side='left')
         ttk.Button(plan_actions, text='Remove selected item', command=lambda: self.edit(self.remove)).pack(side='left')
         bottom = ttk.Frame(window, padding=5)
@@ -183,7 +185,7 @@ class GoalBuilder:
             raise ValueError('Select the destination merge group.')
         return group
 
-    def shared_cues(self):
+    def shared_cues(self, *, previous=False):
         from .builder_collisions import show
         from .builder_review import review
         try:
@@ -191,7 +193,12 @@ class GoalBuilder:
         except ValueError as error:
             self.message.set(str(error))
             return
-        self.gallery.zoom_worker.request(partial(review,self.catalogue,group),
+        path = None
+        if previous:
+            path = filedialog.askopenfilename(parent=self.window, filetypes=[('Prior solver draft', '*.json')])
+            if not path:
+                return
+        self.gallery.zoom_worker.request(partial(review,self.catalogue,group,previous=path),
                                          partial(show,self), self.gallery.failed)
 
     def move(self):
