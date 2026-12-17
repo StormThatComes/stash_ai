@@ -71,7 +71,7 @@ def _window(block, owner, anchors, cuts, settings):
 
 def _continuity(row, selected, cuts):
     from .body_identity import quality
-    if len(selected) != 2:
+    if not selected:
         return 'insufficient_anchors'
     block = [row, *selected]
     cues = [r['cue'] for r in block]
@@ -109,20 +109,32 @@ def _contact(row, owner, check, clean, occupied, settings, cuts):
             rivals.append((score, peer['id']))
         elif score >= threshold:
             own.append((score, peer))
+    ordered = sorted(own, key=lambda x: (-x[0], x[1]['id']))
+    # Only the support pool changes. All scene-wide competitors retain veto power.
+    def select(peers):
+        return _pair(row, peers, settings, cuts, threshold, max(rivals, default=(None, None)))
+    scene = select(ordered)
+    local = select((score, peer) for score, peer in ordered
+                   if _continuity(row, [peer], cuts) == 'same_shot')
+    return dict(scene, same_shot=local)
+
+
+def _pair(row, peers, settings, cuts, threshold, competitor):
     selected, scores = [], []
-    for score, peer in sorted(own, key=lambda x: (-x[0], x[1]['id'])):
+    for score, peer in peers:
         if _independent([row, *selected, peer], settings):
             selected.append(peer)
             scores.append(score)
             if len(selected) == 2:
                 break
-    rival, rival_id = max(rivals, default=(None, None))
+    rival, rival_id = competitor
     reason = ('insufficient_anchors' if len(selected) < 2 else
               'competing_anchor' if rival is not None and min(scores)-rival < settings['ambiguity_margin']
               else 'auxiliary_candidate')
     return dict(reason=reason, scores=scores, rival=rival, threshold=threshold,
                 witnesses=[r['id'] for r in selected], rival_witness=rival_id,
-                continuity=_continuity(row, selected, cuts), required_margin=settings['ambiguity_margin'],
+                continuity=_continuity(row, selected, cuts) if len(selected) == 2 else 'insufficient_anchors',
+                missing_anchors=2-len(selected), required_margin=settings['ambiguity_margin'],
                 observed_margin=min(scores)-rival if scores and rival is not None else None)
 
 
@@ -167,10 +179,17 @@ def review(rows, decisions, checks, roots, settings, cuts):
 
 
 def export(record):
+    result = _export_pair(record)
+    if isinstance(local := record.get('same_shot'), dict):
+        result['same_shot'] = _export_pair(local)
+    return result
+
+
+def _export_pair(record):
     from .fragmentation_records import obs, code, numbers, numeric
     return dict(route=code(record.get('route')), reason=code(record.get('reason')), diagnostic_only=True,
                 witnesses=[obs(i) for i in record.get('witnesses', ())[:2]],
                 scores=[v for v in record.get('scores', ())[:5] if numeric(v)],
                 continuity=code(record.get('continuity')), veto=code(record.get('veto')),
                 rival_witness=obs(record.get('rival_witness')),
-                **numbers(record, ('rival', 'threshold', 'max_gap', 'required_margin', 'observed_margin')))
+                **numbers(record, ('rival', 'threshold', 'max_gap', 'required_margin', 'observed_margin', 'missing_anchors')))
