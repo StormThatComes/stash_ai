@@ -1,0 +1,43 @@
+"""Count distinct RF retry outcomes without crediting unrelated fallback masks."""
+
+
+def stages(record):
+    if record.get('kind')!='body' or record.get('contract_matches_current') is False:
+        return
+    q = record.get('quality') or {}
+    retry = q.get('rf_local_retry') or {}
+    if retry.get('kind') not in ('kim_supported','kim_peer_excluded'):
+        return
+    result = retry.get('result')
+    if result=='budget':
+        yield 'supported.budget'
+        return
+    yield 'supported.attempt'
+    yield 'supported.'+(result if result in ('matched','no_match','rejected','shared_foreground') else 'unknown')
+    peer = retry.get('peer_result')
+    if peer:
+        if peer not in ('budget','contested'):
+            yield 'peer.attempt'
+        yield 'peer.'+(peer if peer in ('budget','contested','no_match','lost_prompt','negative','overlap',
+                                          'candidate') else 'unknown')
+    elif retry['kind']=='kim_peer_excluded':
+        yield 'peer.attempt'
+        yield 'peer.candidate'
+    elif result=='shared_foreground':
+        yield 'peer.history_unknown'
+    route = 'peer' if retry['kind']=='kim_peer_excluded' else 'direct'
+    if result!='matched' or (q.get('rf_quality') or {}).get('fallback'):
+        return
+    yield route+'.selected'
+    if not retry.get('mask_valid') or not (q.get('rf_quality') or {}).get('foreground'):
+        return
+    yield route+'.valid_mask'
+    if not retry.get('kim_available'):
+        return
+    yield route+'.kim_measured'
+    if record.get('rejection') or q.get('collection_failures'):
+        return
+    yield route+'.collected'
+    d = record.get('decision') or {}
+    if d.get('status')=='accepted' and record.get('member') and d.get('policy_matches_current') is not False:
+        yield route+'.accepted'

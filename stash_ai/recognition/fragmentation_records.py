@@ -108,6 +108,8 @@ def quality_record(quality):
     if isinstance(retry := quality.get('rf_local_retry'),dict):
         result['rf_local_retry'] = dict(kind=code(retry.get('kind')),result=code(retry.get('result')), reason=code(retry.get('reason')),
             **numbers(retry,('mask_valid','face_linked','kim_available')))
+        if peer := code(retry.get('peer_result')):
+            result['rf_local_retry']['peer_result'] = peer
     if isinstance(probe := quality.get('foreground_probe'),dict):
         result['foreground_probe'] = dict(mode=code(probe.get('mode')), status=code(probe.get('status')),
             **numbers(probe, ('extra_calls','self_score','rival_score')))
@@ -352,6 +354,9 @@ class Records:
 def tally(counts, record):
     decision = record['decision'] or {}
     kind = counts.setdefault(record['kind'], Counter())
+    if record['kind']=='body':
+        from .kim_retry_outcomes import stages
+        kind.update('kim_retry.'+stage for stage in stages(record))
     kind['observations'] += 1
     kind['memberships'] += int(record['member'] is not None)
     if record.get('contract_matches_current') is False:
