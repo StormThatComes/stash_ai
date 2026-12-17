@@ -33,6 +33,21 @@ def parts(image, mask, encoder_mask, resize, blur, edges):
     return once('blur', BLUR, blur), once('edges', EDGES, edges) if mask is not None else edges()
 
 
+def portrait(gray, mask, score):
+    # Portrait sharpness always sees the unmodified source, even on an encoder switch.
+    def compute(values):
+        with pipeline_timing('body_quality_portrait'):
+            return [score(a,b) for a,b in values]
+    return cache.many('body_quality_portrait', PORTRAIT, [(gray,mask)], compute)[0]
+
+
+def outline(gray, real, silhouette, compute):
+    # The edge width on the outer contour depends on real RGB, original silhouette
+    # and padding, but never on the eroded interior of an encoder mask.
+    return cache.many('body_quality_outline', [INPUT, EDGES], [(gray,real,silhouette)],
+                      lambda values: [compute() for _ in values])[0]
+
+
 def signature(image, bounds, packed, source_digest, pixels):
     from .person_geometry import encoder_crop
     def compute(values):

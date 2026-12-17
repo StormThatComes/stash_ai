@@ -16,8 +16,8 @@ def _pixels(image,bounds,mask=None, *, measure=True, encoder_mask=None, resize=B
             from .model_input_quality import body
             measured=body(rgb,mask,encoder_mask,resize)
             from .blur_quality import score
-            with pipeline_timing('body_quality_portrait'):
-                measured['portrait_sharpness']=score(np.asarray(gray,dtype=np.float32), mask)
+            measured['portrait_sharpness'] = body_quality_cache.portrait(
+                np.asarray(gray,dtype=np.float32),mask,score)
         pixel_digest=hashlib.sha256(str(rgb.size).encode('ascii')+rgb.tobytes()).hexdigest()
         with gray.resize((9,8)) as thumb:
             small=np.asarray(thumb)

@@ -75,3 +75,9 @@ canonical sampling equivalence, complete candidate recall and external Stash edi
 The 10,000-scene plan-spool test exercises metadata scale. A complete 3-million-cue
 GPU run is not part of the unit suite; end-to-end speedup and peak RSS/VRAM require
 measurement on the real library and configured models.
+
+## Comparing body planning and cache reuse
+
+Repeat the same scope on a warm cache, then change only `pose.mask.apply_to.body_encoder_input` using another copy. Check that the stages ran. Compare scene input counters for workers and rebuild stages for serial work. Bank construction, ranking, score comparisons and owner audit measure inclusive durations. Nested intervals and parallel worker times must not be added as wall time.
+
+Compare `inference_cache_file_bytes` with the database gauge separately. The original contour and portrait measurements can be shared across encoder inputs. Compare decisions, quality measurements, and the signature of the actual encoder input against an uncached run.

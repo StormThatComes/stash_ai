@@ -5,6 +5,7 @@ from hashlib import sha256
 import numpy as np
 
 from .body_numeric import domain, domain_adjusted_score, pixel
+from .body_plan_timing import timed
 
 _active = ContextVar('owner_probes', default=None)
 
@@ -71,6 +72,7 @@ def challenge(row, alternate, frozen):
     return result
 
 
+@timed('body_owner_audit')
 def review(rows, decisions, frozen, *, seeds=None, config=None):
     unavailable = 'no_references'
     if frozen is None and seeds and any('_owner_probe' in row for row in rows):
