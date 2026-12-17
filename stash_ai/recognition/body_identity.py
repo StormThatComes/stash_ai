@@ -547,6 +547,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             from .body_retry import failures
             proof = decisions[row['id']]
             proof['bank_evidence'] = bank_evidence.describe(scores, bank, trace)
+            from .body_domain_audit import local
+            local(proof['bank_evidence'], row, bank, scores.mask_penalty)
             proof['failed_checks'] = failures(proof)
             if rival is not None:
                 proof['rival_evidence'] = frozen.rival_proof(proof, ranked)
