@@ -14,3 +14,9 @@ Even a small competing foreground hit retains its veto.
 A shoulder-only temporal confirmation needs both independently verified sides
 and stable shoulder positions. A gap over two seconds requires a higher score
 and corroboration from the opposite side. A competing face still blocks.
+
+## Following a retry to assignment
+
+Run `python -m benchmarks.kim_retry_review report.zip` on a fragmentation export. Compare direct and peer-excluded retries by attempts, selected candidates, usable masks, measured KIM, collection and final membership. These are nested counts. A missing historical peer outcome remains unknown.
+
+The separate KIM-only counts isolate cases where a missing body measurement was the sole collection failure. The linked subset requires an accepted face. A successful face assignment does not satisfy the body KIM gate.
