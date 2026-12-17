@@ -38,3 +38,25 @@ def test_fixed_cohort_preserves_switches_and_drops_changed_measurements(tmp_path
     result=compare(tmp_path/'a.zip',write(tmp_path/'c.zip','xxxy',1))
     assert result['before_excess']==0 and result['after_excess']==1
     assert result['warnings'][0]['reasons']==['group_changed']
+
+
+def test_only_verified_applied_probe_aliases_can_clear_a_warning():
+    from stash_ai.recognition.probe_redirects import normalized, redirects
+    from stash_ai.recognition.builder_review import probe_warning
+    def merge(a,b):
+        return dict(status='applied',outcome='merge',people=[a,b],applied_to=b)
+    first, second = merge('a','b'), merge('b','c')
+    history = dict(status='recorded', truncated=False, components=[first,second])
+    vote = dict(owner='a', score=.4, margin=.1)
+    probe = dict(full=vote,masked=vote)
+    projected = normalized(probe, redirects(history))
+    assert probe_warning(probe,'c',{'c'}) == 'Both votes outside group'
+    assert not probe_warning(projected,'c',{'c'})
+    assert not probe_warning(projected,'d',{'c','d'})
+    assert probe_warning(projected,'d',{'d'})
+    assert vote['owner'] == 'a' and projected['masked']['owner'] == 'c'
+    for bad in (dict(history,truncated=True), dict(history,status='different_policy'),
+                dict(history,components=[dict(first,status='blocked')]),
+                dict(history,components=[first,second,merge('b','d')]),
+                dict(history,components=[first,second,merge('c','a')])):
+        assert 'a' not in redirects(bad)
