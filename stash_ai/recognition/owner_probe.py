@@ -72,14 +72,16 @@ def challenge(row, alternate, frozen):
     return result
 
 
+def _prepared_row(ref):
+    return dict(id=ref['id'], cue=ref['cue'], _vector=ref['_vector'],
+                embedding_foreground=domain(ref), pixel_digest=pixel(ref))
+
+
 def _prepared_bank(frozen):
     """Decode immutable domain and pixel metadata once per scene, sharing vectors."""
     from types import SimpleNamespace
-    def compact(ref):
-        return dict(id=ref['id'], cue=ref['cue'], _vector=ref['_vector'],
-                    embedding_foreground=domain(ref), pixel_digest=pixel(ref))
     return SimpleNamespace(settings=frozen.settings, modes={
-        owner: [[compact(ref) for ref in mode] for mode in modes]
+        owner: [[_prepared_row(ref) for ref in mode] for mode in modes]
         for owner, modes in frozen.modes.items()})
 
 
@@ -102,7 +104,7 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
     for row in rows:
         value = row.pop('_owner_probe', None)
         if value is not None:
-            decisions[row['id']]['owner_probe'] = (challenge(row, value, frozen) if frozen
+            decisions[row['id']]['owner_probe'] = (challenge(_prepared_row(row), value, frozen) if frozen
                 and domain(row) in ('full','masked') else dict(status=unavailable))
         elif config and config.data['sapiensid']['collection'].get('foreground_probe') == 'audit':
             from .body_identity import quality

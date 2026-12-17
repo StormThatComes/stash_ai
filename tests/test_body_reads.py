@@ -94,4 +94,8 @@ def test_prepared_owner_metadata_preserves_votes_and_vector_storage():
     assert compact.modes['p'][0][0]['_vector'] is a['_vector']
     for alternate in (a, b):
         value = alternate['_vector'].tobytes()
-        assert probes.challenge(query, value, compact) == probes.challenge(query, value, frozen)
+        expected = probes.challenge(query, value, frozen)
+        assert probes.challenge(probes._prepared_row(query), value, compact) == expected
+        decisions = {'q':{}}
+        probes.review([dict(query, _owner_probe=value)], decisions, frozen)
+        assert decisions['q']['owner_probe'] == expected
