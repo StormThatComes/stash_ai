@@ -118,7 +118,7 @@ def retry_supported(state, index, positive, negative, record, reason):
     if last and last.get('kind') != 'contact' and not (
             missing and last.get('kind') in ('isolated', 'targeted_contact')
             and last.get('result') not in ('budget', 'matched')):
-        if last.get('kind') not in ('kim_supported', 'kim_peer_excluded', 'kim_foreign_core'):
+        if last.get('kind') not in ('kim_supported', 'kim_peer_excluded', 'kim_foreign_core', 'kim_face_crop'):
             skip('prior_retry')
         return
     l,t,r,b = state.bounds[index]
@@ -175,6 +175,9 @@ def retry_supported(state, index, positive, negative, record, reason):
     candidate = matches.get(0)
     if candidate is None or not inside(candidate.mask,positive).all():
         trial['result']='no_match'
+        if missing:
+            from .rf_face_retry import retry
+            return retry(state, index, positive, negative, record, roi, trial)
         return
     if len(negative) and inside(candidate.mask,negative).any():
         trial.update(result='shared_foreground',peer_result='negative_prompt_veto')
@@ -184,6 +187,9 @@ def retry_supported(state, index, positive, negative, record, reason):
         trial['result']='shared_foreground'
         candidate = exclude_peers(state, index, roi, neighbours, positive, negative, record, trial=trial)
         if candidate is None:
+            if missing:
+                from .rf_face_retry import retry
+                return retry(state, index, positive, negative, record, roi, trial)
             return
         trial['kind']='kim_peer_excluded'
     return candidate,roi,trial

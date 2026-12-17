@@ -9,8 +9,13 @@ def stages(record):
     skip = (q.get('rf_quality') or {}).get('kim_retry_skip')
     if skip:
         yield 'skip.' + skip
+    face = retry.get('kind') == 'kim_face_crop'
+    if outcome := retry.get('face_crop'):
+        yield 'face_crop.' + outcome
+        if outcome in ('candidate','no_match','overlap'):
+            yield 'face_crop.attempt'
     foreign = retry.get('kind') == 'kim_foreign_core'
-    if not foreign and retry.get('kind') not in ('kim_supported','kim_peer_excluded'):
+    if not foreign and not face and retry.get('kind') not in ('kim_supported','kim_peer_excluded'):
         return
     result = retry.get('result')
     if not foreign:
@@ -20,6 +25,8 @@ def stages(record):
         yield 'supported.attempt'
         # A peer retry can succeed only after the supported candidate shared foreground.
         initial = 'shared_foreground' if retry['kind']=='kim_peer_excluded' else result
+        if face:
+            initial = retry.get('prior_result')
         yield 'supported.'+(initial if initial in ('matched','no_match','rejected','shared_foreground') else 'unknown')
     peer = retry.get('peer_result')
     if peer:
@@ -34,6 +41,12 @@ def stages(record):
     elif result=='shared_foreground':
         yield 'peer.history_unknown'
     route = 'peer' if foreign or retry['kind']=='kim_peer_excluded' else 'direct'
+    if face:
+        route = 'face_crop'
+        yield 'face_crop.' + (result if result in ('matched','rejected') else 'unverified')
+        if not retry.get('face_linked'):
+            yield 'face_crop.unlinked'
+            return
     if foreign:
         yield 'foreign_core.' + (peer or 'history_unknown')
         if peer != 'candidate':

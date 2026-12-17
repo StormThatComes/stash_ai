@@ -141,15 +141,19 @@ class Decoder:
                 self.pool,self.others = [proposal],[]
                 candidates, checks, additional = select_instances(self, assess, positive, negative)
                 count += additional
-                if retry['kind'] in ('kim_foreign_core', 'kim_peer_excluded') and checks[0][3] is None:
+                if retry['kind'] in ('kim_foreign_core', 'kim_peer_excluded', 'kim_face_crop') and checks[0][3] is None:
                     cleaned = checks[0][1]
                     contaminated = (checks[0][4].get('foreign_prompt_hits')
                                     or any(np.any(cleaned & p.mask) for k, p in state.matches.items() if k != index))
-                    if contaminated or not inside(cleaned, positive).all():
+                    required = state.kim_required if retry['kind'] == 'kim_face_crop' else positive
+                    if contaminated or not inside(cleaned, required).all():
                         retry.update(result='rejected', reason='foreign_core_in_mask' if contaminated
                                      else 'missing_prompt_support')
                         return variants, assessments, count
                 if checks[0][3] is None:
+                    if retry['kind'] == 'kim_face_crop':
+                        from .rf_face_retry import digest
+                        checks[0][4]['rf_face_digest'] = digest(proposal.mask)
                     record.update(rf_roi=roi,rf_peers=[])
                     retry['result']='matched'
                     from .profiling import pipeline_count
@@ -215,6 +219,10 @@ class Replay:
             return None
         peers = [self.pool[k] for k in rivals]
         mask = instances.owned_mask(target, peers, self.workflow.settings)
+        if 'rf_face_digest' in details:
+            from .rf_face_retry import digest
+            if digest(mask) != details['rf_face_digest']:
+                return None
         if details.get('rf_negative'):
             from .rf_negative_mask import replay
             mask = replay(self.workflow, self.image, mask, details['rf_negative'])

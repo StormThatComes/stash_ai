@@ -491,6 +491,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 record.pop('rf_negative', None)
                 record.pop('rf_original_fallback', None)
                 record.pop('rf_sam', None)
+                record.pop('rf_face_digest', None)
                 record.pop('mask_instance', None)
                 record.pop('rf_core_hits', None)
                 record.pop('rf_spill', None)

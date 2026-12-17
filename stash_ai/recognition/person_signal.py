@@ -280,7 +280,9 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
         from .rf_workflow import isolated_mask_policy
         if retry := isolated_mask_policy(config):
             previous = 'isolated-weak-mask-kim-v4' if previous_isolated_retry=='v4' else 'isolated-contact-kim-v3'
-            if previous_isolated_retry == 'v6':
+            if previous_isolated_retry == 'v7':
+                evidence['isolated_mask_retry'] = ('isolated-foreign-core-kim-v7', *retry[1:])
+            elif previous_isolated_retry == 'v6':
                 evidence['isolated_mask_retry'] = ('peer-exclusion-kim-v6', *retry[1:])
             elif previous_isolated_retry == 'v5':
                 evidence['isolated_mask_retry'] = ('supported-mask-kim-v5', *retry[1:])
