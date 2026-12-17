@@ -135,7 +135,7 @@ def contract(settings, *, generic=False):
         for name in NEGATIVE_DEFAULTS:
             active.pop(name, None)
     else:
-        active['rf_negative_ownership'] = 'validated-original-v1'
+        active['rf_negative_ownership'] = 'joint-withdrawal-v2'
     active.pop('generic_second_pass', None)
     # Keep old pose and body cache keys when there is no competing view.
     rotations = active.get('rf_mask_first') and active['rf_rotation'] != 'off'

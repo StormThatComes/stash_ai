@@ -125,20 +125,58 @@ class Candidate:
         return inside(self.crop(), points - self.extent[:2])
 
 
+def _overlap(candidate, other):
+    ax,ay,ar,ab = candidate.extent
+    bx,by,br,bb = other.extent
+    x,y,r,b = max(ax,bx),max(ay,by),min(ar,br),min(ab,bb)
+    if x >= r or y >= b:
+        return 0
+    a = candidate.crop()[y-ay:b-ay, x-ax:r-ax]
+    d = other.crop()[y-by:b-by, x-bx:r-bx]
+    return int(np.count_nonzero(a & d))
+
+
+def _withdraw_correction(candidates, records, conflicts, evidence, cores, points):
+    """Last resort after joint search and retries, for a single isolated pair."""
+    if len(records) != 2 or len(candidates) != 2 or conflicts != {0, 1}:
+        return
+    corrected = [i for i in candidates if candidates[i].edits.get('rf_negative')]
+    if not corrected:
+        return
+    overlap = _overlap(candidates[0], candidates[1])
+    for i in corrected:
+        records[i]['rf_joint_check'] = dict(overlap_pixels=overlap, result='two_corrections',
+                                            peer_preserved=False)
+    if len(corrected) != 1 or not overlap:
+        return
+    i, j = corrected[0], 1-corrected[0]
+    check = records[i]['rf_joint_check']
+    peer = candidates[j]
+    # The survivor must be independently admitted RF evidence. Never
+    # reinstate a failed retry, an original fallback, a seed or a SAM mask.
+    if ('mask_instance' not in peer.edits or peer.edits.get('rf_original_fallback')
+            or peer.edits.get('rf_sam') or 'rf_seed' in records[j]
+            or any(r.get('reason') for r in records)):
+        check['result'] = 'no_independent_peer'
+        return
+    torso = [k for k in cores[j] if k in (5, 6, 11, 12)]
+    if len(torso) < 2 or len(cores[i]) < 2 or not peer.hits(points[j, torso]).all():
+        check['result'] = 'insufficient_peer_support'
+    elif peer.hits(evidence[i]).any() or peer.hits(points[i, cores[i]]).any():
+        check['result'] = 'foreign_joint'
+    else:
+        conflicts.remove(j)
+        check.update(result='correction_withdrawn', peer_preserved=True)
+        records[j]['rf_peer_preserved'] = True
+
+
 def shared_masks(candidates, evidence):
     shared = set()
     for i, candidate in candidates.items():
         for j, other in candidates.items():
             if j >= i:
                 continue
-            ax,ay,ar,ab = candidate.extent
-            bx,by,br,bb = other.extent
-            x,y,r,b = max(ax,bx),max(ay,by),min(ar,br),min(ab,bb)
-            if x >= r or y >= b:
-                continue
-            a = candidate.crop()[y-ay:b-ay, x-ax:r-ax]
-            d = other.crop()[y-by:b-by, x-bx:r-bx]
-            overlap = np.count_nonzero(a & d)
+            overlap = _overlap(candidate, other)
             if overlap and (candidate.edits.get('rf_original_fallback') or
                             other.edits.get('rf_original_fallback')):
                 # Restoring pixels must not dilute an ownership conflict.
@@ -528,6 +566,8 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                            (adaptive and records[i]['mask_attempts'] < settings.get('max_decoder_attempts',3)) or
                            (not adaptive and len(records[i]['prompt_indices']) < len(available)))]
 
+    if settings.get('rf_negative_enabled') and not blocked and not rejected:
+        _withdraw_correction(candidates, records, conflicts, evidence, cores, points)
     for i in conflicts:
         records[i].update(status='rejected', reason='shared_mask_pixels', mask_conflict=True, separated=False)
     if candidates or conflicts:
