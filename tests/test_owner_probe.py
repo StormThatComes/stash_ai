@@ -67,3 +67,23 @@ def test_coverage_counts_exclusions_and_not_linked_faces(tmp_path):
     result = summarize(path)
     assert result['outcomes'] == dict(changed=1, not_compared=1, no_retained_body=1, ambiguous_sample=1)
     assert result['details'][0]['full'] == dict(has_rival=False, margin=None)
+
+
+def test_anchor_removal_keeps_second_mode_and_all_rivals():
+    def row(oid, x, cue):
+        return dict(id=oid, cue=cue, _vector=np.array([x, 0.], dtype='<f4'), embedding_foreground='full')
+    query = row('q', 1., 0)
+    bank = SimpleNamespace(settings={}, modes={'original': [[row('private', 1., 1)], [row('other', .7, 2)]],
+                                               'rival': [[row('peer', .8, 3)]]})
+    def run():
+        return audit.challenge(query, query['_vector'].tobytes(), bank)
+    proof = run()
+    for side in ('full', 'masked'):
+        assert proof[side]['owner'] == 'original'
+        assert proof[side]['without_anchor']['owner'] == 'rival'
+        assert proof[side]['without_anchor']['changed']
+    assert 'private' not in json.dumps(audit.export(proof))
+    bank.modes['original'][1] = [row('other', .9, 2)]
+    assert not run()['masked']['without_anchor']['changed']
+    bank.modes = {'original': [[row('private', 1., 1)]]}
+    assert run()['full']['without_anchor']['owner'] is None
