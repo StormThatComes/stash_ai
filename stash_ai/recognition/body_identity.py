@@ -55,7 +55,7 @@ def local_policy(config):
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
-    inputs.append('auxiliary-anatomy-corroboration-v1')
+    inputs.append('auxiliary-anatomy-corroboration-v2')
     inputs.append('light-contact-auxiliary-v3-disputed-head')
     inputs.append('two-anchor-attachment-review-v2-unopposed')
     return digest(inputs)

@@ -28,6 +28,11 @@ def edge_contact(upper, peers):
 
 
 def assessment(check):
+    from .contact_calibration import evaluate
+    return evaluate(check, _standard(check))
+
+
+def _standard(check):
     """Explain local eligibility without promoting uncertain samples to references."""
     local = check.get('same_frame', {})
     upper = local.get('upper_body', {})
@@ -47,8 +52,14 @@ def assessment(check):
     def rejected(reason):
         return dict(info, reason=reason)
 
+    if any(p.get('reason')=='peer_mask_contact' and
+           any(type(p.get(field)) not in (float,int) or not 0 <= p[field] <= 1
+               for field in ('face_fraction','pose_fraction')) for p in peers):
+        return rejected('missing_contact_fraction')
     from .head_ownership import auxiliary_limit
     info['head_limit'] = auxiliary_limit(local, upper, peers)
+    if local.get('reason')=='same_frame_evidence_unavailable':
+        return dict(info, reason='local_measurement_missing', head_points=None)
     if failure := alignment_failure(check, head_limit=info['head_limit']):
         return rejected(failure)
     if tests.get('shoulders') == 'insufficient_shoulder_points':

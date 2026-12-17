@@ -25,6 +25,9 @@ def describe_signals(check):
         value = info[key]
         return 'unmeasured' if value is None else f'{value:.3%}'
     lines = [f"Peak peer coverage in face box {ratio('face_fraction')} · shoulder band {ratio('pose_fraction')}"]
+    trial = check.get('attachment_review', {}).get('calibration', {})
+    if trial.get('blockers'):
+        lines.append('Corroborated attachment checks: ' + ', '.join(trial['blockers']))
     if info['temporal_conflict']:
         lines.append('A neighbouring cue also votes for another owner.')
     if info['temporal_confirmed'] and check.get('status') == 'withheld':
