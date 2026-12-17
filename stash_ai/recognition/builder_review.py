@@ -55,6 +55,10 @@ def review(catalogue, group, *, previous=None):
         query = db.execute(sql+' WHERE r.person IN (SELECT value FROM json_each(?)) '
                            'ORDER BY length(r.scene),r.scene,r.scan,r.cue,r.person,r.kind,r.id',
                            (*args,json.dumps(list(members))))
+        from .probe_redirects import current, normalized
+        from .fragmentation_records import person
+        aliases = current(db, catalogue)
+        owners = set(map(person, members)) if aliases else members
         excluded = set(group.exclude)
         output = []
         for _, cue in groupby(query,lambda row:(row['scan'],row['cue'])):
@@ -72,7 +76,9 @@ def review(catalogue, group, *, previous=None):
             excluded_here = excluded | linked
             earlier = prior | {r['face'] for r in records if r['face'] and r['id'] in prior}
             for r in records:
-                signal = probe_warning(json.loads(r['probe'] or '{}'),r['person'],members)
+                probe = normalized(json.loads(r['probe'] or '{}'), aliases, raw=True)
+                owner = person(r['person']) if aliases else r['person']
+                signal = probe_warning(probe, owner, owners)
                 notes = warnings + ([signal] if signal else [])
                 if r['id'] in earlier or r['face'] in prior:
                     notes.append('Excluded in prior review')

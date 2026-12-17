@@ -51,20 +51,33 @@ def compare(before,after):
     owners=defaultdict(set)
     for owner,group in groups.items():
         owners[group].add(owner)
+    from stash_ai.recognition.probe_redirects import redirects, normalized
+    with ZipFile(after) as archive:
+        catalogue = json.loads(archive.read('catalogue.json')) if 'catalogue.json' in archive.namelist() else {}
+    aliases = redirects(catalogue.get('global_body_audit', {}).get('last_reconciliation', {}))
+    translated = Counter()
     review=[]
     for records in occupied.values():
         for row in records:
             reasons=flags[row['id']]
             if len(records)>1:
                 reasons.add('multiple_'+row['kind'])
-            if warning:=probe_warning(row.get('probe'),row['member'],owners[row['group']]):
+            original = row.get('probe')
+            probe = normalized(original, aliases)
+            if (probe != original and probe_warning(original, row['member'], owners[row['group']])
+                    == 'Both votes outside group'):
+                votes = [(probe.get(k) or {}).get('owner') for k in ('full', 'masked')]
+                outcome = ('owner' if all(v == row['member'] for v in votes) else
+                           'group' if all(v in owners[row['group']] for v in votes) else 'unresolved')
+                translated[outcome] += 1
+            if warning:=probe_warning(probe,row['member'],owners[row['group']]):
                 reasons.add(warning)
             if reasons:
                 review.append(dict(scene=row['scene'],cue=row['cue'],observation=row['id'],
                     group=row['group'],excluded=row['excluded'],reasons=sorted(reasons)))
     return dict(matched=len(matches),before_excess=sum(len(v)-1 for v in old_ids.values()),
                 after_excess=sum(len(v)-1 for v in new_ids.values()),groups=len(old_ids),
-                warnings=review, **metrics)
+                warnings=review, redirected_probes=dict(translated), **metrics)
 
 
 if __name__=='__main__':
