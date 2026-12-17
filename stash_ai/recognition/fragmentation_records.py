@@ -216,6 +216,32 @@ def frozen_review(record):
     return result
 
 
+def local_merge_proof(item, payload):
+    """Keep replay identities distinct from the final durable decision owner."""
+    result = numbers(item, ('format', 'same_scene_local', 'cooccurring', 'effective_match_threshold',
+                            'effective_cohesion_threshold', 'cooccurrence_merge_threshold',
+                            'min_merge_support', 'representative_limit'))
+    if isinstance(scores := item.get('scores'), dict):
+        result['scores'] = numbers(scores, ('minimum_cross_similarity', 'minimum_cross_mean'))
+    # Older retained candidates store the original edge only in the replay chain.
+    edge = item
+    if 'source' not in item and isinstance(chain := payload.get('replay_merge_chain'), list):
+        edge = next((e for e in reversed(chain) if isinstance(e, dict)
+                     and e.get('route') == 'same_scene_merge' and e.get('evidence') == item), {})
+    for side in ('source', 'target'):
+        result[side] = person(edge.get(side))
+        if isinstance(group := item.get(side + '_constituents'), dict):
+            result[side + '_constituents'] = dict(**numbers(group, ('count',)),
+                                                references=key('r', group.get('references')))
+    # public_votes already enforces independent time slots AND retained crops.
+    if isinstance(votes := item.get('support_cues'), list):
+        witnesses = list(dict.fromkeys(v['observation'] for v in votes
+                         if isinstance(v, dict) and isinstance(v.get('observation'), str)))
+        result.update(independent_cues=len(witnesses), witnesses=[obs(i) for i in witnesses[:16]],
+                      witnesses_truncated=len(witnesses) > 16)
+    return result
+
+
 def decision(row, payload, expected, *, body):
     if not row['status']:
         return None
@@ -241,6 +267,8 @@ def decision(row, payload, expected, *, body):
         item = payload.get(field)
         if isinstance(item, dict):
             result[field] = comparison(item)
+            if field == 'same_scene_merge':
+                result[field].update(local_merge_proof(item, payload))
             if field == 'contact_confirmation':
                 if item.get('attachment') in ('corroborated_short_gap', 'corroborated_torso_axis',
                                               'head_over_shoulder_axis'):
