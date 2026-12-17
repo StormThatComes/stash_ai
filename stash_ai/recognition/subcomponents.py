@@ -113,20 +113,22 @@ def finalize(database, config, mapping, history):
             if left['people'] != right['people'] and set(left['people']).intersection(right['people']):
                 conflicted.update(left['people']);conflicted.update(right['people'])
     applied = set()
-    for bank, policy, decision in proposals:
+    redirects = {}
+
+    def apply(bank, policy, decision):
         pair = decision['people']
         if conflicted.intersection(pair):
             review.note(decision, 'overlapping_proposals')
-            continue
+            return
         if pair in applied:
-            continue
+            return
         merge_views(database, bank, policy, matching_policy(config), plan=(decision,),
                     evidence_field='final_subcomponent_merge')
         # merge_views may refuse the frozen plan if a current witness disappeared.
         roots = {canonical(db, p) for p in pair}
         if len(roots) != 1:
             review.note(decision, 'commit_evidence_failed')
-            continue
+            return
         review.note(decision,'applied')
         applied.add(pair)
         target = roots.pop()
@@ -138,5 +140,14 @@ def finalize(database, config, mapping, history):
                 'SELECT created FROM people WHERE id=?', (person,)).fetchone()[0], mapping[person])
         survivor = min(pair, key=age)
         mapping[target] = mapping[survivor]
+        redirects.update((p, target) for p in pair if p != target)
+
+    for entry in proposals:
+        apply(*entry)
+    from .view_recheck import recheck
+    # Materialize all proposals before writing. There is deliberately no
+    # recursion and no second catalogue built from the new assignments.
+    for frozen, plan in tuple(recheck(db, config, views, redirects, rejected, review)):
+        apply(frozen, config, plan)
     review.save()
     return bool(applied)
