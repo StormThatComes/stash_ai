@@ -13,18 +13,35 @@ def cohort(baseline, path, profile=None):
     from collections import defaultdict
     def load(archive):
         with ZipFile(archive) as report:
-            faces = {r['id']:r['member'] for r in samples(report) if r['kind']=='face' and r.get('member')}
+            # A fresh scan changes observation IDs. Only bridge a unique
+            # face measurement at the identical source position. Missing
+            # measurements require the original opaque ID on both sides.
+            faces, multiplicity = {}, Counter()
+            for item in samples(report):
+                if item['kind'] != 'face':
+                    continue
+                q = item.get('quality') or {}
+                values = (item.get('seconds'), q.get('pixels'), q.get('alignment_error'), q.get('pose_deviation'))
+                signature = values if None not in values else ('id', item['id'])
+                location = item['scene'], item['cue'], signature
+                multiplicity[location] += 1
+                if item.get('member'):
+                    faces[item['id']] = (location, item['member'])
             linked = defaultdict(list)
             for row in samples(report):
                 face = row.get('face')
-                if row['kind']=='body' and face in faces:
-                    linked[row['scene'],row['cue'],row.get('seconds'),face].append((row,faces[face]))
+                if row['kind'] == 'body' and face in faces:
+                    location, owner = faces[face]
+                    if location[:2] != (row['scene'],row['cue']):
+                        continue
+                    key = location, row.get('seconds')
+                    linked[key].append((row, owner, multiplicity[location]))
             return linked
 
     before, after = load(baseline), load(path)
     cases, totals, recovered = [], Counter(), set()
     for location, originals in before.items():
-        for old, _ in originals:
+        for old, _, count in originals:
             q = old['quality']
             if ((q.get('rf_quality') or {}).get('reason') != 'no_person_instances'
                     or q.get('collection_failures') != ['person_kim_blur_unavailable']
@@ -32,10 +49,11 @@ def cohort(baseline, path, profile=None):
                 continue
             entry = dict(scene=old['scene'], cue=old['cue'], observation=old['id'])
             cases.append(entry)
-            if len(originals) != 1 or len(after[location]) != 1:
+            if count != 1 or len(originals) != 1 or len(after[location]) != 1 or after[location][0][2] != 1:
                 entry['outcome'] = 'ambiguous_or_missing'
             else:
-                row, owner = after[location][0]
+                row, owner, _ = after[location][0]
+                entry['match'] = 'same_face_id' if old['face'] == row['face'] else 'unique_face_measurement'
                 flags = set(stages(row))
                 valid = 'face_crop.valid_mask' in flags
                 accepted = 'face_crop.accepted' in flags

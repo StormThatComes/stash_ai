@@ -85,3 +85,22 @@ def test_frozen_cohort_counts_only_accepted_same_owner_with_valid_kim(tmp_path):
     assert cohort(old,save('other.zip',body))['counts']['different_owner']==1
     body['quality']['rf_quality']['fallback']=True
     assert cohort(old,save('fallback.zip',body))['counts']['not_recovered']==1
+
+
+def test_missing_instance_replay_across_fresh_scan_requires_unique_face_measurements(tmp_path):
+    reason = 'person_kim_blur_unavailable'
+    def save(name, duplicate=False):
+        face = dict(id=name, scene='1', cue=4, seconds=2, member='p', kind='face',
+                    quality=dict(pixels=60., alignment_error=.02, pose_deviation=.1))
+        body = dict(id='b'+name, scene='1', cue=4, seconds=2, face=name, kind='body', rejection=reason,
+                    quality=dict(rf_quality=dict(reason='no_person_instances'), collection_failures=[reason]))
+        rows = [face,body]
+        if duplicate:
+            rows.append(dict(face,id='other'))
+        path = tmp_path/(name+'.zip')
+        with ZipFile(path,'w') as archive:
+            archive.writestr('observations.jsonl','\n'.join(map(json.dumps,rows)))
+        return path
+    old = save('old')
+    assert cohort(old,save('new'))['cases'][0]['match'] == 'unique_face_measurement'
+    assert cohort(old,save('duplicate',True))['counts']['ambiguous_or_missing'] == 1
