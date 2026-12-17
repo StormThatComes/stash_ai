@@ -260,8 +260,9 @@ def decision(row, payload, expected, *, body):
                                                        'pose_fraction','mask_available','head_error','competing_head','landmark_contact','face_edge_only')))
                                     for p in source['peers'][:16]]
                     if name=='temporal' and contact.get('neighbours'):
+                        from .sparse_vtt_review import neighbour_status
                         result[field][name]['neighbours'] = [
-                            dict(reason=code(n.get('reason')), own=obs(n.get('own_observation')),
+                            dict(availability=code(neighbour_status(n)), reason=code(n.get('reason')), own=obs(n.get('own_observation')),
                                  rival=obs(n.get('rival_observation')),
                                  **numbers(n, ('cue','gap_seconds','threshold','candidates','own_score','rival_score','credible_rival')))
                             for n in contact['neighbours'][:2]]
@@ -284,6 +285,9 @@ def decision(row, payload, expected, *, body):
         if isinstance(core := proof.get('small_core'),dict):
             result['small_core'] = dict(scores=[v for v in core.get('scores',[])[:2] if numeric(v)],
                 **numbers(core, ('continuous','face_conflict','attachments')))
+        if isinstance(sparse := proof.get('sparse_review'), dict):
+            from .sparse_vtt_review import export as export_sparse
+            result['sparse_review'] = export_sparse(sparse)
         if isinstance(link := proof.get('endpoint_review'), dict):
             result['endpoint_review'] = dict(endpoints=[obs(i) for i in link['endpoints'][:2]],
                                              scores=[v for v in link['scores'][:2] if numeric(v)])

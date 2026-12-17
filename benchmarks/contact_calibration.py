@@ -49,12 +49,18 @@ def review(path, labels=None, controls=2):
                     owners[row['id']] = owner
                 else:
                     taken.add((row['scene'],row['cue'],groups.get(owner,owner)))
+        from stash_ai.recognition.sparse_vtt_review import neighbour_status
+        neighbours, diagnostics = Counter(), Counter()
         items = []
         bins = defaultdict(list)
         for row in samples(archive):
             decision = row.get('decision') or {}
             if decision.get('reason') not in ('unconfirmed_contact_face','contact_face_attachment'):
                 continue
+            if decision.get('reason') == 'unconfirmed_contact_face':
+                diagnostics[decision.get('sparse_review', {}).get('reason', 'not_recorded')] += 1
+                for n in decision.get('contact_confirmation', {}).get('temporal', {}).get('neighbours', []):
+                    neighbours[n.get('availability') or neighbour_status(n)] += 1
             owner = owners.get(row.get('face'))
             check = decision.get('contact_confirmation', {})
             if decision['reason']=='contact_face_attachment':
@@ -74,7 +80,10 @@ def review(path, labels=None, controls=2):
     for bucket in bins.values():
         for item in sorted(bucket,key=lambda r:sha256(r['observation'].encode()).digest())[:controls]:
             item['sampled']=True
-    return dict(counts=dict(Counter(r['priority'] for r in items)), reviewed=dict(Counter(labels.values())),
+    return dict(neighbours=dict(neighbours), sparse_review=dict(diagnostics),
+                priority_neighbour_only=sum((r.get('trial') or {}).get('blockers') == ['independent_neighbour']
+                                   and r['priority'] == 'first' for r in items),
+                counts=dict(Counter(r['priority'] for r in items)), reviewed=dict(Counter(labels.values())),
                 observations=sorted(items,key=lambda r:(['first','review','dispute','unmeasured','control','attached'].index(
                     r['priority']),not r.get('sampled'),r['scene'],r['cue'])))
 
