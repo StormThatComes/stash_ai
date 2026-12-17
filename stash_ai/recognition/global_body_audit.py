@@ -70,3 +70,45 @@ def compare(db, config, scope, namespace, scans):
         if item['outcome']=='merge' and previous['status']=='recorded' and not previous['truncated']:
             item['same_group_applied'] = tuple(sorted(item['people'])) in before
     return dict(last_reconciliation=previous, current_compact_plan=current)
+
+
+def changes(audit, groups, body, hybrid, splits=()):
+    """Compare exact sets, never promote a blocked parent or infer missing edges."""
+    from itertools import combinations
+    previous = audit.get('last_reconciliation', {})
+    current = audit.get('current_compact_plan', {})
+    if previous.get('status') != 'recorded' or previous.get('truncated') or current.get('truncated'):
+        return dict(status='incomplete_history', reviews=[])
+    reviews = []
+    for plan in current.get('components', []):
+        people = sorted(plan['people'])
+        if plan['outcome'] != 'merge' or plan.get('same_group_applied') or len(people) < 2:
+            continue
+        members = set(people)
+        prior = [p for p in previous['components'] if members.intersection(p['people'])]
+        exact = [p for p in prior if set(p['people']) == members]
+        reasons = set(plan['blockers'])
+        if not members <= groups.keys() or len({groups.get(p) for p in people}) != 1:
+            reasons.add('mixed_or_unknown_group')
+        if members.intersection(splits):
+            reasons.add('split_member')
+        supported = missing = 0
+        for pair in combinations(people, 2):
+            proof = body.get(pair)
+            if not proof or proof.get('blockers') is None:
+                reasons.add('unmeasured_body_pair')
+            elif proof['blockers']:
+                reasons.update(proof['blockers'])
+            else:
+                supported += 1
+            guards = hybrid.get(pair, {}).get('blockers', ())
+            if 'face_contradiction' in guards:
+                reasons.add('face_contradiction')
+            if 'missing_original_core_evidence' in guards:
+                missing += 1
+        reviews.append(dict(people=people, previous_orders=[p['order'] for p in prior],
+            change='decision_changed' if exact else 'membership_changed' if prior else 'new_component',
+            supported_pairs=supported, required_pairs=len(people)*(len(people)-1)//2,
+            missing_hybrid_pairs=missing, blockers=sorted(reasons),
+            status='blocked' if reasons else 'review_sources' if missing else 'review_only'))
+    return dict(status='compared', reviews=reviews)

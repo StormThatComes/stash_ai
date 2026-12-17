@@ -36,6 +36,11 @@ def original_body(db, config, face, owner):
 
 def equivalent(db, identifier, owner, scope, namespace, expected, admission):
     """Resolve an inactive original only through a unique identical physical sample."""
+    return resolve(db, identifier, owner, scope, namespace, expected, admission)[0]
+
+
+def resolve(db, identifier, owner, scope, namespace, expected, admission):
+    """Report the first failed condition without broadening the production query."""
     from .reference_roles import strict_sql
     from .shared_person_evidence import expression
     rows = db.execute(f"""SELECT o.id,o.scan,o.cue,o.seconds,o.geometry,o.quality,o.dimensions,o.embedding,
@@ -54,11 +59,57 @@ def equivalent(db, identifier, owner, scope, namespace, expected, admission):
           AND prior.scope=? AND prior.namespace=? AND prior.status='complete'
           AND s.status='complete' AND {predicate()} LIMIT 2""",
         (expected, identifier, owner, scope, namespace)).fetchall()
-    if len(rows) == 1:
-        row = rows[0]
-        if (row['person']==owner and row['authority'] and row['admitted']
-                and row['rejected'] is None and row['embedding']):
-            return row
+    if not rows:
+        return None, 'no_exact_match'
+    if len(rows) != 1:
+        return None, 'ambiguous_match'
+    row = rows[0]
+    failure = ('different_owner' if row['person'] != owner else
+               'face_rejected' if row['rejected'] is not None else
+               'not_strict' if not row['authority'] else
+               'not_admitted' if not row['admitted'] else
+               'embedding_missing' if not row['embedding'] else None)
+    return (None, failure) if failure else (row, 'matched')
+
+
+def _mismatch(db, identifier, owner):
+    # Compare one current cue in SQLite. Never return pixels, embeddings or paths.
+    checks = [('original_owner', '(m.person IS NULL OR m.person=?)'),
+              ('original_rejected', 'old.rejected IS NULL'),
+              ('original_incomplete', "prior.status='complete'"),
+              ('no_active_replacement', 's.id IS NOT NULL AND s.id<>prior.id'),
+              ('active_incomplete', "s.status='complete'"),
+              ('input_changed', 's.input_sha=prior.input_sha'),
+              ('cue_missing', 'o.id IS NOT NULL')]
+    checks.extend((field+'_changed', f'o.{field}=old.{field}')
+                  for field in ('seconds', 'source', 'rect', 'geometry', 'dimensions', 'embedding'))
+    # Longest matching prefix across candidates. A single candidate must pass
+    # every condition, even if several detections share a cue.
+    cases = ' '.join(f'WHEN NOT COALESCE(({expr}),0) THEN {i}'
+                     for i, (_, expr) in enumerate(checks))
+    depth = db.execute(f"""SELECT max(CASE {cases} ELSE {len(checks)} END)
+        FROM observations old JOIN scans prior ON prior.id=old.scan
+        LEFT JOIN members m ON m.observation=old.id
+        LEFT JOIN scans s ON s.scene=prior.scene AND s.scope=prior.scope
+            AND s.namespace=prior.namespace AND {predicate()}
+        LEFT JOIN observations o ON o.scan=s.id AND o.cue=old.cue
+        WHERE old.id=?""", (owner, identifier)).fetchone()[0]
+    return checks[depth][0] if depth is not None and depth < len(checks) else 'no_exact_match'
+
+
+def replacement(db, config, identifier, owner, scope, namespace, expected):
+    from .clustering import reference_admission
+    from .reference_compatibility import fallback_sql
+    from .scanning import scan_identity
+    admission = reference_admission(config.data['clustering'], scan_policy=scan_identity(config, namespace),
+                                    compatibility=fallback_sql(db, config, namespace))
+    row, reason = resolve(db, identifier, owner, scope, namespace, expected, admission)
+    if reason == 'no_exact_match':
+        return _mismatch(db, identifier, owner)
+    if row is not None:
+        if row['person_status'] != 'ready' or row['person_embedding'] is None:
+            return 'matched_projection_unavailable'
+    return reason
 
 
 def gap(db, expected, owner, identifier):
@@ -138,7 +189,11 @@ def review(db, config, scope, namespace, result, focus):
                 if len(gaps)>=512:
                     truncated=True
                     break
+                if obs(i) in gaps:
+                    continue
                 record = gap(db,expected,owner,i)
+                if record['reason'] == 'inactive_scan':
+                    record['replacement'] = replacement(db, config, i, owner, scope, namespace, expected)
                 gaps[obs(i)] = dict(record, owner=person(owner))
                 if record['scene'] is not None:
                     scenes.add(record['scene'])
@@ -161,5 +216,7 @@ def review(db, config, scope, namespace, result, focus):
         if all(profiles[o] is not None for o in owners):
             comparisons.append(dict(people=list(map(person,owners)),
                 modes=mode_review(*(profiles[o] for o in owners),settings)))
-    return dict(gaps=gaps, recovered_vetoes=restored, affected_scenes=sorted(scenes,key=int),
+    from collections import Counter
+    causes = Counter(g.get('replacement', g['reason']) for g in gaps.values())
+    return dict(gap_causes=dict(causes), gaps=gaps, recovered_vetoes=restored, affected_scenes=sorted(scenes,key=int),
                 mode_checks=comparisons, truncated=truncated)
