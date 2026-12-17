@@ -62,3 +62,40 @@ def test_only_single_auxiliary_and_no_other_veto(tmp_path, case):
             expected = select(archive, 'x')
             result = outcome(expected, 'x', dict(x=dict(owner=None), y=dict(owner='b')))
             assert result['veto_retained'] and result['peer_unchanged']
+
+
+def test_control_rebuild_compares_both_owners_outside_disputed_cue(tmp_path):
+    from tests.test_recognition_body_global import configured, scene, rebuild
+    from benchmarks.replay_body_exclusions import trial, key, obs, person
+    cfg = configured(tmp_path)
+    settings = cfg.data['sapiensid']
+    settings['global_matching'].update(match_threshold=.35, cohesion_threshold=.30, min_support=2)
+    settings['identities'].update(min_support=2, attach_min_support=2, match_threshold=.90, cohesion_threshold=.8)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        item, ids = scene(db, cfg, vectors=[[1,0]]*4 + [[.6,.8]]*4, times=[0,1,2,3,3,4,5,6])
+        db.execute("UPDATE body_observations SET quality=json_set(quality,'$.quality.query_only',json('true')) "
+                   "WHERE id=?", (ids[4],))
+        db.commit()
+        rebuild(state, [item], cfg, {item['scan']: []})
+        rows = [dict(id=obs(oid), scene='1', cue=3, kind='body', member=person(p), decision=dict(role=role))
+                for oid,p,role in db.execute('SELECT b.id,m.person,m.role FROM body_observations b '
+                                              'JOIN body_members m ON m.observation=b.id WHERE b.cue=3')]
+    path = tmp_path / 'collision.zip'
+    with ZipFile(path, 'w') as archive:
+        archive.writestr('goals.json', '{}')
+        archive.writestr('scenes.json', json.dumps([dict(scan=key('s',item['scan']))]))
+        archive.writestr('observations.jsonl', '\n'.join(map(json.dumps,rows)))
+        example = dict(scene='1', cue=3, bodies=[r['id'] for r in rows])
+        proof = dict(blockers=['person_copresence'], same_cue_examples=[example])
+        archive.writestr('pairs.jsonl', json.dumps(dict(people=[r['member'] for r in rows], body_global=proof)))
+    original = cfg.database.read_bytes()
+    result = trial(cfg, path, collision=obs(ids[4]))
+    assert cfg.database.read_bytes() == original and result['control']['changed'] == 0
+    assert result['collision']['peer_unchanged'] and result['collision']['veto_retained']
+    assert len(result['assignments']) == 2 and result['lost'] == 1
+    for item in result['assignments']:
+        votes = item['outside_cue']
+        assert len(votes) == 2 and all(v['support'] == 3 for v in votes)
+        assert max(votes, key=lambda v: v['mean'])['owner'] == item['owner']
+    assert not any(i in json.dumps(result) for i in ids)

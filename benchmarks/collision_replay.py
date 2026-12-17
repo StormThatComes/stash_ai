@@ -30,6 +30,41 @@ def select(archive, observation):
     return {oid: row['member'] for oid, row in records.items()}
 
 
+def independent_votes(db, oid, owners, config):
+    """Compare both claims to disjoint, same-scan anchor banks without the disputed cue."""
+    from stash_ai.recognition.body_identity import Scores, independent, vector
+    from stash_ai.recognition.body_numeric import pixel
+    from stash_ai.recognition.body_observations import contract
+    settings = config.data['sapiensid']['identities']
+    query = dict(db.execute('SELECT id,scan,cue,seconds,embedding,quality FROM body_observations '
+                            'WHERE id=? AND rejected IS NULL', (oid,)).fetchone())
+    query['_vector'] = vector(query)
+    scores = Scores(config)
+    result = []
+    for owner in owners:
+        rows = db.execute("""SELECT b.id,b.scan,b.cue,b.seconds,b.embedding,b.quality
+            FROM body_observations b JOIN body_members m ON m.observation=b.id
+            WHERE b.scan=? AND b.contract=? AND b.cue<>? AND m.person=?
+              AND b.embedding IS NOT NULL AND b.rejected IS NULL AND m.role='anchor'
+              AND m.status='accepted' AND json_extract(m.proof,'$.view_exclusion') IS NULL
+            ORDER BY b.cue,b.id LIMIT 129""", (query['scan'], contract(config), query['cue'], owner)).fetchall()
+        entry = dict(owner=person(owner))
+        result.append(entry)
+        if len(rows) > 128:
+            entry['status'] = 'budget'
+            continue
+        bank = independent([dict(r) for r in rows if not pixel(query) or pixel(r) != pixel(query)], settings)
+        entry['support'] = len(bank)
+        if len(bank) < settings['attach_min_support']:
+            entry['status'] = 'insufficient_support'
+            continue
+        for row in bank:
+            row['_vector'] = vector(row)
+        mean, minimum = scores.compare_query(query, bank)
+        entry.update(status='measured', mean=mean, minimum=minimum)
+    return result
+
+
 def validate(db, members, expected, observation, config):
     from stash_ai.recognition.body_global import report
     from stash_ai.recognition.view_diagnostics import overlap_examples
@@ -51,6 +86,8 @@ def validate(db, members, expected, observation, config):
     if not any(set(p['people']) == set(owners) and p['blockers'] == ['person_copresence']
                for p in result['pairs']):
         raise ValueError('The control no longer has the same isolated veto.')
+    for entry in evidence:
+        entry['outside_cue'] = independent_votes(db, members[entry['observation']]['id'], owners, config)
     return evidence
 
 
