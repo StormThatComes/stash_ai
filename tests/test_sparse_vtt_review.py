@@ -63,3 +63,28 @@ def test_neighbour_failures_are_distinct():
     assert neighbour_status(dict(candidates=1, rejected={'different_shot':1})) == 'different_shot'
     assert neighbour_status(dict(candidates=1, gap_seconds=8)) == 'long_gap'
     assert neighbour_status(dict(candidates=0)) == 'missing_neighbour'
+
+
+@pytest.mark.parametrize('cuts,continuity', [(set(), 'same_shot'), ({1}, 'different_shot')])
+def test_contact_replay_keeps_cuts_and_disputes_as_vetoes(cuts, continuity):
+    from benchmarks.replay_sparse_contacts import replay
+    rows = [body(i, j, 20, 'p') for j, i in enumerate('abc')]
+    d = dict(a=anchor(), c=anchor(), b=dict(reason='unconfirmed_contact_face', person=None))
+    check = dict(attachment_review=dict(calibration=dict(blockers=['independent_neighbour'])))
+    review(rows, d, {'b': check}, {'p': 'p'}, defaults(), cuts)
+    result = export(d['b']['sparse_review'])
+    assert result['continuity'] == continuity
+    assert result['required_margin'] == defaults()['ambiguity_margin']
+    items = [dict(id='face', kind='face', scene='s', cue=1, member='p'),
+             dict(id='b', kind='body', scene='s', cue=1, face='face',
+                  decision=dict(reason='unconfirmed_contact_face', sparse_review=result))]
+    items.extend(dict(id=oid, kind='body', member='p', scene='s', cue=cue, decision=anchor())
+                 for oid, cue in zip(result['witnesses'], (0, 2)))
+    def trial():
+        return replay(items, {}, set())['cases'][0]
+    assert trial()['outcome'] == ('blocked' if cuts else 'review_auxiliary')
+    result['rival'] = 1.1
+    assert 'competing_anchor' in trial()['blockers']
+    result['reason'] = 'disputed'
+    assert trial()['outcome'] == 'blocked'
+    assert d['b']['person'] is None

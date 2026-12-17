@@ -300,7 +300,8 @@ def test_process_exit_during_next_generation_keeps_previous_prefix(tmp_path,monk
         selected=selection(state,config)
         initial=grouping(state.connection)
     script='''
-import os,sys
+import faulthandler, os, sys
+faulthandler.dump_traceback_later(int(sys.argv[2]) - 5)
 from dataclasses import replace
 from stash_ai.recognition.config import load,plain
 from stash_ai.recognition.database import FaceDatabase
@@ -321,8 +322,14 @@ with FaceDatabase(config.database) as state:
     selected=[dict(scene=r['scene'],scan=r['id']) for r in state.connection.execute('SELECT id,scene FROM scans ORDER BY CAST(scene AS INTEGER)')]
     rebuild.rebuild_selected(state,selected,config)
 '''
-    child=subprocess.run([sys.executable,'-c',script,str(tmp_path/'face.yml')],capture_output=True,text=True,timeout=30)
-    assert child.returncode==23,child.stderr
+    # Allow for cold imports and three durable snapshot writes on Windows.
+    # Let pytest capture the child's stack directly if the replay stalls.
+    timeout = 90 if sys.platform == 'win32' else 30
+    child = subprocess.run(
+        [sys.executable, '-c', script, str(tmp_path/'face.yml'), str(timeout)],
+        timeout=timeout,
+    )
+    assert child.returncode == 23
     directory,_,_=files(config)
     assert len(list(directory.glob('replay-*.sqlite3')))==2
     with FaceDatabase(config.database) as state:
