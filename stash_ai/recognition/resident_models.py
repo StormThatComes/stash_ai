@@ -118,6 +118,17 @@ class Stage:
         else:self.pool.put(self.key,model,self.device)
 
 
+class PromptStage(Stage):
+    """Hold the lease through decoder cleanup. Failed predictors cannot be parked."""
+    @contextmanager
+    def frame(self, image):
+        if self.model is None:
+            pipeline_count('rf_prompt_sam_restores' if self.key in self.pool.parked
+                           else 'rf_prompt_sam_loads')
+        with self.borrow() as adapter, adapter.frame(image) as decoder:
+            yield decoder
+
+
 class BatchedPoseStage(Stage):
     """Expose the person batch limit without acquiring the pose model."""
     def __init__(self, key, loader, device, *, batch_size):
