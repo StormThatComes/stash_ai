@@ -37,12 +37,12 @@ def show(builder, rows):
     from tkinter import ttk
     from functools import partial
     if not rows:
-        builder.message.set('No shared cues between distinct members of this group.')
+        builder.message.set('No shared cues or ownership warnings in this group.')
         return
     window = tk.Toplevel(builder.window)
     window.title('Shared cues · double-click a sample for its masked preview')
-    ttk.Label(window,text='Inspect both samples before merging. Direct exclusions are marked.').pack(anchor='w')
-    fields = ('Scene','Cue','Seconds','Performer','Sample','Goal')
+    ttk.Label(window,text='Review samples before merging. Warnings never change your labels.').pack(anchor='w')
+    fields = ('Scene','Cue','Seconds','Performer','Sample','Goal','Review')
     table = ttk.Treeview(window,columns=fields,show='headings',selectmode='browse',height=16)
     scroll = ttk.Scrollbar(window,command=table.yview)
     table.configure(yscrollcommand=scroll.set)
@@ -51,9 +51,11 @@ def show(builder, rows):
     for name in fields:
         table.heading(name,text=name)
         table.column(name,width=100)
-    for index,(scene,cue,seconds,performer,kind,oid,excluded) in enumerate(rows):
+    table.column('Review',width=390)
+    table.tag_configure('review',background='#ffedbd',foreground='#342300')
+    for index,(scene,cue,seconds,performer,kind,oid,excluded,warning) in enumerate(rows):
         table.insert('', 'end', iid=str(index),values=(scene,cue,f'{seconds:.2f}',performer,kind,
-                                                     'Excluded' if excluded else ''))
+                     'Excluded' if excluded else '',warning),tags=() if excluded else ('review',))
     def preview(_event):
         if table.selection():
             oid = rows[int(table.selection()[0])][5]
