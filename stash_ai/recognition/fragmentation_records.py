@@ -220,6 +220,18 @@ def decision(row, payload, expected, *, body):
                     result[field][name] = comparison(item[name])
                     contact = item[name]
                     if name=='same_frame':
+                        from .contact_face_evidence import READABLE_VERSIONS
+                        if contact.get('version') in READABLE_VERSIONS:
+                            result[field][name]['version'] = contact['version']
+                        if isinstance(pair := item.get('input_comparison'),dict):
+                            result[field]['compared_body'] = obs(item.get('compared_body'))
+                            result[field]['input_comparison'] = dict(status=code(pair.get('status')),
+                                **{view:numbers(pair[view],('linked','inferred'))
+                                   for view in ('full','masked') if view in pair})
+                        for field_name in ('evidence_gap','link_source','measurement_stage'):
+                            if value := code(contact.get(field_name)):
+                                result[field][name][field_name] = value
+                        result[field].update(numbers(item, ('linked_score','inferred_score')))
                         from .contact_review import signals
                         result[field]['signals'] = signals(item)
                         result[field][name]['upper_checks'] = {
