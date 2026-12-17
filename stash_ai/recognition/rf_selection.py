@@ -91,7 +91,16 @@ class Decoder:
             revised = correction.correct(i, variants[0], assessments[0], assess, positive, negative, record)
             if revised is not None:
                 variant, check = revised
-                return [variant], [check], count + 1
+                options, checks = [variant], [check]
+                original = assessments[0]
+                if original[3] is None and len(state.indices) > 1:
+                    # Only offer the very same RF query, with its own validation
+                    # and cleanup edits. Never replay a SAM cut on the original.
+                    joints = correction.xy[i, correction.valid[i]]
+                    if not (inside(check[1], joints) & ~inside(original[1], joints)).any():
+                        options.append(variants[0])
+                        checks.append((*original[:4], dict(original[4], rf_original_fallback=True)))
+                return options, checks, count + 1
         if target is not None and not conflict and all(a[3] for a in assessments):
             from .rf_mask_lifecycle import alternative
             state.trace[index].setdefault('first_rejection', assessments[0][3])
