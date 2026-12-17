@@ -192,6 +192,22 @@ def comparison(record):
     return result
 
 
+def frozen_review(record):
+    if record.get('replay') != 'after_redirect':
+        return {}
+    result = dict(replay='after_redirect')
+    pair = record.get('frozen_pair')
+    if isinstance(pair, dict):
+        projected = dict(first_blocker=code(pair.get('first_blocker')),
+                         **numbers(pair, ('attempts', 'score', 'threshold', 'minimum', 'mean')))
+        for name, token in (('owners', person), ('mapped', person), ('witnesses', obs)):
+            values = pair.get(name)
+            if isinstance(values, (list, tuple)) and len(values) == 2:
+                projected[name] = [token(v) for v in values]
+        result['frozen_pair'] = projected
+    return result
+
+
 def decision(row, payload, expected, *, body):
     if not row['status']:
         return None
@@ -307,7 +323,7 @@ def decision(row, payload, expected, *, body):
         if isinstance(payload.get('final_view_review'), list):
             result['final_view_review'] = [dict(reason=code(r.get('reason')),
                 component=key('v', r.get('component')), mapped=person(r.get('mapped')),
-                current=person(r.get('current')), **numbers(r, ('size', 'simulated')))
+                current=person(r.get('current')), **frozen_review(r), **numbers(r, ('size', 'simulated')))
                 for r in payload['final_view_review'][:8] if isinstance(r, dict)]
         result['reference_role'] = code(payload.get('reference_role'))
         selected = payload.get('reference_selected')

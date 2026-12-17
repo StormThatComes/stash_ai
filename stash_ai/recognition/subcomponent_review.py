@@ -37,6 +37,11 @@ class Review:
         for p in people:
             entry = dict(reason=reason, simulated=simulated, component=decision['component_context'],
                          size=len(people), mapped=self.before.get(p))
+            if decision.get('replay') == 'after_redirect':
+                entry['replay'] = 'after_redirect'
+                pair = decision.get('frozen_pair')
+                if pair:
+                    entry['frozen_pair'] = dict(pair, mapped=[self.before.get(k) for k in pair['owners']])
             if reason=='applied' or reason.startswith('recheck_'):
                 self.records[p].insert(0,entry)
                 del self.records[p][8:]

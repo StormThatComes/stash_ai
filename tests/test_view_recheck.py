@@ -12,9 +12,11 @@ from stash_ai.recognition.clustering import cluster_scene
 
 class Audit:
     def __init__(self):
+        self.plans = {}
         self.reasons = []
 
     def note(self, plan, reason):
+        self.plans[reason] = plan
         self.reasons.append(reason)
 
 
@@ -59,3 +61,25 @@ def test_canonical_recheck_requires_each_original_witness(tmp_path, case):
         else:
             assert not result
             assert 'recheck_' + case in audit.reasons
+
+            if case == 'missing_frozen_pair':
+                plan = audit.plans['recheck_missing_frozen_pair']
+                assert plan['replay'] == 'after_redirect'
+                pair = plan['frozen_pair']
+                assert set(pair['owners']) == {b, c}
+                assert len(pair['witnesses']) == 2 and pair['attempts'] >= 1
+                assert pair['first_blocker'] and pair['score'] < pair['threshold']
+
+
+def test_frozen_provenance_is_bounded_and_opaque():
+    import json
+    from stash_ai.recognition.fragmentation_records import frozen_review, person, obs
+    pair = dict(owners=['private-a', 'private-b'], mapped=['private-c', None],
+                witnesses=['private-1', 'private-2'], attempts=3, first_blocker='view_threshold',
+                vectors=['sensitive'])
+    assert not frozen_review(dict(frozen_pair=pair))
+    result = frozen_review(dict(replay='after_redirect', frozen_pair=pair))['frozen_pair']
+    assert result['mapped'] == [person('private-c'), None]
+    assert result['witnesses'][1] == obs('private-2')
+    assert result['attempts'] == 3 and result['first_blocker'] == 'view_threshold'
+    assert 'private' not in json.dumps(result) and 'vectors' not in result
