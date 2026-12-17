@@ -11,11 +11,11 @@ def _compare(payload):
 
 
 def _ordered_compare(left, right, left_votes=None, right_votes=None, adjustment=None):
-    from .body_numeric import domain_adjusted_score, vote_count
+    from .body_numeric import Reduction, domain_adjusted_score, vote_count
     from stash_ai.runtime.cancellation import current as cancellation
     token = cancellation()
     penalty, left_domains, right_domains = adjustment or (0., None, None)
-    total, minimum = 0., float('inf')
+    total, minimum, indices = 0., float('inf'), None
     for i, first in enumerate(left):
         if token is not None:
             token.check()
@@ -29,9 +29,10 @@ def _ordered_compare(left, right, left_votes=None, right_votes=None, adjustment=
                 score = domain_adjusted_score(score, left_domains[i], right_domains[j], penalty)
             if vote and (right_votes is None or right_votes[j]):
                 total += score
-            minimum = min(minimum, score)
+            if score < minimum:
+                minimum, indices = score, (i, j)
     count = vote_count(left, left_votes) * vote_count(right, right_votes)
-    return (total/count, minimum) if count else (-1., -1.)
+    return Reduction(total/count, minimum, indices) if count else (-1., -1.)
 
 
 def comparisons(evidence, requests):

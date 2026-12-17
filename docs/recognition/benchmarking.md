@@ -502,3 +502,18 @@ python -m benchmarks.replay_body_exclusions report.zip --config facial_recogniti
 The source opens read-only. Allow temporary space for two SQLite snapshots. The command rebuilds a no-omission control and each variant on fresh copies. It rejects stale anchor owners. Use `--by-shot` to expand each selection to the same owner, scan and shot. Omit anchor flags to replay the marked exclusions, or use `--only` for one exclusion.
 
 Check `control.changed` first. The remaining deltas use that control as the baseline. Review switches independently. Dropping an excluded sample does not establish that its new owner is correct.
+
+### Comparing scene reads and workers
+
+Use the same retained snapshot for each combination. For example, run
+`python -m benchmarks.benchmark_recognition_retained --config facial_recognition.yml --all-scenes --workers 1 2 4 --read-batches 64 256 --repeats 3`.
+The default batch remains 64. Compare cold and cached trials separately.
+The summary reports median elapsed time and sampled process peak RSS. The top-level
+`identical_semantics` compares outputs across the entire matrix. Worker wall
+intervals overlap each other and coordinator reads. Never add those totals to
+estimate elapsed time. The coordinator's wall minus thread CPU includes both
+scheduling and I/O.
+
+Detailed body reports retain the first minimum's two indices during ordered
+reduction, including veto-only witnesses. Only the numeric positions are cached.
+The report resolves them against the current ordered bank before redaction.
