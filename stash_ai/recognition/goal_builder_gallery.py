@@ -18,6 +18,8 @@ class Gallery(ttk.Frame):
         self.scene_worker = Worker('solver-scene-groups')
         self.group_scene = None
         self.scene_ids = []
+        self.scene_performers = {}
+        self.in_sets = set()
         self.cast_ranges = []
         self.worker = Worker('solver-portraits')
         self.zoom_worker = Worker('solver-sample-preview')
@@ -50,9 +52,9 @@ class Gallery(ttk.Frame):
         self.title.pack(side='left')
         body = ttk.Frame(self)
         body.pack(fill='both', expand=True)
-        self.groups_box = ttk.LabelFrame(body, text='Scenes')
+        self.groups_box = ttk.LabelFrame(body, text='Scenes · in sets')
         self.scene_labels = tk.Variable(self, value=())
-        self.groups_list = tk.Listbox(self.groups_box, width=11, exportselection=False, listvariable=self.scene_labels)
+        self.groups_list = tk.Listbox(self.groups_box, width=16, exportselection=False, listvariable=self.scene_labels)
         self.groups_list.grid(row=0, column=0, sticky='nsew')
         self.groups_box.rowconfigure(0, weight=1)
         scroll = ttk.Scrollbar(self.groups_box, command=self.groups_list.yview)
@@ -65,6 +67,8 @@ class Gallery(ttk.Frame):
         self.cast_button.grid(row=1, column=0, columnspan=2)
         self.tiles = ttk.Frame(body)
         self.tiles.pack(side='left', fill='both', expand=True)
+        ttk.Style(self).map('SolverSample.Toolbutton', background=[('selected', '#cce6ff')],
+                            foreground=[('selected', '#0a416f')])
         for col in range(3):
             self.tiles.columnconfigure(col, weight=1, uniform='gallery')
         for row in range(4):
@@ -100,7 +104,21 @@ class Gallery(ttk.Frame):
         self.filters = search, scene
         self.reload_groups()
 
-    def browse(self, performer, observations=(), *, scene=None):
+    def inspect_observation(self, observation):
+        def reveal(location):
+            performer, scene, sample, offset = location
+            self.browse(performer, [sample], scene='', preferred_scene=scene, offset=offset)
+
+        def unavailable(error):
+            self.status(str(error))
+            if self.grouped.get() and not self.scene_ids:
+                self.reload_groups()
+
+        # Supersede any scene list still loading, including the one started by Open draft.
+        self.scene_worker.request(partial(self.catalogue.locate_sample, observation, grouped=self.grouped.get()),
+                                  reveal, unavailable)
+
+    def browse(self, performer, observations=(), *, scene=None, preferred_scene=None, offset=0):
         if scene is not None:
             self.search.set('')
             self.scene.set(scene)
@@ -113,13 +131,14 @@ class Gallery(ttk.Frame):
         else:
             self.mask_button.pack_forget()
         self.event_generate('<<SolverPerformerSelection>>')
-        self.reload_groups()
+        self.reload_groups(preferred_scene=preferred_scene, offset=offset)
 
-    def reload_groups(self):
-        previous = self.group_scene
+    def reload_groups(self, *, preferred_scene=None, offset=0):
+        previous = preferred_scene or self.group_scene
         self.scene_worker.invalidate()
         self.group_scene = None
         self.scene_ids = []
+        self.scene_performers = {}
         self.scene_labels.set(())
         self.sync_cast()
         if self.grouped.get():
@@ -127,31 +146,33 @@ class Gallery(ttk.Frame):
             self.load(0)
             self.range.configure(text='Loading scenes…')
             search, scene = self.filters
-            self.scene_worker.request(partial(self.catalogue.scenes, search, scene, self.performer),
-                                      partial(self.show_groups, previous), self.failed)
+            self.scene_worker.request(partial(self.catalogue.scene_performers, search, scene, self.performer),
+                                      partial(self.show_groups, previous, offset), self.failed)
         else:
             self.groups_box.pack_forget()
-            self.load(0)
+            self.load(offset)
 
-    def show_groups(self, previous, scenes):
+    def show_groups(self, previous, offset, scenes):
         if not scenes:
             self.range.configure(text='No matching scenes')
             return
-        self.scene_ids = scenes
+        self.scene_performers = scenes
+        self.scene_ids = list(scenes)
         self.update_scene_labels()
-        index = scenes.index(previous) if previous in scenes else 0
+        index = self.scene_ids.index(previous) if previous in scenes else 0
         self.groups_list.selection_set(index)
         self.groups_list.see(index)
-        self.select_group()
+        self.select_group(offset=offset if previous in scenes else 0)
 
-    def select_group(self, _event=None):
+    def select_group(self, _event=None, *, offset=0):
         selection = self.groups_list.curselection()
         if selection:
             scene = self.scene_ids[selection[0]]
             if scene != self.group_scene:
+                self.scene_worker.invalidate()
                 self.group_scene = scene
                 self.sync_cast()
-                self.load(0)
+                self.load(offset)
 
     def set_cast_ranges(self, ranges):
         if ranges != self.cast_ranges:
@@ -166,7 +187,12 @@ class Gallery(ttk.Frame):
         return index < len(self.cast_ranges) and self.cast_ranges[index][0] <= scene_id
 
     def update_scene_labels(self):
-        self.scene_labels.set(tuple(f'✓ {scene}' if self.cast_complete(scene) else scene for scene in self.scene_ids))
+        labels = []
+        for scene, performers in self.scene_performers.items():
+            marker = '✓ ' if self.cast_complete(scene) else ''
+            assigned = sum(pid in self.in_sets for pid in performers)
+            labels.append(f'{marker}{scene} · {assigned}/{len(performers)}')
+        self.scene_labels.set(tuple(labels))
 
     def sync_cast(self):
         self.cast_checked.set(self.group_scene is not None and self.cast_complete(self.group_scene))
@@ -224,8 +250,8 @@ class Gallery(ttk.Frame):
             self.photos.append((value, photo))
             if photo is None:
                 caption += '\nNo retained image'
-            tile = ttk.Checkbutton(self.tiles, text=caption,
-                                   variable=value, image=photo, compound='top', style='Toolbutton',
+            tile = ttk.Checkbutton(self.tiles, text=caption, variable=value, image=photo, compound='top',
+                                   style='SolverSample.Toolbutton' if self.performer else 'Toolbutton',
                                    command=partial(self.toggle, key, value))
             if not self.performer:
                 self.portrait_tiles[key] = tile, caption
@@ -235,8 +261,11 @@ class Gallery(ttk.Frame):
             for event in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
                 tile.bind(event, self.wheel)
 
-    def set_memberships(self, memberships):
+    def set_memberships(self, memberships, in_sets):
         self.memberships = memberships
+        if self.in_sets != in_sets:
+            self.in_sets = in_sets
+            self.update_scene_labels()
         for performer in self.portrait_tiles:
             self.mark_portrait(performer)
 
