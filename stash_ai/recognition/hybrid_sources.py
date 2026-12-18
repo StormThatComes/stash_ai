@@ -103,6 +103,21 @@ def resolve(db, identifier, owner, scope, namespace, expected, admission, *, dia
     return (None, failure) if failure else (row, 'matched')
 
 
+def alias_guard(db, identifier, owner, scope, namespace, expected):
+    """An exact active original can veto through a verified alias, never train."""
+    from .final_body_pass import checked_root
+    from .shared_person_evidence import expression
+    row = db.execute(f'''SELECT o.id,o.dimensions,o.embedding,m.person,
+             e.status AS person_status,{expression('embedding')} AS person_embedding
+        FROM observations o JOIN scans s ON s.id=o.scan JOIN members m ON m.observation=o.id
+        LEFT JOIN person_evidence e ON e.observation=o.id AND e.contract=?
+        WHERE o.id=? AND o.rejected IS NULL AND o.embedding IS NOT NULL AND m.person<>?
+        AND s.scope=? AND s.namespace=? AND s.status='complete' AND {predicate()}''',
+        (expected, identifier, owner, scope, namespace)).fetchone()
+    if row and checked_root(db, row['person'], scope, namespace) == owner:
+        return row
+
+
 def _mismatch(db, identifier, owner):
     # Compare one current cue in SQLite. Never return pixels, embeddings or paths.
     checks = [('original_owner', '(m.person IS NULL OR m.person=?)'),
@@ -206,7 +221,7 @@ def review(db, config, scope, namespace, result, focus):
     expected = contract(config)
     gaps, restored, profiles, comparisons, scenes = {}, {}, {}, [], set()
     budget = min(512, config.data['sapiensid']['execution']['reference_bytes']//131072)
-    truncated = False
+    gaps_truncated = modes_truncated = False
     for p in result['pairs']:
         owners = (p['left'],p['right'])
         if not focus.keys() & set(owners):
@@ -218,7 +233,7 @@ def review(db, config, scope, namespace, result, focus):
                 restored[obs(i)] = person(owner)
             for i in missing:
                 if len(gaps)>=512:
-                    truncated=True
+                    gaps_truncated=True
                     break
                 if obs(i) in gaps:
                     continue
@@ -235,7 +250,7 @@ def review(db, config, scope, namespace, result, focus):
         if not {'unsupported_body_mode','incomplete_body_mode_coverage'}.intersection(p['blockers']):
             continue
         if len(comparisons)>=64:
-            truncated=True
+            modes_truncated=True
             continue
         for owner in owners:
             if owner in profiles:
@@ -243,7 +258,7 @@ def review(db, config, scope, namespace, result, focus):
             limit = min(budget,64)
             rows = list(islice(_rows(db,config,scope,namespace,[owner]),limit+1))
             if len(rows)>limit:
-                truncated=True
+                modes_truncated=True
                 profiles[owner]=None
             else:
                 profiles[owner]=modes(rows,settings)
@@ -254,4 +269,5 @@ def review(db, config, scope, namespace, result, focus):
     from collections import Counter
     causes = Counter(g.get('replacement', g['reason']) for g in gaps.values())
     return dict(gap_causes=dict(causes), gaps=gaps, recovered_vetoes=restored, affected_scenes=sorted(scenes,key=int),
-                mode_checks=comparisons, truncated=truncated)
+                mode_checks=comparisons, gap_examples_truncated=gaps_truncated,
+                mode_checks_truncated=modes_truncated, truncated=gaps_truncated or modes_truncated)

@@ -92,6 +92,9 @@ def retain(db,config,scope,namespace,identities):
             if rebound:
                 from .hybrid_sources import equivalent
                 row = equivalent(db, identifier, identity.person, scope, namespace, expected, admission)
+            if row is None and rebound:
+                from .hybrid_sources import alias_guard
+                row = alias_guard(db, identifier, identity.person, scope, namespace, expected)
             if row is None:
                 missing.append(identifier)
                 if identifier in ids:face_missing.append(identifier)

@@ -252,7 +252,8 @@ def reconcile(database,selected,config):
     from .replay_intervention import allow
     decisions = result['decisions'] if config.data['sapiensid']['global_matching']['enabled'] and allow('global_body_merge') else ()
     applied = {}
-    for decision in decisions:
+    from .final_body_pass import after_changes
+    for decision in after_changes(db, config, scope, namespace, selection, decisions, applied, result):
         if decision['outcome']!='merge':continue
         people=decision['people'];scenes=_scenes(db,people)
         if not scenes<=selection:
