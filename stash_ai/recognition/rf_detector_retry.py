@@ -65,6 +65,8 @@ def retry(workflow, image, bounds, original):
     if (not pair or len(bounds) > 1 or len(original[3]) >= 2
             or image.width * image.height * workflow.settings['rf_max_instances'] > 32 * 1024**2):
         return original
+    from . import detection_phases as phases
+    phases.rf_trial(image, pair)
     boxes, scores = zip(*pair)
     allowance = budget(image, workflow.settings)
     state = getattr(image, '_rf_state', None)

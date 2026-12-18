@@ -73,6 +73,11 @@ def search(workflow, image, ref, report, *, eligible=None, reserve=0):
         options = pairs(pool, ref, angle)
         candidate = max((p for p in options if eligible is None or eligible(p)),
                         key=lambda p: p.rank, default=None)
+        from . import detection_phases as phases
+        if phases.active(image) is not None:
+            phases.rf_pool(image, angle, pool,
+                           {p.query for p in candidate.proposals} if candidate else set(),
+                           description=f'pair rank={candidate.rank:.3f}' if candidate else 'no eligible pair')
         report['views'].append(dict(angle=angle, count=len(pool),
                                     rank=candidate.rank if candidate else None))
         if candidate and (best is None or candidate.rank > best.rank):

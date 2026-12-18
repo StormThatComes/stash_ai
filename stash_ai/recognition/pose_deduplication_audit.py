@@ -31,6 +31,12 @@ def publish(image, report):
         reports.append(report)
 
 
+def selected_retry(image, prediction):
+    """Use the accepted trial for final P indices, retaining earlier phases separately."""
+    if len(prediction) == 5 and active(image) and 'audit' in prediction[4]:
+        _CURRENT.get()[1][:] = [prediction[4]['audit']]
+
+
 def draw_removed(image, report):
     if report is None:
         return
@@ -71,6 +77,8 @@ def append_explanations(image, report):
         text = f"D{row['detector_index']} {status} | core quality={row['quality_score']:.3f}"
         if 'detector_score' in row:
             text += f" | detector score={row['detector_score']:.3f}"
+        if 'segmentation_score' in row:
+            text += f" | segmentation score={row['segmentation_score']:.3f}"
         lines.append(text)
     for attempt in report.get('collision_recovery', ()):
         status = 'accepted' if attempt.get('accepted') else attempt.get('reason', 'rejected')

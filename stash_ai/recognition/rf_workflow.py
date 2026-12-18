@@ -203,6 +203,13 @@ class Workflow:
                     from .rf_limb_guard import verify
                     rows = [verify(self, image, bounds, row)
                             for (image, bounds), row in zip(window, rows, strict=True)]
+                for (image, _), row in zip(window, rows, strict=True):
+                    if len(row) > 3 and row[3] and ('rf_recovered_score' in row[3][0]
+                            or row[3][0].get('rf_limb_check', {}).get('result') == 'recovered'):
+                        from .pose_deduplication_audit import selected_retry
+                        selected_retry(image, row)
+                    if phases.active(image) is not None:
+                        phases.rf_result(image, row)
                 results.extend(rows)
             window.clear()
 
@@ -311,6 +318,9 @@ class Frame:
             return pool, instances.separate(matches), margins
 
         self.pool, self.matches, self.margins = match(None)
+        if phases.active(image) is not None:
+            phases.rf_pool(image, self.seg_angle, self.pool, {p.query for p in self.matches.values()},
+                           description='initial assignment')
         contact = [
             i
             for i, box in enumerate(self.bounds)

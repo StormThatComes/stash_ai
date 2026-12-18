@@ -284,7 +284,8 @@ class SapiensIDFaces(YuNetDetector):
                 raise ValueError('Unexpected PMPose deduplication selection metadata.')
             if 'audit' in deduplication:
                 for row, score in zip(deduplication['audit']['detections'], scores):
-                    row['detector_score'] = float(score)
+                    score_key = 'segmentation_score' if recovered and not adaptive else 'detector_score'
+                    row[score_key] = float(score)
             bounds, scores = [bounds[i] for i in kept], [scores[i] for i in kept]
         if (points.shape != (len(bounds),17,2) or confidences.shape != (len(bounds),17)
                 or any(not np.isfinite(a).all() for a in (points,confidences))

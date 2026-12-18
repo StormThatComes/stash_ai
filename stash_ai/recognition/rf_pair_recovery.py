@@ -86,6 +86,8 @@ def recover(workflow, image, bounds, original):
         pool = state.pool
     elif allowance.remaining >= 3 and allowance.admit('rf_pair_search'):
         pool = extract(workflow, image, None)
+        from . import detection_phases as phases
+        phases.rf_pool(image, 0, pool, {p.query for p in pool}, description='pair search')
     else:
         return original
     ref = rotation.reference(pool, settings)

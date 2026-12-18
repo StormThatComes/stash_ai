@@ -70,8 +70,15 @@ class Decoder:
     def select(self, i, assess, positive, negative, record):
         from .instance_mask_candidates import select_instances
 
+        from . import detection_phases as phases
         state = self.state
         index = state.indices[i]
+        self.review_instance = None
+        capture = phases.active(getattr(state, 'image', None))
+        if capture is not None and not capture.samples_only:
+            def review(query, variant, reason):
+                phases.rf_candidate(state.image, i, query, variant[0], variant[1], reason)
+            self.review_instance = review
         target = state.matches.get(index)
         local = getattr(state,'local_rois',{})
         self.others = [] if index in local else [v for k,v in state.matches.items() if k!=index and k not in local]
@@ -89,6 +96,8 @@ class Decoder:
         s = state.settings
         conflict = record.pop('rf_retry_conflict', False)
         correction = getattr(state, 'negative_mask', None)
+        if capture is not None and (correction is None or conflict):
+            phases.rf_skip(state.image, i, 'retry conflict' if conflict else 'disabled')
         if correction is not None and not conflict:
             revised = correction.correct(i, variants[0], assessments[0], assess, positive, negative, record)
             if revised is not None:
