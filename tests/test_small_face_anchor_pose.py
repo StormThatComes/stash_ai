@@ -81,6 +81,7 @@ def test_existing_config_demotes_only_small_oblique_face_to_auxiliary(tmp_path):
         assert all(r['status'] == 'accepted' for r in decisions)
         assert [r['cue'] for r in decisions if json.loads(r['payload'])['reason'] == 'auxiliary_identity'] == [3]
 
+
 def test_solver_identifies_only_the_pose_limits_blocking_each_face(tmp_path):
     from stash_ai.recognition.merge_solver_feedback import quality_feedback
     from stash_ai.recognition.merge_solver_domains import registry
@@ -100,3 +101,17 @@ def test_solver_identifies_only_the_pose_limits_blocking_each_face(tmp_path):
             'a': {small: .55}, 'b': {regular: .7, small: .7}, 'c': {regular: .7}}
     finally:
         db.close()
+
+
+@pytest.mark.parametrize('maximum,cap,active', [(.6, .5, True), (.6, None, False), (None, .5, False)])
+def test_solver_quality_probes_only_relax_enabled_pose_gates(tmp_path, maximum, cap, active):
+    from stash_ai.recognition.merge_solver import measured_options
+    from stash_ai.recognition.merge_solver_profiles import admission, relaxed_quality
+    config = setup(tmp_path, dict(max_anchor_pose_deviation=maximum, small_anchor_max_pose_deviation=cap))
+    small = 'clustering.small_anchor_max_pose_deviation'
+    with FaceDatabase(config.database) as state:
+        options = measured_options(state.connection, config, dict(namespace='ns', scope='scope', groups=[]))
+    assert (small in options) == active
+    assert (small in admission(config)) == active
+    feedback = dict(quality=[dict(patch={small: .55})])
+    assert relaxed_quality(config, feedback) == ({small: .55} if active else {})

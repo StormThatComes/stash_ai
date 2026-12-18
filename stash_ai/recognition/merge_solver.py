@@ -73,9 +73,11 @@ def measured_options(db, config, goals, proofs=None, *, hybrid=None, frozen_goal
     if restricted(config.data['clustering']):
         options['clustering.anchor_view_matching'] = [True]
     # Only retained quality gates; changed measurement contracts are rejected by replay.
-    for key in ('max_anchor_pose_deviation','min_anchor_visible_face_fraction',
+    for key in ('max_anchor_pose_deviation','small_anchor_max_pose_deviation','min_anchor_visible_face_fraction',
                 'min_auxiliary_visible_face_fraction','min_anchor_face_pixels','min_anchor_sharpness',
                 'min_auxiliary_face_pixels','min_auxiliary_sharpness'):
+        if key == 'small_anchor_max_pose_deviation' and config.data['clustering']['max_anchor_pose_deviation'] is None:
+            continue
         if key.endswith('_sharpness') and config.data['clustering'].get(key.split('_')[1]+'_sharpness_mode') == 'detail':
             continue
         current = config.data['clustering'][key]
