@@ -19,6 +19,8 @@ GATES.update({
     'body_anchor_quality':('sapiensid.identities.anchor_min_keypoints','sapiensid.identities.anchor_min_sharpness'),
     'body_anchor_pixels':('sapiensid.identities.anchor_min_person_pixels',),
     'body_anchor_pixels_missing':(),
+    'body_core_inconsistent': ('sapiensid.identities.match_threshold', 'sapiensid.identities.cohesion_threshold',
+                               'sapiensid.identities.min_appearance_distance'),
     'body_group_ambiguous':('sapiensid.identities.cohesion_threshold','sapiensid.identities.ambiguity_margin'),
     'ambiguous_or_insufficient_face_body_bank':tuple('sapiensid.identities.'+k for k in
         ('match_threshold','cohesion_threshold','ambiguity_margin','attach_min_support','min_appearance_distance')),

@@ -392,6 +392,20 @@ appearances of that owner do not dilute its score, and every competing owner
 still participates in ambiguity checks. On a local split, the largest physical
 overlap keeps the historical identity and performer; the oldest label wins a merge.
 
+A candidate may clear the mean match threshold while one pair only clears
+the cohesion threshold. After rival pruning and track separation, the scene
+planner checks such groups again before assigning origins or accepting weak
+attachments. Each candidate must meet the configured mean and minimum against
+other independent observations. A repeated crop or a similar appearance
+excluded by the configured distance cannot support its own source.
+
+Each round uses the same frozen votes for every candidate. Failed candidates
+receive `body_core_inconsistent`. The planner checks the survivors again and
+recounts support before publishing the core. A group whose every pair already
+clears both thresholds needs no extra scoring. Inspect `core_review` in the
+fragmentation export for the peer count, thresholds, measured scores when
+available and outcome of the extra check.
+
 Exact body pixel fingerprints include RGB bytes and crop dimensions. This changes
 the collection contract: the next run recollects the selected VTT body evidence.
 Compatible old grayscale banks remain competitors, but cannot supply new merges

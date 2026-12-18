@@ -7,7 +7,7 @@ from .independent_evidence import body_vote, unit
 from .person_anchor import body_gate
 
 
-def _distinct(row, bank, settings):
+def distinct_references(row, bank, settings):
     """A repeated crop cannot confirm itself, even when retained at another cue."""
     pixels = unit(body_vote(row))
     appearance = quality(row).get('appearance_hash')
@@ -15,9 +15,10 @@ def _distinct(row, bank, settings):
     for ref in bank:
         if ref['cue'] == row['cue'] or unit(body_vote(ref)) == pixels:
             continue
-        other = quality(ref).get('appearance_hash')
-        if distance and appearance and other and (int(appearance, 16) ^ int(other, 16)).bit_count() < distance:
-            continue
+        if distance and appearance:
+            other = quality(ref).get('appearance_hash')
+            if other and (int(appearance, 16) ^ int(other, 16)).bit_count() < distance:
+                continue
         yield ref
 
 
@@ -40,7 +41,7 @@ def _check(row, owner, frozen, guard, occupied, proof):
     ranking = frozen.rank(dict(row, _face_vector=None), guard)
     mean, minimum, _, bank, admissible, _ = next(entry for entry in ranking if entry[2] == owner)
     runner, rival = max(((entry[5], entry[2]) for entry in ranking if entry[2] != owner), default=(-1., None))
-    witnesses = independent(_distinct(row, bank, settings), settings)
+    witnesses = independent(distinct_references(row, bank, settings), settings)
     proof.update(score=mean, minimum=minimum, threshold=settings['match_threshold'],
                  cohesion_threshold=settings['cohesion_threshold'], required_margin=settings['ambiguity_margin'],
                  independent_support=len(witnesses), required_support=settings['attach_min_support'],
