@@ -11,13 +11,18 @@ highest body-only mean, the owner and nearest rival, and their margin.
 A missing rival has no margin. The audit excludes the same cue and duplicate
 pixels, applies the mixed-domain penalty and keeps the reference modes fixed.
 It does not replay face vetoes, mode admission or subsequent assignment.
-A change is a review signal only.
+A change can withhold an auxiliary frozen bank claim only when both margins
+exceed 0.05 and the alternate input is reproducible. It never flips the owner.
+Independently, bank scores below 0.075 with an unresolved partner or box
+overlap of at least 0.50 are withheld. Other observations at the cue survive.
+Inspect exposes the reason and the previous bank attempt.
 
-Alternate vectors live only inside the current run. The buffer takes at most
-one eighth of the reference budget up to 64 MiB. Entries require the original
-observation and embedding to match. Evicted, reused or unmeasurable crops can
-lack an owner comparison. Neither alternate vectors nor images enter the
-fragmentation report. A cached plan may show results of the original audit.
+Schema 19 stores the alternate VTT feature and a digest of its primary
+feature in a private child row (16 KiB plus 32 bytes before SQLite overhead).
+Deleting the observation removes the pair. Audit mode uses a new collection
+contract, requiring a fresh VTT scan. Missing pairs cannot trigger the
+disagreement rule. No alternate embedding or image enters the report.
+The optional run-local audit buffer alone cannot trigger abstention.
 
 Use a matching fragmentation archive and optional profile from the same run.
 

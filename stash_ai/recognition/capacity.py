@@ -25,6 +25,8 @@ def estimate(db,config,*,scenes=10000,cues=300,positive_fraction=.7,faces=2.,bod
         mask="COALESCE((SELECT length(mask) FROM body_quality_masks WHERE observation=o.id),0)" if kind=='bodies' and 'body_quality_masks' in tables else '0'
         fields=['COALESCE(length(o.embedding),0)',f'COALESCE({crop},0)',mask,
                 'length(CAST(o.geometry AS BLOB))+length(CAST(o.quality AS BLOB))']
+        if kind == 'bodies' and 'body_input_pairs' in tables:
+            fields[0] += '+COALESCE((SELECT length(alternate)+32 FROM body_input_pairs WHERE observation=o.id),0)'
         rows=[]
         for scan,_ in selected if table in tables else ():
             rows.extend(db.execute(f'SELECT {",".join(fields)} FROM {table} o WHERE scan=? ORDER BY cue,id LIMIT 1000',(scan,)))

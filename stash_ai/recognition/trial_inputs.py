@@ -27,6 +27,7 @@ def prepare(target, seed):
         if images is not None:
             images.publish('trial.sqlite', target)
     from .snapshot_vectors import projection
+    target.execute('CREATE TEMP VIEW body_input_pairs AS SELECT * FROM retained.body_input_pairs')
     for table in SHARED:
         target.execute(f'CREATE TEMP VIEW {table} AS '+projection(target,'retained',table))
     row = seed.execute("SELECT value FROM metadata WHERE key='replay-input-statistics'").fetchone()
@@ -47,7 +48,7 @@ def _copy_private(target):
         # Bulk copies retain row order and all mutable history, but no vectors
         # or images. A trial cannot write through the read-only evidence views.
         for table in TABLES:
-            if table in ('person_evidence', 'evidence_thumbnails', 'body_quality_masks', 'evidence_versions', 'evidence_fingerprints'):
+            if table in ('person_evidence', 'evidence_thumbnails', 'body_quality_masks', 'body_input_pairs', 'evidence_versions', 'evidence_fingerprints'):
                 continue
             columns = [r[1] for r in target.execute(f'PRAGMA table_info({table})')]
             minimal = dict(embedding='NULL', crop='NULL', geometry="'[]'", quality="'{}'", source="''", rect="'[]'")

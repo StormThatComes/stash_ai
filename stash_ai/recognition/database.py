@@ -13,7 +13,7 @@ import time
 import uuid
 
 APPLICATION_ID = 0x46524347  # FRCG; never accept a tagger or arbitrary database.
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 SCHEMA = '''
 CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE runs (id TEXT PRIMARY KEY, scope TEXT NOT NULL, selection TEXT NOT NULL,
@@ -151,6 +151,10 @@ SCHEMA_V17, TABLES_V17 = SCHEMA, TABLES
 from .retained_body_masks import SCHEMA as BODY_MASK_SCHEMA
 SCHEMA += BODY_MASK_SCHEMA
 TABLES += ('body_quality_masks',)
+SCHEMA_V18, TABLES_V18 = SCHEMA, TABLES
+from .paired_vtt import SCHEMA as PAIRED_INPUT_SCHEMA
+SCHEMA += PAIRED_INPUT_SCHEMA
+TABLES += ('body_input_pairs',)
 
 
 _HISTORICAL_SCHEMAS = {
@@ -171,6 +175,7 @@ _HISTORICAL_SCHEMAS = {
     15: (SCHEMA_V15, TABLES_V15),
     16: (SCHEMA_V16, TABLES_V16),
     17: (SCHEMA_V17, TABLES_V17),
+    18: (SCHEMA_V18, TABLES_V18),
 }
 
 
@@ -361,7 +366,9 @@ class FaceDatabase(AbstractContextManager):
                     for sql in (*alias_scene_index.STATEMENTS,*alias_scene_index.TRIGGERS.values()):
                         db.execute(sql)
                     alias_scene_index.populate(db)
-                db.execute(BODY_MASK_SCHEMA)
+                if version <= 17:
+                    db.execute(BODY_MASK_SCHEMA)
+                db.execute(PAIRED_INPUT_SCHEMA)
                 db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
                 db.commit()
             except BaseException:

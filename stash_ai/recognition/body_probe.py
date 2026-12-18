@@ -67,7 +67,7 @@ def prepare(mode, model, image, value, person, people, masks, metadata, resize, 
 
 
 def resolve(records):
-    """Compare self and other measured bodies in this cue. Never persist probe vectors."""
+    """Compare self and other measured bodies in this cue. Keep the alternate input out of public metadata."""
     for oid,meta,original,_ in records:
         vector = meta.pop('_probe',None)
         if vector is None:
@@ -77,6 +77,7 @@ def resolve(records):
         if proof['mode']=='audit':
             from .owner_probe import remember
             remember(oid, body_embedding(original), vector)
+            meta['_paired_input'] = vector.astype('<f4', copy=False).tobytes()
         score = float(vector @ body_embedding(original))
         rival = max((float(vector @ body_embedding(v)) for _,other,v,_ in records
                      if other is not meta and v is not None and '_body' in other),default=None)

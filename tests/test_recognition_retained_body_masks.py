@@ -111,6 +111,7 @@ def test_collection_stores_exact_quality_pixels_for_accepted_and_rejected_bodies
 def test_v17_readonly_preview_and_migration_preserve_old_observations(tmp_path):
     config, reader, _ = linked_fixture(tmp_path)
     with closing(sqlite3.connect(config.database)) as db, db:
+        db.execute('DROP TABLE body_input_pairs')
         db.execute('DROP TABLE body_quality_masks')
         db.execute('PRAGMA user_version=17')
     geometry = reader.preview('body', 'accepted-body')['geometry']
