@@ -53,6 +53,7 @@ def local_policy(config):
     inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config), 'three-head-points-v1',
               identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1', 'singleton-rival-proof-v3']
     inputs.append('committed-contact-rival-v1')
+    inputs.append('single-anchor-influence-v1')
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
@@ -727,6 +728,10 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                       if oid not in exclusions and d.get('view_exclusion')}
     if newly_excluded:
         return newly_excluded
+    from .anchor_influence import quarantine, REASON
+    held = quarantine(rows, decisions, frozen, exclusions)
+    if held:
+        return held
     for oid,proof in exclusions.items():
         decisions[oid]['view_exclusion'] = proof
     from .local_body_hints import observe
@@ -754,6 +759,12 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     attach_contact(rows, decisions, contact_checks, roots)
     if settings['anchor_min_person_pixels'] is not None:
         for row in rows:decisions[row['id']]['anchor_pixel_gate']=pixel_gate(row['quality'],settings)
+    for oid, proof in exclusions.items():
+        if proof.get('reason') == REASON:
+            d = decisions[oid]
+            d.pop('retry_when', None)
+            transition(d, person=None, status='withheld', role='auxiliary', reason=REASON)
+            d['view_exclusion'] = proof
     from .small_core_review import review as review_small
     review_small(rows, decisions, banks, scores, settings, graph, starts)
     from .sparse_vtt_review import review as sparse_diagnostics
