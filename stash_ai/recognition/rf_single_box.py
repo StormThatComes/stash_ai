@@ -123,6 +123,9 @@ def separated(refinement):
 
 def protect(refinement, quality):
     trace = refinement.get('rf_pose',{})
+    if refinement.get('rf_limb_check', {}).get('result') == 'unresolved':
+        quality.update(query_only=True, query_only_reason='rf_limb_conflict')
+        return
     if not trace.get('merged_signal'):
         return
     quality['merged_pose_risk'] = trace['merged_signal']

@@ -46,7 +46,7 @@ def check_recovered(records):
     # A missing shoulder or hip band on one side leaves the contact boundary
     # uncertain for both people, even if the two visible hips are distinct.
     for record in records:
-        core = set(record.get('support_indices', ()))
+        core = set(record.get('support_indices', record.get('rf_measured_core', ())))
         if not (core & {5, 6} and core & {11, 12}):
             for peer in records:
                 peer['rf_pose']['merged_signal'] = 'partial_pair_torso'

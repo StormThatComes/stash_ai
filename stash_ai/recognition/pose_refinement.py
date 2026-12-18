@@ -120,8 +120,11 @@ class RefinedPMPose:
             previous = context.get((scan, signature[0]-1))
             self.next_cue = context.get((scan, signature[0]+1))
         self.previous_cue = None
-        if recovery:
+        audit_pair = (len(bounds) == 2 and getattr(image, '_rf_state', None) is not None
+                      and (settings.get('rf_limb_guard') or settings.get('rf_single_box_risk')))
+        if recovery or audit_pair:
             valid, tests = prompt_recovery.eligible(points, scores, probabilities, bounds, settings)
+        if recovery:
             self.previous_cue = capture(image, bounds, points, valid)
             faces = prompt_recovery.assigned_faces(prompt_recovery.faces_for(image), bounds, points, valid)
             state = getattr(image, '_rf_state', None)
@@ -142,6 +145,9 @@ class RefinedPMPose:
                 distance = np.linalg.norm(points[i, indices, None] - foreign[None], axis=2).min(axis=1)
                 indices = indices[distance > max(2., .02 * math.hypot(box[2]-box[0], box[3]-box[1]))]
             minimum = settings['min_prompt_points']
+            if audit_pair and not recovery:
+                prompt_recovery.record_points(records[i], points[i], tests, i, cores[i], indices)
+                records[i]['rf_measured_core'] = [int(k) for k in indices if valid[i, k]]
             if recovery:
                 counts = {name: int((~passed[i, CORE]).sum()) for name, passed in tests.items()}
                 counts['near_peer'] = len(cores[i]) - len(indices)
