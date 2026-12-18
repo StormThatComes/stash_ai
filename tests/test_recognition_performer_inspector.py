@@ -269,11 +269,11 @@ def test_builder_groups_scenes_and_copies_cast_and_performer_exclusions(tmp_path
         gallery.grouped.set(True)
         gallery.reload_groups()
         wait(lambda: set(gallery.portrait_tiles) == {'900'})
-        assert gallery.groups_list.get(0, 'end') == ('1', '2', '3')
+        assert gallery.groups_list.get(0, 'end') == ('1 · 0/1', '2 · 0/1', '3 · 0/1')
         gallery.portrait_tiles['900'][0].invoke()
         gallery.cast_button.invoke()
         assert builder.plan.complete_cast_scenes == '1'
-        assert gallery.groups_list.get(0, 'end') == ('✓ 1', '2', '3')
+        assert gallery.groups_list.get(0, 'end') == ('✓ 1 · 0/1', '2 · 0/1', '3 · 0/1')
         assert gallery.groups_list.curselection() == (0,)
         gallery.groups_list.selection_clear(0, 'end')
         gallery.groups_list.selection_set(1)
@@ -283,6 +283,7 @@ def test_builder_groups_scenes_and_copies_cast_and_performer_exclusions(tmp_path
         gallery.portrait_tiles['901'][0].invoke()
         builder.edit(builder.merge)
         assert builder.plan.groups[0].members == ['900','901']
+        assert gallery.groups_list.get(0, 'end') == ('✓ 1 · 1/1', '2 · 1/1', '3 · 0/1')
         def accept_current_scene(title, prompt, *, initialvalue, parent):
             assert '900, 901' in prompt and initialvalue == '2'
             return initialvalue
@@ -292,11 +293,11 @@ def test_builder_groups_scenes_and_copies_cast_and_performer_exclusions(tmp_path
         monkeypatch.setattr(simpledialog, 'askstring', lambda *args, **kwargs: '1-3')
         builder.edit_cast_scenes()
         assert gallery.cast_checked.get()
-        assert gallery.groups_list.get(0, 'end') == ('✓ 1', '✓ 2', '✓ 3')
+        assert gallery.groups_list.get(0, 'end') == ('✓ 1 · 1/1', '✓ 2 · 1/1', '✓ 3 · 0/1')
         assert gallery.groups_list.curselection() == (1,)
         gallery.activate('901')
         wait(lambda: gallery.group_scene == '2' and len(gallery.tiles.winfo_children()) == 3)
-        assert gallery.groups_list.get(0, 'end') == ('✓ 2',)
+        assert gallery.groups_list.get(0, 'end') == ('✓ 2 · 1/1',)
         assert gallery.mask_button.winfo_manager() and not gallery.show_masks.get()
         gallery.tiles.winfo_children()[0].invoke()
         gallery.mask_button.invoke()
@@ -314,11 +315,11 @@ def test_builder_groups_scenes_and_copies_cast_and_performer_exclusions(tmp_path
         assert gallery.photos[0][0].get()
         assert ImageTk.getimage(gallery.photos[0][1]).getpixel((0, 0))[1] == 0
         gallery.cast_button.invoke()
-        assert gallery.groups_list.get(0, 'end') == ('2',)
+        assert gallery.groups_list.get(0, 'end') == ('2 · 1/1',)
         gallery.browse(None)
         wait(lambda: gallery.group_scene == '2' and set(gallery.portrait_tiles) == {'901'})
         assert not gallery.mask_button.winfo_manager()
-        assert gallery.groups_list.get(0, 'end') == ('✓ 1', '2', '✓ 3')
+        assert gallery.groups_list.get(0, 'end') == ('✓ 1 · 1/1', '2 · 1/1', '✓ 3 · 0/1')
         gallery.grouped.set(False)
         gallery.reload_groups()
         wait(lambda: len(gallery.portrait_tiles) == 3)
@@ -343,5 +344,91 @@ def test_builder_groups_scenes_and_copies_cast_and_performer_exclusions(tmp_path
         parsed = parser().parse_args(shlex.split(root.clipboard_get())[3:])
         assert parsed.complete_cast_scenes == [(1,1),(3,3)]
         assert parsed.exclude_performer_scene == [('900', '2'), ('902', '1')]
+    finally:
+        root.destroy()
+
+
+def test_builder_opens_label_owner_and_highlights_draft_warnings(tmp_path, monkeypatch):
+    import os
+    import time
+    import pytest
+    tk = pytest.importorskip('tkinter')
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        if os.environ.get('STASH_AI_DESKTOP_TEST'):
+            raise
+        pytest.skip('No graphical desktop')
+    from stash_ai.recognition.builder_labels import freeze
+    from stash_ai.recognition.goal_builder_plan import Group, Plan
+    from stash_ai.recognition.goal_builder_window import Catalogue, GoalBuilder, filedialog, messagebox
+    from tests.test_recognition_goal_builder import PAGE, add_second_scene_samples, masked_fixture
+    config, faces, bodies, people = masked_fixture(tmp_path)
+    extra = add_second_scene_samples(config, faces[0], people[0])
+    builder = GoalBuilder(root, Catalogue(config))
+    gallery, tree = builder.gallery, builder.tree
+    path = tmp_path / 'draft.json'
+    warnings = []
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_: str(path))
+    monkeypatch.setattr(messagebox, 'showwarning', lambda _, text, **kw: warnings.append(text))
+
+    def wait(predicate):
+        deadline = time.monotonic() + 8
+        while not predicate() and time.monotonic() < deadline:
+            root.update()
+            time.sleep(.01)
+        assert predicate(), builder.message.get()
+
+    try:
+        plan = Plan(groups=[Group(['901'], include=[bodies[0][1], 'missing-a'],
+                                  exclude=[extra[-1], 'missing-b'])], splits={'902': []})
+        plan.save(path, builder.catalogue.context, fingerprints=freeze(plan, builder.catalogue))
+        gallery.grouped.set(True)
+        builder.open_draft()
+        wait(lambda: gallery.group_scene == '1' and gallery.portrait_tiles)
+        assert len(warnings) == 1 and '2 labels' in warnings[0]
+        assert gallery.groups_list.get(0, 'end') == ('1 · 0/1', '2 · 1/2', '3 · 0/1')
+        builder.refresh()
+        assert 'review' in tree.item('g0-include-missing-a', 'tags')
+        assert 'review' in tree.item('g0-exclude-missing-b', 'tags')
+        assert tree.item('g0-exclude-missing-b', 'text') == '! Exclude missing-b'
+        target = 'g0-exclude-' + extra[-1]
+        assert 'review' not in tree.item(target, 'tags')
+
+        # A real double click must leave the exclusion selected and open its owner outside the group.
+        root.update()
+        x, y, width, height = tree.bbox(target)
+        gallery.scene.set('1')
+        gallery.apply_filters()  # The pending list must not override a jump to scene 2.
+        for _ in range(2):
+            for event in ('<ButtonPress-1>', '<ButtonRelease-1>'):
+                tree.event_generate(event, x=x + width//2, y=y + height//2)
+        wait(lambda: gallery.group_scene == '2' and gallery.offset == PAGE and gallery.photos)
+        assert tree.selection() == (target,)
+        assert gallery.performer == '900' and gallery.groups_list.curselection() == (1,)
+        assert gallery.filters == ('', '')
+        assert gallery.groups_list.get(1) == '2 · 1/2'
+        assert list(gallery.selected_samples) == [extra[-1]] and gallery.photos[0][0].get()
+        assert builder.plan == plan
+
+        gallery.grouped.set(False)
+        gallery.reload_groups()
+        tree.selection_set('g0-include-' + bodies[0][1])
+        builder.inspect_goal(None)
+        wait(lambda: list(gallery.selected_samples) == [faces[1]] and gallery.photos)
+        assert gallery.photos[1][0].get()
+        tree.selection_set('g0-exclude-missing-b')
+        builder.inspect_goal(None)
+        wait(lambda: 'missing-b' in builder.message.get())
+        assert gallery.performer == '900' and list(gallery.selected_samples) == [faces[1]]
+        builder.edit(builder.remove)
+        assert builder.review_ids == {'missing-a'}
+        tree.selection_set('g0')
+        builder.edit(builder.remove)
+        assert not builder.review_ids
+        gallery.grouped.set(True)
+        gallery.reload_groups()
+        wait(lambda: gallery.group_scene == '1')
+        assert gallery.groups_list.get(1) == '2 · 0/2'
     finally:
         root.destroy()

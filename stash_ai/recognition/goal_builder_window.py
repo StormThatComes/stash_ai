@@ -7,6 +7,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, simpledialog, ttk
 
+from .builder_labels import labels
 from .config import load
 from .goal_builder_catalogue import Catalogue, context as catalogue_context
 from .goal_builder_gallery import Gallery
@@ -18,6 +19,7 @@ class GoalBuilder:
     def __init__(self, window, catalogue):
         self.window, self.catalogue = window, catalogue
         self.plan = Plan()
+        self.review_ids = set()
         self.parser = command_parser()
         self.worker = Worker('solver-goal-validation')
         self.export_worker = Worker('solver-fragmentation-export')
@@ -26,7 +28,7 @@ class GoalBuilder:
         self.shell = tk.StringVar(window, 'PowerShell' if os.name == 'nt' else 'Bash')
         self.message = tk.StringVar(window)
         window.title('Solver goal builder')
-        window.geometry('1120x780')
+        window.geometry(f'{min(1280, window.winfo_screenwidth() - 32)}x780')
         bar = ttk.Frame(window, padding=4)
         bar.pack(fill='x')
         for label, action in [('Open draft…', self.open_draft), ('Save draft…', self.save),
@@ -67,6 +69,7 @@ class GoalBuilder:
         self.member_font = font.Font(root=window, font='TkDefaultFont')
         self.member_font.configure(weight='bold')
         self.tree.tag_configure('member', font=self.member_font)
+        self.tree.tag_configure('review', foreground='#b91c1c', background='#fee2e2')
         scroll = ttk.Scrollbar(tree_frame, command=self.tree.yview)
         scroll.pack(side='right', fill='y')
         self.tree.configure(yscrollcommand=scroll.set)
@@ -251,6 +254,8 @@ class GoalBuilder:
             self.gallery.browse(goal, scene='')
         elif kind == 'members':
             self.gallery.browse(value, scene='')
+        elif kind in ('include', 'exclude'):
+            self.gallery.inspect_observation(value)
 
     def highlight_selection(self, event=None):
         # Keep the destination group selected while marking the source portraits of a move.
@@ -281,6 +286,8 @@ class GoalBuilder:
         memberships = {}
         self.member_rows = {}
         self.highlighted = set()
+        if self.review_ids:
+            self.review_ids.intersection_update(labels(self.plan))
         def node(parent, key, text, data, *, member=None, group=None):
             tags = ()
             if member is not None:
@@ -288,6 +295,9 @@ class GoalBuilder:
                 self.member_rows[member] = key, text
                 text = '✓ ' + text
                 tags = ('member',)
+            elif data[1] in ('include', 'exclude') and data[2] in self.review_ids:
+                text = '! ' + text
+                tags = ('review',)
             self.tree.insert(parent, 'end', iid=key, text=text, open=True, tags=tags)
             self.nodes[key] = data
         for index, group in enumerate(self.plan.groups):
@@ -298,12 +308,13 @@ class GoalBuilder:
                 for item in getattr(group, kind):
                     node(key, f'{key}-{kind}-{item}', f'{prefix} {item}', (group, kind, item),
                          member=item if kind == 'members' else None, group=f'Merge {index+1}')
+        in_sets = set(memberships)
         for performer, examples in self.plan.splits.items():
             key = 's'+performer
             node('', key, 'Split performer '+performer, (performer, None, None), member=performer, group='Split')
             for oid in examples:
                 node(key, f'{key}-{oid}', 'Different person · '+oid, (performer, 'examples', oid))
-        self.gallery.set_memberships(memberships)
+        self.gallery.set_memberships(memberships, in_sets)
         self.highlight_selection()
         selected = self.member_rows[reveal][0] if reveal in self.member_rows else next(iter(old), None)
         if selected and self.tree.exists(selected):
@@ -403,6 +414,7 @@ class GoalBuilder:
                 plan = Plan.read(path, self.catalogue.context, rebind=rebind)
                 if self.discard():
                     self.plan = plan
+                    self.review_ids = set(review)
                     self.saved = deepcopy(plan)
                     self.gallery.selected_people.clear()
                     self.gallery.browse(None)

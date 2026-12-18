@@ -269,6 +269,9 @@ def test_scene_groups_follow_portrait_and_sample_eligibility(tmp_path):
     assert catalogue.scenes() == ['1','2','3']
     assert catalogue.scenes(search='900') == catalogue.scenes(performer='900') == ['1','2']
     assert catalogue.scenes(scene='2') == ['2']
+    for filters in ({}, {'search': '900'}, {'performer': '901'}, {'scene': '2'}):
+        assert sorted(catalogue.scene_performers(**filters)['2']) == ['900', '901']
+    assert catalogue.scene_performers()['1'] == ['900']  # Three face/body pairs, one portrait.
     assert {p[0] for p in catalogue.portraits(scene='2')[0]} == {'900','901'}
     assert [s[0] for s in catalogue.samples('900', scene='2')[0]] == ['another-face']
     with FaceDatabase(config.database) as state:
@@ -277,6 +280,40 @@ def test_scene_groups_follow_portrait_and_sample_eligibility(tmp_path):
         state.connection.commit()
     assert catalogue.scenes() == catalogue.scenes(performer='900') == ['1']
     assert catalogue.scenes(search='901') == []
+
+
+def add_second_scene_samples(config, face, person):
+    ids = [f'extra-{i}' for i in range(PAGE + 1)]
+    with FaceDatabase(config.database) as state, state.connection as db:
+        db.execute("UPDATE scans SET total=?,cursor=? WHERE scene='2'", (len(ids), len(ids)))
+        db.executemany("""INSERT INTO observations SELECT ?,s.id,?,?,o.source,o.rect,o.geometry,
+                          o.quality,o.rejected,o.dimensions,o.embedding,o.crop FROM observations o,scans s
+                          WHERE o.id=? AND s.scene='2'""",
+                       [(oid, cue, float(cue), face) for cue, oid in enumerate(ids)])
+        db.executemany('INSERT INTO members VALUES (?,?)', [(oid, person) for oid in ids])
+    return ids
+
+
+def test_plan_label_locates_the_actual_physical_tile_and_page(tmp_path):
+    config, faces, bodies, people = linked_fixture(tmp_path)
+    extra = add_second_scene_samples(config, faces[0], people[0])
+    catalogue = Catalogue(config)
+    before = config.database.read_bytes()
+    assert catalogue.locate_sample(bodies[0][1], grouped=True) == ('900', '1', faces[1], 0)
+    assert catalogue.locate_sample(bodies[1][1], grouped=False) == ('901', '2', bodies[1][1], 0)
+    assert catalogue.locate_sample(extra[PAGE-1], grouped=False) == ('900', '2', extra[PAGE-1], PAGE)
+    assert catalogue.locate_sample(extra[PAGE-1], grouped=True) == ('900', '2', extra[PAGE-1], 0)
+    assert catalogue.locate_sample(extra[-1], grouped=True) == ('900', '2', extra[-1], PAGE)
+    assert config.database.read_bytes() == before
+
+    with FaceDatabase(config.database) as state, state.connection as db:
+        db.execute('UPDATE body_members SET person=? WHERE observation=?', (people[2], bodies[0][1]))
+        db.execute("UPDATE body_members SET status='withheld' WHERE observation=?", (bodies[2][1],))
+        db.execute("UPDATE scans SET policy_sha='old' WHERE scene='2'")
+    assert catalogue.locate_sample(bodies[0][1], grouped=True) == ('902', '1', bodies[0][1], 0)
+    for oid in ('missing', bodies[2][1], extra[-1]):
+        with pytest.raises(ValueError, match='current performer'):
+            catalogue.locate_sample(oid, grouped=True)
 
 
 def test_excluded_scenes_belong_to_groups_across_edits_and_drafts(tmp_path):

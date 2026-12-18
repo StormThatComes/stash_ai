@@ -11,13 +11,14 @@ from .identity_inspection import _image
 from .identity_report import _select
 from .inspection_overlays import _json, paste_body_mask
 from .inspection_policy import selection
-from .inspection_runtime import open_readonly, check_cancelled
+from .inspection_runtime import cached, open_readonly, check_cancelled
 from .merge_goals import resolve as resolve_goals
 from .merge_observation_exclusions import resolve as resolve_labels
 from .models import namespace
 from .performer_splits import freeze as freeze_splits
 
 PAGE = 12
+SAMPLE_ORDER = 'length(scene),scene,cue,kind,id'
 
 
 def context(config, scope):
@@ -40,8 +41,9 @@ class Catalogue:
                 scope = scopes[0][0]
         self.context = context(config, scope)
         self.scope = scope
+        self.selector = self.ns, scope
 
-    def _members(self, db, *, scene=None, person=None, physical=False):
+    def _members(self, db, *, scene=None, person=None, physical=False, owners_only=False):
         parts, params = [], []
         kinds = [('face', 'observations', 'members')]
         if observation_contract(db, self.config) is not None:
@@ -63,6 +65,9 @@ class Catalogue:
                     where.append('NOT EXISTS (SELECT 1 FROM observations f JOIN members fm ON fm.observation=f.id '
                                  'WHERE f.id=o.face AND f.scan=o.scan AND f.cue=o.cue AND fm.person=m.person)')
             columns = f"m.person,o.id,o.scan,s.scene,o.cue,o.seconds,'{kind}' AS kind,(o.crop IS NOT NULL) AS has_crop"
+            if owners_only:
+                # Deduplicate before joining people. A linked pair has the same owner.
+                columns = 'DISTINCT s.scene,m.person'
             parts.append(f'SELECT {columns} FROM {table} o JOIN scans s ON s.id=o.scan '
                          f'JOIN {members} m ON m.observation=o.id WHERE ' + ' AND '.join(where))
         return ' UNION ALL '.join(parts), params
@@ -76,26 +81,33 @@ class Catalogue:
             params.append('%' + search + '%')
         return sql, params
 
-    def scenes(self, search='', scene='', performer=None):
-        """Read only scene IDs. Load portraits/crops separately for the selected group."""
+    @cached
+    def _scene_owners(self, scene):
+        """One metadata query per catalogue revision, shared by portrait and sample views."""
         with closing(open_readonly(self.config.database)) as db:
-            if performer:
+            members, args = self._members(db, scene=scene, owners_only=True)
+            owners, owner_args = self._performers('')
+            sql = ('SELECT DISTINCT sample.scene,owner.performer FROM (' + members + ') sample '
+                   'CROSS JOIN (' + owners + ') owner ON owner.id=sample.person '
+                   'ORDER BY length(sample.scene),sample.scene')
+            groups = {}
+            for sid, owner in db.execute(sql, (*args, *owner_args)):
+                groups.setdefault(sid, []).append(owner)
+            return groups
+
+    def scene_performers(self, search='', scene='', performer=None):
+        """Filters narrow the list of scenes, but the count always covers the whole scene."""
+        groups = self._scene_owners(scene)
+        if performer:
+            with closing(open_readonly(self.config.database)) as db:
                 _, person = _select(db, self.ns, None, performer, self.scope)
-                members, args = self._members(db, scene=scene, person=person['id'], physical=True)
-                sql = 'SELECT DISTINCT scene FROM (' + members + ')'
-            else:
-                owners, owner_args = self._performers(search)
-                members, member_args = self._members(db, physical=True)
-                sql = 'SELECT s.scene FROM scans s WHERE s.scope=? AND s.namespace=?'
-                args = [self.scope, self.ns]
-                if scene:
-                    sql += ' AND s.scene=?'
-                    args.append(scene)
-                # Seek members of each scan and stop on the first visible owner.
-                sql += (' AND EXISTS (SELECT 1 FROM (' + members + ') sample JOIN (' + owners +
-                        ') owner ON owner.id=sample.person WHERE sample.scan=s.id)')
-                args.extend((*member_args, *owner_args))
-            return [r[0] for r in db.execute(sql + ' ORDER BY length(scene),scene', args)]
+            return {sid: ids for sid, ids in groups.items() if person['performer'] in ids}
+        if search:
+            return {sid: ids for sid, ids in groups.items() if any(search in pid for pid in ids)}
+        return groups
+
+    def scenes(self, search='', scene='', performer=None):
+        return list(self.scene_performers(search, scene, performer))
 
     def portraits(self, search='', scene='', offset=0):
         with closing(open_readonly(self.config.database)) as db:
@@ -179,11 +191,37 @@ class Catalogue:
             return image, False
         return fallback, False
 
+    def locate_sample(self, observation, *, grouped):
+        """Resolve the actual owner, visible physical tile and page of a plan label."""
+        with closing(open_readonly(self.config.database)) as db:
+            members, args = self._members(db)
+            owners, owner_args = self._performers('')
+            rows = db.execute('SELECT sample.*,owner.performer FROM (' + members + ') sample '
+                              'JOIN (' + owners + ') owner ON owner.id=sample.person WHERE sample.id=?',
+                              (*args, *owner_args, observation)).fetchall()
+            if len(rows) != 1:
+                raise ValueError(f'No unique current performer for observation {observation}.')
+            row = rows[0]
+            if row['kind'] == 'body':
+                face = db.execute('SELECT f.id FROM body_observations b JOIN observations f '
+                                  'ON f.id=b.face AND f.scan=b.scan AND f.cue=b.cue '
+                                  'JOIN members fm ON fm.observation=f.id WHERE b.id=? AND fm.person=?',
+                                  (observation, row['person'])).fetchone()
+                if face:
+                    observation = face[0]
+            members, args = self._members(db, person=row['person'], scene=row['scene'] if grouped else '',
+                                          physical=True)
+            position = db.execute(f'SELECT pos FROM (SELECT id,row_number() OVER (ORDER BY {SAMPLE_ORDER})-1 '
+                                  'AS pos FROM (' + members + ')) WHERE id=?', (*args, observation)).fetchone()
+            if position is None:
+                raise ValueError('Observation changed while navigating. Refresh the gallery.')
+            return row['performer'], row['scene'], observation, position[0] // PAGE * PAGE
+
     def samples(self, performer, scene='', offset=0, *, masks=False):
         with closing(open_readonly(self.config.database)) as db:
             _, person = _select(db, self.ns, None, performer, self.scope)
             members, args = self._members(db, person=person['id'], scene=scene, physical=True)
-            rows = list(db.execute('SELECT * FROM ('+members+') ORDER BY length(scene),scene,cue,kind,id LIMIT ? OFFSET ?',
+            rows = list(db.execute(f'SELECT * FROM ({members}) ORDER BY {SAMPLE_ORDER} LIMIT ? OFFSET ?',
                                    (*args, PAGE+1, offset)))
             cards = []
             contract = observation_contract(db, self.config)

@@ -58,11 +58,13 @@ The gallery lists performers with at least one current solver sample in the acti
 
 Enable **Group by scene** to browse the left gallery one scene at a time. Select a scene to see its performers, then open a portrait to see that performer's samples in the selected scene. Selections carry across scenes. Turning grouping off returns to the flat gallery.
 
+In **Scenes · in sets**, a row such as **32 · 3/5** means that three of the five distinct performers with current samples in scene 32 belong to a `--performer-set`. The count updates as you edit groups and covers the whole scene even when you filter by performer or open a portrait. A split goal alone does not count as a set. The **✓** marker still indicates a manual **Complete cast** declaration.
+
 Select or open one portrait and choose **Exclude performer from scene…**. Accept the scene ID from the gallery or enter another ID. The builder creates a single-performer set when needed. If the performer already belongs to a merge group, the dialog names the whole group that will be excluded. You can also select a group in the plan and choose **Exclude group from scene…**.
 
 Each excluded scene appears under its group and adds one `--exclude-performer-scene` flag. For example, excluding group `900,901` from scene `3` produces `--performer-set 900,901 --exclude-performer-scene 900:3`. The scene stays in the replay for other performers. The group needs positive evidence in another scene. To undo an exclusion, select its **Excluded from scene** row and click **Remove selected item**.
 
-To tell the solver that the current cast of a scene is complete, tick **Complete cast** for that scene or use **Complete cast scenes…** in the plan to enter IDs and inclusive ranges such as `32,51-55,65`. The **Scenes** list shows a check mark before each declared scene ID (for example **✓ 32**). Browsing a group alone does not declare its cast complete. The builder keeps the declaration in the draft and exports it as `--complete-cast-scenes` alongside your merge or split goals. Copying validates the declared scenes against the current compatible scans, including complete scans with an empty cast. [Complete cast evaluation](solver-report.md)
+To tell the solver that the current cast of a scene is complete, tick **Complete cast** for that scene or use **Complete cast scenes…** in the plan to enter IDs and inclusive ranges such as `32,51-55,65`. Assigning all performers to sets does not automatically declare a cast complete. The builder keeps the declaration in the draft and exports it as `--complete-cast-scenes` alongside your merge or split goals. Copying validates the declared scenes against the current compatible scans, including complete scans with an empty cast. [Complete cast evaluation](solver-report.md)
 
 Choose **Split performer** for a mixed identity. Double-click its portrait to browse samples in scene and cue order. Select one sample per different person and click **Add split examples**, or leave the split without examples. A face and its linked, accepted body are one sample. Double-click a sample to enlarge its retained image. See the [split criteria](#split-a-performer-containing-different-people) below.
 
@@ -70,11 +72,13 @@ Enable **Show body masks** above the samples to highlight the selected person's 
 
 **Solver builder…** in Inspect Scene and Inspect Performer transfers the selected performers and observations. To label an observation, select its destination merge group and choose **Include in group** or **Exclude from group**. A single-performer group can hold these labels. **Add pair to solver** in Compare performers creates a merge group for the displayed pair. Related inspector windows share the editor for their database, YAML and scope.
 
+Double-click an **Include** or **Exclude** row in the plan to open the observation's current performer and select its tile on the correct page. This also works when the performer belongs to a different group or the tile combines a face and body. If the builder cannot identify a unique current performer, it keeps your view open and displays a message.
+
 **Settings…** controls the trial and resource budgets, goal-first screening, checkpoint/resume, report path and full or diff YAML export. **Save draft…** stores the editable goals and settings in a JSON file for the current catalogue. You can save a split while still picking its examples. **Copy command** checks the goals against retained evidence and copies the command for PowerShell or Bash. Run it from the repository directory when ready.
 
 When you reopen a draft after a rescan, the builder can move an **Include** or **Exclude** label to a new ID only if the sample and any linked counterpart have a unique, exact pixel match in the same scene and cue. If pixels are missing or duplicated, the builder checks the original IDs and their link within the saved scan. For example, an accepted body may have a linked face that failed quality checks and has no retained crop.
 
-Older drafts may lack fingerprints for those samples. Reopen the draft while the original scan is current and save it again to record the links. If a label still needs review, the builder keeps the original ID. Check that observation before copying the command.
+Older drafts may lack fingerprints for those samples. Reopen the draft while the original scan is current and save it again to record the links. If a label still needs review, the builder keeps the original ID and marks each affected row in red with an exclamation mark. Check those observations before copying the command.
 
 Choose **Export fragmentation…** to review your merge groups against retained run decisions before running the solver. The [text-only ZIP](reports.md#review-builder-groups-against-recognition-runs) includes the current plan, even if you have unsaved edits. With no merge or split goals the button reads **Export latest run…** and exports the last retained rebuild without labels.
 
