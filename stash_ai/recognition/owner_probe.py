@@ -127,10 +127,11 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
         except ResourceLimit:
             unavailable = 'comparison_budget'
 
+    original_bank = frozen
     if frozen and sum('_owner_probe' in row for row in rows) > 1:
         frozen = _prepared_bank(frozen)
     for row in rows:
-        value = row.pop('_owner_probe', None)
+        value = row.get('_owner_probe')
         if value is not None:
             decisions[row['id']]['owner_probe'] = (challenge(_prepared_row(row), value, frozen) if frozen
                 and domain(row) in ('full','masked') else dict(status=unavailable))
@@ -140,6 +141,11 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
             if probe.get('mode') == 'audit':
                 reason = 'vector_unavailable' if probe.get('extra_calls') else 'input_unavailable'
                 decisions[row['id']]['owner_probe'] = dict(status=reason)
+
+    from .paired_body_banks import disputed
+    disputed(rows, decisions, original_bank)
+    for row in rows:
+        row.pop('_owner_probe', None)
 
 
 def export(proof):

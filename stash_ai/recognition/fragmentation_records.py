@@ -346,6 +346,9 @@ def decision(row, payload, expected, *, body):
         if isinstance(split := proof.get('track_split'), dict):
             result['track_split'] = dict(reason=code(split.get('reason')),
                 **numbers(split, ('tracks', 'supported', 'untracked', 'between')))
+        if isinstance(proof.get('paired_banks'), dict):
+            from .paired_body_banks import export as export_paired
+            result['paired_banks'] = export_paired(proof['paired_banks'])
         if isinstance(proof.get('owner_probe'), dict):
             from .owner_probe import export
             result['owner_probe'] = export(proof['owner_probe'])
@@ -514,6 +517,8 @@ def negative_mask(geometry):
     if isinstance(joint := record.get('rf_joint_check'), dict):
         report['joint_check'] = dict(result=code(joint.get('result')),
                                      **numbers(joint, ('overlap_pixels', 'peer_preserved')))
+    else:
+        report['joint_check'] = dict(result='not_recorded')
     return dict(report, source=source, result=outcome, rf_reason=code(check.get('rf_reason')),
                 scores=[v if numeric(v) else None for v in scores] if paired else None,
                 final=choice, final_reason=code(record.get('reason')),
