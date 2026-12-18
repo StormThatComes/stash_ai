@@ -21,6 +21,7 @@ class GoalBuilder:
         self.parser = command_parser()
         self.worker = Worker('solver-goal-validation')
         self.export_worker = Worker('solver-fragmentation-export')
+        self.group_worker = Worker('solver-view-alternatives')
         self.saved = deepcopy(self.plan)
         self.shell = tk.StringVar(window, 'PowerShell' if os.name == 'nt' else 'Bash')
         self.message = tk.StringVar(window)
@@ -29,7 +30,7 @@ class GoalBuilder:
         bar = ttk.Frame(window, padding=4)
         bar.pack(fill='x')
         for label, action in [('Open draft…', self.open_draft), ('Save draft…', self.save),
-                              ('Settings…', self.settings)]:
+                              ('Settings…', self.settings), ('VTT groups…', self.preview_groups)]:
             ttk.Button(bar, text=label, command=action).pack(side='left', padx=2)
         self.export_button = ttk.Button(bar, text='Export fragmentation…', command=self.export_review)
         self.export_button.pack(side='left', padx=2)
@@ -102,6 +103,7 @@ class GoalBuilder:
         self.gallery.poll()
         self.worker.poll()
         self.export_worker.poll()
+        self.group_worker.poll()
         self.timer = self.window.after(50, self.poll)
 
     def close(self):
@@ -115,6 +117,7 @@ class GoalBuilder:
             self.gallery.close()
             self.worker.close()
             self.export_worker.close()
+            self.group_worker.close()
 
     def discard(self):
         return self.plan == self.saved or messagebox.askyesno('Solver draft', 'Discard unsaved goal changes?',
@@ -338,6 +341,19 @@ class GoalBuilder:
 
     def export_caption(self):
         return 'Export fragmentation…' if self.plan.groups or self.plan.splits else 'Export latest run…'
+
+    def preview_groups(self):
+        from .view_group_preview import preview, show
+        selected = frozenset(map(str, self.portraits()))
+        if not selected:
+            self.message.set('Select a performer portrait to review competing groups.')
+            return
+        self.message.set('Checking complete view groups and all competing identities…')
+        def ready(rows):
+            self.message.set(f'Found {len(rows)} VTT alternatives for review.')
+            show(self, rows)
+        self.group_worker.request(partial(preview, self.catalogue, selected), ready,
+                                  lambda error: self.message.set(str(error)))
 
     def export_review(self):
         from .fragmentation_review import export
