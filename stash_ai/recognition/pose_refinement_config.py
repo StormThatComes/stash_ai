@@ -48,6 +48,7 @@ NEGATIVE_CHOICES = dict(backend=('sam_pose2seg',), mode=('adaptive', 'rejected')
 
 RF_DEFAULTS = dict(
     **NEGATIVE_DEFAULTS,
+    rf_detector_retry_score=0.0,
     rf_single_box_risk=False,
     rf_recover_pair=False,
     rf_seg_rotation_retry=False,
@@ -146,6 +147,8 @@ def contract(settings, *, generic=False):
             active.pop('rf_recover_pair', None)
         if not active.get('rf_single_box_risk'):
             active.pop('rf_single_box_risk', None)
+        if not active.get('rf_detector_retry_score'):
+            active.pop('rf_detector_retry_score', None)
         if settings['rf_keypoint_check']:
             from .rf_keypoints import SHA256
             active['rf_keypoint_weights'] = SHA256

@@ -290,6 +290,9 @@ pose:
     rf_single_box_risk: false
     # Flag large continuous mask regions far from measured joints when only one person was detected.
     # Unresolved cases stay query-only. Also guard weak torso evidence after pair recovery.
+    rf_detector_retry_score: 0.0
+    # Keep weaker RF-DETR-XL boxes for one local contact trial if fewer than two people were
+    # confirmed. Use 0.45 with a primary score of 0.55. Zero disables the trial.
     max_retry_jobs_per_cue: 16
     # Shared maximum person jobs for contact recovery, SAM decoder retries and masked second passes (1-1024).
     max_retry_jobs_per_scene: 4096

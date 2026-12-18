@@ -23,8 +23,11 @@ def detector(config):
         from .rtmo_registry import contract as rtmo_contract
         return ['rtmo-detection-v1',rtmo_contract(p),{k:p[k] for k in ('score_threshold','nms_threshold','max_people_per_frame')},config.data['models']['device']]
     reserve = p['backend'] == 'pmpose' and p['deduplication']['enabled']
+    from .rf_detector_retry import threshold
+    floor = threshold(p)
     return ['person-detector-contact-reserve-v3' if reserve else 'person-detector-v1',contract(model) if model!='yolo' else [p['sha256'] or POSE_SHA256,POSE_INFERENCE],
             dict({k:p[k] for k in ('score_threshold','nms_threshold','max_people_per_frame')},
+                 **({'rf_detector_retry_score': floor} if floor else {}),
                  **({'contact_max_iou':p['deduplication']['contact_max_iou']} if reserve else {})),
             p['backend']=='yolo',config.data['models']['device'],config.data['execution']['rfdetr_precision']]
 
