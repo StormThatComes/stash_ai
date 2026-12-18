@@ -106,7 +106,7 @@ def compatible_contracts(config):
     prior_retry = bool(retry and retry[0] == 'face-crop-kim-v8')
     for version in (VERSION, 'contact-head-ownership-v19'):
         with previous_version(version):
-            for old_probe in ((False, True) if audit else (False,)):
+            for old_probe in ((False, 'v2', True) if audit else (False,)):
                 if old_probe or version != VERSION:
                     current.append(contract(config, previous_probe=old_probe))
                 if prior_retry:
@@ -259,6 +259,8 @@ def save_records(db, config, records):
             'quality=excluded.quality,rejected=excluded.rejected,embedding=excluded.embedding,crop=excluded.crop',
             (identity,body['scan'],body['cue'],body['seconds'],body['contract'],body['face'],
              encoded(metadata['person']),encoded(public),body['rejected'],feature,put(db,crop,supported=cold)))
+        from .paired_vtt import save as save_pair
+        save_pair(db, identity, feature, metadata.get('_paired_input'))
         mask = metadata.get('_quality_mask')
         if mask is None:
             db.execute('DELETE FROM body_quality_masks WHERE observation=?', (identity,))
@@ -295,6 +297,8 @@ def copy_evidence(source,target,scan,*,donor=None):
               source.execute('SELECT id,scan,cue,seconds,contract,face,geometry,quality,rejected,embedding,NULL '
                              'FROM body_observations WHERE scan=?',(scan,)))
     target.executemany('INSERT OR REPLACE INTO body_observations VALUES (?,?,?,?,?,?,?,?,?,?,?)',bodies)
+    from .paired_vtt import copy as copy_pairs
+    copy_pairs(source, target, scan)
     target.executemany('INSERT OR REPLACE INTO body_cues VALUES (?,?,?)',
                       source.execute('SELECT * FROM body_cues WHERE scan=?',(scan,)))
 

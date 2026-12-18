@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v67-retained-contact'
+LOCAL_POLICY_VERSION = 'body-local-v68-vtt-abstention'
 
 
 def defaults():
@@ -406,6 +406,9 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         from .owner_probe import supply
         supply(row)
         rows.append(row)
+    if config.data['sapiensid']['collection'].get('foreground_probe') == 'audit':
+        from .paired_vtt import supply as paired_inputs
+        cost += paired_inputs(db, scan, expected, rows, config.data['sapiensid']['execution']['reference_bytes']-cost)
     from .late_contact import refresh
     from .person_association import head_error_limit
     refresh(db, rows, head_error_limit(config))
@@ -761,6 +764,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         decisions[oid]['contact_confirmation'] = proof
     from .owner_probe import review as audit_owners
     audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
+    from .vtt_bank_guard import review as guard_bank
+    guard_bank(rows, decisions, frozen)
     return record,rows,decisions
 
 
