@@ -56,7 +56,58 @@ def _withdraw(d, reason):
         d.pop(field, None)
 
 
-def recheck(rows, decisions, checks, roots, frozen, guard, settings, faces, limit):
+def _review_bank_segments(path, fragment, decisions, frozen, guard, settings, cuts):
+    """A large remote bank cannot establish continuity across a local veto."""
+    # Freeze the original conflicts. A withdrawal in this pass cannot cascade.
+    conflicts = set()
+    for row in path:
+        d = decisions[row['id']]
+        if d['reason'] != 'body_copresence_conflict':
+            continue
+        prior = (d.get('previous_attempts') or [{}])[-1]
+        owner = prior.get('person') or prior.get('query_owner')
+        if owner and prior.get('reason') in ('frozen_face_body_bank', 'fragment_body_attachment'):
+            conflicts.add((row['cue'], owner))
+    if not conflicts:
+        return
+
+    def direct_owner(row):
+        d = decisions[row['id']]
+        if (d.get('anonymous_fragment') == fragment and d['reason'] == 'frozen_face_body_bank'
+                and d.get('status') == 'accepted' and d.get('role') == 'auxiliary'
+                and not row.get('face_person') and d.get('claim_review') != 'supported_by_both_endpoints'):
+            return d.get('person')
+
+    def check(part, owner):
+        first, last = part[0]['cue'], part[-1]['cue']
+        if not ((first not in cuts and (first - 1, owner) in conflicts)
+                or (last + 1 not in cuts and (last + 1, owner) in conflicts)):
+            return
+        fresh = {}
+        claim_fragments(part, {r['id']: fragment for r in part}, fresh, frozen, guard, settings)
+        for row in part:
+            d = decisions[row['id']]
+            outcome = fresh.get(row['id'])
+            if outcome and outcome['person'] == owner:
+                # The original bank score, witnesses and route remain authoritative.
+                d.update(claim_review='bank_rechecked', fragment_support=outcome['fragment_support'])
+            else:
+                _withdraw(d, 'bank_lost_local_support')
+                d.pop('retry_when', None)
+
+    for owner, segment in groupby(path, direct_owner):
+        if not owner:
+            continue
+        part = []
+        for row in segment:
+            if part and (row['cue'] in cuts or row['cue'] != part[-1]['cue'] + 1):
+                check(part, owner)
+                part = []
+            part.append(row)
+        check(part, owner)
+
+
+def recheck(rows, decisions, checks, roots, frozen, guard, settings, faces, limit, *, cuts=()):
     by_owner = defaultdict(list)
     for cue, person, face in faces:
         by_owner[cue, person].append(face)
@@ -81,9 +132,13 @@ def recheck(rows, decisions, checks, roots, frozen, guard, settings, faces, limi
                     and error is not None and 0 <= error <= limit):
                 contested.add((row['cue'], roots[row['face_person']]))
 
+    cuts = set(cuts)
     for fragment, path in paths.items():
         if not any(decisions[r['id']]['reason'] == 'body_copresence_conflict' for r in path):
             continue
+
+        path.sort(key=lambda r: (r['cue'], r['id']))
+        _review_bank_segments(path, fragment, decisions, frozen, guard, settings, cuts)
 
         def surviving_owner(row):
             d = decisions[row['id']]
@@ -94,7 +149,7 @@ def recheck(rows, decisions, checks, roots, frozen, guard, settings, faces, limi
                 return None
             return d['person']
 
-        for owner, segment in groupby(sorted(path, key=lambda r: (r['cue'], r['id'])), surviving_owner):
+        for owner, segment in groupby(path, surviving_owner):
             if owner is None:
                 continue
             # Reuse the complete claim test. Never switch an owner, restore a vetoed
