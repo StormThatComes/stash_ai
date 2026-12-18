@@ -223,7 +223,7 @@ def cohort_evidence(db, left, right, config, *, cooccurs=None):
 
 
 @scoped
-def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=None,focus=None,subcomponents=True,trace=None,review_rivals=False):
+def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=None,focus=None,subcomponents=True,trace=None,review_rivals=False,preview=None):
     """Strong complete components with margin checks against frozen outsiders.
 
     Weak edges are competition evidence, not transitive component membership.
@@ -387,6 +387,10 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
             if complete or len(people)<3 or not subcomponents:
                 result.append(decision(people,complete))
                 continue
+            if preview is not None:
+                from .view_group_preview import evaluate
+                for item in evaluate(people, edges, threshold, decision):
+                    preview(item)
             candidates=set(edges.proposals(people, min(settings['match_threshold'],threshold), margin))
             # Retain bounded reciprocal-pair fallback when the graph budget fills.
             for person in sorted(people):
