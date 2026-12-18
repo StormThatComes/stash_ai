@@ -66,6 +66,8 @@ def pose(config):
     precision_key = {'vitpose_plus_large': 'vitpose_precision', 'cigpose_l': 'cigpose_precision'}.get(backend)
     if p.get('refinement',{}).get('rf_mask_first'):
         from .rf_workflow import isolated_mask_policy
+        if p['refinement'].get('rf_recover_pair'):
+            model = [model, 'rf-pair-v1', p['max_people_per_frame']]
         if retry := isolated_mask_policy(config):
             model = [model,retry]
     return ['pose-estimator-v1', model, config.data['models']['device'],
