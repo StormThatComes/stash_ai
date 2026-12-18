@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v68-vtt-abstention'
+LOCAL_POLICY_VERSION = 'body-local-v69-bank-conflict-review'
 
 
 def defaults():
@@ -755,7 +755,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     from .late_contact import arbitrate
     arbitrate(rows, decisions, contact_checks, roots, graph, starts, frozen, settings)
     recheck(rows, decisions, contact_checks, roots, frozen, guard, settings,
-            record.get('unlinked_faces', ()), head_error_limit(config))
+            record.get('unlinked_faces', ()), head_error_limit(config), cuts=starts)
     from .contact_attachment import attach as attach_contact
     attach_contact(rows, decisions, contact_checks, roots)
     if settings['anchor_min_person_pixels'] is not None:
