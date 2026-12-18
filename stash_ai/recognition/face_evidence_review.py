@@ -62,7 +62,7 @@ def review_policy(grouping):
     from .sharpness_gates import policy
     fields = ('revalidate_face_anchors','near_duplicate_pixel_rms','near_duplicate_similarity',
               'anchor_review_max_cues','view_min_support','view_cohesion_threshold',
-              'view_ambiguity_margin','cohesion_threshold','max_anchor_pose_deviation',
+              'view_ambiguity_margin','cohesion_threshold','max_anchor_pose_deviation','small_anchor_max_pose_deviation',
               'min_anchor_visible_face_fraction','min_auxiliary_visible_face_fraction',
               'min_anchor_face_pixels','min_auxiliary_face_pixels','_inspection_omit_anchors')
     return digest([dict((key,grouping.get(key)) for key in fields)] +

@@ -335,12 +335,18 @@ def quality_feedback(db, config, goals, *, priorities=None):
                     missing.append(field)
                 elif value < current:
                     patch[key] = max(0., value)
-        key = 'clustering.max_anchor_pose_deviation'
-        current, value = parameter(config.data, key), quality.get('pose_deviation')
-        if current is not None and type(value) in (int,float) and current < value <= 1:
-            patch[key] = value
-        elif current is not None and (type(value) not in (int,float) or not math.isfinite(value)):
-            missing.append('pose_deviation')
+        from .pose_policy import small_face
+        current = config.data['clustering']['max_anchor_pose_deviation']
+        value = quality.get('pose_deviation')
+        if current is not None:
+            if type(value) not in (int, float) or not math.isfinite(value):
+                missing.append('pose_deviation')
+            elif 0 <= value <= 1:
+                if value > current:
+                    patch['clustering.max_anchor_pose_deviation'] = value
+                cap = config.data['clustering'].get('small_anchor_max_pose_deviation')
+                if small_face(quality) and cap is not None and value > cap:
+                    patch['clustering.small_anchor_max_pose_deviation'] = value
         if patch or missing:
             entries.append(dict(observation=row['id'], patch=patch, missing_measurements=sorted(set(missing))))
         for key,value in patch.items():

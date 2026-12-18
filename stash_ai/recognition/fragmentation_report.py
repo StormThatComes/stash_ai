@@ -520,6 +520,7 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
                 'same_scene_min_support': clustering['same_scene_min_support'],
                 'max_samples_per_person': clustering['max_samples_per_person'],
                 'max_anchor_pose_deviation': clustering['max_anchor_pose_deviation'],
+                'small_anchor_max_pose_deviation': clustering['small_anchor_max_pose_deviation'],
                 'min_anchor_visible_face_fraction':clustering['min_anchor_visible_face_fraction'],
                 'min_auxiliary_visible_face_fraction':clustering['min_auxiliary_visible_face_fraction'],
                 'auxiliary_matching': clustering['auxiliary_matching'],

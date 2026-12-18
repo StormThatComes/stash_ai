@@ -293,9 +293,18 @@ both support minimums; remove it before specifying either split key.
 
 By default, older local YAML configurations omit `matching.face.anchors.quality.max_pose_deviation`
 (`null`), preserving their established matching behavior. The distributed example
-YAML opts in at `0.20`; this is **not a yaw angle** or a calibrated reliability
+YAML opts in at `0.40`; this is **not a yaw angle** or a calibrated reliability
 threshold. It is the existing normalized five-landmark `pose_deviation` score.
 Measure rejections and fragmentation on real VTT observations before tuning.
+
+For a measured shorter face-box side **below 32 source pixels**, the enabled
+anchor pose limit is additionally capped by
+`matching.face.anchors.quality.small_face_max_pose_deviation` (default `0.50`).
+The stricter limit wins. Exactly 32 px uses the regular limit. Set the extra
+cap to `null` to reproduce the single-limit policy. Disabling the regular anchor
+pose gate also disables the extra cap. The extra check runs during matching.
+It leaves detection and auxiliary eligibility unchanged. Replay retained
+scans to compare strict reference counts and scene coverage.
 
 When both limits are enabled, `matching.face.anchors.quality.max_pose_deviation` must be at
 most `face.quality.max_pose_deviation`: the detection limit is the outer hard gate.

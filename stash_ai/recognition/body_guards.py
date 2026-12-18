@@ -55,14 +55,15 @@ class FaceGuard:
         if face is None:
             return True
         import json
-        from .pose_policy import anchor_visibility
+        from .pose_policy import anchor_visibility, anchor_pose_limit
         raw = row.get('face_quality')
         q = json.loads(raw) if isinstance(raw,str) else (raw or {})
-        gates = (('pose_deviation','max_anchor_pose_deviation',True),
-                 ('pixels','min_anchor_face_pixels',False),)
-        weak = any(self.grouping.get(key) is not None and type(q.get(metric)) in (float,int)
-                   and (q[metric]>self.grouping[key] if upper else q[metric]<self.grouping[key])
-                   for metric,key,upper in gates)
+        maximum = anchor_pose_limit(q, self.grouping)
+        minimum = self.grouping.get('min_anchor_face_pixels')
+        weak = ((maximum is not None and type(q.get('pose_deviation')) in (float, int)
+                 and q['pose_deviation'] > maximum)
+                or (minimum is not None and type(q.get('pixels')) in (float, int)
+                    and q['pixels'] < minimum))
         from .sharpness_gates import failure, policy
         weak |= failure(q, policy(self.grouping, 'anchor_', 'min_anchor_sharpness')) is not None
         from .visibility import cached

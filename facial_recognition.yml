@@ -627,6 +627,9 @@ matching:
         max_pose_deviation: 0.4
         # Maximum roll-invariant face pose deviation to seed an identity; null adds no anchor pose limit. Range:
         # 0..1 or null.
+        small_face_max_pose_deviation: 0.5
+        # Extra pose cap below 32 source pixels when the anchor pose gate is enabled. Range 0..1 or null to
+        # disable the extra cap.
     evidence:
       # Independent evidence accounting; reducing duplicate votes never merges people.
       near_duplicate_pixel_rms: 0.0

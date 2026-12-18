@@ -21,8 +21,8 @@ def anchor_rule_profiles(config):
 
 def admission(config):
     domains = registry(config)
-    keys = [k for k in domains if k.startswith('clustering.min_') or k == 'clustering.max_anchor_pose_deviation'
-            or k.startswith('sapiensid.identities.anchor_min_')]
+    keys = [k for k in domains if k.startswith(('clustering.min_', 'sapiensid.identities.anchor_min_'))
+            or k in ('clustering.max_anchor_pose_deviation', 'clustering.small_anchor_max_pose_deviation')]
     values = {k: (max(parameter(config.data, k), domains[k].high) if domains[k].relax > 0
                   else min(parameter(config.data, k), domains[k].project(0)))
               for k in keys if parameter(config.data, k) is not None}
