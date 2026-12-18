@@ -52,3 +52,56 @@ def test_skipped_joint_evaluation_has_an_explicit_reason():
         report = negative_mask(dict(pose_refinement=record))
         assert report['joint_check']['result']==expected
         assert 'rf_original_fallback' not in record
+
+def test_high_support_agreement_still_records_both_domains_and_original_owner():
+    x, y = [1, 0], [0, 1]
+    bank = SimpleNamespace(settings={'attach_min_support': 4}, modes={
+        'alice': [[row(i, x, y) for i in range(1, 5)]],
+        'bob': [[row(i, y, x) for i in range(5, 9)]]})
+    q = row(0, x, x)
+    claim = dict(status='accepted', person='alice', role='auxiliary',
+                 reason='frozen_face_body_bank', independent_support=21,
+                 required_support=4, owner_probe=dict(status='same'))
+    d = claim.copy()
+    disputed([q], {'0': d}, bank)
+    proof = export(d.pop('paired_banks'))
+    assert d == claim
+    assert proof['high_support'] and proof['status'] == 'changed'
+    assert proof['full']['matches_claim'] and not proof['masked']['matches_claim']
+    assert proof['full']['support'] == proof['masked']['support'] == 4
+    assert all(value not in json.dumps(proof) for value in ('alice', 'bob', '_vector'))
+
+
+def test_audit_threshold_counts_independent_votes_and_keeps_unavailable_inputs_explicit():
+    x = [1, 0]
+    bank = SimpleNamespace(settings={'attach_min_support': 2},
+                           modes={'a': [[row(i, x, x) for i in range(1, 5)]]})
+    q = row(0, x, x)
+    claim = dict(status='accepted', person='a', role='auxiliary', reason='frozen_face_body_bank',
+                 independent_support=4, reference_count=30)
+    for change in (dict(independent_support=3), dict(required_support=5), dict(status='withheld'),
+                   dict(role='anchor'), dict(reason='body_core_attachment')):
+        d = dict(claim, **change)
+        disputed([q], {'0': d}, bank)
+        assert 'paired_banks' not in d
+    disputed([q], {'0': claim}, bank)
+    assert claim.pop('paired_banks')['status'] == 'unopposed'
+    del q['_paired_input']
+    disputed([q], {'0': claim}, bank)
+    assert 'paired_banks' not in claim
+    claim['owner_probe'] = dict(status='input_unavailable')
+    disputed([q], {'0': claim}, bank)
+    assert claim['paired_banks'] == dict(status='query_unavailable', high_support=True)
+
+
+def test_cached_witnesses_cannot_leak_across_query_cues_or_duplicate_pixels():
+    x = [1, 0]
+    bank = SimpleNamespace(settings={'attach_min_support': 4},
+                           modes={'a': [[row(i, x, x) for i in range(1, 5)]]})
+    queries = [row(i, x, x) for i in (0, 1, 7, 8)]
+    queries[2]['pixel_digest'] = '3'
+    decisions = {r['id']: dict(status='accepted', person='a', role='auxiliary',
+                               reason='frozen_face_body_bank', independent_support=4) for r in queries}
+    disputed(queries, decisions, bank)
+    assert [d['paired_banks']['status'] for d in decisions.values()] == [
+        'unopposed', 'no_paired_support', 'no_paired_support', 'unopposed']
