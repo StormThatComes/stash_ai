@@ -136,6 +136,19 @@ def _overlap(candidate, other):
     return int(np.count_nonzero(a & d))
 
 
+def _joint_outcome(candidates, records, conflicts, blocked, rejected):
+    """Explain untested corrections without restoring any rejected mask."""
+    for record in records:
+        check = record.get('rf_negative_check') or record.get('rf_negative')
+        if not check or record.get('rf_joint_check'):
+            continue
+        result = ('blocked_peer' if blocked else 'rejected_peer' if rejected else
+                  'not_isolated_pair' if len(records)!=2 else
+                  'missing_candidate' if len(candidates)!=2 else
+                  'no_shared_conflict' if conflicts!={0,1} else 'correction_not_selected')
+        record['rf_joint_check'] = dict(result=result, peer_preserved=False)
+
+
 def _withdraw_correction(candidates, records, conflicts, evidence, cores, points):
     """Last resort after joint search and retries, for a single isolated pair."""
     if len(records) != 2 or len(candidates) != 2 or conflicts != {0, 1}:
@@ -147,7 +160,10 @@ def _withdraw_correction(candidates, records, conflicts, evidence, cores, points
     for i in corrected:
         records[i]['rf_joint_check'] = dict(overlap_pixels=overlap, result='two_corrections',
                                             peer_preserved=False)
-    if len(corrected) != 1 or not overlap:
+    if len(corrected) != 1:
+        return
+    if not overlap:
+        records[corrected[0]]['rf_joint_check']['result'] = 'no_overlap'
         return
     i, j = corrected[0], 1-corrected[0]
     check = records[i]['rf_joint_check']
@@ -567,8 +583,10 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                            (adaptive and records[i]['mask_attempts'] < settings.get('max_decoder_attempts',3)) or
                            (not adaptive and len(records[i]['prompt_indices']) < len(available)))]
 
-    if settings.get('rf_negative_enabled') and not blocked and not rejected:
-        _withdraw_correction(candidates, records, conflicts, evidence, cores, points)
+    if settings.get('rf_negative_enabled'):
+        if not blocked and not rejected:
+            _withdraw_correction(candidates, records, conflicts, evidence, cores, points)
+        _joint_outcome(candidates, records, conflicts, blocked, rejected)
     for i in conflicts:
         records[i].update(status='rejected', reason='shared_mask_pixels', mask_conflict=True, separated=False)
     if candidates or conflicts:

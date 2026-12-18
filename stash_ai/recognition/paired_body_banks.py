@@ -1,0 +1,96 @@
+"""Like-for-like rankings of disputed VTT crops, using identical reference IDs."""
+import json
+import numpy as np
+
+from .body_numeric import domain, pixel
+
+
+def _pair(row):
+    alternate = row.get('_paired_input') or row.get('_owner_probe')
+    kind = domain(row)
+    if not alternate or kind not in ('full','masked'):
+        return
+    pose = row.get('geometry') or {}
+    if isinstance(pose, str):
+        pose = json.loads(pose)
+    if not isinstance(pose,dict):
+        return
+    mask = pose.get('pose_refinement') or {}
+    correction = mask.get('rf_negative') or {}
+    if (mask.get('mask_conflict') or mask.get('foreign_prompt_hits') or
+            mask.get('reason') in ('foreign_core_in_mask','negative_prompt_in_mask') or
+            correction.get('retained_joints',0) < correction.get('supported_joints',0)):
+        return
+    vectors = row['_vector'], np.frombuffer(alternate, '<f4')
+    return vectors if kind=='full' else vectors[::-1]
+
+
+def rank(query, bank, prepared):
+    pair = _pair(query)
+    if not pair:
+        return dict(status='query_unavailable')
+    from .body_identity import independent
+    ranks = [{}, {}]
+    query_digest = pixel(query)
+    settings = {'min_appearance_distance': 0, **bank.settings}
+    required = max(2,bank.settings.get('attach_min_support',2))
+    incomplete = False
+    for owner, modes in bank.modes.items():
+        for mode in modes:
+            # Remove the same cue and duplicate crops in both domains together.
+            candidates = []
+            for row in mode:
+                oid = row['id']
+                if oid not in prepared:
+                    prepared[oid] = (_pair(row), pixel(row) or oid)
+                vectors, digest = prepared[oid]
+                if vectors and row['cue']!=query['cue'] and digest!=query_digest:
+                    candidates.append(row)
+            refs = [prepared[r['id']][0] for r in independent(candidates, settings)]
+            if len(refs)<required:
+                incomplete = True
+                continue
+            for i, vector in enumerate(pair):
+                scores = [float(vector @ ref[i]) for ref in refs]
+                result = (sum(scores)/len(refs), min(scores), len(refs))
+                if owner not in ranks[i] or result>ranks[i][owner]:
+                    ranks[i][owner] = result
+    if not ranks[0]:
+        return dict(status='no_paired_support')
+    result = dict(owners=len(ranks[0]), complete=not incomplete)
+    for side, scores in zip(('full','masked'),ranks):
+        ordered = sorted(scores, key=lambda p:(-scores[p][0],p))
+        winner = ordered[0]
+        mean, low, count = scores[winner]
+        result[side] = dict(owner=winner,score=mean,minimum=low,support=count,
+                            margin=mean-scores[ordered[1]][0] if len(ordered)>1 else None)
+    result['status'] = ('incomplete' if incomplete else 'unopposed' if len(ranks[0])<2
+                        else 'same' if result['full']['owner']==result['masked']['owner'] else 'changed')
+    return result
+
+
+def disputed(rows, decisions, frozen):
+    from .body_identity import quality
+    if not frozen or len(frozen.modes)<2:
+        return
+    prepared = {}
+    for row in rows:
+        d = decisions[row['id']]
+        if d.get('role')!='auxiliary' or not (row.get('_paired_input') or row.get('_owner_probe')):
+            continue
+        q = quality(row)
+        if ((q.get('box_overlap') or 0)>=.50 or q.get('merged_pose_risk') or
+                (d.get('track_blocker') or {}).get('reason')=='unresolved_partner' or
+                (q.get('foreground_probe') or {}).get('status') in ('inconsistent','rival') or
+                (d.get('owner_probe') or {}).get('status')=='changed'):
+            d['paired_banks'] = rank(row, frozen, prepared)
+
+
+def export(proof):
+    from .fragmentation_records import code, numbers, person
+    result = dict(status=code(proof['status']), **numbers(proof,('owners','complete')))
+    for name in ('full','masked'):
+        if name in proof:
+            item = proof[name]
+            result[name] = dict(owner=person(item['owner']), **numbers(item,('score','minimum','support','margin')))
+    return result

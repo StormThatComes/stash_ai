@@ -60,6 +60,7 @@ def local_policy(config):
     inputs.append('light-contact-auxiliary-v3-disputed-head')
     inputs.append('two-anchor-attachment-review-v3-contiguous')
     inputs.append('sparse-vtt-diagnostics-v1')
+    inputs.append('paired-bank-review-v1')
     return digest(inputs)
 
 
