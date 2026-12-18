@@ -113,6 +113,9 @@ def recover(workflow, image, bounds, original):
         report['result'] = 'unconfirmed'
         return retain()
     pipeline_count('rf_pair_recovered')
+    if settings.get('rf_single_box_risk'):
+        from .rf_pose_risk import check_recovered
+        check_recovered(row[3])
     report['result'] = 'recovered'
     for record, proposal in zip(row[3], pair.proposals, strict=True):
         record['rf_pair_retry'] = report

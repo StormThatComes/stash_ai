@@ -51,9 +51,15 @@ def signals(state, box):
 def retry(state, prediction):
     from .rf_workflow import extract
     rerank = state.settings.get('rf_rerank_candidates')
-    if len(state.bounds)!=1 or 0 not in state.active or not (state.settings['rf_local_retry'] or rerank):
+    risk = state.settings.get('rf_single_box_risk')
+    if len(state.bounds)!=1 or 0 not in state.active or not (state.settings['rf_local_retry'] or rerank or risk):
         return
     kind,heads = signals(state,state.bounds[0])
+    if not kind and risk:
+        from .rf_pose_risk import inspect
+        valid = eligible(*prediction, state.bounds, state.settings)[0][0]
+        if inspect(state, prediction[0][0], valid):
+            kind = 'unsupported_area'
     if not kind:
         return
     details = state.trace[0]
