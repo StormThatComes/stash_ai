@@ -12,6 +12,7 @@ BODY_REASONS = {
     'fragment_face_endpoints': 'Face evidence at track endpoints linked this fragment to the owner.',
     'external_rear_view': 'The body matched a certified view from another scan.',
     'frozen_face_body_bank': 'The body matched references established by face associations.',
+    'body_core_inconsistent': 'This body failed the scene core check against other independent anchors.',
     'body_scene_core': 'Independent body observations established a scene core.',
     'body_core_attachment': 'The body matched a scene core as an auxiliary observation.',
     'body_confirmed_core_attachment': 'The body matched a confirmed core during recovery.',

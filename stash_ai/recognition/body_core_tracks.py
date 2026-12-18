@@ -47,3 +47,49 @@ def separate(groups, graph, scores, settings, *, weak=None, audit=None):
                 continue
         result.append(group)
     return result
+
+
+def verify(groups, mean_only, scores, settings, decisions, audit):
+    """Check each seed against independent peers before assigning body origins."""
+    from .body_identity import independent
+    from .scene_body_anchors import distinct_references
+
+    result = []
+    floor, cohesion = settings['match_threshold'], settings['cohesion_threshold']
+    for group in groups:
+        if not any(r['id'] in mean_only for r in group):
+            result.append(group)
+            continue
+        while group:
+            # One frozen vote set per round. Never let a sample raise its own
+            # mean, even through a repeated crop at a different cue.
+            votes = independent(group, settings)
+            if len(votes) < 2:
+                for row in group:
+                    audit[row['id']] = dict(reason='insufficient_independent_support', reference_count=0)
+                break
+            keep = []
+            for row in group:
+                refs = list(distinct_references(row, votes, settings))
+                proof = dict(reference_count=len(refs), threshold=floor, cohesion_threshold=cohesion)
+                audit[row['id']] = proof
+                if refs:
+                    mean, minimum = scores.compare_query(row, refs)
+                    proof.update(score=mean, minimum=minimum)
+                    if mean >= floor and minimum >= cohesion:
+                        proof['reason'] = 'confirmed'
+                        keep.append(row)
+                        continue
+                    proof['reason'] = 'weak_mean' if mean < floor else 'weak_minimum'
+                else:
+                    proof['reason'] = 'no_independent_peer'
+                decisions[row['id']] = dict(person=None, status='withheld', role='auxiliary',
+                    reason='body_core_inconsistent', witness_ids=[r['id'] for r in refs[:8]],
+                    **{k: v for k, v in proof.items() if k != 'reason'})
+            if len(keep) == len(group):
+                break
+            # Removing a bridge may invalidate another member's evidence.
+            group = keep
+        if group:
+            result.append(group)
+    return result

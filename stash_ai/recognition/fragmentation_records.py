@@ -343,6 +343,9 @@ def decision(row, payload, expected, *, body):
         if type(size) is int:
             result.update(reference_count=size, examples_shown=len(result['witnesses']),
                           witnesses_truncated=size > len(result['witnesses']) or result['witnesses_truncated'])
+        if isinstance(review := proof.get('core_review'), dict):
+            result['core_review'] = dict(reason=code(review.get('reason')),
+                **numbers(review, ('reference_count', 'score', 'minimum', 'threshold', 'cohesion_threshold')))
         if isinstance(split := proof.get('track_split'), dict):
             result['track_split'] = dict(reason=code(split.get('reason')),
                 **numbers(split, ('tracks', 'supported', 'untracked', 'between')))

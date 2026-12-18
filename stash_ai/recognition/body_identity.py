@@ -52,6 +52,7 @@ def local_policy(config):
     identities = config.data['sapiensid']['identities']
     inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config), 'three-head-points-v1',
               identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1', 'singleton-rival-proof-v3']
+    inputs.append('independent-body-core-review-v1')
     inputs.append('committed-contact-rival-v1')
     inputs.append('single-anchor-influence-v1')
     if identities.get('correct_contact_face_links'):
@@ -573,6 +574,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         config.data['recognition']['match_threshold'],config.data['recognition']['cooccurrence_merge_threshold']))
     borderline = [r for r in borderline if decisions[r['id']]['status']=='withheld']
     groups=[];weak=[]
+    # Certified joins already clear the match floor against every member.
+    # Only a join by mean can hide a weaker edge, even after pruning/splits.
+    mean_only = set()
     from .body_seed_modes import paired_order
     if settings.get('body_first_matching'):
         remaining=paired_order(remaining,settings,scores,guard)
@@ -598,6 +602,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                 groups.append(SceneGroup(row))
             elif mean-runner>=settings['ambiguity_margin']:
                 groups[index].append(row)
+                if minimum < settings['match_threshold']:
+                    mean_only.add(row['id'])
             else:decisions[row['id']]=dict(person=None,status='withheld',role='auxiliary',reason='body_group_ambiguous')
         else:groups.append(SceneGroup(row))
     # Later groups must compete with earlier assignments. Freeze all original
@@ -620,9 +626,12 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                     continue
             keep.append(row)
         if keep:retained.append(keep)
-    from .body_core_tracks import separate
+    from .body_core_tracks import separate, verify
     track_splits = {}
     groups=separate(retained, graph, scores, settings, weak=weak, audit=track_splits)
+    core_checks = {}
+    if mean_only:
+        groups = verify(groups, mean_only, scores, settings, decisions, core_checks)
     from .body_origins import physical_key, labels_for_groups
     labels=labels_for_groups(record,groups,origins_by_key,settings,owners)
     used=set(labels.values())
@@ -770,6 +779,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     review_small(rows, decisions, banks, scores, settings, graph, starts)
     from .sparse_vtt_review import review as sparse_diagnostics
     sparse_diagnostics(rows, decisions, contact_checks, roots, settings, starts)
+    for oid, evaluation in core_checks.items():
+        decisions[oid]['core_review'] = evaluation
     for oid, evaluation in track_splits.items():
         decisions[oid]['track_split'] = evaluation
     for oid, proof in contact_checks.items():
