@@ -89,6 +89,8 @@ def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False,trace_mo
             for pair in exact_pairs(search.nominations(focus),bank,config,search.evidence,compact=compact,
                                     trace_focus=focus if trace_modes else None):
                 a,b=pair['people']
+                from .face_link_review import adjudicate
+                adjudicate(pair, bank, config, search.evidence)
                 if decisions_only:
                     reserve(0 if pair['blockers'] else 512)
                 else:
@@ -180,6 +182,10 @@ def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False,trace_mo
                 decision=dict(people=people,outcome='blocked' if blockers else 'merge',blockers=blockers,
                     nearest_rival=nearest,cores={p:[r['id'] for core in bank[p]['cores'] for r in core] for p in people},
                     **proof_fields(bank, people, limit, plan_bytes))
+                links = [dict(people=[a,b], **pairs[a,b]['link_review']) for a in people for b in people
+                         if a < b and (pairs.get((a,b)) or {}).get('link_review')]
+                if links:
+                    decision['link_reviews'] = links
                 if tightest is not None:
                     decision['tightest_rival'] = tightest
                 if any(bank[p].get('provisional') for p in people):

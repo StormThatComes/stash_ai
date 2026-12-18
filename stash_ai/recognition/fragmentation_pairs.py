@@ -167,6 +167,8 @@ class Comparisons:
                 support = row['support'] if a < b else row['support'][::-1]
                 hybrid = config.data['sapiensid']['matching']
                 item = dict(support=support, blockers=row['blockers'], face_floor=hybrid['face_floor'])
+                if row.get('link_review'):
+                    item['link_review'] = row['link_review']
                 if 'face_contradiction' in row['blockers']:
                     if name == 'hybrid':
                         sides = [{**dict.fromkeys(active, 'current_core'),

@@ -61,8 +61,10 @@ def current(db, person, grouping, alias_sources, plan_limit, history_bytes):
         WITH proofs(id,evidence) AS (
             SELECT min(source),evidence FROM identity_merges WHERE source IN (SELECT value FROM json_each(?))
             AND json_extract(evidence,'$.route') IN ('body_global','body_scene') GROUP BY evidence
-        ), sources(face,body) AS (
+        ), history(face,body) AS MATERIALIZED (
             {_HISTORICAL} UNION {_CORE_POINTERS}
+        ), sources(face,body) AS (
+            SELECT face,body FROM history
             UNION SELECT o.id,NULL FROM observations o JOIN members m ON m.observation=o.id
             JOIN scans s ON s.id=o.scan WHERE m.person=? AND o.rejected IS NULL
             AND {strict_sql()} AND {anchor_sql('o', grouping)} AND {current_scan()}
@@ -72,7 +74,7 @@ def current(db, person, grouping, alias_sources, plan_limit, history_bytes):
             AND json_extract(m.proof,'$.reason') IS NOT 'contact_face_attachment'
             AND NOT {_corrected('b.face')} AND {current_scan()}
         )
-        SELECT face,body,o.dimensions,s.id AS active FROM sources
+        SELECT face,body,o.dimensions,s.id AS active, face IN (SELECT face FROM history) AS inherited FROM sources
         LEFT JOIN observations o ON o.id=face AND o.rejected IS NULL
         LEFT JOIN scans s ON s.id=o.scan AND {current_scan()} ORDER BY face,body
     """
@@ -83,6 +85,8 @@ def current(db, person, grouping, alias_sources, plan_limit, history_bytes):
             yield None
             continue
         witness = dict(id=face, dimensions=first['dimensions'])
+        if first['inherited']:
+            witness['inherited'] = True
         # NULL sorts first. An independent source makes all body pointers redundant.
         if first['body'] is not None:
             links = [first['body']]
