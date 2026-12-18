@@ -116,6 +116,7 @@ HELP = {
     'pose.mask.rf_recover_pair': 'Try two independent RF proposals as new pose boxes when zero or one person was detected. Requires rf_mask_first and mode all. Enable rf_seg_rotation_retry to also search rotated views.',
     'pose.mask.rf_single_box_risk': 'Flag large continuous mask regions far from measured joints when only one person was detected. Unresolved cases stay query-only. Also guard weak torso evidence after pair recovery.',
     'pose.mask.rf_detector_retry_score': 'Keep weaker RF-DETR-XL boxes for one local contact trial if fewer than two people were confirmed. Use 0.45 with a primary score of 0.55. Zero disables the trial.',
+    'pose.mask.rf_limb_guard': 'Check both masks for limb segments captured by the other person. Try an independent rotated pair when enabled. Leave unresolved contact cases query-only.',
     'pose.mask.rf_rerank_candidates': 'Recheck available RF proposals after pose estimation. Prefer supported masks that exclude another head, torso or separate instance. Requires rf_mask_first.',
     'pose.mask.backend': 'Instance masks: sam_pose2seg (default), sam3, hq_sam2_large or RF-DETR-Seg (rfdetr_seg_large, rfdetr_seg_xlarge, rfdetr_seg_2xlarge). Models download on first use; SAM 3 requires Hugging Face access.',
     'pose.mask.enabled': 'Generate instance masks for supported COCO17 estimators. Applications are controlled by apply_to.',

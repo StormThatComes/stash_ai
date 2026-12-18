@@ -199,6 +199,10 @@ class Workflow:
                     from .rf_detector_retry import retry
                     rows = [retry(self, image, bounds, row)
                             for (image, bounds), row in zip(window, rows, strict=True)]
+                if self.settings.get('rf_limb_guard'):
+                    from .rf_limb_guard import verify
+                    rows = [verify(self, image, bounds, row)
+                            for (image, bounds), row in zip(window, rows, strict=True)]
                 results.extend(rows)
             window.clear()
 
