@@ -20,7 +20,7 @@ def signature(db,selected,config):
     first=db.execute('SELECT scope,namespace FROM scans WHERE id=?',(selected[0]['scan'],)).fetchone()
     if first is None:raise ValueError('Hybrid rebuild requires an existing scan.')
     scope,namespace=first
-    h=hashlib.sha256(encoded(plain(["hybrid-v5",selected,matching_policy(config),config.data['sapiensid']['execution'],
+    h=hashlib.sha256(encoded(plain(["hybrid-v6-alias-history",selected,matching_policy(config),config.data['sapiensid']['execution'],
         config.data['clustering'],
         {k:v for k,v in config.data['execution'].items() if k in ('rebuild_memory_bytes','replay_snapshot_bytes')}])).encode())
     from .pixel_storage import integrity
