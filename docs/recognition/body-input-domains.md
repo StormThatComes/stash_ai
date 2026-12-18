@@ -15,6 +15,15 @@ joints. Each mode needs at least two independent pairs and the configured
 attachment minimum. The diagnostic reports incomplete coverage when any mode
 cannot meet that floor. A single supported owner cannot establish agreement.
 
+The same diagnostic covers accepted `frozen_face_body_bank` claims with
+at least four independent witnesses and at least the required attachment
+support, even when the ordinary probe agrees and there is no overlap.
+Filter on `paired_banks.high_support` to review those claims. Each available
+side reports `matches_claim` against the local owner at audit time, before
+later vetoes or global merges. Check completeness and the number of owners
+before interpreting agreement. An unavailable audit query is recorded as
+`query_unavailable`. This comparison never updates membership.
+
 Compare winner, support, minimum and margin against reviewed labels for each
 domain separately. These scores carry no mixed-domain penalty. Do not average
 them or transfer one model threshold to the other domain. A changed winner

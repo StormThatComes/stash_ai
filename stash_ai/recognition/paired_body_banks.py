@@ -1,4 +1,4 @@
-"""Like-for-like rankings of disputed VTT crops, using identical reference IDs."""
+"""Like-for-like rankings of disputed and high-support VTT body claims."""
 import json
 import numpy as np
 
@@ -25,7 +25,7 @@ def _pair(row):
     return vectors if kind=='full' else vectors[::-1]
 
 
-def rank(query, bank, prepared):
+def rank(query, bank, prepared, *, mode_cache=None):
     pair = _pair(query)
     if not pair:
         return dict(status='query_unavailable')
@@ -46,7 +46,14 @@ def rank(query, bank, prepared):
                 vectors, digest = prepared[oid]
                 if vectors and row['cue']!=query['cue'] and digest!=query_digest:
                     candidates.append(row)
-            refs = [prepared[r['id']][0] for r in independent(candidates, settings)]
+            # Only reuse an unchanged set. Even one excluded cue or repeated
+            # crop can change the independent matching of all other witnesses.
+            reusable = mode_cache is not None and len(candidates) == len(mode)
+            refs = mode_cache.get(id(mode)) if reusable else None
+            if refs is None:
+                refs = [prepared[r['id']][0] for r in independent(candidates, settings)]
+                if reusable:
+                    mode_cache[id(mode)] = refs
             if len(refs)<required:
                 incomplete = True
                 continue
@@ -71,26 +78,45 @@ def rank(query, bank, prepared):
 
 def disputed(rows, decisions, frozen):
     from .body_identity import quality
-    if not frozen or len(frozen.modes)<2:
+    if not frozen or not frozen.modes:
         return
-    prepared = {}
+    prepared, mode_cache = {}, {}
+    floor = max(4, frozen.settings.get('attach_min_support', 2))
     for row in rows:
         d = decisions[row['id']]
-        if d.get('role')!='auxiliary' or not (row.get('_paired_input') or row.get('_owner_probe')):
+        if d.get('role') != 'auxiliary':
+            continue
+        high = (d.get('reason') == 'frozen_face_body_bank' and d.get('status') == 'accepted'
+                and d.get('person') is not None
+                and d.get('independent_support', 0) >= max(floor, d.get('required_support', 0)))
+        if not (row.get('_paired_input') or row.get('_owner_probe')):
+            if high and d.get('owner_probe'):
+                d['paired_banks'] = dict(status='query_unavailable', high_support=True)
+            continue
+        if high:
+            proof = rank(row, frozen, prepared, mode_cache=mode_cache)
+            proof['high_support'] = True
+            for side in ('full', 'masked'):
+                if side in proof:
+                    proof[side]['matches_claim'] = proof[side]['owner'] == d['person']
+            d['paired_banks'] = proof
+            continue
+        if len(frozen.modes) < 2:
             continue
         q = quality(row)
         if ((q.get('box_overlap') or 0)>=.50 or q.get('merged_pose_risk') or
                 (d.get('track_blocker') or {}).get('reason')=='unresolved_partner' or
                 (q.get('foreground_probe') or {}).get('status') in ('inconsistent','rival') or
                 (d.get('owner_probe') or {}).get('status')=='changed'):
-            d['paired_banks'] = rank(row, frozen, prepared)
+            d['paired_banks'] = rank(row, frozen, prepared, mode_cache=mode_cache)
 
 
 def export(proof):
     from .fragmentation_records import code, numbers, person
-    result = dict(status=code(proof['status']), **numbers(proof,('owners','complete')))
+    result = dict(status=code(proof['status']), **numbers(proof,('owners','complete','high_support')))
     for name in ('full','masked'):
         if name in proof:
             item = proof[name]
-            result[name] = dict(owner=person(item['owner']), **numbers(item,('score','minimum','support','margin')))
+            result[name] = dict(owner=person(item['owner']),
+                                **numbers(item,('score','minimum','support','margin','matches_claim')))
     return result
