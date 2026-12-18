@@ -124,7 +124,8 @@ def _merge_support_policy(config, *, scene_scan=None):
         {'format': 1,
          'match_threshold': config.data['recognition']['match_threshold'],
          'cohesion_threshold': config.data['clustering']['cohesion_threshold'],
-         'max_anchor_pose_deviation': config.data['clustering']['max_anchor_pose_deviation']},
+         'max_anchor_pose_deviation': config.data['clustering']['max_anchor_pose_deviation'],
+         'small_anchor_max_pose_deviation': config.data['clustering']['small_anchor_max_pose_deviation']},
         **({'scene_scan': scene_scan} if scene_scan is not None else {})))
 
 

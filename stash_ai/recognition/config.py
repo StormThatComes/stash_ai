@@ -9,6 +9,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 
+DEFAULT_SMALL_ANCHOR_POSE = .50
 DEFAULT_MIN_FACE_SOURCE_FRACTION = 0.85
 DEFAULT_FACEOCC_LOGIT_THRESHOLD = 0.0
 MAX_FLOAT32 = float.fromhex('0x1.fffffep127')
@@ -40,6 +41,7 @@ def defaults():
                         'cooccurrence_merge_threshold': .90},
         'clustering': {**sharpness_defaults('anchor_', face=True), **sharpness_defaults('auxiliary_', face=True), 'cohesion_threshold': .60, 'same_scene_match_bonus': .03,
                        'same_scene_min_support': 3, 'max_anchor_pose_deviation': None,
+                       'small_anchor_max_pose_deviation': DEFAULT_SMALL_ANCHOR_POSE,
                        'min_anchor_visible_face_fraction': None, 'min_auxiliary_visible_face_fraction': None,
                        'auxiliary_matching': True, 'auxiliary_min_support': 1,
                        'view_prototypes_enabled': False, 'anchor_view_matching': False,
@@ -226,6 +228,9 @@ def validate(data, *, detection_preview=False):
     anchor = data['clustering']['max_anchor_pose_deviation']
     if anchor is not None:
         _number(anchor, 'clustering.max_anchor_pose_deviation', 0, 1)
+    small_pose = data['clustering']['small_anchor_max_pose_deviation']
+    if small_pose is not None:
+        _number(small_pose, 'clustering.small_anchor_max_pose_deviation', 0, 1)
     detection_pose = data['detection']['max_pose_deviation']
     if anchor is not None and detection_pose is not None and anchor > detection_pose:
         raise ValueError('clustering.max_anchor_pose_deviation must not exceed detection.max_pose_deviation.')

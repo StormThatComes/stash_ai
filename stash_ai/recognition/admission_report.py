@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from .body_overlap import admission_overlap
 from .person_anchor import pixels
-from .pose_policy import measurement_required
+from .pose_policy import anchor_pose_limit, measurement_required
 from .visibility import cached
 from .sharpness_details import summary as sharpness_summary, gate_note
 
@@ -255,6 +255,11 @@ def face(quality, geometry, config, policies, fingerprint):
             maximum = c['max_anchor_pose_deviation']
             checks.append(check('clustering.max_anchor_pose_deviation', quality.get('pose_deviation'), maximum, '<=',
                                 enabled=maximum is not None))
+            cap = anchor_pose_limit(quality, c)
+            if cap != maximum:
+                checks.append(check('clustering.small_anchor_max_pose_deviation',
+                                    quality.get('pose_deviation'), cap, '<=',
+                                    note='Additional pose limit for anchors under 32 source pixels.'))
         groups.append(group('face_'+role+'_quality', checks,
             note='Additional current quality gates after scan admission; passing does not establish identity membership.'))
     return report(config, evidence_kind='face', groups=groups, sharpness=sharpness_summary(quality))

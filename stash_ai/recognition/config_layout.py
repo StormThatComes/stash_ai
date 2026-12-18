@@ -77,7 +77,7 @@ _GROUPS = (
     ('matching.face.anchors.quality', 'clustering',
      'min_face_pixels=min_anchor_face_pixels min_sharpness=min_anchor_sharpness sharpness_mode=anchor_sharpness_mode min_focus_sharpness=anchor_min_focus_sharpness min_motion_sharpness=anchor_min_motion_sharpness min_directional_sharpness=anchor_min_directional_sharpness min_regional_sharpness=anchor_min_regional_sharpness '
      'min_texture_sharpness=anchor_min_texture_sharpness min_visible_face_fraction=min_anchor_visible_face_fraction '
-     'max_pose_deviation=max_anchor_pose_deviation'),
+     'max_pose_deviation=max_anchor_pose_deviation small_face_max_pose_deviation=small_anchor_max_pose_deviation'),
     ('matching.face.auxiliary', 'clustering', 'enabled=auxiliary_matching min_support=auxiliary_min_support'),
     ('matching.face.views', 'clustering',
      'prototypes_enabled=view_prototypes_enabled anchor_view_matching strict_appearance_matching '

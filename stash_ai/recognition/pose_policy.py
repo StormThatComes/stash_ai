@@ -5,6 +5,29 @@ When unset, the anchor restriction is disabled for compatibility.
 import json
 from .run_cache import metadata
 import math
+from .config import DEFAULT_SMALL_ANCHOR_POSE
+
+SMALL_FACE_PIXELS = 32
+
+
+def small_pose_cap(grouping):
+    """Only tighten an enabled pose gate. Old configs may omit the extra key."""
+    maximum = grouping.get('max_anchor_pose_deviation')
+    cap = grouping.get('small_anchor_max_pose_deviation', DEFAULT_SMALL_ANCHOR_POSE)
+    return cap if maximum is not None and cap is not None and cap < maximum else None
+
+
+def small_face(record):
+    pixels = record.get('pixels')
+    return type(pixels) in (int, float) and 0 <= pixels < SMALL_FACE_PIXELS
+
+
+def anchor_pose_limit(record, grouping):
+    if small_face(record):
+        cap = small_pose_cap(grouping)
+        if cap is not None:
+            return cap
+    return grouping.get('max_anchor_pose_deviation')
 
 
 def compact_quality(raw):
@@ -89,18 +112,15 @@ def is_anchor(quality, grouping):
     record = metadata(quality) if isinstance(quality,str) else quality
     if record.get('query_only'):
         return False
-    if grouping.get('_inspection_omit_anchors'):
-        record = metadata(quality) if isinstance(quality,str) else quality
-        if record.get('_inspection_auxiliary_only'):
-            return False
+    if grouping.get('_inspection_omit_anchors') and record.get('_inspection_auxiliary_only'):
+        return False
     if not quality_allows(quality,grouping,anchor=True) or not visibility_allows(quality,anchor_visibility(grouping)):
         return False
-    maximum=grouping['max_anchor_pose_deviation']
+    maximum = anchor_pose_limit(record, grouping)
     if maximum is None:
         return True
     try:
-        quality=metadata(quality) if isinstance(quality,str) else quality
-        pose=quality.get('pose_deviation')
+        pose = record.get('pose_deviation')
         return type(pose) in (int,float) and math.isfinite(pose) and 0<=pose<=maximum
     except (ValueError,TypeError,AttributeError):
         return False
@@ -123,9 +143,16 @@ def visibility_sql(alias,minimum):
 
 def anchor_sql(alias, grouping):
     maximum = grouping['max_anchor_pose_deviation']
+    cap = small_pose_cap(grouping)
+    bound = repr(maximum)
+    if cap is not None:
+        pixels = f"json_extract({alias}.quality,'$.pixels')"
+        bound = (f"CASE WHEN json_type({alias}.quality,'$.pixels') IN ('integer','real') "
+                 f"AND {pixels} >= 0 AND {pixels} < {SMALL_FACE_PIXELS} "
+                 f"THEN {cap!r} ELSE {maximum!r} END")
     pose=('1=1' if maximum is None else
           f"COALESCE(json_type({alias}.quality,'$.pose_deviation') IN ('integer','real') AND "
-          f"json_extract({alias}.quality,'$.pose_deviation') BETWEEN 0 AND {maximum!r},0)")
+          f"json_extract({alias}.quality,'$.pose_deviation') BETWEEN 0 AND {bound},0)")
     if grouping.get('_inspection_omit_anchors'):
         pose += f" AND COALESCE(json_extract({alias}.quality,'$._inspection_auxiliary_only'),0)=0"
     pose += f" AND COALESCE(json_extract({alias}.quality,'$.query_only'),0)=0"

@@ -206,6 +206,7 @@ HELP = {
     'matching.face.anchors.quality.min_face_pixels': 'Extra minimum shorter face-box side for anchors; null adds no anchor pixel floor. Range: face.quality.min_face_pixels..4096 or null.',
     'matching.face.anchors.quality.min_sharpness': 'Extra minimum face reblur sharpness (0..100) for anchors; positive values require an active face visibility floor. Null adds no anchor floor. Must be at least face.quality.min_sharpness.',
     'matching.face.anchors.quality.min_visible_face_fraction': 'Minimum visible fraction for anchor references; null adds no extra anchor floor. Range: 0..1 or null.',
+    'matching.face.anchors.quality.small_face_max_pose_deviation': 'Extra pose cap below 32 source pixels when the anchor pose gate is enabled. Range 0..1 or null to disable the extra cap.',
     'matching.face.anchors.quality.max_pose_deviation': 'Maximum roll-invariant face pose deviation to seed an identity; null adds no anchor pose limit. Range: 0..1 or null.',
     'matching.face.auxiliary': 'Attach eligible non-anchor observations to existing identities.',
     'matching.face.auxiliary.enabled': 'Attach non-anchor faces to established identities without letting them seed a core.',

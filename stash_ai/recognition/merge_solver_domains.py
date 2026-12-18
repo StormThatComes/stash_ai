@@ -50,6 +50,9 @@ def registry(config, changes=None):
     detection = config.data['detection']
     pose = detection['max_pose_deviation']
     result['clustering.max_anchor_pose_deviation'] = Domain(high=1. if pose is None else pose, relax=1)
+    if (config.data['clustering']['max_anchor_pose_deviation'] is not None
+            and config.data['clustering'].get('small_anchor_max_pose_deviation') is not None):
+        result['clustering.small_anchor_max_pose_deviation'] = Domain(relax=1)
     for role in ('anchor', 'auxiliary'):
         role_settings = policy(config.data['clustering'], role+'_', 'min_'+role+'_sharpness')
         for key, _, _ in supported_floors(role_settings):

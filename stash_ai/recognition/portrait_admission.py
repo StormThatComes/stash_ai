@@ -49,7 +49,9 @@ def ranking_quality(quality, config):
 
 def pose_reason(quality,config):
     if not config.data['portraits'].get('anchor_only',False):return None
-    pose={'max_anchor_pose_deviation':config.data['clustering']['max_anchor_pose_deviation']}
+    grouping = config.data['clustering']
+    pose = {key: grouping[key] for key in ('max_anchor_pose_deviation', 'small_anchor_max_pose_deviation')
+            if key in grouping}
     return None if is_anchor(quality,pose) else 'portrait_anchor_required'
 
 
