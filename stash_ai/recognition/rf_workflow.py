@@ -195,6 +195,10 @@ class Workflow:
                     from .rf_pair_recovery import recover
                     rows = [recover(self, image, bounds, row)
                             for (image, bounds), row in zip(window, rows, strict=True)]
+                if self.settings.get('rf_detector_retry_score'):
+                    from .rf_detector_retry import retry
+                    rows = [retry(self, image, bounds, row)
+                            for (image, bounds), row in zip(window, rows, strict=True)]
                 results.extend(rows)
             window.clear()
 

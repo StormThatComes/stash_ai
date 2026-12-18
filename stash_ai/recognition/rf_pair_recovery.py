@@ -33,7 +33,6 @@ def supported(prediction, proposals, settings):
 
 
 def _attempt(workflow, image, pair, boxes, allowance):
-    from .rf_workflow import Frame
     from .rf_instances import match
     from .prompt_recovery import faces_for
     matches, _ = match(boxes, pair.proposals, workflow.settings, faces_for(image))
@@ -41,11 +40,21 @@ def _attempt(workflow, image, pair, boxes, allowance):
         return None
     if not allowance.admit('rf_pair_pose', 2):
         return None
+    row = trial(workflow, image, boxes, allowance, pair)
+    if supported(row, pair.proposals, workflow.settings):
+        return row
+
+
+def trial(workflow, image, boxes, allowance, pair=None):
+    from .rf_workflow import Frame
     original = getattr(image, '_rf_state', None)
     previous = workflow.refined.previous_cue
     retry = Frame(workflow, image, boxes)
-    retry.initial_pool = list(pair.proposals)
-    retry.seg_angle = pair.angle
+    if pair:
+        retry.initial_pool = list(pair.proposals)
+        retry.seg_angle = pair.angle
+    elif original is not None and not original.roi:
+        retry.initial_pool = original.pool
     retry.retry_budget = allowance
     image._rf_state = retry
     try:
@@ -54,9 +63,7 @@ def _attempt(workflow, image, pair, boxes, allowance):
         from .pose_deduplication_audit import active, capture
         # The outer audit describes the detector batch and has already been published.
         with capture(image) if active(image) else nullcontext():
-            row = workflow.pipeline.predict_many([(image, boxes)])[0]
-        if supported(row, pair.proposals, workflow.settings):
-            return row
+            return workflow.pipeline.predict_many([(image, boxes)])[0]
     finally:
         workflow.refined.previous_cue = previous
         if original is None:

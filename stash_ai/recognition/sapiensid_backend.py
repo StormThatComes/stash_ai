@@ -219,6 +219,8 @@ class SapiensIDFaces(YuNetDetector):
             if source_frame:
                 pipeline_count('sapiens_pose_detected_boxes', len(bounds))
             image._rf_detection_skipped = False
+            from .rf_detector_retry import candidates
+            image._rf_detector_candidates = candidates(settings['pose'], image.size, boxes, scores, selected, bounds)
             parents = getattr(result, 'reserve_parents', None)
             from . import detection_phases as phases
             phases.boxes(image, bounds)
@@ -248,6 +250,7 @@ class SapiensIDFaces(YuNetDetector):
             people = self._people(bounds, [float(scores[i]) for i in selected], *prediction)
             phases.output_people(image, people, prediction=prediction, settings=settings['pose'])
         if _defer is not None:
+            image._rf_detector_candidates = None
             image._rf_detection_skipped = True
             _defer.append((image, faces, [], []))
             return faces
@@ -258,7 +261,10 @@ class SapiensIDFaces(YuNetDetector):
         settings = self.config.data['sapiensid']['pose']
         recovered = bool(refinements and 'rf_recovered_score' in refinements[0])
         if recovered:
-            if (not settings['refinement'].get('rf_recover_pair') or len(bounds) > 1
+            from .rf_detector_retry import threshold
+            adaptive = 'rf_detector_retry' in refinements[0]
+            enabled = threshold(settings) if adaptive else settings['refinement'].get('rf_recover_pair')
+            if (not enabled or len(bounds) > 1
                     or len(refinements) != 2 or settings['max_people_per_frame'] < 2):
                 raise ValueError('Unexpected RF pair recovery.')
             bounds = [record['detector_bounds'] for record in refinements]
@@ -326,7 +332,7 @@ class SapiensIDFaces(YuNetDetector):
             if refinements is not None:
                 details['pose_refinement'] = refinements[index]
                 if recovered:
-                    details['score_source'] = 'rf_segmentation'
+                    details['score_source'] = 'rf_detector' if adaptive else 'rf_segmentation'
                 if 'rf_seed' in refinements[index]:
                     details['mask_usage'] = refinements[index]['mask_usage']
             from .joint_evidence import states
@@ -359,9 +365,12 @@ class SapiensIDFaces(YuNetDetector):
         # YOLO selects its one-to-many head; D-FINE applies person-only NMS.
         reserve = (settings['backend']=='pmpose' and settings['deduplication']['enabled']
                    and settings['detector']!='rfdetr_xl')
+        from .rf_detector_retry import threshold
+        floor = threshold(settings)
         values = self.pose.predict(source=source, device=self.device, verbose=False, nms=True,
             conf=settings['score_threshold'], iou=settings['deduplication']['contact_max_iou'] if reserve else settings['nms_threshold'],
-            max_det=settings['max_people_per_frame']*(2 if reserve else 1))
+            max_det=settings['max_people_per_frame']*(2 if reserve else 1),
+            **({'retry_score': floor} if floor else {}))
         if reserve:
             from .contact_reserves import select
             values = [select(v,settings['nms_threshold'],settings['max_people_per_frame'],

@@ -76,13 +76,13 @@ class RFDETRDetector:
 
     def resident_modules(self):return [self.model]
 
-    def predict(self, source, *, conf, iou, max_det, device=None, verbose=False, nms=True):
+    def predict(self, source, *, conf, iou, max_det, device=None, verbose=False, nms=True, retry_score=None):
         import torch
         images = source if isinstance(source, list) else [source]
         def calculate(batch):
             outputs=self._forward([image for _,image in batch])
             return self._decode(outputs,[image.size for _,image in batch],conf,iou,max_det,nms,
-                                frame_offset=batch[0][0], reserve=self.reserve, contact_max_iou=self.contact_max_iou)
+                                retry_score=retry_score, frame_offset=batch[0][0], reserve=self.reserve, contact_max_iou=self.contact_max_iou)
         with torch.inference_mode():
             return self.batches.run(list(enumerate(images)),calculate,self.device)
 
@@ -112,7 +112,7 @@ class RFDETRDetector:
                 return self.model(inputs.float())
 
     @staticmethod
-    def _decode(outputs, sizes, threshold, iou, maximum, suppress, *, frame_offset=0, reserve=False, contact_max_iou=.94):
+    def _decode(outputs, sizes, threshold, iou, maximum, suppress, *, frame_offset=0, reserve=False, contact_max_iou=.94, retry_score=None):
         import torch
         from torchvision.ops import nms
         logits = outputs['pred_logits'].detach().float()
@@ -135,7 +135,7 @@ class RFDETRDetector:
         person_logits = logits[..., registry.PERSON_LABEL]
         # Keep a floating-point margin at the threshold. Final CPU sigmoid,
         # geometry, stable ties and NMS use the original scalar contract.
-        possible = (person_logits.sigmoid() >= threshold - 8*torch.finfo(torch.float32).eps)
+        possible = (person_logits.sigmoid() >= (retry_score or threshold) - 8*torch.finfo(torch.float32).eps)
         frames, queries = possible.nonzero(as_tuple=True)
         packed = torch.cat((boxes[frames, queries], person_logits[frames, queries, None]), dim=1).cpu()
         frames = frames.cpu()
@@ -149,6 +149,10 @@ class RFDETRDetector:
             box[:, 0::2].clamp_(0, width)
             box[:, 1::2].clamp_(0, height)
             keep = valid & (confidence > threshold) & (box[:, 2:] > box[:, :2]).all(dim=1)
+            if retry_score:
+                weak = (valid & (confidence > retry_score) & (confidence <= threshold)
+                        & (box[:, 2:] > box[:, :2]).all(dim=1))
+                weak_box, weak_score = box[weak], confidence[weak]
             box, confidence = box[keep], confidence[keep]
             order = torch.argsort(confidence, descending=True, stable=True)
             box, confidence = box[order], confidence[order]
@@ -171,6 +175,12 @@ class RFDETRDetector:
                     if pending:
                         parents = torch.tensor([-1]*len(selected) + [p for _,p in pending])
                         selected = torch.cat((selected, selected.new_tensor([idx for idx,_ in pending])))
-            results.append(SimpleNamespace(boxes=SimpleNamespace(xyxy=box[selected], conf=confidence[selected]),
+            box, confidence = box[selected], confidence[selected]
+            # Do not let a low-scoring primary displace a strong contact reserve.
+            if retry_score and len(box) < 2 and len(box) < maximum:
+                take = torch.argsort(weak_score, descending=True, stable=True)[:maximum-len(box)]
+                box = torch.cat((box, weak_box[take]))
+                confidence = torch.cat((confidence, weak_score[take]))
+            results.append(SimpleNamespace(boxes=SimpleNamespace(xyxy=box, conf=confidence),
                                            reserve_parents=parents))
         return results
