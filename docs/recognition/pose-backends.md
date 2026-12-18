@@ -1031,6 +1031,56 @@ geometric interior point can validate a quality mask under the sparse recovery
 score gate. It supplies no joint, masked second pass, encoder crop or contact
 confirmation.
 
+### Contact and inverted lifts
+
+The five optional controls below are off by default. To test them with
+RF-DETR-XL and a top-down pose estimator, merge the keys into the existing
+`pose.mask` section. The example assumes a primary detector threshold of 0.55.
+
+```yaml
+pose:
+  mask:
+    enabled: true
+    backend: rfdetr_seg_large
+    mode: all
+    rf_mask_first: true
+    rf_seg_rotation_retry: true
+    rf_recover_pair: true
+    rf_single_box_risk: true
+    rf_detector_retry_score: 0.45
+    rf_limb_guard: true
+```
+
+| Control | When it acts |
+| --- | --- |
+| `rf_seg_rotation_retry` | After ordinary contact recovery fails, evaluate full RF segmentation at 90°, 180° and 270°. Return proposals to source coordinates before comparing them. |
+| `rf_recover_pair` | In `all` mode with zero or one box, test two independent RF silhouettes as new pose boxes. Each needs two exclusive measured torso joints after deduplication. Keep the primary result if either fails. |
+| `rf_single_box_risk` | A connected region covering at least 20% of one assigned mask far from the measured skeleton can trigger another check. Unresolved merges and recovered pairs missing shoulder or hip support stay query-only. No cut is inferred from this distance. |
+| `rf_detector_retry_score` | With RF-DETR-XL in `all` mode, keep weaker candidates from the same detector pass. Try one overlapping pair when fewer than two people remain. A value of zero or a value at or above the primary threshold disables the trial. |
+| `rf_limb_guard` | Check two separated masks for a forearm, upper arm, thigh or shin captured by the peer. An alternative must cover the original disputed segment. Unresolved cases lose separation credit and masked encoder input. |
+
+A segmented pair needs support IoU of at least 0.75 with the original foreground
+and at most 15% intersection over the smaller mask. The limb retry tightens that
+limit to 5%. A measured segment needs seven of nine samples in the rival alone.
+For an uncertain chain, both segments and evidence from the opposite side are
+required to request review. The guard never assigns a rejected joint to a person.
+
+The shared `max_retry_jobs_per_cue` and `max_retry_jobs_per_scene` limits apply.
+Each rotated segmentation costs one job. Each new pair uses two pose jobs,
+plus segmentation if no reusable pool exists. A mask-derived score is recorded
+as `rf_segmentation`. A weaker box retains its detector confidence. Detection,
+pose rotation, segmentation rotation and Negative Mask have separate controls.
+
+In **Tune Detection**, search for the key in `pose.mask`, then use **Run detection**.
+Inspect the RF-Seg views for raw query IDs, scores, shortlists and rejected
+instances. A query ID belongs to one orientation only. Candidate phases show
+validation failures before the final choice. The RF ownership decision shows
+the accepted orientation, recovery outcomes and limb conflicts. A skipped
+Negative Mask phase explains missing or ambiguous rival evidence. Capturing
+the history uses the existing desktop memory and phase limits.
+
+### Pose rotation
+
 Weak, conflicting, copied or inverted poses and boxes at least as wide as
 they are tall can trigger retries. Choose the search with `pose.mask.rf_rotation`.
 

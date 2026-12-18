@@ -11,6 +11,7 @@ def select_instances(source, assess, positive, negative, *, limit=3, rerank=None
     for prompted masks. Stable model query IDs survive ranking and pair choice
     so retained-mask replay does not need the other people's geometry.
     """
+    review = getattr(source, 'review_instance', None)
     retained = []
     count = 0
     for instance, variant in source.iter_instances():
@@ -27,6 +28,8 @@ def select_instances(source, assess, positive, negative, *, limit=3, rerank=None
         edits = dict(edits, mask_instance=int(instance))
         if rerank is not None:
             rank = rerank(instance, mask, rank, edits)
+        if review is not None:
+            review(instance, variant, reason)
         assessment = (rank, mask, box, reason, edits)
         retained.append((variant, assessment))
         retained.sort(key=lambda item: item[1][0], reverse=True)

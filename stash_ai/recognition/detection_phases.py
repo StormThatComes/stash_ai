@@ -148,6 +148,19 @@ def _details(person, record):
                 note += f" (-{correction['removed_pixels']} px)"
         if 'rf_seed' in record:
             note += " | mask only, geometric seed"
+    if 'rf_seg_angle' in record:
+        note += f" | RF-Seg={record['rf_seg_angle']}°"
+    trace = record.get('rf_pose', {})
+    if 'unsupported_fraction' in trace:
+        note += f" | unexplained={trace['unsupported_fraction']:.1%}"
+    if 'merged_signal' in trace:
+        note += f" | merge risk={trace['merged_signal']}"
+    for field, label in (('rf_pair_retry', 'pair'), ('rf_detector_retry', 'detector'),
+                         ('rf_limb_check', 'limbs')):
+        if report := record.get(field):
+            note += f" | {label}={report['result']}"
+            for hit in report.get('conflicts', ()):
+                note += f" P{hit['owner']} joint {hit['joint']} ({hit['foreign']}/9, {hit['evidence']})"
     if 'mask_score' in record:
         note += f" | mask score={record['mask_score']:.3f}"
     if 'mask_variant' in record:
@@ -284,3 +297,75 @@ def mask(image, title, index, pixels, record, *, positive=None, negative=None, r
         person = replace(person, rejected=rejected)
     rows[index] = person
     history.save(f'{person.label} | {title}', rows)
+
+
+def _preview(history, title, rows):
+    # A probe can have a different person count and order. The next mask
+    # snapshot must still refer to the current detector/pose slots.
+    saved = history.people
+    try:
+        history.save(title, rows)
+    finally:
+        history.people = saved
+
+
+@_snapshot
+def rf_pool(image, angle, pool, chosen, *, description):
+    """Show an RF segmentation view even when the detector returned no boxes."""
+    import numpy as np
+    history = active(image)
+    if history.omitted:
+        history.omitted += 1
+        return
+    rows = []
+    for p in pool:
+        selected = p.query in chosen
+        status = description if selected else 'outside shortlist'
+        note = f'{status} | RF score={p.score:.3f}'
+        rows.append(Person(f'Q{p.query}', p.extent(), note=note, rejected=not selected,
+                           mask=(p.mask.shape, np.packbits(p.mask, axis=None).tobytes())))
+    _preview(history, f'RF-Seg {angle}° | {description} | {len(rows)} proposals', rows)
+
+
+@_snapshot
+def rf_candidate(image, index, query, pixels, score, reason):
+    import numpy as np
+    history = active(image)
+    if history.omitted:
+        history.omitted += 1
+        return
+    note = f'{reason or "eligible for ranking"} | RF score={score:.3f}'
+    row = Person(f'Q{query}', (0, 0, image.width, image.height), note=note,
+                 mask=(pixels.shape, np.packbits(pixels, axis=None).tobytes()), rejected=bool(reason))
+    if index < len(history.people):
+        row = replace(row, bounds=history.people[index].bounds, points=history.people[index].points)
+    _preview(history, f'P{index} | RF candidate Q{query} | {reason or "eligible"}', [row])
+
+
+@_snapshot
+def rf_skip(image, index, reason):
+    history = active(image)
+    if index < len(history.people):
+        person = history.people[index]
+        note = f'Negative Mask skipped | {reason}'
+        _preview(history, f'{person.label} | {note}', [replace(person, note=note)])
+
+
+@_snapshot
+def rf_trial(image, pair):
+    rows = [Person(f'D{i}', tuple(box), note=f'RF detector score={score:.3f}')
+            for i, (box, score) in enumerate(pair)]
+    _preview(active(image), 'RF detector | weaker contact candidates', rows)
+
+
+@_snapshot
+def rf_result(image, row):
+    if len(row) < 4:
+        return
+    records = row[3]
+    if records and not any(r.get('rf_limb_check') or r.get('rf_detector_retry') or r.get('rf_pair_retry')
+                           or r.get('rf_seg_angle') or r.get('rf_pose', {}).get('seg_rotation')
+                           or r.get('rf_pose', {}).get('merged_signal') for r in records):
+        return
+    title = 'RF ownership decision' if records else 'RF ownership decision | no confirmed pair'
+    pose(image, title, [r['bounds'] for r in records], row, records=records, reset=True)

@@ -109,9 +109,11 @@ class NegativeMask:
     def prompts(self, i, query, mask):
         from .mask_candidates import spread_indices
 
+        self.skip_reason = 'no independent rival core, face or instance'
         xy, core = self.xy[i], self.cores[i]
         ks = core[inside(mask, xy[core])]
         if len(ks) < 2 or not any(k >= 5 for k in ks):
+            self.skip_reason = 'insufficient measured own torso support'
             return None
         own = xy[self.valid[i]]
         l,t,r,b = self.bounds[i]
@@ -129,11 +131,13 @@ class NegativeMask:
                     if np.linalg.norm(seeds - seeds[0], axis=1).max() > distance:
                         peers.append(seeds)
             if peers:
+                self.skip_reason = 'multiple rival poses'
                 return ('peer_keypoints', positive, peers[0]) if len(peers) == 1 else None
         if self.settings['rf_negative_use_unassigned_faces']:
             rival = _face_seed(faces_for(self.state.image), self.heads, i, mask)
             if rival is not None and len(rival):
                 if len(rival) != 1 or not _distinct(rival, own, distance).all():
+                    self.skip_reason = 'ambiguous rival face'
                     return None
                 return 'unassigned_face', positive, rival
         if self.settings['rf_negative_use_unassigned_instances']:
@@ -144,20 +148,24 @@ class NegativeMask:
 
     def correct(self, i, variant, check, assess, positive, negative, record):
         """One paired decode per person, including on an already admitted merged query."""
+        def skip(reason):
+            from .detection_phases import rf_skip
+            rf_skip(self.state.image, i, reason)
+
         if i in self.attempted or 'rf_seed' in record:
-            return None
+            return skip('already attempted' if i in self.attempted else 'geometric seed only')
         _, clean, _, reason, edits = check
         if reason is None and self.settings['rf_negative_mode'] == 'rejected':
-            return None
+            return skip('rejected masks only')
         if reason not in (None, 'foreign_core_in_mask', 'negative_prompt_in_mask',
                           'excessive_expansion', 'weak_recovery_mask'):
-            return None
+            return skip(f'ineligible RF rejection ({reason})')
         raw, score = variant
         query = edits['mask_instance']
         support = clean if clean is not None else raw
         prompts = self.prompts(i, query, support)
         if prompts is None:
-            return None
+            return skip(self.skip_reason)
         self.attempted.add(i)
         source, own, rival = prompts
         report = record['rf_negative_check'] = dict(source=source, result='shared_retry_budget',
