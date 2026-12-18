@@ -218,6 +218,7 @@ class SapiensIDFaces(YuNetDetector):
                 bounds.append([left, top, right, bottom])
             if source_frame:
                 pipeline_count('sapiens_pose_detected_boxes', len(bounds))
+            image._rf_detection_skipped = False
             parents = getattr(result, 'reserve_parents', None)
             from . import detection_phases as phases
             phases.boxes(image, bounds)
@@ -247,6 +248,7 @@ class SapiensIDFaces(YuNetDetector):
             people = self._people(bounds, [float(scores[i]) for i in selected], *prediction)
             phases.output_people(image, people, prediction=prediction, settings=settings['pose'])
         if _defer is not None:
+            image._rf_detection_skipped = True
             _defer.append((image, faces, [], []))
             return faces
         return self._activate(image, faces, people)
@@ -254,6 +256,15 @@ class SapiensIDFaces(YuNetDetector):
     def _people(self, bounds, scores, points, confidences, probabilities=None, refinements=None, deduplication=None):
         import numpy as np
         settings = self.config.data['sapiensid']['pose']
+        recovered = bool(refinements and 'rf_recovered_score' in refinements[0])
+        if recovered:
+            if (not settings['refinement'].get('rf_recover_pair') or len(bounds) > 1
+                    or len(refinements) != 2 or settings['max_people_per_frame'] < 2):
+                raise ValueError('Unexpected RF pair recovery.')
+            bounds = [record['detector_bounds'] for record in refinements]
+            scores = [record['rf_recovered_score'] for record in refinements]
+            if any(not 0 <= score <= 1 for score in scores):
+                raise ValueError('Invalid RF pair confidence.')
         if deduplication is not None:
             kept = deduplication['kept_indices']
             suppressed = deduplication['suppressed_by']
@@ -314,6 +325,8 @@ class SapiensIDFaces(YuNetDetector):
             kps[~usable] = -1
             if refinements is not None:
                 details['pose_refinement'] = refinements[index]
+                if recovered:
+                    details['score_source'] = 'rf_segmentation'
                 if 'rf_seed' in refinements[index]:
                     details['mask_usage'] = refinements[index]['mask_usage']
             from .joint_evidence import states

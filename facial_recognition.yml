@@ -283,6 +283,10 @@ pose:
     rf_seg_rotation_retry: false
     # Try RF segmentation at 90, 180 and 270 degrees for unresolved contact. Each view consumes one
     # retry job. Separate from pose rotation. Requires rf_mask_first.
+    rf_recover_pair: false
+    # Try two independent RF proposals as new pose boxes when zero or one person was detected.
+    # Requires rf_mask_first and mode all. Enable rf_seg_rotation_retry to also search rotated
+    # views.
     max_retry_jobs_per_cue: 16
     # Shared maximum person jobs for contact recovery, SAM decoder retries and masked second passes (1-1024).
     max_retry_jobs_per_scene: 4096

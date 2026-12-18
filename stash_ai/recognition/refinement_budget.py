@@ -28,7 +28,9 @@ class Budget:
 
 
 def begin(frames,settings):
-    for image,*_ in frames:image._recognition_retry_budget=Budget(image,settings)
+    for image, *_ in frames:
+        state = getattr(image, '_rf_state', None)
+        image._recognition_retry_budget = getattr(state, 'retry_budget', None) or Budget(image, settings)
 
 
 def budget(image,settings):

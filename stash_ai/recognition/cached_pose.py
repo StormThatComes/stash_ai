@@ -80,8 +80,11 @@ class Pose:
             reserves = getattr(frame[0], '_pose_reserves', {})
             if self.refinement_settings.get('enabled'):
                 from .refinement_budget import Budget
-                return fingerprint((frame,sorted(reserves.items()),[list(f.row) for f in faces],
-                                    Budget(frame[0],self.refinement_settings).remaining))
+                inputs = (frame, sorted(reserves.items()), [list(f.row) for f in faces],
+                          Budget(frame[0], self.refinement_settings).remaining)
+                if self.refinement_settings.get('rf_recover_pair'):
+                    inputs += (getattr(frame[0], '_rf_detection_skipped', False),)
+                return fingerprint(inputs)
             if reserves:
                 return fingerprint((frame, sorted(reserves.items()), [list(f.row) for f in faces]))
             return fingerprint((frame, [list(f.row) for f in faces])) if faces else fingerprint(frame)

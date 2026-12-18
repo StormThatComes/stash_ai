@@ -190,7 +190,12 @@ class Workflow:
                     for image, bounds in window:
                         image._rf_state = Frame(self, image, bounds)
                         stack.callback(delattr, image, '_rf_state')
-                results.extend(self.pipeline.predict_many(window))
+                rows = self.pipeline.predict_many(window)
+                if self.settings.get('rf_recover_pair'):
+                    from .rf_pair_recovery import recover
+                    rows = [recover(self, image, bounds, row)
+                            for (image, bounds), row in zip(window, rows, strict=True)]
+                results.extend(rows)
             window.clear()
 
         # Bidirectional prompts require unconditioned neighbouring poses even
@@ -336,7 +341,8 @@ class Frame:
         if len(self.bounds)>1 and self.active - self.matches.keys():
             from .rf_contact_retry import retry
             retry(self,evidence)
-        if s.get('rf_seg_rotation_retry') and len(self.bounds) == 2 and contact:
+        if (s.get('rf_seg_rotation_retry') and len(self.bounds) == 2 and contact
+                and not hasattr(self, 'retry_budget')):
             from .rf_seg_rotation import retry_contact
             retry_contact(self, evidence)
         self.independent = set(self.matches) & self.active if s['rf_mask_dedup'] else set()
