@@ -22,6 +22,8 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
         roi = getattr(state,'local_rois',{}).get(index, state.roi)
         if roi:
             record['rf_roi'] = roi
+        elif getattr(state, 'seg_angle', 0):
+            record['rf_seg_angle'] = state.seg_angle
         target = state.matches.get(index)
         if target is None or index not in state.active or i in planned or record['reason'] == 'no_overlap':
             continue
@@ -199,7 +201,7 @@ class Replay:
 
     def __init__(self, workflow, image):
         self.workflow, self.image = workflow, image
-        self.roi, self.pool = None, None
+        self.roi, self.pool, self.angle = None, None, 0
 
     def predict_record(self, details, points, negative):
         from .rf_workflow import extract
@@ -210,9 +212,12 @@ class Replay:
             with self.workflow.refined.segmenter.frame(self.image) as source:
                 return source.predict_instance(details.get('mask_instance'))
         roi = details.get('rf_roi')
-        if self.pool is None or self.roi != roi:
-            self.pool = {p.query: p for p in extract(self.workflow, self.image, roi)}
-            self.roi = roi
+        angle = 0 if roi else details.get('rf_seg_angle', 0)
+        if self.pool is None or self.roi != roi or self.angle != angle:
+            from .rf_seg_rotation import oriented
+            pool = oriented(self.workflow, self.image, angle) if angle else extract(self.workflow, self.image, roi)
+            self.pool = {p.query: p for p in pool}
+            self.roi, self.angle = roi, angle
         target = self.pool.get(details.get('mask_instance'))
         rivals = details.get('rf_peers', ())
         if target is None or any(k not in self.pool for k in rivals):

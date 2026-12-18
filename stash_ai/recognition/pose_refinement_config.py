@@ -48,6 +48,7 @@ NEGATIVE_CHOICES = dict(backend=('sam_pose2seg',), mode=('adaptive', 'rejected')
 
 RF_DEFAULTS = dict(
     **NEGATIVE_DEFAULTS,
+    rf_seg_rotation_retry=False,
     rf_mask_first=False, rf_soft_masks=True, rf_match_margin=.08, rf_min_coverage=.65,
     rf_pixel_margin=.15, rf_background=.75, rf_rival=.15, rf_mask_dedup=True,
     rf_rotation='adaptive', rf_min_joints=6, rf_local_retry=True, rf_roi_padding=.12,
@@ -137,6 +138,8 @@ def contract(settings, *, generic=False):
         active['rf_pipeline'] = _rf_pipeline.get() if settings.get('rf_local_retry') else 1
         if not active.get('rf_rerank_candidates'):
             active.pop('rf_rerank_candidates', None)
+        if not active.get('rf_seg_rotation_retry'):
+            active.pop('rf_seg_rotation_retry', None)
         if settings['rf_keypoint_check']:
             from .rf_keypoints import SHA256
             active['rf_keypoint_weights'] = SHA256
