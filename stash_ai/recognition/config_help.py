@@ -112,6 +112,7 @@ HELP = {
     'pose.mask.rf_sam_score': 'Minimum predicted quality for SAM fallback, independent of RF person confidence.',
     'pose.mask.rf_temporal_limbs': 'Use verified neighbouring raw poses to resolve limb alternatives in continuous shots.',
     'pose.mask.rf_max_instances': 'Maximum instance candidates for early matching per image. Crowded frames above this limit retain ordinary inference.',
+    'pose.mask.rf_seg_rotation_retry': 'Try RF segmentation at 90, 180 and 270 degrees for unresolved contact. Each view consumes one retry job. Separate from pose rotation. Requires rf_mask_first.',
     'pose.mask.rf_rerank_candidates': 'Recheck available RF proposals after pose estimation. Prefer supported masks that exclude another head, torso or separate instance. Requires rf_mask_first.',
     'pose.mask.backend': 'Instance masks: sam_pose2seg (default), sam3, hq_sam2_large or RF-DETR-Seg (rfdetr_seg_large, rfdetr_seg_xlarge, rfdetr_seg_2xlarge). Models download on first use; SAM 3 requires Hugging Face access.',
     'pose.mask.enabled': 'Generate instance masks for supported COCO17 estimators. Applications are controlled by apply_to.',

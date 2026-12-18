@@ -263,6 +263,7 @@ class Frame:
         self.indices = list(range(len(bounds)))
         self.trace = [{} for _ in bounds]
         self.initial_pool = None
+        self.seg_angle = 0
         self.roi = None
         self.local_rois = {}
         self.neighbours = self.prompt_stack = self.decoder = None
@@ -335,6 +336,9 @@ class Frame:
         if len(self.bounds)>1 and self.active - self.matches.keys():
             from .rf_contact_retry import retry
             retry(self,evidence)
+        if s.get('rf_seg_rotation_retry') and len(self.bounds) == 2 and contact:
+            from .rf_seg_rotation import retry_contact
+            retry_contact(self, evidence)
         self.independent = set(self.matches) & self.active if s['rf_mask_dedup'] else set()
         pipeline_count('rf_distinct_matches', len(self.matches))
 
