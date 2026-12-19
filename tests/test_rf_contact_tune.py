@@ -169,3 +169,21 @@ def test_ranking_can_verify_a_second_pair_after_failed_pose(monkeypatch, jobs):
         assert used['rf_pair_pose'] == 4
         assert used.get('rf_rotation', 0) == jobs - 4
         assert records[0]['retry_budget']['remaining'] == 0
+
+
+def test_reservation_does_not_starve_unmatched_primary_or_use_unrelated_pose():
+    from types import SimpleNamespace
+    from stash_ai.recognition.rf_rotation import _reserve
+    settings = pipeline(rf_contact_recovery=True, rf_contact_reserve_jobs=12).settings
+    weak = dict(core=1, supported=2)
+    strong = dict(core=3, supported=8)
+    state = SimpleNamespace(trace=[dict(variants=[strong]),dict(variants=[weak])],
+                            bounds=[[110, 10, 155, 90], WIDE])
+    assert _reserve(state, settings, WIDE, 0, None, weak) == 0
+    assert _reserve(state, settings, WIDE, 2, None, weak) == 0
+    state.trace[1]['variants'] = [strong]
+    assert _reserve(state, settings, WIDE, 2, None, weak) == 12
+    assert _reserve(state, settings, WIDE, 0, None, strong) == 12
+    assert _reserve(state, settings, WIDE, 0, object(), weak) == 12
+    state.retry_budget = object()
+    assert _reserve(state, settings, WIDE, 2, None, weak) == 0

@@ -1114,7 +1114,7 @@ pose:
 | `rf_contact_parts` | On suspicious frames, run Sapiens2 Seg 0.4B once. Count distinct foot and face regions and penalize extra parts in split candidates. |
 | `rf_contact_temporal` | Use continuous adjacent cues to protect currently measured segments in a subtraction or split. Shot changes, ambiguous anchors and missing current joints cannot supply evidence. |
 | `rf_contact_mesh` | Compare close RF pair rankings or veto subtraction of a well-supported limb with two SAM 3D Body projections. Require distinct fits and disregard ambiguous shared pixels. |
-| `rf_contact_reserve_jobs` | Stop initial pose rotations when this many retry jobs remain. Applies with local recovery. Zero leaves scheduling unchanged. Larger values may reduce pose quality by skipping a useful rotation. |
+| `rf_contact_reserve_jobs` | Stop initial pose rotations when this many retry jobs remain. Applies with local recovery. Zero leaves scheduling unchanged. A weak unmatched primary keeps its rotations until there is an overlapping, well-supported earlier pose. Larger reserves can still skip useful rotations. |
 
 A large mask alone cannot authorize a cut. The shape checks trigger additional
 measurements and the existing SAM thresholds still apply. The local search keeps
