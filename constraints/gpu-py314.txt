@@ -9,6 +9,8 @@ annotated-doc==0.0.5
     # via typer
 annotated-types==0.8.0
     # via pydantic
+anny==0.6.2
+    # via -r requirements-gpu.txt
 antlr4-python3-runtime==4.9.3
     # via
     #   hydra-core
@@ -117,6 +119,7 @@ networkx==3.7
 numpy==2.5.3
     # via
     #   -r requirements-gpu.txt
+    #   anny
     #   contourpy
     #   matplotlib
     #   ml-dtypes
@@ -126,12 +129,15 @@ numpy==2.5.3
     #   optuna
     #   pandas
     #   rfdetr
+    #   roma
     #   scipy
     #   supervision
     #   torchvision
     #   transformers
+    #   trimesh
     #   ultralytics
     #   ultralytics-thop
+    #   warp-lang
 nvidia-cublas-cu12==12.6.4.1 ; sys_platform == 'linux'
     # via
     #   cuda-toolkit
@@ -160,7 +166,9 @@ nvidia-cusparse-cu12==12.5.4.2 ; sys_platform == 'linux'
 nvidia-cusparselt-cu12==0.7.1 ; sys_platform == 'linux'
     # via torch
 nvidia-ml-py==13.615.71
-    # via ultralytics
+    # via
+    #   -r requirements-gpu.txt
+    #   ultralytics
 nvidia-nccl-cu12==2.29.3 ; sys_platform == 'linux'
     # via torch
 nvidia-nvjitlink-cu12==12.9.86 ; sys_platform == 'linux'
@@ -202,6 +210,7 @@ pandas==3.1.1
 pillow==12.3.0
     # via
     #   -r requirements-gpu.txt
+    #   anny
     #   matplotlib
     #   supervision
     #   torchvision
@@ -219,7 +228,9 @@ protobuf==7.36.2
     #   onnx
     #   onnxruntime-gpu
 psutil==7.2.2
-    # via ultralytics
+    # via
+    #   -r requirements-gpu.txt
+    #   ultralytics
 pydantic==2.14.3
     # via rfdetr
 pydantic-core==2.50.4
@@ -243,6 +254,7 @@ python-dateutil==4.0.0
 pyyaml==6.0.3
     # via
     #   -r requirements-gpu.txt
+    #   anny
     #   huggingface-hub
     #   omegaconf
     #   optuna
@@ -254,6 +266,7 @@ regex==2026.9.29
 requests==2.34.2
     # via
     #   -r requirements-gpu.txt
+    #   anny
     #   rfdetr
     #   supervision
     #   ultralytics
@@ -265,9 +278,12 @@ rfdetr-plus==1.1.0
     # via -r requirements-gpu.txt
 rich==15.0.0
     # via typer
+roma==1.8.1
+    # via anny
 safetensors==0.8.0
     # via
     #   -r requirements-gpu.txt
+    #   anny
     #   timm
     #   transformers
 scipy==1.18.1
@@ -295,7 +311,9 @@ tokenizers==0.23.2
 torch==2.14.0+cu126
     # via
     #   -r requirements-gpu.txt
+    #   anny
     #   rfdetr
+    #   roma
     #   timm
     #   torchvision
     #   ultralytics
@@ -319,6 +337,8 @@ transformers==5.19.0
     # via
     #   -r requirements-gpu.txt
     #   rfdetr
+trimesh==5.2.5
+    # via anny
 triton==3.8.0 ; python_full_version < '3.15' and sys_platform == 'linux'
     # via torch
 typer==0.27.3
@@ -351,3 +371,5 @@ urllib3==2.8.0
     # via
     #   -r requirements-gpu.txt
     #   requests
+warp-lang==1.20.1
+    # via anny
