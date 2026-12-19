@@ -32,6 +32,8 @@ def sources(settings, bounds, scores, records):
 def _merge(workflow, original, revised, retained, pair, report):
     records = revised[3]
     for record, proposal in zip(records, pair.proposals, strict=True):
+        if pair.roi:
+            record['rf_contact_roi'] = pair.roi
         record.update(rf_local_score=float(proposal.score), rf_contact_check=report)
     src = original[4]['kept_indices'] if len(original) > 4 else range(len(original[3]))
     all_records = records + [dict(original[3][i], rf_original_index=int(src[i])) for i in retained]
@@ -93,7 +95,10 @@ def _safe(pair, row, retained):
 
 
 def candidates(state, row, index, pool, ref, report):
-    return rotation.pairs(pool, ref, 0)
+    yield from rotation.pairs(pool, ref, 0)
+    if state.settings.get('rf_contact_roi_retry'):
+        from .rf_contact_roi import search
+        yield from search(state, row[3][index], pool, report)
 
 
 def recover_local(workflow, image, bounds, original):
@@ -111,7 +116,7 @@ def recover_local(workflow, image, bounds, original):
             continue
         pool = local_pool(state, owner['detector_bounds'])
         ref = rotation.reference(pool, workflow.settings)
-        if ref is None or len(pool) < 2:
+        if ref is None or (len(pool) < 2 and not workflow.settings.get('rf_contact_roi_retry')):
             continue
         replaced, retained = _group(original, index, ref[0])
         if len(replaced) > 2 or len(retained)+2 > limit:
@@ -121,6 +126,8 @@ def recover_local(workflow, image, bounds, original):
         pair = max((p for p in options if _safe(p, original, retained)),
                    key=lambda p: p.rank, default=None)
         if not pair:
+            if 'views' in report:
+                owner['rf_contact_check'] = report
             continue
         owner['rf_contact_check'] = report
         report.update(angle=pair.angle, support_iou=pair.iou, replaced=replaced)
