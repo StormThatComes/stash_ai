@@ -19,7 +19,9 @@ def _support(own, other, xy, valid):
     return float((ours & ~theirs).mean() - (theirs & ~ours).mean()), exclusive, int(inside(own, measured).sum())
 
 
-def rank(pair, row, replaced, settings, report):
+def rank(pair, row, replaced, settings, report, parts=None):
+    from .rf_contact_parts import penalty
+    cost = sum(penalty(p.mask, parts) for p in pair.proposals)
     a, b = pair.proposals
     valid = eligible(*row[:3], [r['bounds'] for r in row[3]], settings)[0]
     records = row[3]
@@ -37,12 +39,12 @@ def rank(pair, row, replaced, settings, report):
             pts = np.asarray(hints[0]['points'])
             rival = float(inside(second.mask, pts).mean() - inside(first.mask, pts).mean())
         # Preserve central anchors before trading off ambiguous peripheral evidence.
-        value = (cores, min(support), sum(support) + rival, joints, pair.rank)
+        value = (cores, min(support), sum(support) + rival - .25 * cost, joints, pair.rank)
         if best is None or value > best:
             best, order = value, (first, second)
     pair.proposals = order
     report.setdefault('ranked', []).append(dict(angle=pair.angle, score=round(pair.rank, 4),
-        core_hits=best[0], weakest_chain=round(best[1], 4), support=round(best[2], 4),
+        part_penalty=cost, core_hits=best[0], weakest_chain=round(best[1], 4), support=round(best[2], 4),
         joints=best[3], queries=[int(p.query) for p in order]))
     return best
 

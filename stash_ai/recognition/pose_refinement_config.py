@@ -54,6 +54,7 @@ RF_DEFAULTS = dict(
     rf_contact_roi_retry=False,
     rf_contact_rank=False,
     rf_contact_islands=False,
+    rf_contact_parts=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
     rf_single_box_risk=False,
@@ -161,6 +162,9 @@ def contract(settings, *, generic=False):
                 active.pop(key, None)
         if not active.get('rf_limb_guard'):
             active.pop('rf_limb_guard', None)
+        if active.get('rf_contact_parts'):
+            from .rf_contact_parts import REVISION
+            active['rf_contact_parts_revision'] = REVISION
         if active.get('rf_contact_rtmo'):
             from .rtmo_registry import SHA256 as rtmo_digest
             active['rf_contact_rtmo_weights'] = rtmo_digest

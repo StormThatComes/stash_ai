@@ -62,5 +62,14 @@ def inspect(state, prediction, bounds):
         _, heads = signals(state, bounds[i])
         if len(heads) >= 2:
             reasons.append('extra_head')
+        if state.settings.get('rf_contact_parts') and (reasons or (fraction or 0.) >= .08):
+            from .rf_contact_parts import labels, regions
+            parts = labels(state)
+            if parts is not None:
+                counts = trace['part_regions'] = regions(mask, parts)
+                if counts['heads'] >= 2:
+                    reasons.append('multiple_face_regions')
+                if counts['feet'] >= 3:
+                    reasons.append('extra_foot_regions')
         if reasons:
             trace['contact_signals'] = reasons

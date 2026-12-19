@@ -311,6 +311,9 @@ pose:
     rf_contact_islands: false
     # Use two independent RTMO orientations and paired SAM decodes to remove only confirmed detached
     # rival fragments. Requires Negative Mask and rf_contact_rtmo.
+    rf_contact_parts: false
+    # Use Sapiens2 Seg 0.4B on suspect RF frames to check feet and head regions and compare split
+    # candidates. Downloads verified weights on first use when permitted.
     rf_limb_guard: false
     # Check both masks for limb segments captured by the other person. Try an independent rotated
     # pair when enabled. Leave unresolved contact cases query-only.
