@@ -49,10 +49,12 @@ class Mesh:
                 np.array(frame), bboxes=np.asarray(boxes, dtype=np.float32), inference_type='body')
         if len(results) != len(boxes):
             return None
-        return [project(r, self.estimator.faces, image.size) for r in results]
+        faces = self.estimator.faces
+        coords = [_coordinates(r, faces, image.size) for r in results]
+        return surfaces(image, boxes, coords, faces, 'SAM 3D Body')
 
 
-def project(body, faces, size):
+def _coordinates(body, faces, size):
     """Project triangles at bounded resolution, rejecting nonfinite or behind-camera fits."""
     vertices = np.asarray(body['pred_vertices'], dtype=np.float64)
     camera = np.asarray(body['pred_cam_t']).reshape(-1)
@@ -65,7 +67,19 @@ def project(body, faces, size):
     xyz = vertices + camera
     if not np.isfinite(xyz).all() or np.any(xyz[:, 2] <= 0):
         return None
-    return rasterize(xyz[:, :2] / xyz[:, 2:] * f[0] + np.asarray(size) / 2, faces, size)
+    return xyz[:, :2] / xyz[:, 2:] * f[0] + np.asarray(size) / 2
+
+
+def project(body, faces, size):
+    xy = _coordinates(body, faces, size)
+    return rasterize(xy, faces, size) if xy is not None else None
+
+
+def surfaces(image, boxes, points, faces, backend):
+    from .detection_phases import rf_mesh
+    shapes = [rasterize(xy, faces, image.size) if xy is not None else None for xy in points]
+    rf_mesh(image, boxes, points, faces, shapes, backend)
+    return shapes
 
 
 def rasterize(xy, faces, size):
@@ -107,7 +121,8 @@ def evidence(state, boxes, report, *, reserve=0, poses=None):
     w = state.workflow
     if w.contact_mesh is None:
         w.contact_mesh = Anny() if rig else Mesh(w.config, w.device)
-    shapes = w.contact_mesh.predict(state.image, poses if rig else boxes)
+    shapes = (w.contact_mesh.predict(state.image, boxes, poses=poses) if rig
+              else w.contact_mesh.predict(state.image, boxes))
     if not shapes or len(shapes) != len(boxes) or any(m is None or m.sum() < 32 for m in shapes):
         result = None
     elif len(shapes) == 1:

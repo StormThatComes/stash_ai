@@ -14,18 +14,20 @@ class PhaseNavigation(ttk.Frame):
         self.panel = 'A'
         self.updating = False
         self.caption = tk.StringVar(value='Phase A: run detection')
-        ttk.Label(self, textvariable=self.caption, wraplength=900).grid(row=0, column=0, columnspan=4, sticky='w')
+        ttk.Label(self, textvariable=self.caption, wraplength=900).grid(row=0, column=0, columnspan=5, sticky='w')
         self.previous = ttk.Button(self, text='Previous phase', command=lambda: self.step(-1))
         self.previous.grid(row=1, column=0)
         self.slider = ttk.Scale(self, from_=0, to=0, command=self.slide, state='disabled')
         self.slider.grid(row=1, column=1, sticky='ew', padx=8)
         self.next = ttk.Button(self, text='Next phase', command=lambda: self.step(1))
         self.next.grid(row=1, column=2)
+        self.mesh = ttk.Button(self, text='Mesh', command=self.show_mesh)
+        self.mesh.grid(row=1, column=3, padx=(8, 0))
         self.final = ttk.Button(self, text='Final result', command=self.show_final)
-        self.final.grid(row=1, column=3, padx=(8, 0))
+        self.final.grid(row=1, column=4, padx=(8, 0))
         ttk.Label(self, text='Step: wall time since the previous phase. Total: cumulative detection time. '
                   'Shared batch work is counted once.', wraplength=900).grid(
-                      row=2, column=0, columnspan=4, sticky='w')
+                      row=2, column=0, columnspan=5, sticky='w')
         self.columnconfigure(1, weight=1)
         self.slider.bind('<Left>', lambda _: self.step(-1))
         self.slider.bind('<Right>', lambda _: self.step(1))
@@ -56,6 +58,7 @@ class PhaseNavigation(ttk.Frame):
             self.slider.configure(to=last, state='normal' if last else 'disabled')
             self.slider.set(position)
             for button, enabled in ((self.previous, position > 0), (self.next, position < last),
+                                    (self.mesh, self.mesh_position() is not None),
                                     (self.final, position < last)):
                 button.state(['!disabled' if enabled else 'disabled'])
             if item is None:
@@ -82,6 +85,17 @@ class PhaseNavigation(ttk.Frame):
     def step(self, amount):
         self.slide(self.positions.get(self.panel, 0) + amount)
         return 'break'
+
+    def mesh_position(self):
+        item = self.results.get(self.panel)
+        if item is not None and item[2] is not None:
+            return next((i for i, phase in enumerate(item[2].phases)
+                         if any(p.mesh is not None for p in phase.people)), None)
+
+    def show_mesh(self):
+        index = self.mesh_position()
+        if index is not None:
+            self.slide(index)
 
     def show_final(self):
         item = self.results.get(self.panel)

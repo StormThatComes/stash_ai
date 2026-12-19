@@ -105,7 +105,7 @@ class Anny:
         surface = np.einsum('ijk,ik->ij', blended[:, :, :3], self.vertices) + blended[:, :, 3]
         return surface[:, :2]*scale + translation
 
-    def predict(self, image, poses):
-        from .rf_contact_mesh import rasterize
+    def predict(self, image, boxes, *, poses):
+        from .rf_contact_mesh import surfaces
         projected = [self.fit(*pose) for pose in poses]
-        return [rasterize(xy, self.faces, image.size) if xy is not None else None for xy in projected]
+        return surfaces(image, boxes, projected, self.faces, 'ANNY')

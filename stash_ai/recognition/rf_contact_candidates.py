@@ -101,6 +101,7 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
             pos, neg, projected = proposal
             # A charged fit gets a decode even on the last available job.
             options.insert(0, ('mesh', pos, neg))
+    from .detection_phases import rf_generated
     accepted = []
     for source, own, rival in options:
         if accepted and accepted[-1][1]['source'] == source:
@@ -111,12 +112,15 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
         reports.append(report)
         record['rf_contact_candidates'] = reports
         if not budget(state.image, settings).admit('rf_contact_' + source + '_candidate'):
+            rf_generated(state.image, i, check.bounds[i], report, None)
             continue
         result = decode(state.workflow, state.image, raw, report)
         if result is None:
+            rf_generated(state.image, i, check.bounds[i], report, None)
             continue
         revised = check.validate(i, variant, support, result, report, assess, positive, negative, record)
         if revised is None:
+            rf_generated(state.image, i, check.bounds[i], report, result)
             continue
         if source == 'mesh':
             covered = projected & support
@@ -124,6 +128,7 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
             report['mesh_retained'] = round(retained, 4)
             if retained < .9:
                 report['result'] = 'lost_mesh_support'
+                rf_generated(state.image, i, check.bounds[i], report, revised[1][1])
                 continue
         accepted.append((revised, report))
     if not accepted:
@@ -137,9 +142,10 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
         return (-int(inside(assessment[1], prompts).sum()), report['scores'][0], -report['removed_fraction'])
 
     revised, selected = max(accepted, key=rank)
-    for _, report in accepted:
+    for candidate, report in accepted:
         if report is not selected:
             report['result'] = 'runner_up'
+        rf_generated(state.image, i, check.bounds[i], report, candidate[1][1])
     record['rf_negative_check'] = selected
     revised[1][4]['rf_negative'] = dict(selected)
     return revised
