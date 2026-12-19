@@ -32,9 +32,9 @@ To preview ViTPose++ with the bundled YAML, set `pose.estimator.backend` to
 mask/refinement settings, including the optional generic second pose pass.
 Body and anchor sharpness floors apply during recognition collection and matching.
 
-After a run, a second **Phase** slider browses intermediate results for that cue.
-**Previous phase**, **Next phase**, the arrow keys on that slider, and **Final result**
-use the recorded result; they never call a model. The view initially shows the final
+After a run, use the **Phase** slider to browse intermediate results for that cue.
+**Previous phase**, **Next phase**, the arrow keys on that slider, **Mesh**, and
+**Final result** use recorded snapshots without running a model. The view initially shows the final
 result. Depending on the enabled stages, the history includes:
 
 - Person boxes after detector NMS and initial keypoints before pose deduplication.
@@ -112,7 +112,7 @@ competing instance, and which extra sources contributed. A geometric seed
 marks a quality-only mask with no trustworthy pose prompts.
 
 Enable **Compare A/B** to show two copies of the same cue. Select **B** under
-**Configuration / phases**, use **Copy A to B** or enter a second file path and choose
+**Configuration**, use **Copy A to B** or enter a second file path and choose
 **Load YAML**. You can also start with both files:
 
 ```sh
@@ -120,10 +120,18 @@ python stash_ai.py recognition tune-detection --scene-id 123 --face-config basel
 ```
 
 The two panels share zoom and scrolling. **Differences** lists the edited detector
-settings. The phase slider controls the panel selected under **Configuration / phases**.
-A and B keep independent phase positions so different retry counts cannot silently
-align unrelated stages; select a phase in A, switch to B, then select its comparison
-phase. **Run detection** computes the missing results sequentially on one model
+settings. **Configuration** selects the settings to edit. The phase controls follow
+the recorded stages of the current cue.
+
+- If A and B have the same phase titles in the same order, one **Phase A/B** slider
+  moves both views together. Each view retains its own output and timings.
+- If the titles, order or number of phases differ, **Phase A** and **Phase B** each
+  have a slider, arrow shortcuts and buttons that control only that view.
+- Editing one configuration disables its controls until it has a new result.
+  If the new phases match, the shared slider keeps the other view's position.
+  Turning comparison back on aligns matching histories to A.
+
+**Run detection** computes the missing results sequentially on one model
 thread. Identical configurations share their result. Changing B preserves A for the
 current cue. Navigating during detection immediately clears the overlays, and late
 results cannot replace the new preview. An error is shown in the affected panel,

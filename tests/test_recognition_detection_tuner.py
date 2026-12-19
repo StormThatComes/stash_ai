@@ -150,7 +150,7 @@ def test_only_run_button_loads_detectors_and_navigation_clears_annotations(root,
     assert not case.stash.writes
 
 
-def test_phase_slider_reuses_detection_and_ab_positions_are_independent(root, tmp_path, monkeypatch):
+def test_matching_histories_share_one_slider_regardless_of_editor(root, tmp_path, monkeypatch):
     from stash_ai.recognition.detection_session import CueDetector
     from stash_ai.recognition.tune_window import Tuner
     from stash_ai.recognition import detection_phases as phases
@@ -175,35 +175,143 @@ def test_phase_slider_reuses_detection_and_ab_positions_are_independent(root, tm
         ui.scene_entry.insert(0, '1')
         ui.open_scene()
         settle(ui)
-        assert ui.phases.slider.instate(['disabled'])
+        bar, other = ui.phases.bars.values()
+        assert bar.slider.instate(['disabled']) and not other.winfo_ismapped()
         ui.run_button.invoke()
         settle(ui)
         assert detector.calls == 1 and ui.cache['A'][1] is ui.cache['B'][1]
         assert ui.phases.positions == {'A': 3, 'B': 3}
         assert 'Step: 250.0 ms | Total: 1.625 s' in ui.images.panels['A'].caption.get()
         now[0] += 100  # Navigation must keep the original run's timings.
-        ui.phases.slider.set(1)
+        assert bar.names == ('A', 'B') and not other.winfo_ismapped()
+        bar.slider.set(1)
         root.update()
-        assert ui.phases.positions == {'A': 3, 'B': 1}
+        assert ui.phases.positions == {'A': 1, 'B': 1}
+        assert 'Before refinement' in ui.images.panels['A'].caption.get()
         assert 'Before refinement' in ui.images.panels['B'].caption.get()
         assert 'Step: 125.0 ms | Total: 125.0 ms' in ui.images.panels['B'].caption.get()
-        assert 'Step: 125.0 ms | Total: 125.0 ms' in ui.phases.caption.get()
+        assert 'Step: 125.0 ms | Total: 125.0 ms' in bar.caption.get()
         ui.active.set('A')
         ui.choose_editor()
-        ui.phases.step(-1)
-        assert ui.phases.positions == {'A': 2, 'B': 1}
+        bar.next.invoke()
+        assert ui.phases.positions == {'A': 2, 'B': 2}
+        assert 'After refinement' in ui.images.panels['B'].caption.get()
         assert 'After refinement' in ui.images.panels['A'].caption.get()
         assert 'Step: 1.250 s | Total: 1.375 s' in ui.images.panels['A'].caption.get()
-        ui.phases.final.invoke()
-        assert ui.phases.positions == {'A': 3, 'B': 1}
+        bar.final.invoke()
+        assert ui.phases.positions == {'A': 3, 'B': 3}
+        assert all('Final result' in p.caption.get() for p in ui.images.panels.values())
         ui.active.set('B')
         ui.choose_editor()
         ui.edited()
-        assert ui.phases.slider.instate(['disabled']) and list(ui.phases.results) == ['A']
+        root.update_idletasks()
+        assert other.winfo_ismapped() and other.slider.instate(['disabled'])
+        assert bar.slider.instate(['!disabled']) and list(ui.phases.results) == ['A']
+        bar.previous.invoke()
+        assert ui.phases.positions == {'A': 2}
+        assert ui.images.panels['B'].caption.get() == 'Original VTT cue'
+        ui.run_button.invoke()
+        settle(ui)
+        assert not other.winfo_ismapped() and ui.phases.positions == {'A': 2, 'B': 2}
+        assert 'After refinement' in ui.images.panels['B'].caption.get()
         ui.step(1)
         settle(ui)
         assert not ui.phases.results and not ui.phases.positions
         assert detector.calls == 1 and not case.stash.writes
+    finally:
+        ui.close()
+
+
+def _phase_result(image, titles, elapsed):
+    from stash_ai.recognition.detection_phase_timing import Timing
+    from stash_ai.recognition.detection_phases import capture, DetectionResult
+    with capture(image) as history:
+        for title in titles:
+            history.save(title, ())
+    history.clock.final = Timing(elapsed, elapsed)
+    return DetectionResult(image, dict(faces=[], people=[]), history)
+
+
+@pytest.mark.parametrize('other', [('Pose', 'Boxes'), ('Boxes', 'Mask'), ('Boxes', 'Pose', 'Pose')])
+def test_different_histories_have_independent_sliders_and_shortcuts(root, tmp_path, monkeypatch, other):
+    from stash_ai.recognition.tune_window import Tuner
+    case = setup(tmp_path, monkeypatch)
+    ui = Tuner(root, case.cfg, case.services, compare_config=case.cfg)
+    try:
+        ui.scene_entry.insert(0, '1')
+        ui.open_scene()
+        settle(ui)
+        image = ui.frame.image
+        outputs = {'A': _phase_result(image, ('Boxes', 'Pose'), .1), 'B': _phase_result(image, other, .2)}
+        ui.detected(dict.fromkeys(outputs, case.cfg), ui.revisions, outputs)
+        root.update()
+        a, b = ui.phases.bars.values()
+        left, right = ui.images.panels.values()
+        assert a.slider.winfo_ismapped() and b.slider.winfo_ismapped()
+        assert a.caption.get().startswith('Phase A ') and b.caption.get().startswith('Phase B ')
+        assert (a.slider.get(), b.slider.get()) == (3, len(other)+1)
+        assert ui.active.get() == 'B'
+        a.slider.set(1)
+        assert 'Boxes' in left.caption.get() and right.image is image
+        assert 'Final result' in right.caption.get() and b.final.instate(['disabled'])
+        previous = left.image
+        b.slider.set(2)
+        assert other[1] in right.caption.get() and left.image is previous
+        assert ui.phases.positions == {'A': 1, 'B': 2}
+        b.slider.focus_force()
+        root.update()
+        b.slider.event_generate('<Left>')
+        assert ui.phases.positions == {'A': 1, 'B': 1} and left.image is previous
+        assert other[0] in right.caption.get()
+        b.slider.event_generate('<Right>')
+        b.final.invoke()
+        assert ui.phases.positions == {'A': 1, 'B': len(other)+1}
+        assert right.image is image and left.image is previous
+        ui.compare.set(False)
+        ui.toggle_compare()
+        root.update_idletasks()
+        assert not b.slider.winfo_ismapped() and a.slider.winfo_ismapped()
+        a.next.invoke()
+        assert ui.phases.positions == {'A': 2, 'B': len(other)+1}
+        ui.compare.set(True)
+        ui.toggle_compare()
+        root.update_idletasks()
+        assert b.slider.winfo_ismapped() and b.slider.get() == len(other)+1
+        assert 'Pose' in left.caption.get() and 'Final result' in right.caption.get()
+    finally:
+        ui.close()
+
+
+def test_shared_slider_preserves_each_timing_and_rejoins_at_visible_position(root, tmp_path, monkeypatch):
+    from stash_ai.recognition.tune_window import Tuner
+    case = setup(tmp_path, monkeypatch)
+    ui = Tuner(root, case.cfg, case.services, compare_config=case.cfg)
+    try:
+        ui.scene_entry.insert(0, '1')
+        ui.open_scene()
+        settle(ui)
+        image = ui.frame.image
+        outputs = {'A': _phase_result(image, ('Pose',), .1), 'B': _phase_result(image, ('Pose',), .2)}
+        ui.detected(dict.fromkeys(outputs, case.cfg), ui.revisions, outputs)
+        root.update()
+        a, b = ui.phases.bars.values()
+        left, right = ui.images.panels.values()
+        assert a.slider.winfo_ismapped() and not b.slider.winfo_ismapped()
+        assert '100.0 ms' in left.caption.get() and '200.0 ms' in right.caption.get()
+        assert '100.0 ms' in a.caption.get() and '200.0 ms' in a.caption.get()
+        ui.compare.set(False)
+        ui.toggle_compare()
+        a.slider.set(1)
+        assert ui.phases.positions == {'A': 1, 'B': 2}
+        ui.compare.set(True)
+        ui.toggle_compare()
+        assert ui.phases.positions == {'A': 1, 'B': 1} and 'Pose' in right.caption.get()
+        ui.show_raw('A')
+        b.previous.invoke()
+        assert ui.phases.positions == {'B': 0}
+        ui.phases.set_result('A', outputs['A'], image)
+        assert ui.phases.positions == {'A': 0, 'B': 0} and a.previous.instate(['disabled'])
+        assert 'Original cue' in left.caption.get() and 'Original cue' in right.caption.get()
     finally:
         ui.close()
 
@@ -232,7 +340,7 @@ def test_hover_tracks_phase_zoom_scroll_and_clears_without_model_calls(root, tmp
         settle(ui)
         ui.run_button.invoke()
         settle(ui)
-        ui.phases.slide(1)  # B: first pass; A stays final.
+        ui.phases.bars['A'].slider.set(1)  # Both panels show the first pass.
         root.update()
         panel = ui.images.panels['B']
         def hover():
@@ -246,7 +354,7 @@ def test_hover_tracks_phase_zoom_scroll_and_clears_without_model_calls(root, tmp
         assert 'nose (#0)' in panel.hover.text and '0.9500' in panel.hover.text
         assert panel.hover.window.winfo_viewable()
         assert not ui.images.panels['A'].hover.text
-        ui.phases.slide(2)
+        ui.phases.bars['A'].slider.set(2)
         assert not panel.hover.text
         root.update()
         hover()

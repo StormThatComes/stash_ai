@@ -78,7 +78,7 @@ def test_dense_geometry_is_bounded():
     assert 0 < len(data) <= MAX_TRIANGLES*6*4
 
 
-def test_mesh_control_follows_active_panel_and_clears_on_navigation(root):
+def test_mesh_control_targets_each_visible_history_and_clears_on_navigation(root):
     from stash_ai.recognition.tune_phases import PhaseNavigation
     seen = []
     viewer = SimpleNamespace(show=lambda name, im, caption, **kwargs: seen.append((name, caption, im)))
@@ -88,20 +88,24 @@ def test_mesh_control_follows_active_panel_and_clears_on_navigation(root):
         with phases.capture(im) as history:
             surface(im)
         result = phases.DetectionResult(im, dict(faces=[], people=[]), history)
+        nav.compare(True)
         nav.set_result('A', result, im)
         nav.set_result('B', (im, result[1]), im)
         root.update()
-        assert nav.mesh.instate(['!disabled'])
-        nav.mesh.invoke()
+        a, b = nav.bars.values()
+        assert a.mesh.instate(['!disabled']) and b.mesh.instate(['disabled'])
+        a.mesh.invoke()
         assert seen[-1][0] == 'A' and 'Body mesh' in seen[-1][1]
         assert seen[-1][2].getpixel((34, 34))[2] > 100
-        nav.select_panel('B')
-        assert nav.mesh.instate(['disabled'])
-        nav.select_panel('A')
-        nav.final.invoke()
+        a.final.invoke()
         assert 'Final result' in seen[-1][1]
+        nav.set_result('B', result, im)
+        assert a.names == ('A', 'B') and not b.winfo_ismapped()
+        a.mesh.invoke()
+        assert [row[0] for row in seen[-2:]] == ['A', 'B']
+        assert all('Body mesh' in row[1] for row in seen[-2:])
         nav.clear('A')
-        assert nav.mesh.instate(['disabled'])
+        assert a.mesh.instate(['disabled']) and b.mesh.instate(['!disabled'])
         nav.destroy()
 
 

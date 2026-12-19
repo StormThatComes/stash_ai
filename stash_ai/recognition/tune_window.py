@@ -87,7 +87,7 @@ class Tuner:
         work.add(self.tabs, weight=3)
         tools = ttk.Frame(body)
         tools.grid(row=4, column=0, sticky='ew', pady=8)
-        ttk.Label(tools, text='Configuration / phases').pack(side='left')
+        ttk.Label(tools, text='Configuration').pack(side='left')
         self.choose = ttk.Combobox(tools, width=4, textvariable=self.active, state='readonly')
         self.choose.pack(side='left', padx=6)
         self.choose.bind('<<ComboboxSelected>>', lambda _: self.choose_editor())
@@ -117,6 +117,7 @@ class Tuner:
     def toggle_compare(self):
         enabled = self.compare.get()
         self.images.compare(enabled)
+        self.phases.compare(enabled)
         self.choose.configure(values=self.images.names)
         if not enabled:
             self.active.set('A')
@@ -128,7 +129,6 @@ class Tuner:
 
     def choose_editor(self):
         self.live.configure_panel(self.active.get(), self.compare.get())
-        self.phases.select_panel(self.active.get())
         settings = self.settings[self.active.get()]
         self.editor.bind_settings(settings)
         self.path.delete(0, 'end')

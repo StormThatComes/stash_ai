@@ -1,8 +1,95 @@
-"""A second, inference-free navigation bar for the selected A/B panel."""
+"""Browse recorded phases together only when both visible histories line up."""
 import tkinter as tk
 from tkinter import ttk
 
 from .detection_phase_timing import caption as timing_caption
+
+
+def _titles(result):
+    if result is None:
+        return None
+    history = result[2]
+    return tuple(phase.title for phase in history.phases) if history is not None else ()
+
+
+def _details(history, position):
+    text = timing_caption(history, position)
+    if history is not None and history.omitted:
+        text += f' | history limit: {history.omitted} phases omitted'
+    return text
+
+
+class _PhaseBar(ttk.Frame):
+    """One set of controls for A, B or the synchronized pair."""
+    def __init__(self, navigation):
+        super().__init__(navigation)
+        self.navigation = navigation
+        self.names = ()
+        self.caption = tk.StringVar(self)
+        self.value = tk.DoubleVar(self)
+        header = ttk.Label(self, textvariable=self.caption, wraplength=900)
+        header.grid(row=0, column=0, columnspan=5, sticky='w')
+        self.bind('<Configure>', lambda event: header.configure(wraplength=max(1, event.width-6)))
+        self.previous = ttk.Button(self, text='Previous phase', command=lambda: self.step(-1))
+        self.previous.grid(row=1, column=0)
+        self.slider = ttk.Scale(self, from_=0, to=0, variable=self.value, command=self.slide, state='disabled')
+        self.slider.grid(row=1, column=1, sticky='ew', padx=8)
+        self.next = ttk.Button(self, text='Next phase', command=lambda: self.step(1))
+        self.next.grid(row=1, column=2)
+        self.mesh = ttk.Button(self, text='Mesh', command=lambda: self.slide(self.mesh_index))
+        self.mesh.grid(row=1, column=3, padx=(8, 0))
+        self.final = ttk.Button(self, text='Final result', command=lambda: self.slide(self.last))
+        self.final.grid(row=1, column=4, padx=(8, 0))
+        self.columnconfigure(1, weight=1)
+        self.slider.bind('<Left>', lambda _: self.step(-1))
+        self.slider.bind('<Right>', lambda _: self.step(1))
+
+    def configure_panels(self, names):
+        self.names = names
+        if not names:
+            self.histories = []
+            self.grid_remove()
+            return
+        self.grid()
+        self.histories = [self.navigation.results[name][2] for name in names if name in self.navigation.results]
+        self.last = len(self.histories[0].phases) if self.histories and self.histories[0] is not None else 0
+        self.mesh_index = next((i for i in range(self.last)
+                                if any(p.mesh is not None for h in self.histories for p in h.phases[i].people)), None)
+        self.slider.configure(to=self.last, state='normal' if self.last else 'disabled')
+        self.refresh()
+
+    def refresh(self):
+        position = self.navigation.positions.get(self.names[0], 0)
+        # Setting the variable does not invoke the scale command during a layout change.
+        self.value.set(position)
+        for button, enabled in ((self.previous, position > 0), (self.next, position < self.last),
+                                (self.mesh, self.mesh_index is not None), (self.final, position < self.last)):
+            button.state(['!disabled' if enabled else 'disabled'])
+        label = 'Phase ' + '/'.join(self.names)
+        if not self.histories:
+            self.caption.set(f'{label}: run detection')
+            return
+        title = 'Final result' if position == self.last else self.histories[0].phases[position].title
+        details = [_details(h, position) for h in self.histories]
+        suffix = details[0]
+        if len(details) == 2 and details[0] != details[1]:
+            suffix = f' | A{details[0]} | B{details[1]}'
+        self.caption.set(f'{label} {position+1}/{self.last+1}: {title}{suffix}')
+
+    def slide(self, value):
+        if not self.names or not self.last:
+            return
+        position = min(max(round(float(value)), 0), self.last)
+        if position != self.navigation.positions[self.names[0]]:
+            for name in self.names:
+                self.navigation.positions[name] = position
+                self.navigation.show(name)
+            self.refresh()
+
+    def step(self, amount):
+        if self.names:
+            self.slide(self.navigation.positions.get(self.names[0], 0) + amount)
+        return 'break'
 
 
 class PhaseNavigation(ttk.Frame):
@@ -11,30 +98,17 @@ class PhaseNavigation(ttk.Frame):
         self.images = images
         self.results = {}
         self.positions = {}
-        self.panel = 'A'
-        self.updating = False
-        self.caption = tk.StringVar(value='Phase A: run detection')
-        ttk.Label(self, textvariable=self.caption, wraplength=900).grid(row=0, column=0, columnspan=5, sticky='w')
-        self.previous = ttk.Button(self, text='Previous phase', command=lambda: self.step(-1))
-        self.previous.grid(row=1, column=0)
-        self.slider = ttk.Scale(self, from_=0, to=0, command=self.slide, state='disabled')
-        self.slider.grid(row=1, column=1, sticky='ew', padx=8)
-        self.next = ttk.Button(self, text='Next phase', command=lambda: self.step(1))
-        self.next.grid(row=1, column=2)
-        self.mesh = ttk.Button(self, text='Mesh', command=self.show_mesh)
-        self.mesh.grid(row=1, column=3, padx=(8, 0))
-        self.final = ttk.Button(self, text='Final result', command=self.show_final)
-        self.final.grid(row=1, column=4, padx=(8, 0))
-        ttk.Label(self, text='Step: wall time since the previous phase. Total: cumulative detection time. '
-                  'Shared batch work is counted once.', wraplength=900).grid(
-                      row=2, column=0, columnspan=5, sticky='w')
-        self.columnconfigure(1, weight=1)
-        self.slider.bind('<Left>', lambda _: self.step(-1))
-        self.slider.bind('<Right>', lambda _: self.step(1))
+        self.comparing = False
+        self.columnconfigure(0, weight=1)
+        self.bars = {name: _PhaseBar(self) for name in ('A', 'B')}
+        for row, bar in enumerate(self.bars.values()):
+            bar.grid(row=row, column=0, sticky='ew')
+        ttk.Label(self, text='Step measures time since the previous phase. Total counts shared batch work once.',
+                  wraplength=900).grid(row=2, column=0, sticky='w')
         self.refresh()
 
-    def select_panel(self, name):
-        self.panel = name
+    def compare(self, enabled):
+        self.comparing = enabled
         self.refresh()
 
     def clear(self, name):
@@ -46,61 +120,21 @@ class PhaseNavigation(ttk.Frame):
         history = getattr(result, 'phases', None)
         self.results[name] = result, source, history
         self.positions[name] = len(history.phases) if history is not None else 0
+        self.refresh(new=name)
         self.show(name)
-        self.refresh()
 
-    def refresh(self):
-        self.updating = True
-        try:
-            item = self.results.get(self.panel)
-            last = len(item[2].phases) if item is not None and item[2] is not None else 0
-            position = self.positions.get(self.panel, 0)
-            self.slider.configure(to=last, state='normal' if last else 'disabled')
-            self.slider.set(position)
-            for button, enabled in ((self.previous, position > 0), (self.next, position < last),
-                                    (self.mesh, self.mesh_position() is not None),
-                                    (self.final, position < last)):
-                button.state(['!disabled' if enabled else 'disabled'])
-            if item is None:
-                self.caption.set(f'Phase {self.panel}: run detection')
-            else:
-                title = 'Final result' if position == last else item[2].phases[position].title
-                suffix = f' | history limit: {item[2].omitted} phases omitted' if item[2] and item[2].omitted else ''
-                self.caption.set(f'Phase {self.panel} {position+1}/{last+1}: {title}'
-                                 f'{timing_caption(item[2], position)}{suffix}')
-        finally:
-            self.updating = False
-
-    def slide(self, value):
-        if self.updating or self.panel not in self.results:
-            return
-        history = self.results[self.panel][2]
-        last = len(history.phases) if history is not None else 0
-        position = min(max(round(float(value)), 0), last)
-        if position != self.positions[self.panel]:
-            self.positions[self.panel] = position
-            self.show(self.panel)
-            self.refresh()
-
-    def step(self, amount):
-        self.slide(self.positions.get(self.panel, 0) + amount)
-        return 'break'
-
-    def mesh_position(self):
-        item = self.results.get(self.panel)
-        if item is not None and item[2] is not None:
-            return next((i for i, phase in enumerate(item[2].phases)
-                         if any(p.mesh is not None for p in phase.people)), None)
-
-    def show_mesh(self):
-        index = self.mesh_position()
-        if index is not None:
-            self.slide(index)
-
-    def show_final(self):
-        item = self.results.get(self.panel)
-        if item is not None:
-            self.slide(len(item[2].phases) if item[2] is not None else 0)
+    def refresh(self, *, new=None):
+        # Compare ordered titles, including repeated attempts, never settings, pixels or timings.
+        shared = self.comparing and _titles(self.results.get('A')) == _titles(self.results.get('B'))
+        if shared and self.positions:
+            # Keep the existing panel in place on a retry. On re-entry to A/B, follow A.
+            leader, follower = ('B', 'A') if new == 'A' else ('A', 'B')
+            if self.positions[follower] != self.positions[leader]:
+                self.positions[follower] = self.positions[leader]
+                if new is None:
+                    self.show(follower)
+        self.bars['A'].configure_panels(('A', 'B') if shared else ('A',))
+        self.bars['B'].configure_panels(('B',) if self.comparing and not shared else ())
 
     def show(self, name):
         from .detection_point_hover import targets, face_targets, draw_rejected
