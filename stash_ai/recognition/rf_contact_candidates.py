@@ -93,7 +93,18 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
                 if (len(rival) >= 2 and len(core) >= max(3, settings['min_prompt_points'])
                         and not np.array_equal(xy[core], own)):
                     options.append(('parts', xy[core], rival))
+    projected = None
+    if settings.get('rf_contact_mesh_candidates') and settings.get('rf_contact_mesh'):
+        from .rf_mesh_prompts import propose
+        proposal = propose(check, i, support, distance, record, alternatives=len(options))
+        if proposal is not None:
+            pos, neg, projected = proposal
+            # A charged fit gets a decode even on the last available job.
+            options.insert(0, ('mesh', pos, neg))
+    accepted = []
     for source, own, rival in options:
+        if accepted and accepted[-1][1]['source'] == source:
+            continue
         report = dict(source=source, result='shared_retry_budget', query=query, rf_reason=reason,
                       before_pixels=int(raw.sum()), before_clean_pixels=int(support.sum()),
                       guard=protection(xy, valid, distance), own=own.tolist(), rival=rival.tolist())
@@ -105,7 +116,30 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
         if result is None:
             continue
         revised = check.validate(i, variant, support, result, report, assess, positive, negative, record)
-        if revised is not None:
-            record['rf_negative_check'] = report
-            return revised
-    return None
+        if revised is None:
+            continue
+        if source == 'mesh':
+            covered = projected & support
+            retained = int((covered & revised[1][1]).sum()) / max(1, int(covered.sum()))
+            report['mesh_retained'] = round(retained, 4)
+            if retained < .9:
+                report['result'] = 'lost_mesh_support'
+                continue
+        accepted.append((revised, report))
+    if not accepted:
+        return None
+    # Prefer the result that excludes more of the independent rival prompts.
+    # On a tie keep the stronger target decode, then the smaller change.
+    prompts = np.unique(np.concatenate([rival for _, _, rival in options]), axis=0)
+
+    def rank(item):
+        (_, assessment), report = item
+        return (-int(inside(assessment[1], prompts).sum()), report['scores'][0], -report['removed_fraction'])
+
+    revised, selected = max(accepted, key=rank)
+    for _, report in accepted:
+        if report is not selected:
+            report['result'] = 'runner_up'
+    record['rf_negative_check'] = selected
+    revised[1][4]['rf_negative'] = dict(selected)
+    return revised

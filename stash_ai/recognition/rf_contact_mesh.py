@@ -1,4 +1,4 @@
-"""Optional SAM 3D Body corroboration. Never turn a mesh into a foreground mask."""
+"""Project body fits for corroboration and SAM prompts. A mesh is never a foreground mask."""
 import hashlib
 
 import numpy as np
@@ -47,14 +47,13 @@ class Mesh:
         with image.convert('RGB') as frame, torch.cuda.device(self.device), torch.inference_mode():
             results = self.estimator.process_one_image(
                 np.array(frame), bboxes=np.asarray(boxes, dtype=np.float32), inference_type='body')
-        if len(results) != 2:
+        if len(results) != len(boxes):
             return None
         return [project(r, self.estimator.faces, image.size) for r in results]
 
 
 def project(body, faces, size):
     """Project triangles at bounded resolution, rejecting nonfinite or behind-camera fits."""
-    import cv2
     vertices = np.asarray(body['pred_vertices'], dtype=np.float64)
     camera = np.asarray(body['pred_cam_t']).reshape(-1)
     f = np.asarray(body['focal_length']).reshape(-1)
@@ -66,9 +65,14 @@ def project(body, faces, size):
     xyz = vertices + camera
     if not np.isfinite(xyz).all() or np.any(xyz[:, 2] <= 0):
         return None
+    return rasterize(xyz[:, :2] / xyz[:, 2:] * f[0] + np.asarray(size) / 2, faces, size)
+
+
+def rasterize(xy, faces, size):
+    import cv2
     scale = min(1., 512 / max(size))
     w, h = [max(1, round(d * scale)) for d in size]
-    xy = (xyz[:, :2] / xyz[:, 2:] * f[0] + np.asarray(size) / 2) * scale
+    xy = xy * scale
     if not np.isfinite(xy).all() or np.abs(xy).max() > 8 * max(w, h):
         return None
     projected = np.zeros((h, w), np.uint8)
@@ -77,25 +81,37 @@ def project(body, faces, size):
     return projected.astype(bool)
 
 
-def evidence(state, boxes, report, *, reserve=0):
-    """One two-body fit per cue at most. Keep pose confirmation jobs available."""
+def evidence(state, boxes, report, *, reserve=0, poses=None):
+    """One fit of up to two bodies per cue. Keep pose confirmation jobs available."""
     key = tuple(tuple(box) for box in boxes)
     state = getattr(state, 'contact_source', state)
     if hasattr(state, 'mesh_fit'):
-        if state.mesh_fit[0] != key:
+        previous, fit = state.mesh_fit
+        if key == previous[::-1] and key != previous:
+            return fit[::-1] if fit is not None else None
+        if previous != key:
             report['mesh'] = 'other_pair'
             return None
-        return state.mesh_fit[1]
+        report['mesh'] = 'cached' if fit is not None else 'ambiguous'
+        return fit
+    rig = state.settings.get('rf_contact_mesh_anny')
+    if rig:
+        from .rf_contact_anny import Anny, usable
+        if poses is None or not all(usable(*pose) for pose in poses):
+            report['mesh'] = 'insufficient_pose'
+            return None
     allowance = budget(state.image, state.settings)
-    if allowance.remaining < reserve + 2 or not allowance.admit('rf_contact_mesh', 2):
+    if allowance.remaining < reserve + len(boxes) or not allowance.admit('rf_contact_mesh', len(boxes)):
         report['mesh'] = 'budget'
         return None
     w = state.workflow
     if w.contact_mesh is None:
-        w.contact_mesh = Mesh(w.config, w.device)
-    shapes = w.contact_mesh.predict(state.image, boxes)
-    if not shapes or any(m is None or m.sum() < 32 for m in shapes):
+        w.contact_mesh = Anny() if rig else Mesh(w.config, w.device)
+    shapes = w.contact_mesh.predict(state.image, poses if rig else boxes)
+    if not shapes or len(shapes) != len(boxes) or any(m is None or m.sum() < 32 for m in shapes):
         result = None
+    elif len(shapes) == 1:
+        result = shapes
     else:
         import cv2
         margin = max(1, round(.015 * max(shapes[0].shape)))
@@ -105,7 +121,7 @@ def evidence(state, boxes, report, *, reserve=0):
         # Shared projections have unknown depth ordering. Require two independent fits.
         result = exclusive if all(e.sum() >= .30 * m.sum() for e, m in zip(exclusive, shapes)) else None
     state.mesh_fit = key, result
-    report['mesh'] = 'distinct' if result is not None else 'ambiguous'
+    report['mesh'] = 'ambiguous' if result is None else 'single' if len(result) == 1 else 'distinct'
     return result
 
 
@@ -146,7 +162,8 @@ def conflicts(check, i, before, after, report):
     """Veto a subtraction concentrated on a well anchored, exclusive own projection."""
     if len(check.bounds) != 2:
         return False
-    fit = evidence(check.state, check.bounds, report)
+    poses = list(zip(check.xy, check.valid))
+    fit = evidence(check.state, check.bounds, report, poses=poses)
     if fit is None:
         return False
     from .mask_cleanup import inside
