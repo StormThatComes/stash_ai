@@ -305,6 +305,9 @@ pose:
     rf_contact_roi_retry: false
     # Search a padded local RF crop at 0, 90, 180 and 270 degrees on contact evidence. Requires
     # rf_contact_recovery. Each view consumes one retry job.
+    rf_contact_rank: false
+    # Jointly score both local proposals against measured limbs and rival points. Recheck previously
+    # separated pairs with contact signals. Requires rf_contact_recovery.
     rf_limb_guard: false
     # Check both masks for limb segments captured by the other person. Try an independent rotated
     # pair when enabled. Leave unresolved contact cases query-only.
