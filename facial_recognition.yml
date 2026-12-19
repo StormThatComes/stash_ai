@@ -326,8 +326,8 @@ pose:
     limb_contact_reach_ratio: 5.0
     # Short shared-contact limb reach in multiples of endpoint tolerance. Range: 1..10.
     min_keypoint_score: 0.5
-    # Minimum expected OKS for head/torso points used as segmentation prompts. Null inherits pose.point_quality.
-    # Range: 0..1 or null.
+    # Minimum expected OKS for points used as segmentation prompts. Null inherits pose.point_quality. Range:
+    # 0..1 or null.
     min_presence: 0.99
     # Minimum prompt probability of being inside the PMPose crop. Null inherits pose.point_quality. Range: 0..1
     # or null.
@@ -342,7 +342,7 @@ pose:
     # Use regional SAM seeds and recover missing regions from current landmarks and one verified adjacent cue.
     # Mobile joints require a current local prediction.
     min_prompt_points: 1
-    # Reliable head/torso points required for the first SAM attempt. Range: 1..8.
+    # Reliable points required for the first mask attempt. Range: 1..8.
     max_prompt_points: 8
     # Maximum own points. Add one spread-out point after mask rejection or conflict. Range: 1..8.
     max_negative_prompt_points_per_neighbor: 1
@@ -370,8 +370,8 @@ pose:
     # Maximum removable lobe plus bridge area relative to the largest opened lobe of the same island. 0 disables
     # bridge pruning. Range: 0..1.
     min_limb_path_coverage: 0.75
-    # Minimum foreground fraction along a sampled limb segment for tip recovery and comparisons across pose
-    # passes. Range: 0..1.
+    # Minimum foreground fraction along a limb for Negative Mask prompts, tip recovery and comparisons across
+    # pose passes. Range: 0..1.
     min_limb_foreign_distance_pixels: 3.0
     # Rescue a tiny limb tip only if the nearest reliable foreign core point is farther than this many source
     # pixels. Range: 0..1000000.
@@ -419,7 +419,7 @@ pose:
       strategy: exclusive_subtract
       # exclusive_subtract removes only rival SAM pixels outside the target SAM mask. Never adds foreground.
       use_peer_keypoints: true
-      # Use distinct reliable head and torso points from a second pose.
+      # Use distinct peer joints. Connected limb points can support a partially hidden pose.
       use_unassigned_faces: true
       # Allow a second face without a pose when the target head matches a different face.
       use_unassigned_instances: true

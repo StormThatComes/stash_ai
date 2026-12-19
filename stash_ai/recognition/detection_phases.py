@@ -144,8 +144,12 @@ def _details(person, record):
             note += " | SAM fallback"
         if correction := record.get('rf_negative') or record.get('rf_negative_check'):
             note += f" | Negative Mask {correction['source']} {correction['result']}"
+            if side := correction.get('limb_support'):
+                note += f" | limb prompts={side}"
             if 'rf_negative' in record:
                 note += f" (-{correction['removed_pixels']} px)"
+        if record.get('rf_limb_prompts'):
+            note += " | measured limb prompts"
         if 'rf_seed' in record:
             note += " | mask only, geometric seed"
     if 'rf_seg_angle' in record:

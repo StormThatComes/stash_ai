@@ -25,7 +25,19 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
         elif getattr(state, 'seg_angle', 0):
             record['rf_seg_angle'] = state.seg_angle
         target = state.matches.get(index)
-        if target is None or index not in state.active or i in planned or record['reason'] == 'no_overlap':
+        if index not in state.active or i in planned or record['reason'] == 'no_overlap':
+            continue
+        # A measured partial pose should not fall through to a geometric
+        # seed, which cannot participate in Negative Mask correction.
+        limbs = state.negative_mask.limbs(i) if state.settings.get('rf_negative_enabled') else []
+        use_limbs = len(limbs) >= state.settings['min_prompt_points']
+        if target is None and not use_limbs:
+            continue
+        peers = [prediction[0][j, ks] for j, ks in enumerate(cores) if j != i]
+        foreign = np.concatenate(peers) if peers else np.empty((0, 2))
+        if use_limbs:
+            jobs.append((i, np.asarray(limbs, dtype=np.intp), foreign))
+            record['rf_limb_prompts'] = limbs
             continue
         # A geometric seed checks only mask connectivity. It is never a measured joint.
         import cv2
@@ -47,8 +59,6 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
                 pose_refinement=False,
             ),
         )
-        peers = [prediction[0][j, ks] for j, ks in enumerate(cores) if j != i]
-        foreign = np.concatenate(peers) if peers else np.empty((0, 2))
         jobs.append((i, np.empty(0, dtype=np.intp), foreign))
     if state.settings.get('rf_rerank_candidates'):
         from .rf_rerank import prepare

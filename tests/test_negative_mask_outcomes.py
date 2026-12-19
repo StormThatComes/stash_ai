@@ -90,6 +90,12 @@ def test_negative_ownership_changes_cache_key_and_keeps_old_rivals():
     body['pose'].update(backend='pmpose', detector='rfdetr_xl')
     body['pose']['refinement'].update(enabled=True, backend='rfdetr_seg_large', mode='all',
                                       rf_mask_first=True, rf_local_retry=True, rf_negative_enabled=True)
+    compatible = compatible_contracts(cfg)
+    for version in ('validated-original-v1', 'joint-withdrawal-v2'):
+        with previous_negative_ownership(version):
+            old = contract(cfg)
+        assert old != contract(cfg) and old in compatible[1:]
+    body['pose']['refinement']['rf_negative_enabled'] = False
+    current = contract(cfg)
     with previous_negative_ownership():
-        old = contract(cfg)
-    assert old != contract(cfg) and old in compatible_contracts(cfg)[1:]
+        assert contract(cfg) == current

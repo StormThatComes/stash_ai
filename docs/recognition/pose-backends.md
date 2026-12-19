@@ -1188,10 +1188,22 @@ pose:
 
 In Tune Detection, open `pose.mask.rf_negative_mask` and use **Run detection**.
 Adaptive mode can correct an already accepted RF mask. Choose `rejected`
-to try only eligible failures. The correction needs a supported target torso
-and an identifiable rival inside the mask. The three source switches allow
-peer joints, an unassigned face distinct from the target head, or an unused
-RF instance without target joints. Without a clear prompt the RF result stands.
+to try only eligible failures. The correction needs independent evidence
+for both people inside the mask. The three source switches allow peer joints,
+an unassigned face distinct from the target head, or an unused RF instance
+without target joints. Without a clear prompt the RF result stands.
+
+When head and torso points are insufficient, either person can supply a
+measured hip and knee or shoulder and elbow on the same side. An ankle or
+wrist can extend that pair. If both hips are hidden, two separate knee–ankle
+pairs can also work. The segments must meet `min_limb_path_coverage` inside
+the mask. A hip near the other person can confirm a leg, but only the
+distinct knee and ankle are passed to SAM in that case.
+
+Keep `rf_negative_mask.use_peer_keypoints` enabled to use the other person's
+joints. The separate `negative_limb_prompts` option controls the initial
+mask prompts. Tune Detection shows `limb prompts=target`, `rival` or `both`
+when the correction uses this fallback. Body admission rules stay the same.
 
 SAM-pose2seg receives the two prompt sets in opposite roles. The two decoder
 jobs share the cue embedding and count against the retry budget. First use may
