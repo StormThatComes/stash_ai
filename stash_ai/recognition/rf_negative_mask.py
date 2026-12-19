@@ -100,6 +100,9 @@ def _instance_seed(state, index, query, mask, own):
 
 
 def _decode(workflow, image, raw, report):
+    if 'guard' in report:
+        from .rf_contact_candidates import decode
+        return decode(workflow, image, raw, report)
     if 'island_views' in report:
         from .rf_contact_islands import decode
         return decode(workflow, image, raw, report)
@@ -132,6 +135,8 @@ def _decode(workflow, image, raw, report):
 def replay(workflow, image, raw, saved):
     """A changed decoder result cannot silently replace the recorded foreground."""
     report = dict(own=saved['own'], rival=saved['rival'])
+    if 'guard' in saved:
+        report['guard'] = saved['guard']
     if 'island_views' in saved:
         report.update(island_views=saved['island_views'], protected=saved['protected'])
     result = _decode(workflow, image, raw, report)
@@ -249,9 +254,15 @@ class NegativeMask:
         if reason not in (None, 'foreign_core_in_mask', 'negative_prompt_in_mask',
                           'excessive_expansion', 'weak_recovery_mask'):
             return skip(f'ineligible RF rejection ({reason})')
-        raw, score = variant
+        raw, _ = variant
         query = edits['mask_instance']
         support = clean if clean is not None else raw
+        if self.settings.get('rf_contact_parts_candidates') and 'rf_contact_candidates' not in record:
+            from .rf_contact_candidates import generate
+            revised = generate(self, i, variant, support, reason, query, assess, positive, negative, record)
+            if revised is not None:
+                self.attempted.add(i)
+                return revised
         prompts = self.prompts(i, query, support)
         if prompts is None:
             return skip(self.skip_reason)
@@ -271,6 +282,12 @@ class NegativeMask:
         result = _decode(self.state.workflow, self.state.image, raw, report)
         if result is None:
             return None
+        return self.validate(i, variant, support, result, report, assess, positive, negative, record)
+
+    def validate(self, i, variant, support, result, report, assess, positive, negative, record):
+        score = variant[1]
+        query = report['query']
+        own = np.asarray(report['own'], np.float32)
         report['after_pixels'] = int(result.sum())
         new = (result, score)
         rank, mask, box, failure, updated = assess(new)
@@ -289,7 +306,8 @@ class NegativeMask:
             total = int(support.sum())
             if (total - retained) / max(1, total) > self.settings['rf_negative_max_removed_fraction']:
                 failure = 'unsafe_area'
-            points = self.xy[i, self.valid[i]] if self.settings['rf_negative_protect_own_keypoints'] else own
+            protect_all = 'guard' in report or self.settings['rf_negative_protect_own_keypoints']
+            points = self.xy[i, self.valid[i]] if protect_all else own
             if (inside(support, points) & ~inside(mask, points)).any():
                 failure = 'lost_own_keypoints'
         if failure is None and self.settings.get('rf_contact_temporal'):
