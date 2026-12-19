@@ -9,7 +9,7 @@ from .refinement_budget import budget
 
 def finish(state, owner, image, bounds, prediction, *, defer=None):
     from .rf_single_box import retry
-    if state.settings.get('rf_contact_profile') or state.settings.get('rf_contact_rtmo'):
+    if any(state.settings.get(k) for k in ('rf_contact_profile', 'rf_contact_rtmo', 'rf_contact_roi_retry')):
         from .rf_contact_signals import inspect
         inspect(state, prediction, bounds)
     retry(state,prediction)
@@ -233,11 +233,16 @@ class Replay:
         if 'rf_pose' not in details:
             with self.workflow.refined.segmenter.frame(self.image) as source:
                 return source.predict_instance(details.get('mask_instance'))
-        roi = details.get('rf_roi')
-        angle = 0 if roi else details.get('rf_seg_angle', 0)
+        local = details.get('rf_contact_roi')
+        roi = local or details.get('rf_roi')
+        angle = 0 if roi and not local else details.get('rf_seg_angle', 0)
         if self.pool is None or self.roi != roi or self.angle != angle:
             from .rf_seg_rotation import oriented
-            pool = oriented(self.workflow, self.image, angle) if angle else extract(self.workflow, self.image, roi)
+            if local:
+                from .rf_contact_roi import extract_view
+                pool = extract_view(self.workflow, self.image, local, angle)
+            else:
+                pool = oriented(self.workflow, self.image, angle) if angle else extract(self.workflow, self.image, roi)
             self.pool = {p.query: p for p in pool}
             self.roi, self.angle = roi, angle
         target = self.pool.get(details.get('mask_instance'))

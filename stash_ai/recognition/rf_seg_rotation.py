@@ -18,6 +18,7 @@ class Pair:
     proposals: tuple
     iou: float
     rank: float
+    roi: list | None = None
 
 
 def oriented(workflow, image, angle):
