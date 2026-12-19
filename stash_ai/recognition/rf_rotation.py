@@ -264,6 +264,25 @@ def quality(candidate, box, mask, rivals, ref, settings, temporal, i):
     ), support
 
 
+def _reserve(state, settings, box, i, target, baseline):
+    """Leave a weak unmatched primary its rotations before reserving mask jobs."""
+    if state is None or hasattr(state, 'retry_budget') or not settings.get('rf_contact_recovery'):
+        return 0
+    reserve = settings.get('rf_contact_reserve_jobs', 0)
+    if not reserve or target is not None or baseline['supported'] >= settings['rf_min_joints']:
+        return reserve
+    # Without a matched instance or a usable primary pose we cannot yet
+    # distinguish a rival's points. Only defer a secondary overlapping box
+    # if an earlier well-supported subject already anchors this local search.
+    from .rf_instances import iou
+    for j in range(i):
+        prior = state.trace[j].get('variants')
+        if (prior and prior[0]['core'] >= 2 and prior[0]['supported'] >= settings['rf_min_joints']
+                and iou(box, state.bounds[j]) >= max(.01, settings['overlap_threshold'])):
+            return reserve
+    return 0
+
+
 def plan(image, box, i, raw, target, others, reference, settings, temporal, trace):
     """Charge retries in detector order, before batching any model work."""
     mask = target.mask if target else None
@@ -297,8 +316,14 @@ def plan(image, box, i, raw, target, others, reference, settings, temporal, trac
     else:
         proposed = angles(mode, xy, supported, mask)
     trials = []
+    state = getattr(image, '_rf_state', None)
+    reserve = _reserve(state, settings, box, i, target, baseline)
+    allowance = budget(image, settings)
     for angle in proposed:
-        if not budget(image, settings).admit('rf_rotation', record=trace):
+        if reserve and allowance.remaining <= reserve:
+            trace['contact_reserved_jobs'] = allowance.remaining
+            break
+        if not allowance.admit('rf_rotation', record=trace):
             break
         trials.append(angle)
     return trials

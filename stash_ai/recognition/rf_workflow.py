@@ -220,6 +220,11 @@ class Workflow:
                             or row[3][0].get('rf_limb_check', {}).get('result') == 'recovered'):
                         from .pose_deduplication_audit import selected_retry
                         selected_retry(image, row)
+                    if self.settings.get('rf_contact_recovery') and len(row) > 3 and row[3]:
+                        allowance = budget(image, self.settings)
+                        for record in row[3]:
+                            record['retry_budget'] = dict(remaining=allowance.remaining,
+                                used=dict(allowance.used), skipped=dict(allowance.skipped))
                     if phases.active(image) is not None:
                         phases.rf_result(image, row)
                 results.extend(rows)

@@ -123,6 +123,55 @@ def _xy(points):
     return tuple(tuple(float(v) for v in xy) for xy in points)
 
 
+def _contact_details(record):
+    trace = record.get('rf_pose', {})
+    report = record.get('rf_contact_check') or {}
+    fields = []
+    reasons = report.get('signals') or trace.get('contact_signals')
+    if reasons:
+        fields.append('contact=' + ', '.join(reasons))
+    if profile := trace.get('leg_profile'):
+        fields.append(f"leg bands={profile['peak']} across {profile['consecutive']} rows")
+    if 'contact_unsupported' in trace:
+        fields.append(f"outside pose={trace['contact_unsupported']:.1%}")
+    if parts := trace.get('part_regions'):
+        fields.append(f"parts feet={parts['feet']} heads={parts['heads']}")
+    if trace.get('rtmo_crop'):
+        fields.append(f"RTMO crop={trace['rtmo_crop']}")
+    if 'rtmo_rivals' in trace:
+        fields.append(f"RTMO rival views={len(trace['rtmo_rivals'])}")
+    if segments := trace.get('temporal_segments'):
+        fields.append('adjacent joints=' + ','.join(str(s['joint']) for s in segments))
+    if skipped := record.get('rf_negative_skip'):
+        fields.append('Negative Mask skipped, ' + skipped)
+    if 'contact_reserved_jobs' in trace or 'reserved' in report:
+        fields.append(f"reserved jobs={report.get('reserved', trace.get('contact_reserved_jobs'))}")
+    if report:
+        decision = 'accepted' if report['result'] == 'recovered' else 'kept original'
+        fields.append(f"local pair {decision} ({report['result']})")
+        fields.append(f"people={report['people']} queries={report['local_candidates']}")
+        if views := report.get('views'):
+            fields.append('crop views=' + ', '.join(f"{v['angle']}° ({v['count']})" for v in views))
+        if hint := report.get('expanded_crop'):
+            fields.append('wider view from ' + ('weak detection' if 'box' in hint else 'nearby face'))
+        if 'previous_support' in report:
+            fields.append(f"joint support={report['previous_support']} to {report['proposed_support']}")
+        if ranked := report.get('ranked'):
+            fields.append(f'ranked pairs={len(ranked)}')
+        if attempts := report.get('attempts'):
+            fields.append('trials=' + ', '.join(f"{a['angle']}° {a['result']}" for a in attempts))
+        if 'angle' in report:
+            fields.append(f"selected={report['angle']}° IoU={report['support_iou']:.3f}")
+        if report.get('limited'):
+            fields.append('crop search limited by budget')
+        if 'remaining' in report:
+            fields.append(f"jobs left={report['remaining']}")
+    mesh = report.get('mesh') or record.get('rf_negative_check', {}).get('mesh')
+    if mesh:
+        fields.append(f'3D fit={mesh}')
+    return ''.join(' | ' + value for value in fields)
+
+
 def _details(person, record):
     note = record.get('reason') or record.get('status', '')
     if note == 'rejected' and not record.get('reason'):
@@ -152,6 +201,7 @@ def _details(person, record):
             note += " | measured limb prompts"
         if 'rf_seed' in record:
             note += " | mask only, geometric seed"
+    note += _contact_details(record)
     if 'rf_seg_angle' in record:
         note += f" | RF-Seg={record['rf_seg_angle']}°"
     trace = record.get('rf_pose', {})
@@ -369,7 +419,8 @@ def rf_result(image, row):
     records = row[3]
     if records and not any(r.get('rf_limb_check') or r.get('rf_detector_retry') or r.get('rf_pair_retry')
                            or r.get('rf_seg_angle') or r.get('rf_pose', {}).get('seg_rotation')
-                           or r.get('rf_pose', {}).get('merged_signal') for r in records):
+                           or r.get('rf_pose', {}).get('merged_signal') or _contact_details(r)
+                           for r in records):
         return
     title = 'RF ownership decision' if records else 'RF ownership decision | no confirmed pair'
     pose(image, title, [r['bounds'] for r in records], row, records=records, reset=True)

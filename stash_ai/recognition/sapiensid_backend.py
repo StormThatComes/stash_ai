@@ -377,7 +377,8 @@ class SapiensIDFaces(YuNetDetector):
         values = self.pose.predict(source=source, device=self.device, verbose=False, nms=True,
             conf=settings['score_threshold'], iou=settings['deduplication']['contact_max_iou'] if reserve else settings['nms_threshold'],
             max_det=settings['max_people_per_frame']*(2 if reserve else 1),
-            **({'retry_score': floor} if floor else {}))
+            **({'retry_score': floor} if floor else {}),
+            **({'contact_retry': True} if floor and settings['refinement'].get('rf_contact_recovery') else {}))
         if reserve:
             from .contact_reserves import select
             values = [select(v,settings['nms_threshold'],settings['max_people_per_frame'],

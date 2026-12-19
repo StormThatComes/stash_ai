@@ -320,6 +320,10 @@ pose:
     rf_contact_mesh: false
     # Use optional local SAM 3D Body DINOv3 on CUDA for close RF pair rankings and Negative Mask
     # ownership checks.
+    rf_contact_reserve_jobs: 0
+    # Keep part of the shared cue budget available after the first pose rotations for contact
+    # checks. Preserve rotations of weak unmatched primary poses. Zero disables reservation.
+    # Range 0 to 1024.
     rf_limb_guard: false
     # Check both masks for limb segments captured by the other person. Try an independent rotated
     # pair when enabled. Leave unresolved contact cases query-only.
