@@ -57,6 +57,8 @@ def inspect(state, prediction, bounds):
         fraction = unsupported(mask, xy, valid[i])
         if fraction is not None and fraction >= .2:
             reasons.append('unsupported_area')
+        elif fraction is not None and fraction >= .15 and state.settings.get('rf_contact_roi_retry'):
+            reasons.append('local_overhang')
         _, heads = signals(state, bounds[i])
         if len(heads) >= 2:
             reasons.append('extra_head')
