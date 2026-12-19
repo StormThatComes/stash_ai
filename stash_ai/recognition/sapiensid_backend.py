@@ -259,6 +259,10 @@ class SapiensIDFaces(YuNetDetector):
     def _people(self, bounds, scores, points, confidences, probabilities=None, refinements=None, deduplication=None):
         import numpy as np
         settings = self.config.data['sapiensid']['pose']
+        local = bool(refinements and 'rf_local_score' in refinements[0])
+        if local:
+            from .rf_contact import sources
+            bounds, scores = sources(settings, bounds, scores, refinements)
         recovered = bool(refinements and 'rf_recovered_score' in refinements[0])
         if recovered:
             from .rf_detector_retry import threshold
@@ -284,7 +288,7 @@ class SapiensIDFaces(YuNetDetector):
                 raise ValueError('Unexpected PMPose deduplication selection metadata.')
             if 'audit' in deduplication:
                 for row, score in zip(deduplication['audit']['detections'], scores):
-                    score_key = 'segmentation_score' if recovered and not adaptive else 'detector_score'
+                    score_key = 'segmentation_score' if (recovered and not adaptive) or (local and row['detector_index'] < 2) else 'detector_score'
                     row[score_key] = float(score)
             bounds, scores = [bounds[i] for i in kept], [scores[i] for i in kept]
         if (points.shape != (len(bounds),17,2) or confidences.shape != (len(bounds),17)
@@ -332,6 +336,8 @@ class SapiensIDFaces(YuNetDetector):
             kps[~usable] = -1
             if refinements is not None:
                 details['pose_refinement'] = refinements[index]
+                if local and index < 2:
+                    details['score_source'] = 'rf_segmentation'
                 if recovered:
                     details['score_source'] = 'rf_detector' if adaptive else 'rf_segmentation'
                 if 'rf_seed' in refinements[index]:

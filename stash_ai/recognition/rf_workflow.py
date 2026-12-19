@@ -199,12 +199,17 @@ class Workflow:
                     from .rf_detector_retry import retry
                     rows = [retry(self, image, bounds, row)
                             for (image, bounds), row in zip(window, rows, strict=True)]
+                if self.settings.get('rf_contact_recovery'):
+                    from .rf_contact import recover_local
+                    rows = [recover_local(self, image, bounds, row)
+                            for (image, bounds), row in zip(window, rows, strict=True)]
                 if self.settings.get('rf_limb_guard'):
                     from .rf_limb_guard import verify
                     rows = [verify(self, image, bounds, row)
                             for (image, bounds), row in zip(window, rows, strict=True)]
                 for (image, _), row in zip(window, rows, strict=True):
                     if len(row) > 3 and row[3] and ('rf_recovered_score' in row[3][0]
+                            or 'rf_local_score' in row[3][0]
                             or row[3][0].get('rf_limb_check', {}).get('result') == 'recovered'):
                         from .pose_deduplication_audit import selected_retry
                         selected_retry(image, row)
