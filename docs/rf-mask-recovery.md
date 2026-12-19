@@ -60,12 +60,12 @@ least 90% of the covered owner projection as well as satisfying the ordinary
 joint and mask checks. Neither backend paints the fitted body into RF.
 
 * By default use the existing local SAM 3D Body DINOv3 installation on CUDA.
-* Set `rf_contact_mesh_anny: true` explicitly to use the optional CPU rig
-  installed with `python -m pip install anny==0.6.2`. This fits an articulated
-  template to measured COCO joints under weak perspective. It needs three
-  visible shoulder/hip joints and five measured joints in total. Single-image
-  depth and hidden limbs remain uncertain. ANNY does not infer a body from a
-  detection rectangle alone. An unanchored fit supplies no candidate.
+* Set `rf_contact_mesh_anny: true` to use the ANNY CPU rig included in both
+  runtime profiles. It fits an articulated template to measured
+  COCO joints under weak perspective. It needs three visible shoulder/hip
+  joints and five measured joints in total. Single-image depth and hidden
+  limbs remain uncertain. ANNY needs more than a detection rectangle to fit
+  a body. An unanchored fit supplies no candidate.
 
 Each fitted body and each new SAM decode uses one shared retry job. When
 a single-box rotated pair retry or an overhang-only local search is enabled,

@@ -48,6 +48,8 @@ iopath>=0.1.10,<0.2
 # RF-DETR-XL weights/rfdetr-plus use PML-1.0; see docs/sapiensid-hybrid.md.
 rfdetr==1.11.2
 rfdetr-plus==1.1.0
+# CPU body mesh fitting is available in both runtime profiles.
+anny==0.6.2
 
 # Learned merge-solver proposals (activated with --solver-sampler tpe).
 optuna==5.0.0
