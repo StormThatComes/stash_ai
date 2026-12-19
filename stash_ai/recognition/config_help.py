@@ -127,6 +127,8 @@ HELP = {
     'pose.mask.rf_contact_mesh': 'Use optional local SAM 3D Body DINOv3 on CUDA for close RF pair rankings and Negative Mask ownership checks.',
     'pose.mask.rf_contact_reserve_jobs': 'Keep part of the shared cue budget available after the first pose rotations for contact checks. Preserve rotations of weak unmatched primary poses. Zero disables reservation. Range 0 to 1024.',
     'pose.mask.rf_contact_parts_candidates': 'Generate a SAM mask proposal from additional feet or faces. Requires rf_contact_parts and Negative Mask. Costs up to two extra decodes per person.',
+    'pose.mask.rf_contact_mesh_candidates': 'Generate a SAM proposal from one or two anchored body projections. Requires rf_contact_mesh and Negative Mask. Enable rf_contact_rtmo to find an otherwise missing peer.',
+    'pose.mask.rf_contact_mesh_anny': 'Use the optional CPU ANNY rig fitted to measured poses for rf_contact_mesh instead of SAM 3D Body. Requires anny 0.6.2. No automatic substitution.',
     'pose.mask.rf_limb_guard': 'Check both masks for limb segments captured by the other person. Try an independent rotated pair when enabled. Leave unresolved contact cases query-only.',
     'pose.mask.rf_rerank_candidates': 'Recheck available RF proposals after pose estimation. Prefer supported masks that exclude another head, torso or separate instance. Requires rf_mask_first.',
     'pose.mask.backend': 'Instance masks: sam_pose2seg (default), sam3, hq_sam2_large or RF-DETR-Seg (rfdetr_seg_large, rfdetr_seg_xlarge, rfdetr_seg_2xlarge). Models download on first use; SAM 3 requires Hugging Face access.',

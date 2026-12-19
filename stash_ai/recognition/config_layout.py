@@ -53,6 +53,8 @@ _GROUPS = (
      'rf_contact_mesh '
      'rf_contact_reserve_jobs '
      'rf_contact_parts_candidates '
+     'rf_contact_mesh_candidates '
+     'rf_contact_mesh_anny '
      'rf_limb_guard '
      'max_retry_jobs_per_cue max_retry_jobs_per_scene max_mask_combinations bidirectional_prompts negative_limb_prompts joint_limb_ownership max_limb_length_ratio max_decoder_attempts limb_drift_fraction limb_peer_distance_fraction limb_peer_min_pixels limb_contact_reach_ratio min_keypoint_score min_presence min_visibility '
      'min_recovery_mask_score adaptive_decoder_retries recover_prompt_points min_prompt_points max_prompt_points max_negative_prompt_points_per_neighbor min_mask_score min_prompt_coverage max_foreign_coverage '

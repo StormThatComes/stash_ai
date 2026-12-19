@@ -327,6 +327,12 @@ pose:
     rf_contact_parts_candidates: false
     # Generate a SAM mask proposal from additional feet or faces. Requires rf_contact_parts and
     # Negative Mask. Costs up to two extra decodes per person.
+    rf_contact_mesh_candidates: false
+    # Generate a SAM proposal from one or two anchored body projections. Requires rf_contact_mesh and
+    # Negative Mask. Enable rf_contact_rtmo to find an otherwise missing peer.
+    rf_contact_mesh_anny: false
+    # Use the optional CPU ANNY rig fitted to measured poses for rf_contact_mesh instead of SAM 3D
+    # Body. Requires anny 0.6.2. No automatic substitution.
     rf_limb_guard: false
     # Check both masks for limb segments captured by the other person. Try an independent rotated
     # pair when enabled. Leave unresolved contact cases query-only.

@@ -43,3 +43,33 @@ previously covered joints. On failure the ordinary correction path remains
 available within the cue budget. The winning RF instance and prompts are
 replayed without the parts model and checked against the recorded digest.
 See `rf_contact_candidates` for attempts and `rf_negative.source` for selection.
+
+## Generating candidates from projected meshes
+
+Enable `pose.mask.rf_contact_mesh` and `rf_contact_mesh_candidates` with
+RF mask-first and adaptive Negative Mask. Enable `rf_contact_profile`
+for the extra-leg signal. `rf_contact_parts` contributes duplicate parts
+signals independently of its candidate switch. `rf_contact_rtmo` can
+identify a missing peer from unmasked RGB.
+
+One cue can fit at most two bodies in one call. A distinct second pose
+allows negative prompts inside the rival's exclusive projection. For a
+single body we require independent evidence of extra legs, feet or heads
+and take deep prompts beyond the padded owner. A proposal must retain at
+least 90% of the covered owner projection as well as satisfying the ordinary
+joint and mask checks. Neither backend paints the fitted body into RF.
+
+* By default use the existing local SAM 3D Body DINOv3 installation on CUDA.
+* Set `rf_contact_mesh_anny: true` explicitly to use the optional CPU rig
+  installed with `python -m pip install anny==0.6.2`. This fits an articulated
+  template to measured COCO joints under weak perspective. It needs three
+  visible shoulder/hip joints and five measured joints in total. Single-image
+  depth and hidden limbs remain uncertain. ANNY does not infer a body from a
+  detection rectangle alone. An unanchored fit supplies no candidate.
+
+Each fitted body and each new SAM decode uses one shared retry job. When
+a single-box rotated pair retry or an overhang-only local search is enabled,
+the fit leaves room for three views, two pose checks and two ordinary SAM
+decodes. If both generators produce valid alternatives, prefer fewer rival
+prompt hits, then the higher SAM score and the smaller removal.
+`rf_mesh_generation` records the source, budget and fit decision.

@@ -257,7 +257,8 @@ class NegativeMask:
         raw, _ = variant
         query = edits['mask_instance']
         support = clean if clean is not None else raw
-        if self.settings.get('rf_contact_parts_candidates') and 'rf_contact_candidates' not in record:
+        generate_masks = self.settings.get('rf_contact_parts_candidates') or self.settings.get('rf_contact_mesh_candidates')
+        if generate_masks and 'rf_contact_candidates' not in record:
             from .rf_contact_candidates import generate
             revised = generate(self, i, variant, support, reason, query, assess, positive, negative, record)
             if revised is not None:
@@ -314,7 +315,7 @@ class NegativeMask:
             from .rf_contact_temporal import lost
             if lost(record.get('rf_pose', {}), support, mask):
                 failure = 'lost_temporal_segment'
-        if failure is None and self.settings.get('rf_contact_mesh'):
+        if failure is None and self.settings.get('rf_contact_mesh') and report['source'] != 'mesh':
             from .rf_contact_mesh import conflicts
             if conflicts(self, i, support, mask, report):
                 failure = 'lost_mesh_support'
