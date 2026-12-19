@@ -135,7 +135,9 @@ def recover_local(workflow, image, bounds, original):
         options = candidates(state, original, index, pool, ref, report)
         from .rf_contact_rank import rank, preserves
         def quality(p):
-            return rank(p, original, replaced, workflow.settings, report) if rerank else p.rank
+            if not rerank:
+                return p.rank
+            return rank(p, original, replaced, workflow.settings, report, getattr(state, 'part_labels', None))
         from itertools import islice
         limited = islice(options, workflow.settings['max_mask_combinations'])
         pair = max((p for p in limited if _safe(p, original, retained)), key=quality, default=None)
