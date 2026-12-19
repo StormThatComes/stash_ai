@@ -317,6 +317,9 @@ pose:
     rf_contact_temporal: false
     # Protect measured limb segments corroborated by adjacent cues in Negative Mask and local pair
     # recovery.
+    rf_contact_mesh: false
+    # Use optional local SAM 3D Body DINOv3 on CUDA for close RF pair rankings and Negative Mask
+    # ownership checks.
     rf_limb_guard: false
     # Check both masks for limb segments captured by the other person. Try an independent rotated
     # pair when enabled. Leave unresolved contact cases query-only.
