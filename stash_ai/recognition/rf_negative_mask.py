@@ -214,6 +214,11 @@ class NegativeMask:
             rival = _instance_seed(self.state, self.state.indices[i], query, mask, own)
             if rival is not None and _distinct(rival, own, distance).all():
                 return 'unassigned_instance', positive, rival, own_limb, False
+        if self.settings.get('rf_contact_rtmo'):
+            from .rf_contact_rtmo import rivals
+            poses = rivals(self.state, i, mask, own, distance)
+            if poses:
+                return 'rtmo_chain', positive, poses[0][2], own_limb, True
         return None
 
     def correct(self, i, variant, check, assess, positive, negative, record):
