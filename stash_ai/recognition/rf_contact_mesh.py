@@ -15,7 +15,8 @@ class Mesh:
 
     def predict(self, image, boxes):
         import torch
-        with image.convert('RGB') as frame, torch.cuda.device(self.device), torch.inference_mode():
+        from .sam_3d_body_notices import torchscript_notices
+        with image.convert('RGB') as frame, torch.cuda.device(self.device), torch.inference_mode(), torchscript_notices():
             results = self.estimator.process_one_image(
                 np.array(frame), bboxes=np.asarray(boxes, dtype=np.float32), inference_type='body')
         if len(results) != len(boxes):

@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 from . import sam_3d_body_assets as assets
 from .sam_pose2seg import source_imports
+from .sam_3d_body_notices import torchscript_notices
 
 NAMESPACE = '_stash_body3d'
 _load_lock = RLock()
@@ -19,6 +20,23 @@ def _adapt(name, raw):
         end = raw.index(b'            pretrained=False,', start)
         raw = (raw[:start] + b'        from dinov3.hub import backbones\n'
                b'        self.encoder = getattr(backbones, self.name)(\n' + raw[end:])
+        # DINOv3 ignores this training-only kwarg. Its factory sets drop_path_rate itself.
+        raw = raw.replace(b'            drop_path=self.cfg.MODEL.BACKBONE.DROP_PATH_RATE,\n', b'')
+    elif name in ('sam_3d_body/build_models.py', 'sam_3d_body/sam_3d_body_estimator.py'):
+        # Only the private, verified modules use these prints. Keep other stdout intact.
+        for message in (b'Loading SAM 3D Body model...', b'No human detector is used...',
+                        b'Mask-condition inference is not supported...', b'No FOV estimator... Using the default FOV!',
+                        b'####### Please make sure the input image is in RGB format',
+                        b'Using provided camera intrinsics...', b'Running FOV estimator ...',
+                        b'Using provided masks: {masks.shape}'):
+            literal = (b'f' if b'{' in message else b'') + b'"' + message + b'"'
+            raw = raw.replace(b'print(' + literal + b')', b'pass')
+    elif name == 'sam_3d_body/utils/checkpoint.py':
+        # Keep strict loads, unexpected keys, size errors and all other missing keys visible.
+        marker = b'    if missing_keys:\n'
+        raw = raw.replace(marker, b'    if not strict:\n'
+                          b'        from stash_ai.recognition.sam_3d_body_notices import missing_weights\n'
+                          b'        missing_keys = missing_weights(missing_keys)\n' + marker)
     elif name == 'sam_3d_body/models/heads/mhr_head.py':
         # Always use the verified TorchScript MHR asset, even if a separate mhr is present.
         start = raw.index(b'MOMENTUM_ENABLED = ')
@@ -61,7 +79,8 @@ def load(config, device):
     with _load_lock, torch.cuda.device(device):
         assets.verify(root, download_missing=download)
         with source_imports(sources(root, download), namespace=NAMESPACE):
-            return _estimator(root, device)
+            with torchscript_notices():
+                return _estimator(root, device)
 
 
 def _estimator(root, device):
