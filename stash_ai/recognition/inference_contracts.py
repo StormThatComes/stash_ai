@@ -28,6 +28,7 @@ def detector(config):
     return ['person-detector-contact-reserve-v3' if reserve else 'person-detector-v1',contract(model) if model!='yolo' else [p['sha256'] or POSE_SHA256,POSE_INFERENCE],
             dict({k:p[k] for k in ('score_threshold','nms_threshold','max_people_per_frame')},
                  **({'rf_detector_retry_score': floor} if floor else {}),
+                 **({'contact_retry': True} if floor and p['refinement'].get('rf_contact_recovery') else {}),
                  **({'contact_max_iou':p['deduplication']['contact_max_iou']} if reserve else {})),
             p['backend']=='yolo',config.data['models']['device'],config.data['execution']['rfdetr_precision']]
 
@@ -71,6 +72,8 @@ def pose(config):
         from .rf_workflow import isolated_mask_policy
         if p['refinement'].get('rf_recover_pair'):
             model = [model, 'rf-pair-v1', p['max_people_per_frame']]
+        if p['refinement'].get('rf_contact_recovery'):
+            model = [model, 'rf-contact-v1', p['max_people_per_frame']]
         if retry := isolated_mask_policy(config):
             model = [model,retry]
     return ['pose-estimator-v1', model, config.data['models']['device'],

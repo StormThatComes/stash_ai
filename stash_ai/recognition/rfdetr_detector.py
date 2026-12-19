@@ -76,13 +76,13 @@ class RFDETRDetector:
 
     def resident_modules(self):return [self.model]
 
-    def predict(self, source, *, conf, iou, max_det, device=None, verbose=False, nms=True, retry_score=None):
+    def predict(self, source, *, conf, iou, max_det, device=None, verbose=False, nms=True, retry_score=None, contact_retry=False):
         import torch
         images = source if isinstance(source, list) else [source]
         def calculate(batch):
             outputs=self._forward([image for _,image in batch])
             return self._decode(outputs,[image.size for _,image in batch],conf,iou,max_det,nms,
-                                retry_score=retry_score, frame_offset=batch[0][0], reserve=self.reserve, contact_max_iou=self.contact_max_iou)
+                                retry_score=retry_score, contact_retry=contact_retry, frame_offset=batch[0][0], reserve=self.reserve, contact_max_iou=self.contact_max_iou)
         with torch.inference_mode():
             return self.batches.run(list(enumerate(images)),calculate,self.device)
 
@@ -112,7 +112,7 @@ class RFDETRDetector:
                 return self.model(inputs.float())
 
     @staticmethod
-    def _decode(outputs, sizes, threshold, iou, maximum, suppress, *, frame_offset=0, reserve=False, contact_max_iou=.94, retry_score=None):
+    def _decode(outputs, sizes, threshold, iou, maximum, suppress, *, frame_offset=0, reserve=False, contact_max_iou=.94, retry_score=None, contact_retry=False):
         import torch
         from torchvision.ops import nms
         logits = outputs['pred_logits'].detach().float()
@@ -177,7 +177,7 @@ class RFDETRDetector:
                         selected = torch.cat((selected, selected.new_tensor([idx for idx,_ in pending])))
             box, confidence = box[selected], confidence[selected]
             # Do not let a low-scoring primary displace a strong contact reserve.
-            if retry_score and len(box) < 2 and len(box) < maximum:
+            if retry_score and (contact_retry or len(box) < 2) and len(box) < maximum:
                 take = torch.argsort(weak_score, descending=True, stable=True)[:maximum-len(box)]
                 box = torch.cat((box, weak_box[take]))
                 confidence = torch.cat((confidence, weak_score[take]))

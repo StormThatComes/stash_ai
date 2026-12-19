@@ -15,7 +15,8 @@ def threshold(pose):
 
 def candidates(pose, size, boxes, scores, selected, bounds):
     floor = threshold(pose)
-    if not floor or len(selected) > 1:
+    local = len(selected) > 1 and pose.get('refinement', {}).get('rf_contact_recovery')
+    if not floor or (len(selected) > 1 and not local):
         return None
     options = [(bounds[0], float(scores[selected[0]]))] if selected else []
     for i in sorted(range(len(scores)), key=lambda i: -float(scores[i])):
@@ -26,6 +27,11 @@ def candidates(pose, size, boxes, scores, selected, bounds):
                min(size[0], math.ceil(r)), min(size[1], math.ceil(b))]
         if box[0] < box[2] and box[1] < box[3]:
             options.append((box, float(scores[i])))
+    if local:
+        # Keep a bounded list of crop hints. They never become detector outputs.
+        weak = [(box, score) for box, score in options[1:]
+                if max(iou(box, primary) for primary in bounds) < .8]
+        return weak[:8] or None
     # Keep an existing high-confidence box. With no primary, try the
     # strongest overlapping pair. Never promote isolated weak detections.
     for i, first in enumerate(options):

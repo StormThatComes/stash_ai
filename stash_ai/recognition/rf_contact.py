@@ -101,19 +101,66 @@ def candidates(state, row, index, pool, ref, report):
         yield from search(state, row[3][index], pool, report)
 
 
+def _shortlist(state, options, original, replaced, retained, report):
+    from heapq import nlargest
+    from itertools import islice
+    from .rf_contact_rank import rank
+
+    settings = state.settings
+    limited = islice(options, settings['max_mask_combinations'])
+    safe = (p for p in limited if _safe(p, original, retained))
+    if not settings.get('rf_contact_rank'):
+        return nlargest(1, safe, key=lambda p: p.rank)
+
+    def evaluate(pair):
+        score = rank(pair, original, replaced, settings, report, getattr(state, 'part_labels', None))
+        return score, pair
+
+    # Store only two full-resolution pairs across all angles.
+    ranked = nlargest(2, map(evaluate, safe), key=lambda item: item[0])
+    if len(ranked) == 2 and settings.get('rf_contact_mesh'):
+        from .rf_contact_mesh import choose
+        if choose(state, ranked, report) is ranked[1][1]:
+            ranked.reverse()
+    return [p for _, p in ranked]
+
+
+def _verify(workflow, original, revised, replaced, report):
+    from .rf_contact_rank import preserves, improves
+    if revised is None:
+        return 'unconfirmed'
+    if workflow.settings.get('rf_contact_temporal'):
+        from .rf_contact_temporal import loses_owner
+        if loses_owner(original[3], revised[3], replaced):
+            return 'lost_temporal_segment'
+    if workflow.settings.get('rf_contact_rank'):
+        if not preserves(original, revised, replaced, workflow.settings):
+            return 'lost_original_support'
+        if not improves(original, revised, replaced, workflow.settings, report):
+            return 'no_joint_gain'
+    return 'recovered'
+
+
 def recover_local(workflow, image, bounds, original):
     from .rf_pair_recovery import _attempt
     state = getattr(image, '_rf_state', None)
     rerank = workflow.settings.get('rf_contact_rank')
-    recovered = bool(original[3] and 'rf_recovered_score' in original[3][0])
-    if (state is None or state.roi or state.seg_angle or not bounds or not original[3]
+    if len(original) < 4 or not original[3]:
+        return original
+    recovered = 'rf_recovered_score' in original[3][0]
+    if (state is None or state.roi or state.seg_angle or not bounds
             or workflow.settings['mode'] != 'all' or (recovered and not rerank)
             or getattr(image, '_rf_detection_skipped', False)):
         return original
     limit = (workflow.config.data['sapiensid']['pose']['max_people_per_frame']
              if workflow.config else workflow.settings['rf_max_instances'])
     allowance = budget(image, workflow.settings)
-    for index, owner in enumerate(original[3]):
+    # A peripheral spectator must not spend all the crop retries before
+    # a large merged foreground. Keep the original order in the result.
+    owners = enumerate(original[3])
+    if workflow.settings.get('rf_contact_roi_retry'):
+        owners = sorted(owners, key=lambda item: -(item[1].get('mask_pixels') or 0))
+    for index, owner in owners:
         if owner.get('rf_roi'):
             continue
         suspect = owner.get('rf_pose', {}).get('contact_signals')
@@ -129,47 +176,40 @@ def recover_local(workflow, image, bounds, original):
             other = original[3][1-index]
             if recovered or iou(box, other['detector_bounds']) >= .15:
                 replaced, retained = [index, 1-index], []
+        report = dict(result='no_pair', owner=index, local_candidates=len(pool),
+                      people=len(original[3]), signals=suspect or [], remaining=allowance.remaining)
+        if 'contact_reserved_jobs' in owner.get('rf_pose', {}):
+            report['reserved'] = owner['rf_pose']['contact_reserved_jobs']
+        if suspect:
+            owner['rf_contact_check'] = report
         if len(replaced) > 2 or len(retained)+2 > limit:
+            report['result'] = 'ambiguous_group' if len(replaced) > 2 else 'person_limit'
             continue
-        report = dict(result='no_pair', owner=index, local_candidates=len(pool))
         options = candidates(state, original, index, pool, ref, report)
-        from .rf_contact_rank import rank, preserves
-        def quality(p):
-            if not rerank:
-                return p.rank
-            return rank(p, original, replaced, workflow.settings, report, getattr(state, 'part_labels', None))
-        from itertools import islice
-        limited = islice(options, workflow.settings['max_mask_combinations'])
-        safe = (p for p in limited if _safe(p, original, retained))
-        if rerank and workflow.settings.get('rf_contact_mesh'):
-            from heapq import nlargest
-            from .rf_contact_mesh import choose
-            ranked = nlargest(2, ((quality(p), p) for p in safe), key=lambda item: item[0])
-            pair = choose(state, ranked, report) if ranked else None
-        else:
-            pair = max(safe, key=quality, default=None)
-        if not pair:
+        shortlist = _shortlist(state, options, original, replaced, retained, report)
+        report['remaining'] = allowance.remaining
+        if not shortlist:
+            if report.get('limited'):
+                report['result'] = 'budget'
             if 'views' in report:
                 owner['rf_contact_check'] = report
             continue
         owner['rf_contact_check'] = report
-        report.update(angle=pair.angle, support_iou=pair.iou, replaced=replaced)
-        if allowance.remaining < 2:
-            report['result'] = 'budget'
-            return original
-        boxes = [list(p.extent()) for p in pair.proposals]
-        revised = _attempt(workflow, image, pair, boxes, allowance)
-        if revised is None:
-            report['result'] = 'unconfirmed'
-            return original
-        if workflow.settings.get('rf_contact_temporal'):
-            from .rf_contact_temporal import loses_owner
-            if loses_owner(original[3], revised[3], replaced):
-                report['result'] = 'lost_temporal_segment'
+        from . import detection_phases as phases
+        for pair in shortlist:
+            if allowance.remaining < 2:
+                report['result'] = 'budget'
                 return original
-        if rerank and not preserves(original, revised, replaced, workflow.settings):
-            report['result'] = 'lost_original_support'
-            return original
-        report['result'] = 'recovered'
-        return _merge(workflow, original, revised, retained, pair, report)
+            report.update(angle=pair.angle, support_iou=pair.iou, replaced=replaced, selected_roi=pair.roi)
+            boxes = [list(p.extent()) for p in pair.proposals]
+            if phases.active(image) is not None:
+                phases.rf_pool(image, pair.angle, pair.proposals, {p.query for p in pair.proposals},
+                               description='contact pair for pose verification')
+            revised = _attempt(workflow, image, pair, boxes, allowance)
+            report['remaining'] = allowance.remaining
+            report['result'] = _verify(workflow, original, revised, replaced, report)
+            report.setdefault('attempts', []).append(dict(angle=pair.angle, result=report['result']))
+            if report['result'] == 'recovered':
+                return _merge(workflow, original, revised, retained, pair, report)
+        return original
     return original

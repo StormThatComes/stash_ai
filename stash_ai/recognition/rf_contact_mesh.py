@@ -80,6 +80,7 @@ def project(body, faces, size):
 def evidence(state, boxes, report, *, reserve=0):
     """One two-body fit per cue at most. Keep pose confirmation jobs available."""
     key = tuple(tuple(box) for box in boxes)
+    state = getattr(state, 'contact_source', state)
     if hasattr(state, 'mesh_fit'):
         if state.mesh_fit[0] != key:
             report['mesh'] = 'other_pair'

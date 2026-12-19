@@ -297,8 +297,16 @@ def plan(image, box, i, raw, target, others, reference, settings, temporal, trac
     else:
         proposed = angles(mode, xy, supported, mask)
     trials = []
+    state = getattr(image, '_rf_state', None)
+    reserve = (settings.get('rf_contact_reserve_jobs', 0)
+               if settings.get('rf_contact_recovery') and state is not None
+               and not hasattr(state, 'retry_budget') else 0)
+    allowance = budget(image, settings)
     for angle in proposed:
-        if not budget(image, settings).admit('rf_rotation', record=trace):
+        if reserve and allowance.remaining <= reserve:
+            trace['contact_reserved_jobs'] = allowance.remaining
+            break
+        if not allowance.admit('rf_rotation', record=trace):
             break
         trials.append(angle)
     return trials

@@ -58,6 +58,7 @@ class Parts:
 
 def labels(state):
     from .resident_models import current, Stage
+    state = getattr(state, 'contact_source', state)
     if not hasattr(state, 'part_labels'):
         state.part_labels = None
         if budget(state.image, state.settings).admit('rf_contact_parts'):

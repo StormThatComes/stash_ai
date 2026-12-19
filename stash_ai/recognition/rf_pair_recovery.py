@@ -56,6 +56,10 @@ def trial(workflow, image, boxes, allowance, pair=None):
     elif original is not None and not original.roi:
         retry.initial_pool = original.pool
     retry.retry_budget = allowance
+    if original is not None:
+        # The source pixels are identical across trials. Share expensive
+        # auxiliary predictions but never share masks, traces or assignments.
+        retry.contact_source = getattr(original, 'contact_source', original)
     image._rf_state = retry
     try:
         # Keep the second estimate isolated from temporal prompts of the original.

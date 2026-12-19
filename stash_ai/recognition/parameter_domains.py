@@ -33,6 +33,7 @@ MASK = {
     **POINTS,
     **dict.fromkeys(('rf_match_margin', 'rf_min_coverage', 'rf_pixel_margin', 'rf_background',
                      'rf_rival', 'rf_roi_padding', 'rf_min_score', 'rf_sam_score'), PROBABILITY),
+    'rf_contact_reserve_jobs': NumericDomain(0, 1024, int),
     'rf_min_joints': NumericDomain(1, 17, int),
     'rf_max_instances': NumericDomain(2, 64, int),
     'rf_negative_min_mask_score': PROBABILITY,
