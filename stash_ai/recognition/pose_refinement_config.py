@@ -56,6 +56,7 @@ RF_DEFAULTS = dict(
     rf_contact_islands=False,
     rf_contact_parts=False,
     rf_contact_temporal=False,
+    rf_contact_mesh=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
     rf_single_box_risk=False,
@@ -163,6 +164,9 @@ def contract(settings, *, generic=False):
                 active.pop(key, None)
         if not active.get('rf_limb_guard'):
             active.pop('rf_limb_guard', None)
+        if active.get('rf_contact_mesh'):
+            from .rf_contact_mesh import CHECKPOINT, MHR, CONFIG
+            active['rf_contact_mesh_weights'] = (CHECKPOINT, MHR, CONFIG)
         if active.get('rf_contact_parts'):
             from .rf_contact_parts import REVISION
             active['rf_contact_parts_revision'] = REVISION

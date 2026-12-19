@@ -140,7 +140,14 @@ def recover_local(workflow, image, bounds, original):
             return rank(p, original, replaced, workflow.settings, report, getattr(state, 'part_labels', None))
         from itertools import islice
         limited = islice(options, workflow.settings['max_mask_combinations'])
-        pair = max((p for p in limited if _safe(p, original, retained)), key=quality, default=None)
+        safe = (p for p in limited if _safe(p, original, retained))
+        if rerank and workflow.settings.get('rf_contact_mesh'):
+            from heapq import nlargest
+            from .rf_contact_mesh import choose
+            ranked = nlargest(2, ((quality(p), p) for p in safe), key=lambda item: item[0])
+            pair = choose(state, ranked, report) if ranked else None
+        else:
+            pair = max(safe, key=quality, default=None)
         if not pair:
             if 'views' in report:
                 owner['rf_contact_check'] = report

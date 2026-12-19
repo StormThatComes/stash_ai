@@ -107,13 +107,15 @@ class Workflow:
         self.pipeline, self.refined = pipeline, refined
         self.settings = refined.settings
         self.config, self.device = config, device
-        self.sam = self.verifier = self.contact_rtmo = self.contact_parts = None
+        self.sam = self.verifier = self.contact_rtmo = self.contact_parts = self.contact_mesh = None
 
     def close(self):
         from .resident_models import release
 
         sam, self.sam = self.sam, None
         self.verifier = None
+        release(self.contact_mesh)
+        self.contact_mesh = None
         release(self.contact_parts)
         self.contact_parts = None
         if self.contact_rtmo is not None:

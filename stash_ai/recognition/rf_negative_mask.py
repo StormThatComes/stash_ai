@@ -294,6 +294,10 @@ class NegativeMask:
             from .rf_contact_temporal import lost
             if lost(record.get('rf_pose', {}), support, mask):
                 failure = 'lost_temporal_segment'
+        if failure is None and self.settings.get('rf_contact_mesh'):
+            from .rf_contact_mesh import conflicts
+            if conflicts(self, i, support, mask, report):
+                failure = 'lost_mesh_support'
         if failure is not None:
             report['result'] = failure
             return None
