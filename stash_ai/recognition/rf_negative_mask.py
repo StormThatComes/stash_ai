@@ -100,6 +100,9 @@ def _instance_seed(state, index, query, mask, own):
 
 
 def _decode(workflow, image, raw, report):
+    if 'island_views' in report:
+        from .rf_contact_islands import decode
+        return decode(workflow, image, raw, report)
     own = np.asarray(report['own'], dtype=np.float32)
     rival = np.asarray(report['rival'], dtype=np.float32)
     keep, score_a = workflow.prompted(image, own, rival)
@@ -129,6 +132,8 @@ def _decode(workflow, image, raw, report):
 def replay(workflow, image, raw, saved):
     """A changed decoder result cannot silently replace the recorded foreground."""
     report = dict(own=saved['own'], rival=saved['rival'])
+    if 'island_views' in saved:
+        report.update(island_views=saved['island_views'], protected=saved['protected'])
     result = _decode(workflow, image, raw, report)
     return result if result is not None and report['digest'] == saved['digest'] else None
 
@@ -177,6 +182,7 @@ class NegativeMask:
     def prompts(self, i, query, mask):
         from .mask_candidates import spread_indices
 
+        self.island_views = []
         self.skip_reason = 'no independent rival pose, face or instance'
         xy = self.xy[i]
         ks, own_limb = self._support(i, mask)
@@ -216,6 +222,12 @@ class NegativeMask:
                 return 'unassigned_instance', positive, rival, own_limb, False
         if self.settings.get('rf_contact_rtmo'):
             from .rf_contact_rtmo import rivals
+            if self.settings.get('rf_contact_islands'):
+                from .rf_contact_islands import alternatives
+                self.island_views = alternatives(self.state, mask, own, distance)
+                if self.island_views:
+                    seeds = np.asarray(self.island_views[0]['rival'], dtype=np.float32)
+                    return 'rtmo_island', positive, seeds, own_limb, True
             poses = rivals(self.state, i, mask, own, distance)
             if poses:
                 return 'rtmo_chain', positive, poses[0][2], own_limb, True
@@ -248,7 +260,10 @@ class NegativeMask:
                                                     before_clean_pixels=int(support.sum()))
         if own_limb or peer_limb:
             report['limb_support'] = 'both' if own_limb and peer_limb else 'target' if own_limb else 'rival'
-        if not budget(self.state.image, self.settings).admit('rf_negative_mask', 2, record=record):
+        if source == 'rtmo_island':
+            report.update(island_views=self.island_views, protected=self.xy[i, self.valid[i]].tolist())
+        jobs = 4 if source == 'rtmo_island' else 2
+        if not budget(self.state.image, self.settings).admit('rf_negative_mask', jobs, record=record):
             return None
         report.update(own=own.tolist(), rival=rival.tolist())
         result = _decode(self.state.workflow, self.state.image, raw, report)
