@@ -290,6 +290,10 @@ class NegativeMask:
             points = self.xy[i, self.valid[i]] if self.settings['rf_negative_protect_own_keypoints'] else own
             if (inside(support, points) & ~inside(mask, points)).any():
                 failure = 'lost_own_keypoints'
+        if failure is None and self.settings.get('rf_contact_temporal'):
+            from .rf_contact_temporal import lost
+            if lost(record.get('rf_pose', {}), support, mask):
+                failure = 'lost_temporal_segment'
         if failure is not None:
             report['result'] = failure
             return None

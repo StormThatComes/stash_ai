@@ -55,6 +55,7 @@ RF_DEFAULTS = dict(
     rf_contact_rank=False,
     rf_contact_islands=False,
     rf_contact_parts=False,
+    rf_contact_temporal=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
     rf_single_box_risk=False,

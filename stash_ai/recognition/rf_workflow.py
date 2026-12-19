@@ -46,7 +46,7 @@ def _mask_first(pose, states):
             raise ValueError('Unexpected RF conditioned pose count.')
         pipeline_count('rf_mask_first_cues', len(states))
         pipeline_count('rf_first_pass_inputs', len(flat))
-        if states[0].settings['rf_temporal_limbs']:
+        if states[0].settings['rf_temporal_limbs'] or states[0].settings.get('rf_contact_temporal'):
             _prepare_neighbours(pose, states)
         requests, plans, offset = [], [], 0
         remaining = states[0].workflow.refined.queue_bytes
@@ -426,7 +426,8 @@ class Frame:
         searches = []
         prediction = combine(raw)
         phases.pose(self.image, 'RF first pass · conditioned poses', self.bounds, prediction, reset=True)
-        temporal = self.adjacent(prediction)
+        self.contact_window = self.adjacent(prediction)
+        temporal = self.contact_window if self.settings['rf_temporal_limbs'] else ([], None)
         if len(self.bounds)==1 and self.settings['rf_local_retry']:
             from .rf_single_box import converging
             self.converging = converging(*temporal,self.bounds[0])
@@ -468,4 +469,8 @@ class Frame:
             limbs = self.trace[i].get('limb_angles', {})
             detail = ''.join(f' · {name} {source}°' for name, source in limbs.items())
             phases.pose(self.image, f'RF selected D{i} · {angle}°{detail}', [box], raw[i], indices=[i])
-        return combine(raw)
+        prediction = combine(raw)
+        if self.settings.get('rf_contact_temporal'):
+            from .rf_contact_temporal import measure
+            measure(self, prediction, self.contact_window)
+        return prediction
