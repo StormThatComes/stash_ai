@@ -46,7 +46,8 @@ class Pose:
         self.local_rf = (
             self.face_prompts and refinement.get('backend') in RF_BACKENDS
             and settings['backend'] in TOP_DOWN
-            and not (refinement.get('rf_mask_first') and refinement.get('rf_temporal_limbs'))
+            and not (refinement.get('rf_mask_first') and (refinement.get('rf_temporal_limbs')
+                or refinement.get('rf_contact_temporal')))
             and not (refinement.get('recover_prompt_points')
                      and applications(refinement, generic=settings['backend'] != 'pmpose')['pose_refinement'])
         )

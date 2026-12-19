@@ -155,6 +155,11 @@ def recover_local(workflow, image, bounds, original):
         if revised is None:
             report['result'] = 'unconfirmed'
             return original
+        if workflow.settings.get('rf_contact_temporal'):
+            from .rf_contact_temporal import loses_owner
+            if loses_owner(original[3], revised[3], replaced):
+                report['result'] = 'lost_temporal_segment'
+                return original
         if rerank and not preserves(original, revised, replaced, workflow.settings):
             report['result'] = 'lost_original_support'
             return original
