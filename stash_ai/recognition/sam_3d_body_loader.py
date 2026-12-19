@@ -1,0 +1,75 @@
+"""Load only verified SAM 3D Body and DINOv3 code, without Torch Hub network access."""
+from importlib.util import find_spec
+import io
+import re
+from threading import RLock
+from zipfile import ZipFile
+
+from . import sam_3d_body_assets as assets
+from .sam_pose2seg import source_imports
+
+NAMESPACE = '_stash_body3d'
+_load_lock = RLock()
+
+
+def _adapt(name, raw):
+    if name == 'sam_3d_body/models/backbones/dinov3.py':
+        # Use the pinned backbone implementation. Its parameters come from model.ckpt.
+        start = raw.index(b'        self.encoder = torch.hub.load(')
+        end = raw.index(b'            pretrained=False,', start)
+        raw = (raw[:start] + b'        from dinov3.hub import backbones\n'
+               b'        self.encoder = getattr(backbones, self.name)(\n' + raw[end:])
+    elif name == 'sam_3d_body/models/heads/mhr_head.py':
+        # Always use the verified TorchScript MHR asset, even if a separate mhr is present.
+        start = raw.index(b'MOMENTUM_ENABLED = ')
+        end = raw.index(b'class MHRHead', start)
+        raw = raw[:start] + b'MOMENTUM_ENABLED = False\n\n' + raw[end:]
+    return re.sub(rb'(?m)^([ \t]*from )(sam_3d_body|dinov3)(?=[. ])',
+                  rb'\1' + NAMESPACE.encode() + rb'.\2', raw)
+
+
+def sources(root, download_missing):
+    modules = {}
+    for repo, (revision, _, _) in assets.SOURCES.items():
+        prefix = f'{repo}-{revision}/'
+        package = repo.replace('-', '_') + '/'
+        data = assets.source_bytes(root, repo, download_missing)
+        with ZipFile(io.BytesIO(data)) as archive:
+            for entry in archive.namelist():
+                if not entry.startswith(prefix + package) or not entry.endswith('.py'):
+                    continue
+                name = entry.removeprefix(prefix)
+                if repo == 'dinov3' and not name.startswith(('dinov3/hub/', 'dinov3/layers/',
+                                                              'dinov3/models/', 'dinov3/utils/')):
+                    continue
+                # The shared importer treats parent modules as packages.
+                key = name.replace('/__init__.py', '.py')
+                modules[NAMESPACE + '/' + key] = _adapt(name, archive.read(entry))
+    return modules
+
+
+def load(config, device):
+    import torch
+    if not torch.cuda.is_available():
+        raise ValueError('SAM 3D Body requires an available CUDA device.')
+    # Check GPU-only requirements before starting a multi-gigabyte download.
+    for name in ('braceexpand', 'yacs', 'pytorch_lightning', 'roma'):
+        if find_spec(name) is None:
+            raise RuntimeError(f'SAM 3D Body requires {name}. Install requirements-gpu.txt.')
+    root = config.model_dir / 'sam_3d_body_dinov3'
+    download = config.data['models']['download_missing']
+    with _load_lock, torch.cuda.device(device):
+        assets.verify(root, download_missing=download)
+        with source_imports(sources(root, download), namespace=NAMESPACE):
+            return _estimator(root, device)
+
+
+def _estimator(root, device):
+    try:
+        from _stash_body3d.sam_3d_body import SAM3DBodyEstimator, load_sam_3d_body
+        model, cfg = load_sam_3d_body(checkpoint_path=str(root / 'model.ckpt'), device=device,
+                                      mhr_path=str(root / 'assets/mhr_model.pt'))
+        return SAM3DBodyEstimator(model, cfg)
+    except ImportError as exc:
+        raise RuntimeError('SAM 3D Body requires the dependencies in requirements-gpu.txt. '
+                           f'Import failed: {exc}') from exc

@@ -59,7 +59,9 @@ and take deep prompts beyond the padded owner. A proposal must retain at
 least 90% of the covered owner projection as well as satisfying the ordinary
 joint and mask checks. Neither backend paints the fitted body into RF.
 
-* By default use the existing local SAM 3D Body DINOv3 installation on CUDA.
+* With ANNY off, SAM 3D Body DINOv3 runs on CUDA. After Hugging Face
+  approval and login, the first fit installs missing weights and source
+  archives when downloads are enabled. See [model setup](recognition/pose-backends.md#optional-model-setup).
 * Set `rf_contact_mesh_anny: true` to use the ANNY CPU rig included in both
   runtime profiles. It fits an articulated template to measured
   COCO joints under weak perspective. It needs three visible shoulder/hip

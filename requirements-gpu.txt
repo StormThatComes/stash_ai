@@ -53,6 +53,11 @@ rfdetr==1.11.2
 rfdetr-plus==1.1.0
 # CPU body mesh fitting is available in both runtime profiles.
 anny==0.6.2
+# SAM 3D Body DINOv3 inference. The verified model sources load on demand.
+braceexpand>=0.1.7,<1
+yacs>=0.1.8,<1
+pytorch-lightning>=2.6,<3
+roma>=1.7.1,<2
 
 # Learned merge-solver proposals (activated with --solver-sampler tpe).
 optuna==5.0.0

@@ -172,8 +172,9 @@ def contract(settings, *, generic=False):
             from .rf_contact_anny import VERSION
             active['rf_contact_mesh_weights'] = ('anny', VERSION)
         elif active.get('rf_contact_mesh'):
-            from .rf_contact_mesh import CHECKPOINT, MHR, CONFIG
-            active['rf_contact_mesh_weights'] = (CHECKPOINT, MHR, CONFIG)
+            from .sam_3d_body_assets import FILES, SOURCES
+            active['rf_contact_mesh_weights'] = tuple(digest for _, digest in FILES.values())
+            active['rf_contact_mesh_sources'] = tuple(rev for rev, _, _ in SOURCES.values())
         if active.get('rf_contact_parts'):
             from .rf_contact_parts import REVISION
             active['rf_contact_parts_revision'] = REVISION

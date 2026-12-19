@@ -3,6 +3,12 @@
 --index-url https://pypi.org/simple
 --extra-index-url https://download.pytorch.org/whl/cu126
 
+aiohappyeyeballs==2.7.1
+    # via aiohttp
+aiohttp==3.14.5
+    # via fsspec
+aiosignal==1.4.0
+    # via aiohttp
 alembic==1.20.1
     # via optuna
 annotated-doc==0.0.5
@@ -17,8 +23,12 @@ antlr4-python3-runtime==4.9.3
     #   omegaconf
 anyio==4.15.1
     # via httpx
+attrs==26.1.0
+    # via aiohttp
 av==19.0.2
     # via supervision
+braceexpand==0.1.7
+    # via -r requirements-gpu.txt
 certifi==2026.7.22
     # via
     #   httpcore
@@ -60,9 +70,14 @@ flatbuffers==25.12.19
     # via onnxruntime-gpu
 fonttools==4.68.0
     # via matplotlib
+frozenlist==1.8.0
+    # via
+    #   aiohttp
+    #   aiosignal
 fsspec==2026.9.0
     # via
     #   huggingface-hub
+    #   pytorch-lightning
     #   torch
 h11==0.16.0
     # via httpcore
@@ -87,6 +102,7 @@ idna==3.20
     #   anyio
     #   httpx
     #   requests
+    #   yarl
 iniconfig==2.3.1
     # via pytest
 iopath==0.1.10
@@ -95,6 +111,10 @@ jinja2==3.1.6
     # via torch
 kiwisolver==1.5.1
     # via matplotlib
+lightning-utilities==0.15.3
+    # via
+    #   pytorch-lightning
+    #   torchmetrics
 mako==1.4.3
     # via alembic
 markdown-it-py==4.2.0
@@ -114,6 +134,10 @@ ml-dtypes==0.6.0
     # via onnx
 mpmath==1.3.0
     # via sympy
+multidict==7.3.0
+    # via
+    #   aiohttp
+    #   yarl
 networkx==3.7
     # via torch
 numpy==2.5.3
@@ -132,6 +156,7 @@ numpy==2.5.3
     #   roma
     #   scipy
     #   supervision
+    #   torchmetrics
     #   torchvision
     #   transformers
     #   trimesh
@@ -200,10 +225,13 @@ packaging==26.3
     #   -r requirements-gpu.txt
     #   huggingface-hub
     #   hydra-core
+    #   lightning-utilities
     #   matplotlib
     #   onnxruntime-gpu
     #   optuna
     #   pytest
+    #   pytorch-lightning
+    #   torchmetrics
     #   transformers
 pandas==3.1.1
     # via -r requirements-gpu.txt
@@ -223,6 +251,10 @@ polars-runtime-32==2.1.0
     # via polars
 portalocker==4.4.2
     # via iopath
+propcache==0.5.4
+    # via
+    #   aiohttp
+    #   yarl
 protobuf==7.36.2
     # via
     #   onnx
@@ -251,6 +283,8 @@ python-dateutil==4.0.0
     # via
     #   matplotlib
     #   pandas
+pytorch-lightning==2.6.6
+    # via -r requirements-gpu.txt
 pyyaml==6.0.3
     # via
     #   -r requirements-gpu.txt
@@ -258,9 +292,11 @@ pyyaml==6.0.3
     #   huggingface-hub
     #   omegaconf
     #   optuna
+    #   pytorch-lightning
     #   supervision
     #   timm
     #   transformers
+    #   yacs
 regex==2026.9.29
     # via transformers
 requests==2.34.2
@@ -279,7 +315,9 @@ rfdetr-plus==1.1.0
 rich==15.0.0
     # via typer
 roma==1.8.1
-    # via anny
+    # via
+    #   -r requirements-gpu.txt
+    #   anny
 safetensors==0.8.0
     # via
     #   -r requirements-gpu.txt
@@ -312,12 +350,16 @@ torch==2.14.0+cu126
     # via
     #   -r requirements-gpu.txt
     #   anny
+    #   pytorch-lightning
     #   rfdetr
     #   roma
     #   timm
+    #   torchmetrics
     #   torchvision
     #   ultralytics
     #   ultralytics-thop
+torchmetrics==1.9.0
+    # via pytorch-lightning
 torchvision==0.29.0+cu126
     # via
     #   -r requirements-gpu.txt
@@ -330,6 +372,7 @@ tqdm==4.70.1
     #   huggingface-hub
     #   iopath
     #   optuna
+    #   pytorch-lightning
     #   rfdetr
     #   supervision
     #   transformers
@@ -349,9 +392,11 @@ typing-extensions==4.16.0
     #   anyio
     #   huggingface-hub
     #   iopath
+    #   lightning-utilities
     #   onnx
     #   pydantic
     #   pydantic-core
+    #   pytorch-lightning
     #   sqlalchemy
     #   torch
     #   typing-inspection
@@ -373,3 +418,7 @@ urllib3==2.8.0
     #   requests
 warp-lang==1.20.1
     # via anny
+yacs==0.1.8
+    # via -r requirements-gpu.txt
+yarl==1.25.1
+    # via aiohttp

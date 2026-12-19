@@ -1,46 +1,17 @@
 """Project body fits for corroboration and SAM prompts. A mesh is never a foreground mask."""
-import hashlib
-
 import numpy as np
 
 from .refinement_budget import budget
-
-# Official facebook/sam-3d-body-dinov3 LFS objects. The small YAML is a Git blob.
-CHECKPOINT = 'b5a2f9d305dd02626b967aa2e86021fba07065df66ce7a7e00ffb9664f150abf'
-MHR = '352e271a6c42729c68554ceaea0c955e866970160c31e35506d782dc0f7377bc'
-CONFIG = 'c43c46e52f41c76094a6fdfe12aee0348213a82b'
-
-
-def verify(root):
-    for name, digest in [('model.ckpt', CHECKPOINT), ('assets/mhr_model.pt', MHR), ('model_config.yaml', CONFIG)]:
-        path = root / name
-        if not path.is_file():
-            raise ValueError(f'Install the official SAM 3D Body DINOv3 files locally. Missing {path}')
-        with path.open('rb') as stream:
-            if name.endswith('.yaml'):
-                h = hashlib.sha1(f'blob {path.stat().st_size}\0'.encode(), usedforsecurity=False)
-                h.update(stream.read(1024 * 1024))
-                actual = h.hexdigest()
-            else:
-                actual = hashlib.file_digest(stream, 'sha256').hexdigest()
-        if actual != digest:
-            raise ValueError(f'Unrecognized SAM 3D Body asset {name}')
+from .sam_3d_body_assets import verify as verify
 
 
 class Mesh:
     def __init__(self, config, device):
         if not str(device).startswith('cuda'):
             raise ValueError('rf_contact_mesh requires CUDA for SAM 3D Body.')
-        root = config.model_dir / 'sam_3d_body_dinov3'
-        verify(root)
-        try:
-            from sam_3d_body import SAM3DBodyEstimator, load_sam_3d_body
-        except ImportError as exc:
-            raise RuntimeError('Install the official sam_3d_body package and its dependencies.') from exc
+        from .sam_3d_body_loader import load
         self.device = device
-        model, cfg = load_sam_3d_body(checkpoint_path=str(root / 'model.ckpt'), device=device,
-                                      mhr_path=str(root / 'assets/mhr_model.pt'))
-        self.estimator = SAM3DBodyEstimator(model, cfg)
+        self.estimator = load(config, device)
 
     def predict(self, image, boxes):
         import torch

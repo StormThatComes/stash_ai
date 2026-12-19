@@ -1113,7 +1113,7 @@ pose:
 | `rf_contact_islands` | With RTMO and Negative Mask enabled, require agreeing rival evidence in two different orientations and four SAM decodes for a detached fragment. Protect components containing target measurements. |
 | `rf_contact_parts` | On suspicious frames, run Sapiens2 Seg 0.4B once. Count distinct foot and face regions and penalize extra parts in split candidates. |
 | `rf_contact_temporal` | Use continuous adjacent cues to protect currently measured segments in a subtraction or split. Shot changes, ambiguous anchors and missing current joints cannot supply evidence. |
-| `rf_contact_mesh` | Compare close RF pair rankings or veto subtraction of a well-supported limb with two SAM 3D Body projections. Require distinct fits and disregard ambiguous shared pixels. |
+| `rf_contact_mesh` | Compare close RF pair rankings or veto subtraction of a well-supported limb with two body projections. Require distinct fits and disregard ambiguous shared pixels. |
 | `rf_contact_reserve_jobs` | Stop initial pose rotations when this many retry jobs remain. Applies with local recovery. Zero leaves scheduling unchanged. A weak unmatched primary keeps its rotations until there is an overlapping, well-supported earlier pose. Larger reserves can still skip useful rotations. |
 
 A large mask alone cannot authorize a cut. The shape checks trigger additional
@@ -1142,16 +1142,24 @@ coordinates. History capture uses the normal preview memory limit.
   A pinned `facebook/sapiens2-seg-0.4b` snapshot under
   `model_dir/sapiens2_seg/<revision>` is verified before use. The normal model
   download setting controls installation. The segmentation input is 512 by 384.
-- For the experimental 3D check, install the upstream
-  [SAM 3D Body](https://github.com/facebookresearch/sam-3d-body) package and
-  its dependencies in a CUDA environment. Obtain access to
-  [DINOv3 weights](https://huggingface.co/facebook/sam-3d-body-dinov3) separately.
-  Place `model.ckpt`, `model_config.yaml` and `assets/mhr_model.pt` together
-  under `model_dir/sam_3d_body_dinov3`. The loader verifies both LFS SHA-256
-  values and the configuration Git blob before invoking the upstream loader.
-  Missing or mismatched assets produce a setup error on first use. Check GPU
-  memory independently before combining this model with the other backends.
-  Fitted surfaces only supply supporting evidence. They never add hidden pixels.
+- With `rf_contact_mesh: true` and `rf_contact_mesh_anny: false`, the CUDA
+  backend uses SAM 3D Body DINOv3. Install or update the GPU profile with
+  `python -m pip install -r requirements-gpu.txt -c constraints/gpu-py314.txt`.
+  Request access to
+  [facebook/sam-3d-body-dinov3](https://huggingface.co/facebook/sam-3d-body-dinov3)
+  and run `hf auth login` with the approved account or set `HF_TOKEN` in the
+  environment. Keep credentials out of the recognition YAML.
+- The first mesh fit in **Tune Detection** or **recognition run** downloads
+  `model_config.yaml`, `model.ckpt` and `assets/mhr_model.pt` (about 2.81 GB)
+  to `model_dir/sam_3d_body_dinov3`. It also fetches the two pinned Meta source
+  archives (about 37 MB) into the `source` subdirectory. Existing valid files
+  are reused. The loader checks sizes, SHA-256 digests and the YAML Git blob
+  ID before loading. No separate Git checkout or Torch Hub download is needed.
+- For offline use, copy that entire directory including `source`, then set
+  `execution.models.download_missing: false` in `facial_recognition_execution.yml`.
+  Missing or mismatched files produce a setup error. Choosing ANNY or disabling
+  mesh fitting skips these downloads. Fitted surfaces only supply supporting
+  evidence. They never add hidden pixels.
 
 ### Pose rotation
 
