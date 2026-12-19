@@ -12,6 +12,41 @@ def _distinct(points, own, distance):
     return np.linalg.norm(points[:, None] - own[None], axis=2).min(axis=1) > distance
 
 
+def _limb_indices(xy, measured, distinct, box, settings, mask):
+    """Keep connected measurements on the same anatomical side, independent of roll."""
+    l, t, r, b = box
+    scale = np.hypot(r-l, b-t)
+    clearance = max(3., .04 * scale)
+
+    def linked(a, b):
+        if not (measured[a] and measured[b]):
+            return False
+        length = np.linalg.norm(xy[a] - xy[b])
+        if not clearance < length < .55 * scale:
+            return False
+        return (mask is None or inside(mask, np.linspace(xy[a], xy[b], 9)).mean()
+                >= settings['min_limb_path_coverage'])
+
+    result = []
+    for root, joint, tip in ((11, 13, 15), (12, 14, 16), (5, 7, 9), (6, 8, 10)):
+        if not distinct[joint] or not linked(root, joint):
+            continue
+        # A hip at the point of contact may corroborate a connected leg,
+        # but only its two independent distal measurements can prompt SAM.
+        distal = distinct[tip] and linked(joint, tip)
+        if distinct[root]:
+            result.extend((root, joint))
+            if distal:
+                result.append(tip)
+        elif distal:
+            result.extend((joint, tip))
+    # A single detached knee/ankle or wrist never identifies a person.
+    if (not result and distinct[13:17].all() and linked(13, 15) and linked(14, 16)
+            and _distinct(xy[[13, 15]], xy[[14, 16]], clearance).all()):
+        return [13, 15, 14, 16]
+    return result
+
+
 def _head_in_face(head, box):
     if not len(head):
         return False
@@ -105,15 +140,48 @@ class NegativeMask:
         self.valid = eligible(*prediction, bounds, self.settings)[0]
         self.heads = [self.xy[i, [k for k in ks if k < 5]] for i, ks in enumerate(cores)]
         self.attempted = set()
+        self.independent = {}
+
+    def limbs(self, i, mask=None, *, measured=None, clear=None):
+        xy = self.xy[i]
+        if measured is None:
+            measured = self.valid[i]
+        if np.count_nonzero(measured) < 2:
+            return []
+        # Cache the comparison across opponents, candidate retries and roles.
+        if i not in self.independent:
+            independent = self.valid[i].copy()
+            l, t, r, b = self.bounds[i]
+            distance = max(3., .04 * np.hypot(r-l, b-t))
+            for j, points in enumerate(self.xy):
+                if j != i and self.valid[j].any():
+                    independent &= _distinct(xy, points[self.valid[j]], distance)
+            self.independent[i] = independent
+        distinct = self.independent[i] & (measured if clear is None else clear)
+        return _limb_indices(xy, measured, distinct, self.bounds[i], self.settings, mask)
+
+    def _support(self, i, mask, *, avoid=None, distance=0.):
+        xy = self.xy[i]
+        measured = self.valid[i] & inside(mask, xy)
+        if np.count_nonzero(measured) < 2:
+            return (), False
+        clear = measured if avoid is None else measured & _distinct(xy, avoid, distance)
+        ks = self.cores[i][clear[self.cores[i]]]
+        # Keep the original prompts whenever they establish ownership.
+        # The peer also needs enough spread to distinguish two nearby hips.
+        if len(ks) >= 2 and any(k >= 5 for k in ks):
+            if avoid is None or np.linalg.norm(xy[ks] - xy[ks[0]], axis=1).max() > distance:
+                return ks, False
+        return self.limbs(i, mask, measured=measured, clear=clear), True
 
     def prompts(self, i, query, mask):
         from .mask_candidates import spread_indices
 
-        self.skip_reason = 'no independent rival core, face or instance'
-        xy, core = self.xy[i], self.cores[i]
-        ks = core[inside(mask, xy[core])]
-        if len(ks) < 2 or not any(k >= 5 for k in ks):
-            self.skip_reason = 'insufficient measured own torso support'
+        self.skip_reason = 'no independent rival pose, face or instance'
+        xy = self.xy[i]
+        ks, own_limb = self._support(i, mask)
+        if not len(ks):
+            self.skip_reason = 'insufficient measured own torso or connected limb support'
             return None
         own = xy[self.valid[i]]
         l,t,r,b = self.bounds[i]
@@ -121,29 +189,31 @@ class NegativeMask:
         positive = xy[spread_indices(xy, ks, min(4, self.settings['max_prompt_points']))]
         if self.settings['rf_negative_use_peer_keypoints']:
             peers = []
-            for j, other in enumerate(self.cores):
+            for j in range(len(self.cores)):
                 if i == j:
                     continue
-                points = self.xy[j, other]
-                usable = other[inside(mask, points) & _distinct(points, own, distance)]
-                if len(usable) >= 2 and any(k >= 5 for k in usable):
+                usable, peer_limb = self._support(j, mask, avoid=own, distance=distance)
+                if len(usable):
                     seeds = self.xy[j, spread_indices(self.xy[j], usable, 4)]
                     if np.linalg.norm(seeds - seeds[0], axis=1).max() > distance:
-                        peers.append(seeds)
-            if peers:
+                        peers.append((seeds, peer_limb))
+            if len(peers) > 1:
                 self.skip_reason = 'multiple rival poses'
-                return ('peer_keypoints', positive, peers[0]) if len(peers) == 1 else None
+                return None
+            if peers:
+                seeds, peer_limb = peers[0]
+                return 'peer_keypoints', positive, seeds, own_limb, peer_limb
         if self.settings['rf_negative_use_unassigned_faces']:
             rival = _face_seed(faces_for(self.state.image), self.heads, i, mask)
             if rival is not None and len(rival):
                 if len(rival) != 1 or not _distinct(rival, own, distance).all():
                     self.skip_reason = 'ambiguous rival face'
                     return None
-                return 'unassigned_face', positive, rival
+                return 'unassigned_face', positive, rival, own_limb, False
         if self.settings['rf_negative_use_unassigned_instances']:
             rival = _instance_seed(self.state, self.state.indices[i], query, mask, own)
             if rival is not None and _distinct(rival, own, distance).all():
-                return 'unassigned_instance', positive, rival
+                return 'unassigned_instance', positive, rival, own_limb, False
         return None
 
     def correct(self, i, variant, check, assess, positive, negative, record):
@@ -167,10 +237,12 @@ class NegativeMask:
         if prompts is None:
             return skip(self.skip_reason)
         self.attempted.add(i)
-        source, own, rival = prompts
+        source, own, rival, own_limb, peer_limb = prompts
         report = record['rf_negative_check'] = dict(source=source, result='shared_retry_budget',
                                                     query=query, rf_reason=reason, before_pixels=int(raw.sum()),
                                                     before_clean_pixels=int(support.sum()))
+        if own_limb or peer_limb:
+            report['limb_support'] = 'both' if own_limb and peer_limb else 'target' if own_limb else 'rival'
         if not budget(self.state.image, self.settings).admit('rf_negative_mask', 2, record=record):
             return None
         report.update(own=own.tolist(), rival=rival.tolist())

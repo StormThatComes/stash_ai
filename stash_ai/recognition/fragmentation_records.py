@@ -511,6 +511,8 @@ def negative_mask(geometry):
     fields = ('before_pixels', 'before_clean_pixels', 'after_pixels', 'after_clean_pixels',
               'removed_pixels', 'removed_fraction', 'supported_joints', 'retained_joints')
     report = {k: check[k] for k in fields if numeric(check.get(k))}
+    if check.get('limb_support') in ('target', 'rival', 'both'):
+        report['limb_support'] = check['limb_support']
     if 'after_pixels' not in report and 'removed_pixels' in report and 'before_pixels' in report:
         report['after_pixels'] = report['before_pixels'] - report['removed_pixels']
     if 'supported_joints' in report and 'retained_joints' in report:

@@ -120,13 +120,14 @@ def compatible_contracts(config):
     mask = pose.get('refinement', {})
     if mask.get('rf_mask_first') and mask.get('rf_negative_enabled'):
         from .pose_refinement_config import previous_negative_ownership
-        # The previous peer arbitration remains veto evidence only.
-        with previous_negative_ownership():
-            current.append(contract(config))
-            if retry:
-                current.append(contract(config, previous_isolated_retry='v6'))
-                if retry[0] != 'isolated-foreign-core-kim-v7':
-                    current.append(contract(config, previous_isolated_retry='v7'))
+        # Older prompt selection and peer arbitration remain veto evidence only.
+        for version in ('joint-withdrawal-v2', 'validated-original-v1'):
+            with previous_negative_ownership(version):
+                current.append(contract(config))
+                if retry:
+                    current.append(contract(config, previous_isolated_retry='v6'))
+                    if retry[0] != 'isolated-foreign-core-kim-v7':
+                        current.append(contract(config, previous_isolated_retry='v7'))
     # Restore the actual previous encoder contract as well as the retry policy.
     # These hashes may veto a match but cannot train a new identity.
     if mask.get('enabled') and mask.get('rf_mask_first') and mask.get('rf_local_retry'):
