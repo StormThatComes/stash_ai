@@ -70,3 +70,36 @@ def preserves(previous, revised, replaced, settings):
         if core.any() and (core & (x, y)[slot][[0,5,6,11,12]]).sum() < min(2, core.sum()):
             return False
     return True
+
+
+def improves(previous, revised, replaced, settings, report):
+    """Compare both outcomes on the same measurements for an already separated pair."""
+    from .rf_limb_guard import _masks
+    if len(replaced) != 2:
+        return True
+    prior = [previous[3][i] for i in replaced]
+    if not all(r.get('mask_valid') and r.get('overlap_mask') for r in prior):
+        return True
+    valid = eligible(*previous[:3], [r['bounds'] for r in previous[3]], settings)[0]
+    old = list(_masks(prior))
+    new = list(_masks(revised[3]))
+    before = after = 0
+
+    def coverage(masks, slot, points):
+        own, origin = masks[slot]
+        peer, offset = masks[1-slot]
+        return inside(own, points-origin) & ~inside(peer, points-offset)
+
+    for slot, i in enumerate(replaced):
+        xy = previous[0][i]
+        joints = xy[valid[i]]
+        if (coverage(old, slot, joints) & ~coverage(new, slot, joints)).any():
+            report['dropped_owner_joint'] = i
+            return False
+        for a, b in BONES:
+            if valid[i, a] and valid[i, b]:
+                points = np.linspace(xy[a], xy[b], 7)
+                before += int(coverage(old, slot, points).sum())
+                after += int(coverage(new, slot, points).sum())
+    report.update(previous_support=before, proposed_support=after)
+    return after > before

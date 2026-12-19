@@ -107,6 +107,11 @@ class Decoder:
             ranker = None
         variants, assessments, count = select_instances(self, assess, positive, negative, rerank=ranker)
         s = state.settings
+        chosen = assessments[0][4].get('mask_instance')
+        if (hasattr(state, 'contact_points') and chosen is not None
+                and (target is None or chosen != target.query)):
+            from .rf_contact_signals import measure
+            measure(state, i, variants[0][0])
         conflict = record.pop('rf_retry_conflict', False)
         correction = getattr(state, 'negative_mask', None)
         if capture is not None and (correction is None or conflict):

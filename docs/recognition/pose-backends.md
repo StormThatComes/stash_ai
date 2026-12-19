@@ -1079,6 +1079,80 @@ the accepted orientation, recovery outcomes and limb conflicts. A skipped
 Negative Mask phase explains missing or ambiguous rival evidence. Capturing
 the history uses the existing desktop memory and phase limits.
 
+### Extra limbs and merged performers
+
+The contact checks below are opt-in. Start with an existing RF-DETR-Seg
+mask-first configuration in `all` mode. Merge the following keys into
+`pose.mask`. The example uses the existing 16-job cue limit. It reserves
+some of that allowance for checking ownership after initial pose rotations.
+
+```yaml
+pose:
+  mask:
+    rf_mask_first: true
+    mode: all
+    rf_contact_recovery: true
+    rf_contact_profile: true
+    rf_contact_roi_retry: true
+    rf_contact_rank: true
+    rf_contact_reserve_jobs: 12
+    rf_contact_rtmo: true
+    rf_contact_islands: true
+    rf_negative_mask:
+      enabled: true
+      mode: adaptive
+```
+
+| Setting under `pose.mask` | Effect |
+| --- | --- |
+| `rf_contact_recovery` | Try one local split. Keep unrelated detections, confidences and masks. Require two independently confirmed poses within the configured person limit. |
+| `rf_contact_profile` | Inspect cross-sections perpendicular to the hip-to-ankles direction. Three persistent bands can request verification. Missing or divergent leg evidence skips this test. |
+| `rf_contact_roi_retry` | On contact evidence, search a padded RF crop at 0°, 90°, 180° and 270°. An overlapping weaker RF-XL box or one nearby face can justify a wider crop. The ordinary `rf_detector_retry_score` governs weak boxes. |
+| `rf_contact_rank` | Compare both assignments using measured joints, limb coverage and rival evidence. For an existing pair, require an increase in exclusive support without losing a previously exclusive joint. |
+| `rf_contact_rtmo` | When normal Negative Mask prompts fail, look for a distinct connected rival chain in unmasked RGB with RTMO-S. A visible leg can suffice. With crop retries, a smaller subject can also be checked in a local view. |
+| `rf_contact_islands` | With RTMO and Negative Mask enabled, require agreeing rival evidence in two different orientations and four SAM decodes for a detached fragment. Protect components containing target measurements. |
+| `rf_contact_parts` | On suspicious frames, run Sapiens2 Seg 0.4B once. Count distinct foot and face regions and penalize extra parts in split candidates. |
+| `rf_contact_temporal` | Use continuous adjacent cues to protect currently measured segments in a subtraction or split. Shot changes, ambiguous anchors and missing current joints cannot supply evidence. |
+| `rf_contact_mesh` | Compare close RF pair rankings or veto subtraction of a well-supported limb with two SAM 3D Body projections. Require distinct fits and disregard ambiguous shared pixels. |
+| `rf_contact_reserve_jobs` | Stop initial pose rotations when this many retry jobs remain. Applies with local recovery. Zero leaves scheduling unchanged. Larger values may reduce pose quality by skipping a useful rotation. |
+
+A large mask alone cannot authorize a cut. The shape checks trigger additional
+measurements and the existing SAM thresholds still apply. The local search keeps
+two jobs for confirming both poses. With joint ranking enabled and at least
+four jobs left, it reserves two for the runner-up before the first pair can
+use optional pose rotations or SAM corrections. All optional checks share the cue and scene
+limits. The reservation does not raise either limit. Each additional RF or RTMO
+view costs one job. A pair of adjacent contexts costs two. Parts cost one job
+and a two-body mesh fit costs two. Unavailable budget preserves the previous
+result. Test both a crowded scene and a clean control before changing production
+settings. Sampled joint coverage cannot certify the entire silhouette.
+
+In **Tune Detection**, search for `rf_contact_` and use **Run detection**.
+Inspect **RF ownership decision** and the individual crop previews. The notes
+show the trigger, candidate count, skipped Negative Mask reason, remaining
+jobs and the decision to keep or replace the original. A local query ID belongs
+to its crop and orientation. Replaying a selected mask restores both in source
+coordinates. History capture uses the normal preview memory limit.
+
+#### Optional model setup
+
+- RTMO uses the configured `rtmo_directory` or the existing verified RTMO-S
+  installation. Prompted SAM uses the Negative Mask backend.
+- Sapiens2 uses the Hugging Face Transformers Sapiens2 segmentation classes.
+  A pinned `facebook/sapiens2-seg-0.4b` snapshot under
+  `model_dir/sapiens2_seg/<revision>` is verified before use. The normal model
+  download setting controls installation. The segmentation input is 512 by 384.
+- For the experimental 3D check, install the upstream
+  [SAM 3D Body](https://github.com/facebookresearch/sam-3d-body) package and
+  its dependencies in a CUDA environment. Obtain access to
+  [DINOv3 weights](https://huggingface.co/facebook/sam-3d-body-dinov3) separately.
+  Place `model.ckpt`, `model_config.yaml` and `assets/mhr_model.pt` together
+  under `model_dir/sam_3d_body_dinov3`. The loader verifies both LFS SHA-256
+  values and the configuration Git blob before invoking the upstream loader.
+  Missing or mismatched assets produce a setup error on first use. Check GPU
+  memory independently before combining this model with the other backends.
+  Fitted surfaces only supply supporting evidence. They never add hidden pixels.
+
 ### Pose rotation
 
 Weak, conflicting, copied or inverted poses and boxes at least as wide as

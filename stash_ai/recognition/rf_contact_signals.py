@@ -37,39 +37,48 @@ def leg_profile(mask, xy, valid):
 
 
 def inspect(state, prediction, bounds):
-    from .rf_pose_risk import unsupported
-    from .rf_single_box import signals
     valid = eligible(*prediction, bounds, state.settings)[0]
+    state.contact_points = prediction[0], valid, bounds
     for i, index in enumerate(state.indices):
         proposal = state.matches.get(index)
-        if proposal is None or index not in state.active:
-            continue
-        mask = proposal.mask
-        xy = np.rint(prediction[0][i])
-        trace = state.trace[index]
-        reasons = []
-        if state.settings.get('rf_contact_profile'):
-            profile = leg_profile(mask, xy, valid[i])
-            if profile:
-                trace['leg_profile'] = profile
-                if profile['flagged']:
-                    reasons.append('extra_leg_bands')
-        fraction = unsupported(mask, xy, valid[i])
-        if fraction is not None and fraction >= .2:
-            reasons.append('unsupported_area')
-        elif fraction is not None and fraction >= .15 and state.settings.get('rf_contact_roi_retry'):
-            reasons.append('local_overhang')
-        _, heads = signals(state, bounds[i])
-        if len(heads) >= 2:
-            reasons.append('extra_head')
-        if state.settings.get('rf_contact_parts') and (reasons or (fraction or 0.) >= .08):
-            from .rf_contact_parts import labels, regions
-            parts = labels(state)
-            if parts is not None:
-                counts = trace['part_regions'] = regions(mask, parts)
-                if counts['heads'] >= 2:
-                    reasons.append('multiple_face_regions')
-                if counts['feet'] >= 3:
-                    reasons.append('extra_foot_regions')
-        if reasons:
-            trace['contact_signals'] = reasons
+        if proposal is not None and index in state.active:
+            measure(state, i, proposal.mask)
+
+
+def measure(state, i, mask):
+    """Also called for a previously unmatched box after instance reranking."""
+    from .rf_pose_risk import unsupported
+    from .rf_single_box import signals
+    points, valid, bounds = state.contact_points
+    xy = np.rint(points[i])
+    trace = state.trace[state.indices[i]]
+    for key in ('leg_profile', 'contact_signals', 'contact_unsupported', 'part_regions'):
+        trace.pop(key, None)
+    reasons = []
+    if state.settings.get('rf_contact_profile'):
+        profile = leg_profile(mask, xy, valid[i])
+        if profile:
+            trace['leg_profile'] = profile
+            if profile['flagged']:
+                reasons.append('extra_leg_bands')
+    fraction = unsupported(mask, xy, valid[i])
+    if fraction is not None:
+        trace['contact_unsupported'] = round(fraction, 4)
+    if fraction is not None and fraction >= .2:
+        reasons.append('unsupported_area')
+    elif fraction is not None and fraction >= .15 and state.settings.get('rf_contact_roi_retry'):
+        reasons.append('local_overhang')
+    _, heads = signals(state, bounds[i])
+    if len(heads) >= 2:
+        reasons.append('extra_head')
+    if state.settings.get('rf_contact_parts') and (reasons or (fraction or 0.) >= .08):
+        from .rf_contact_parts import labels, regions
+        parts = labels(state)
+        if parts is not None:
+            counts = trace['part_regions'] = regions(mask, parts)
+            if counts['heads'] >= 2:
+                reasons.append('multiple_face_regions')
+            if counts['feet'] >= 3:
+                reasons.append('extra_foot_regions')
+    if reasons:
+        trace['contact_signals'] = reasons

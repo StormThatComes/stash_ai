@@ -83,7 +83,8 @@ class Pose:
                 from .refinement_budget import Budget
                 inputs = (frame, sorted(reserves.items()), [list(f.row) for f in faces],
                           Budget(frame[0], self.refinement_settings).remaining)
-                if self.refinement_settings.get('rf_recover_pair'):
+                if (self.refinement_settings.get('rf_recover_pair')
+                        or self.refinement_settings.get('rf_contact_recovery')):
                     inputs += (getattr(frame[0], '_rf_detection_skipped', False),)
                 if self.refinement_settings.get('rf_detector_retry_score'):
                     inputs += (getattr(frame[0], '_rf_detector_candidates', None),)

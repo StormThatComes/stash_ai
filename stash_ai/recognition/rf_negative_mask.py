@@ -237,6 +237,8 @@ class NegativeMask:
         """One paired decode per person, including on an already admitted merged query."""
         def skip(reason):
             from .detection_phases import rf_skip
+            if self.settings.get('rf_contact_recovery'):
+                record['rf_negative_skip'] = reason
             rf_skip(self.state.image, i, reason)
 
         if i in self.attempted or 'rf_seed' in record:
