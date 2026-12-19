@@ -49,6 +49,7 @@ NEGATIVE_CHOICES = dict(backend=('sam_pose2seg',), mode=('adaptive', 'rejected')
 RF_DEFAULTS = dict(
     **NEGATIVE_DEFAULTS,
     rf_contact_recovery=False,
+    rf_contact_profile=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
     rf_single_box_risk=False,

@@ -1,0 +1,64 @@
+"""Measure roll-invariant contact signals without editing a predicted mask."""
+import numpy as np
+
+from .mask_cleanup import inside
+from .prompt_recovery import eligible
+
+
+def leg_profile(mask, xy, valid):
+    import cv2
+    measured = valid & inside(mask, xy)
+    if not (measured[11:13].any() and measured[13:15].any() and measured[15:17].all()):
+        return None
+    origin = xy[11:13][measured[11:13]].mean(axis=0)
+    legs = xy[15:17] - origin
+    axis = legs.mean(axis=0)
+    length = np.linalg.norm(axis)
+    if length < 32 or np.linalg.norm(legs, axis=1).max() > 2 * length:
+        return None
+    axis /= length
+    if (legs @ axis).min() < .5 * length:
+        return None
+    normal = np.array([-axis[1], axis[0]])
+    half = round(.88 * length)
+    offsets = np.arange(-half, half + 1)
+    centers = origin + np.arange(52, 131)[:, None] * axis * (length / 100)
+    grid = centers[:, None, :] + offsets[None, :, None] * normal
+    fg = inside(mask, grid.reshape(-1, 2)).reshape(len(centers), -1)
+    width = max(1, round(.025 * length) | 1)
+    smooth = cv2.morphologyEx(fg.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, width), np.uint8))
+    # Count solid runs on each scanline, ignoring cracks, tiny islands and a single crossing.
+    rows, edges = np.nonzero(np.diff(np.pad(smooth, ((0, 0), (1, 1))), axis=1))
+    substantial = edges[1::2] - edges[::2] >= max(3, .055 * length)
+    bands = np.bincount(rows[::2][substantial], minlength=len(centers))
+    starts, stops = np.flatnonzero(np.diff(np.r_[False, bands >= 3, False])).reshape(-1, 2).T
+    longest = int((stops - starts).max(initial=0))
+    return dict(peak=int(bands.max()), consecutive=longest, flagged=longest >= 6)
+
+
+def inspect(state, prediction, bounds):
+    from .rf_pose_risk import unsupported
+    from .rf_single_box import signals
+    valid = eligible(*prediction, bounds, state.settings)[0]
+    for i, index in enumerate(state.indices):
+        proposal = state.matches.get(index)
+        if proposal is None or index not in state.active:
+            continue
+        mask = proposal.mask
+        xy = np.rint(prediction[0][i])
+        trace = state.trace[index]
+        reasons = []
+        if state.settings.get('rf_contact_profile'):
+            profile = leg_profile(mask, xy, valid[i])
+            if profile:
+                trace['leg_profile'] = profile
+                if profile['flagged']:
+                    reasons.append('extra_leg_bands')
+        fraction = unsupported(mask, xy, valid[i])
+        if fraction is not None and fraction >= .2:
+            reasons.append('unsupported_area')
+        _, heads = signals(state, bounds[i])
+        if len(heads) >= 2:
+            reasons.append('extra_head')
+        if reasons:
+            trace['contact_signals'] = reasons
