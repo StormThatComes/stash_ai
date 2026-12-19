@@ -48,6 +48,7 @@ NEGATIVE_CHOICES = dict(backend=('sam_pose2seg',), mode=('adaptive', 'rejected')
 
 RF_DEFAULTS = dict(
     **NEGATIVE_DEFAULTS,
+    rf_contact_recovery=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
     rf_single_box_risk=False,
@@ -150,6 +151,9 @@ def contract(settings, *, generic=False):
             active.pop('rf_single_box_risk', None)
         if not active.get('rf_detector_retry_score'):
             active.pop('rf_detector_retry_score', None)
+        for key in RF_DEFAULTS:
+            if key.startswith('rf_contact_') and not active.get(key):
+                active.pop(key, None)
         if not active.get('rf_limb_guard'):
             active.pop('rf_limb_guard', None)
         if settings['rf_keypoint_check']:
