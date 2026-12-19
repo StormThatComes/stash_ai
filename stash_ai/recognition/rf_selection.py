@@ -9,6 +9,9 @@ from .refinement_budget import budget
 
 def finish(state, owner, image, bounds, prediction, *, defer=None):
     from .rf_single_box import retry
+    if state.settings.get('rf_contact_profile'):
+        from .rf_contact_signals import inspect
+        inspect(state, prediction, bounds)
     retry(state,prediction)
     plan = owner._plan(bounds, prediction, image)
     _, records, cores, jobs = plan

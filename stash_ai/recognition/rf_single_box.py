@@ -55,6 +55,8 @@ def retry(state, prediction):
     if len(state.bounds)!=1 or 0 not in state.active or not (state.settings['rf_local_retry'] or rerank or risk):
         return
     kind,heads = signals(state,state.bounds[0])
+    if not kind and 'extra_leg_bands' in state.trace[0].get('contact_signals', ()):
+        kind = 'extra_leg_bands'
     if not kind and risk:
         from .rf_pose_risk import inspect
         valid = eligible(*prediction, state.bounds, state.settings)[0][0]
