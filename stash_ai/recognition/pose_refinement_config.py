@@ -50,6 +50,7 @@ RF_DEFAULTS = dict(
     **NEGATIVE_DEFAULTS,
     rf_contact_recovery=False,
     rf_contact_profile=False,
+    rf_contact_rtmo=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
     rf_single_box_risk=False,
@@ -157,6 +158,9 @@ def contract(settings, *, generic=False):
                 active.pop(key, None)
         if not active.get('rf_limb_guard'):
             active.pop('rf_limb_guard', None)
+        if active.get('rf_contact_rtmo'):
+            from .rtmo_registry import SHA256 as rtmo_digest
+            active['rf_contact_rtmo_weights'] = rtmo_digest
         if settings['rf_keypoint_check']:
             from .rf_keypoints import SHA256
             active['rf_keypoint_weights'] = SHA256

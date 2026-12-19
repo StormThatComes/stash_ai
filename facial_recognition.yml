@@ -299,6 +299,9 @@ pose:
     rf_contact_profile: false
     # Check for three persistent foreground bands along the legs. Only requests verification.
     # Requires reliable hip, knee and both ankles.
+    rf_contact_rtmo: false
+    # Use independent RTMO-S views on suspicious masks when Negative Mask lacks a rival. Keeps the
+    # SAM confidence and keypoint checks. Uses rtmo_directory.
     rf_limb_guard: false
     # Check both masks for limb segments captured by the other person. Try an independent rotated
     # pair when enabled. Leave unresolved contact cases query-only.
