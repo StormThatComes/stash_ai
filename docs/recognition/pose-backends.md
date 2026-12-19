@@ -1118,8 +1118,9 @@ pose:
 
 A large mask alone cannot authorize a cut. The shape checks trigger additional
 measurements and the existing SAM thresholds still apply. The local search keeps
-two jobs for confirming both poses. With joint ranking enabled, it can
-check the runner-up if the first pair fails and two more jobs remain. All optional checks share the cue and scene
+two jobs for confirming both poses. With joint ranking enabled and at least
+four jobs left, it reserves two for the runner-up before the first pair can
+use optional pose rotations or SAM corrections. All optional checks share the cue and scene
 limits. The reservation does not raise either limit. Each additional RF or RTMO
 view costs one job. A pair of adjacent contexts costs two. Parts cost one job
 and a two-body mesh fit costs two. Unavailable budget preserves the previous

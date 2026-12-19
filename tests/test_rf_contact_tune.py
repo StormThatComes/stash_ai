@@ -140,12 +140,13 @@ def test_detector_only_appends_weak_hints_when_requested_and_space_remains():
     assert scores(True, 2) == pytest.approx([.95, .85])
 
 
-def test_ranking_can_verify_a_second_pair_after_failed_pose(monkeypatch):
+@pytest.mark.parametrize('jobs', [4, 8])
+def test_ranking_can_verify_a_second_pair_after_failed_pose(monkeypatch, jobs):
     from stash_ai.recognition import rf_pair_recovery, rf_contact
     from stash_ai.recognition.rf_seg_rotation import Pair
     from stash_ai.recognition.rf_instances import Proposal
     workflow = pipeline(SPLIT, rf_contact_recovery=True, rf_contact_rank=True,
-                        rf_local_retry=False, rf_rotation='off')
+                        rf_local_retry=False, rf_rotation='off', max_retry_jobs_per_cue=jobs)
     def proposals(*args):
         for angle in (90, 0, 180):
             yield Pair(angle, tuple(Proposal(*s) for s in SPLIT), 1., .9)
@@ -153,6 +154,8 @@ def test_ranking_can_verify_a_second_pair_after_failed_pose(monkeypatch):
     def trial(model, image, pair, boxes, allowance):
         if pair.angle:
             assert allowance.admit('rf_pair_pose', 2)
+            while allowance.admit('rf_rotation'):
+                pass
             return
         return original(model, image, pair, boxes, allowance)
     monkeypatch.setattr(rf_contact, 'candidates', proposals)
@@ -162,4 +165,7 @@ def test_ranking_can_verify_a_second_pair_after_failed_pose(monkeypatch):
         assert len(records) == 2
         report = records[0]['rf_contact_check']
         assert [x['result'] for x in report['attempts']] == ['unconfirmed', 'recovered']
-        assert records[0]['retry_budget']['used']['rf_pair_pose'] == 4
+        used = records[0]['retry_budget']['used']
+        assert used['rf_pair_pose'] == 4
+        assert used.get('rf_rotation', 0) == jobs - 4
+        assert records[0]['retry_budget']['remaining'] == 0

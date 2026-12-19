@@ -196,7 +196,7 @@ def recover_local(workflow, image, bounds, original):
             continue
         owner['rf_contact_check'] = report
         from . import detection_phases as phases
-        for pair in shortlist:
+        for slot, pair in enumerate(shortlist):
             if allowance.remaining < 2:
                 report['result'] = 'budget'
                 return original
@@ -205,7 +205,14 @@ def recover_local(workflow, image, bounds, original):
             if phases.active(image) is not None:
                 phases.rf_pool(image, pair.angle, pair.proposals, {p.query for p in pair.proposals},
                                description='contact pair for pose verification')
-            revised = _attempt(workflow, image, pair, boxes, allowance)
+            # A trial shares the cue budget with pose rotations, SAM and other
+            # refinements. Keep the runner-up's two initial poses affordable.
+            held = 2 if slot == 0 and len(shortlist) > 1 and allowance.remaining >= 4 else 0
+            allowance.remaining -= held
+            try:
+                revised = _attempt(workflow, image, pair, boxes, allowance)
+            finally:
+                allowance.remaining += held
             report['remaining'] = allowance.remaining
             report['result'] = _verify(workflow, original, revised, replaced, report)
             report.setdefault('attempts', []).append(dict(angle=pair.angle, result=report['result']))
