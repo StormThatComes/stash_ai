@@ -78,8 +78,10 @@ prompt hits, then the higher SAM score and the smaller removal.
 
 ### Inspecting the fit in Tune Detection
 
-Run detection, choose A or B and click **Mesh** next to **Final result**.
-The button is active when that run captured a valid projection. The mesh
+Run detection and click **Mesh** next to **Final result**. A shared
+**Phase A/B** bar jumps to the same phase in both views. With separate
+bars, use **Mesh** on the side you want to inspect. The button is active
+when a run on that bar captured a valid projection. The mesh
 phase uses cyan and amber for the fitted bodies, in fit order. These
 are hypotheses before ownership checks, including fits subsequently
 rejected. The edges are sampled from actual projected triangles.
