@@ -124,7 +124,7 @@ HELP = {
     'pose.mask.rf_contact_islands': 'Use two independent RTMO orientations and paired SAM decodes to remove only confirmed detached rival fragments. Requires Negative Mask and rf_contact_rtmo.',
     'pose.mask.rf_contact_parts': 'Use Sapiens2 Seg 0.4B on suspect RF frames to check feet and head regions and compare split candidates. Downloads verified weights on first use when permitted.',
     'pose.mask.rf_contact_temporal': 'Protect measured limb segments corroborated by adjacent cues in Negative Mask and local pair recovery.',
-    'pose.mask.rf_contact_mesh': 'Use optional local SAM 3D Body DINOv3 on CUDA for close RF pair rankings and Negative Mask ownership checks.',
+    'pose.mask.rf_contact_mesh': 'Use a body mesh for close RF pair rankings and Negative Mask ownership checks. With ANNY off, SAM 3D Body DINOv3 requires CUDA and approved Hugging Face access. Missing files download on first use when permitted.',
     'pose.mask.rf_contact_reserve_jobs': 'Keep part of the shared cue budget available after the first pose rotations for contact checks. Preserve rotations of weak unmatched primary poses. Zero disables reservation. Range 0 to 1024.',
     'pose.mask.rf_contact_parts_candidates': 'Generate a SAM mask proposal from additional feet or faces. Requires rf_contact_parts and Negative Mask. Costs up to two extra decodes per person.',
     'pose.mask.rf_contact_mesh_candidates': 'Generate a SAM proposal from one or two anchored body projections. Requires rf_contact_mesh and Negative Mask. Enable rf_contact_rtmo to find an otherwise missing peer.',

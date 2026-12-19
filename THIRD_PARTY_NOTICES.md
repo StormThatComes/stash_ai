@@ -120,6 +120,15 @@ SAM 3 uses Hugging Face Transformers' implementation and Meta's gated
 accept the model terms at https://huggingface.co/facebook/sam3. The application
 uses only the visual segmentation tracker on still images.
 
+The optional CUDA mesh backend downloads Meta's
+[SAM 3D Body](https://github.com/facebookresearch/sam-3d-body) (SAM License)
+and [DINOv3](https://github.com/facebookresearch/dinov3) (DINOv3 License)
+source archives with their license files. Revisions and digests are pinned in
+`stash_ai/recognition/sam_3d_body_assets.py`. The loader adapts imports in
+memory to use a private namespace, the local DINOv3 backbone and the verified
+MHR file. The gated [SAM 3D Body DINOv3 weights](https://huggingface.co/facebook/sam-3d-body-dinov3)
+require separate approval from Meta.
+
 RF-DETR-Seg Large, XL and 2XL use Roboflow's `rf-detr-seg-l-ft.pth`,
 `rf-detr-seg-xl-ft.pth` and `rf-detr-seg-2xl-ft.pth` respectively. The optional
 RF-DETR Keypoint Preview verifier uses `rf-detr-keypoint-preview-xlarge.pth`.
