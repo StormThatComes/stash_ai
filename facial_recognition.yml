@@ -324,6 +324,9 @@ pose:
     # Keep part of the shared cue budget available after the first pose rotations for contact
     # checks. Preserve rotations of weak unmatched primary poses. Zero disables reservation.
     # Range 0 to 1024.
+    rf_contact_parts_candidates: false
+    # Generate a SAM mask proposal from additional feet or faces. Requires rf_contact_parts and
+    # Negative Mask. Costs up to two extra decodes per person.
     rf_limb_guard: false
     # Check both masks for limb segments captured by the other person. Try an independent rotated
     # pair when enabled. Leave unresolved contact cases query-only.

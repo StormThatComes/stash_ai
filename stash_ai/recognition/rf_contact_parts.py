@@ -73,19 +73,26 @@ def labels(state):
     return state.part_labels
 
 
-def regions(mask, parts):
+FEET = (5, 9, 10, 14, 18, 19)
+FACES = (3,)
+
+
+def _components(mask, parts, classes, fraction):
     import cv2
-    if mask.shape != parts.shape:
-        mask = cv2.resize(mask.astype(np.uint8), parts.shape[::-1], interpolation=cv2.INTER_NEAREST).astype(bool)
-    area = int(mask.sum())
+    small = cv2.resize(mask.astype(np.uint8), parts.shape[::-1], interpolation=cv2.INTER_NEAREST)
+    area = int(small.sum())
     width = max(3, int(np.sqrt(area) * .016) | 1)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (width, width))
-    def count(classes, fraction):
-        bits = (mask & np.isin(parts, classes)).astype(np.uint8)
-        closed = cv2.morphologyEx(bits, cv2.MORPH_CLOSE, kernel)
-        stats = cv2.connectedComponentsWithStats(closed)[2]
-        return int((stats[1:, cv2.CC_STAT_AREA] >= max(24, fraction * area)).sum())
-    return dict(feet=count((5, 9, 10, 14, 18, 19), .002), heads=count((3,), .004))
+    bits = small & np.isin(parts, classes)
+    closed = cv2.morphologyEx(bits, cv2.MORPH_CLOSE, kernel)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(closed)
+    return bits, labels, [(j, row[:4]) for j, row in enumerate(stats[1:], 1)
+                          if row[4] >= max(24, fraction * area)]
+
+
+def regions(mask, parts):
+    return dict(feet=len(_components(mask, parts, FEET, .002)[2]),
+                heads=len(_components(mask, parts, FACES, .004)[2]))
 
 
 def penalty(mask, parts):
@@ -93,3 +100,44 @@ def penalty(mask, parts):
         return 0
     values = regions(mask, parts)
     return max(0, values['feet'] - 2) + max(0, values['heads'] - 1)
+
+
+def _centers(mask, parts, classes, fraction):
+    """Use the thickest original pixel, never the centroid of a concave or closed region."""
+    import cv2
+    bits, labels, regions = _components(mask, parts, classes, fraction)
+    result = []
+    for j, (x, y, w, h) in regions:
+        roi = np.s_[y:y+h, x:x+w]
+        component = bits[roi] & (labels[roi] == j)
+        depth = cv2.distanceTransform(np.pad(component, 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
+        dy, dx = np.unravel_index(depth.argmax(), depth.shape)
+        result.append((x+dx, y+dy))
+    return np.asarray(result, np.float32).reshape(-1, 2) * np.asarray(mask.shape[::-1]) / parts.shape[::-1]
+
+
+def prompts(mask, parts, xy, valid, distance):
+    """Match both ankles or an observed head before assigning any surplus region."""
+    from .mask_cleanup import inside
+    result = []
+
+    def extra(points, anchors):
+        gaps = np.linalg.norm(anchors[:, None] - points, axis=-1)
+        nearest = np.argmin(gaps, axis=1)
+        if len(set(nearest)) != len(anchors) or gaps.min(axis=1).max() > 2.5*distance:
+            return
+        for j, point in enumerate(points):
+            if (j not in nearest and gaps[:, j].min() > 2*distance
+                    and np.linalg.norm(xy[valid] - point, axis=1).min() > distance):
+                result.append(point)
+
+    if valid[15:17].all():
+        feet = _centers(mask, parts, FEET, .002)
+        if 3 <= len(feet) <= 4:
+            extra(feet, xy[15:17])
+    if valid[:5].any():
+        faces = _centers(mask, parts, FACES, .004)
+        if len(faces) == 2:
+            extra(faces, np.median(xy[:5][valid[:5]], axis=0, keepdims=True))
+    points = np.asarray(result, np.float32).reshape(-1, 2)
+    return points[inside(mask, points)]
