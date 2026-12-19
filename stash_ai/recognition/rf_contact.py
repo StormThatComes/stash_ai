@@ -104,8 +104,10 @@ def candidates(state, row, index, pool, ref, report):
 def recover_local(workflow, image, bounds, original):
     from .rf_pair_recovery import _attempt
     state = getattr(image, '_rf_state', None)
+    rerank = workflow.settings.get('rf_contact_rank')
+    recovered = bool(original[3] and 'rf_recovered_score' in original[3][0])
     if (state is None or state.roi or state.seg_angle or not bounds or not original[3]
-            or workflow.settings['mode'] != 'all' or 'rf_recovered_score' in original[3][0]
+            or workflow.settings['mode'] != 'all' or (recovered and not rerank)
             or getattr(image, '_rf_detection_skipped', False)):
         return original
     limit = (workflow.config.data['sapiensid']['pose']['max_people_per_frame']
@@ -114,17 +116,29 @@ def recover_local(workflow, image, bounds, original):
     for index, owner in enumerate(original[3]):
         if owner.get('rf_roi'):
             continue
-        pool = local_pool(state, owner['detector_bounds'])
+        suspect = owner.get('rf_pose', {}).get('contact_signals')
+        if recovered and (not suspect or len(original[3]) != 2):
+            continue
+        box = bounds[0] if recovered and len(bounds) == 1 else owner['detector_bounds']
+        pool = local_pool(state, box)
         ref = rotation.reference(pool, workflow.settings)
         if ref is None or (len(pool) < 2 and not workflow.settings.get('rf_contact_roi_retry')):
             continue
         replaced, retained = _group(original, index, ref[0])
+        if rerank and suspect and len(original[3]) == 2:
+            other = original[3][1-index]
+            if recovered or iou(box, other['detector_bounds']) >= .15:
+                replaced, retained = [index, 1-index], []
         if len(replaced) > 2 or len(retained)+2 > limit:
             continue
         report = dict(result='no_pair', owner=index, local_candidates=len(pool))
         options = candidates(state, original, index, pool, ref, report)
-        pair = max((p for p in options if _safe(p, original, retained)),
-                   key=lambda p: p.rank, default=None)
+        from .rf_contact_rank import rank, preserves
+        def quality(p):
+            return rank(p, original, replaced, workflow.settings, report) if rerank else p.rank
+        from itertools import islice
+        limited = islice(options, workflow.settings['max_mask_combinations'])
+        pair = max((p for p in limited if _safe(p, original, retained)), key=quality, default=None)
         if not pair:
             if 'views' in report:
                 owner['rf_contact_check'] = report
@@ -138,6 +152,9 @@ def recover_local(workflow, image, bounds, original):
         revised = _attempt(workflow, image, pair, boxes, allowance)
         if revised is None:
             report['result'] = 'unconfirmed'
+            return original
+        if rerank and not preserves(original, revised, replaced, workflow.settings):
+            report['result'] = 'lost_original_support'
             return original
         report['result'] = 'recovered'
         return _merge(workflow, original, revised, retained, pair, report)
