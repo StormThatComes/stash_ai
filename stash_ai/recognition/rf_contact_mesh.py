@@ -6,12 +6,15 @@ from .sam_3d_body_assets import verify as verify
 
 
 class Mesh:
-    def __init__(self, config, device):
+    def __init__(self, config, device, *, estimate_fov=False):
         if not str(device).startswith('cuda'):
             raise ValueError('rf_contact_mesh requires CUDA for SAM 3D Body.')
         from .sam_3d_body_loader import load
         self.device = device
         self.estimator = load(config, device)
+        if estimate_fov:
+            from .sam_3d_body_fov import MoGeFov
+            self.estimator.fov_estimator = MoGeFov(config, device)
 
     def predict(self, image, boxes):
         import torch
@@ -22,7 +25,8 @@ class Mesh:
             return None
         faces = self.estimator.faces
         coords = [_coordinates(r, faces, image.size) for r in results]
-        return surfaces(image, boxes, coords, faces, 'SAM 3D Body')
+        camera = getattr(self.estimator, 'fov_estimator', None)
+        return surfaces(image, boxes, coords, faces, 'SAM 3D Body', camera=camera.note if camera else '')
 
 
 def _coordinates(body, faces, size):
@@ -46,10 +50,10 @@ def project(body, faces, size):
     return rasterize(xy, faces, size) if xy is not None else None
 
 
-def surfaces(image, boxes, points, faces, backend):
+def surfaces(image, boxes, points, faces, backend, *, camera=''):
     from .detection_phases import rf_mesh
     shapes = [rasterize(xy, faces, image.size) if xy is not None else None for xy in points]
-    rf_mesh(image, boxes, points, faces, shapes, backend)
+    rf_mesh(image, boxes, points, faces, shapes, backend, camera=camera)
     return shapes
 
 
@@ -86,12 +90,15 @@ def evidence(state, boxes, report, *, reserve=0, poses=None):
             report['mesh'] = 'insufficient_pose'
             return None
     allowance = budget(state.image, state.settings)
-    if allowance.remaining < reserve + len(boxes) or not allowance.admit('rf_contact_mesh', len(boxes)):
+    fov = not rig and state.settings.get('rf_contact_mesh_fov', False)
+    if allowance.remaining < reserve + len(boxes) + int(fov) or not allowance.admit('rf_contact_mesh', len(boxes)):
         report['mesh'] = 'budget'
         return None
+    if fov:
+        allowance.admit('rf_contact_mesh_fov', 1)
     w = state.workflow
     if w.contact_mesh is None:
-        w.contact_mesh = Anny() if rig else Mesh(w.config, w.device)
+        w.contact_mesh = Anny() if rig else Mesh(w.config, w.device, estimate_fov=fov)
     shapes = (w.contact_mesh.predict(state.image, boxes, poses=poses) if rig
               else w.contact_mesh.predict(state.image, boxes))
     if not shapes or len(shapes) != len(boxes) or any(m is None or m.sum() < 32 for m in shapes):

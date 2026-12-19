@@ -61,6 +61,7 @@ RF_DEFAULTS = dict(
     rf_contact_parts_candidates=False,
     rf_contact_mesh_candidates=False,
     rf_contact_mesh_anny=False,
+    rf_contact_mesh_fov=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
     rf_single_box_risk=False,
@@ -175,6 +176,11 @@ def contract(settings, *, generic=False):
             from .sam_3d_body_assets import FILES, SOURCES
             active['rf_contact_mesh_weights'] = tuple(digest for _, digest in FILES.values())
             active['rf_contact_mesh_sources'] = tuple(rev for rev, _, _ in SOURCES.values())
+            if active.get('rf_contact_mesh_fov'):
+                from .sam_3d_body_fov import SOURCE, WEIGHTS
+                active['rf_contact_mesh_camera'] = (SOURCE, WEIGHTS)
+        if 'rf_contact_mesh_camera' not in active:
+            active.pop('rf_contact_mesh_fov', None)
         if active.get('rf_contact_parts'):
             from .rf_contact_parts import REVISION
             active['rf_contact_parts_revision'] = REVISION
