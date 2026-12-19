@@ -1,6 +1,9 @@
 """Project body fits for corroboration and SAM prompts. A mesh is never a foreground mask."""
+import hashlib
+
 import numpy as np
 
+from . import rf_mesh_masks
 from .refinement_budget import budget
 from .sam_3d_body_assets import verify as verify
 
@@ -13,11 +16,20 @@ class Mesh:
         self.device = device
         self.estimator = load(config, device)
 
-    def predict(self, image, boxes):
+    def predict(self, image, boxes, *, masks=None):
+        options = {}
+        if masks is not None:
+            from .detection_phases import rf_mesh_inputs
+            encoder = self.estimator.cfg.MODEL.PROMPT_ENCODER
+            if encoder.get('MASK_EMBED_TYPE') is None or encoder.get('MASK_PROMPT', 'v1') != 'v1':
+                raise ValueError('This SAM 3D Body checkpoint lacks v1 mask conditioning. '
+                                 'Disable pose.mask.rf_contact_mesh_mask_conditioning.')
+            options.update(masks=masks, use_mask=True)
+            rf_mesh_inputs(image, boxes, masks)
         import torch
         with image.convert('RGB') as frame, torch.cuda.device(self.device), torch.inference_mode():
             results = self.estimator.process_one_image(
-                np.array(frame), bboxes=np.asarray(boxes, dtype=np.float32), inference_type='body')
+                np.array(frame), bboxes=np.asarray(boxes, dtype=np.float32), inference_type='body', **options)
         if len(results) != len(boxes):
             return None
         faces = self.estimator.faces
@@ -66,10 +78,19 @@ def rasterize(xy, faces, size):
     return projected.astype(bool)
 
 
-def evidence(state, boxes, report, *, reserve=0, poses=None):
+def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None):
     """One fit of up to two bodies per cue. Keep pose confirmation jobs available."""
     key = tuple(tuple(box) for box in boxes)
     state = getattr(state, 'contact_source', state)
+    inputs = {}
+    if rf_mesh_masks.enabled(state):
+        planes, reason = rf_mesh_masks.prepare(state.image.size, boxes, masks, poses)
+        report['mesh_conditioning'] = reason
+        if planes is not None:
+            inputs['masks'] = planes
+            # Reuse a fit only for the same ordered (box, mask) pairs, including reversed order.
+            key = tuple((box, hashlib.sha256(np.packbits(plane)).digest())
+                        for box, plane in zip(key, planes, strict=True))
     if hasattr(state, 'mesh_fit'):
         previous, fit = state.mesh_fit
         if key == previous[::-1] and key != previous:
@@ -93,7 +114,7 @@ def evidence(state, boxes, report, *, reserve=0, poses=None):
     if w.contact_mesh is None:
         w.contact_mesh = Anny() if rig else Mesh(w.config, w.device)
     shapes = (w.contact_mesh.predict(state.image, boxes, poses=poses) if rig
-              else w.contact_mesh.predict(state.image, boxes))
+              else w.contact_mesh.predict(state.image, boxes, **inputs))
     if not shapes or len(shapes) != len(boxes) or any(m is None or m.sum() < 32 for m in shapes):
         result = None
     elif len(shapes) == 1:
@@ -134,7 +155,8 @@ def choose(state, ranked, report):
     second, b = ranked[1]
     if first[0] != second[0] or first[1]-second[1] > .05 or abs(first[2]-second[2]) > .12:
         return a
-    fit = evidence(state, [p.extent() for p in a.proposals], report, reserve=2)
+    masks = rf_mesh_masks.consensus(a, b) if rf_mesh_masks.enabled(state) else None
+    fit = evidence(state, [p.extent() for p in a.proposals], report, reserve=2, masks=masks)
     if fit is not None:
         costs = [_cost(pair, fit) for pair in (a, b)]
         report['mesh_spill'] = costs
@@ -149,7 +171,8 @@ def conflicts(check, i, before, after, report):
     if len(check.bounds) != 2:
         return False
     poses = list(zip(check.xy, check.valid))
-    fit = evidence(check.state, check.bounds, report, poses=poses)
+    masks = rf_mesh_masks.for_people(check.state, i, before, range(2))
+    fit = evidence(check.state, check.bounds, report, poses=poses, masks=masks)
     if fit is None:
         return False
     from .mask_cleanup import inside

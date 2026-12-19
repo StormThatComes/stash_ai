@@ -1113,6 +1113,7 @@ pose:
 | `rf_contact_islands` | With RTMO and Negative Mask enabled, require agreeing rival evidence in two different orientations and four SAM decodes for a detached fragment. Protect components containing target measurements. |
 | `rf_contact_parts` | On suspicious frames, run Sapiens2 Seg 0.4B once. Count distinct foot and face regions and penalize extra parts in split candidates. |
 | `rf_contact_temporal` | Use continuous adjacent cues to protect currently measured segments in a subtraction or split. Shot changes, ambiguous anchors and missing current joints cannot supply evidence. |
+| `rf_contact_mesh_mask_conditioning` | Supply per-person RF masks to SAM 3D Body when available. Off by default. Requires `rf_contact_mesh` and ANNY off. See [mask inputs](../rf-mask-recovery.md#conditioning-sam-3d-body-on-rf-masks). |
 | `rf_contact_mesh` | Compare close RF pair rankings or veto subtraction of a well-supported limb with two body projections. Require distinct fits and disregard ambiguous shared pixels. |
 | `rf_contact_reserve_jobs` | Stop initial pose rotations when this many retry jobs remain. Applies with local recovery. Zero leaves scheduling unchanged. A weak unmatched primary keeps its rotations until there is an overlapping, well-supported earlier pose. Larger reserves can still skip useful rotations. |
 

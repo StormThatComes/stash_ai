@@ -53,6 +53,7 @@ _GROUPS = (
      'rf_contact_mesh '
      'rf_contact_reserve_jobs '
      'rf_contact_parts_candidates '
+     'rf_contact_mesh_mask_conditioning '
      'rf_contact_mesh_candidates '
      'rf_contact_mesh_anny '
      'rf_limb_guard '
