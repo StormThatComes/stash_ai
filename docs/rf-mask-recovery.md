@@ -73,3 +73,18 @@ the fit leaves room for three views, two pose checks and two ordinary SAM
 decodes. If both generators produce valid alternatives, prefer fewer rival
 prompt hits, then the higher SAM score and the smaller removal.
 `rf_mesh_generation` records the source, budget and fit decision.
+
+### Inspecting the fit in Tune Detection
+
+Run detection, choose A or B and click **Mesh** next to **Final result**.
+The button is active when that run captured a valid projection. The mesh
+phase uses cyan and amber for the fitted bodies, in fit order. These
+are hypotheses before ownership checks, including fits subsequently
+rejected. The edges are sampled from actual projected triangles.
+The silhouette is the one rasterized for the check.
+
+Use **Next phase** to inspect Parts and Mesh candidate prompts and any
+proposed masks. A red cross marks a negative prompt, a white ring a
+positive prompt. The ownership phase reports rejection and budget
+decisions. Navigation reads the bounded CPU snapshot without loading
+weights or running detection again. Switching cues clears the preview.

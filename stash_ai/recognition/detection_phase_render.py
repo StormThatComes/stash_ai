@@ -6,6 +6,7 @@ def render(source, phase):
     from PIL import Image, ImageDraw, ImageFont
     from .detection_audit import _person_color
     from .detection_masks import paint_mask
+    from .detection_body_mesh import COLORS, draw
     from .detection_sweep import _wrap
     from .person_audit import _draw
     from .detection_point_hover import draw_rejected
@@ -15,12 +16,16 @@ def render(source, phase):
     lines = [phase.title, 'White rings: positive prompts. Red crosses: negative prompts. '
              'Dashed masks: rejected. Gray hollow points: filtered (hover for details). '
              'Raw points precede output quality filters.']
+    if any(p.mesh is not None for p in phase.people):
+        lines = [phase.title, 'Cyan and amber show fitted bodies. Edges are sampled from projected triangles.']
     lines += [f'{person.label}: {person.note}' for person in phase.people if person.note]
     lines = _wrap(lines, font, width - 16)
     line_height = font.getbbox('Ag')[3] - font.getbbox('Ag')[1] + 6
     output = Image.new('RGB', (width, source.height + 12 + len(lines) * line_height), (24, 24, 24))
     with source.convert('RGB') as overlay:
         for i, person in enumerate(phase.people):
+            if person.mesh is not None:
+                draw(overlay, person.mesh, COLORS[i])
             if person.mask is not None:
                 shape, packed = person.mask
                 pixels = np.unpackbits(np.frombuffer(packed, dtype=np.uint8),
@@ -28,7 +33,7 @@ def render(source, phase):
                 paint_mask(overlay, pixels, _person_color(i), opacity=.25, rejected=person.rejected)
         painter = ImageDraw.Draw(overlay)
         for i, person in enumerate(phase.people):
-            color = _person_color(i)
+            color = COLORS[i] if person.mesh is not None else _person_color(i)
             _draw(overlay, person.bounds, person.points, box_color=color, point_color=color)
             for x, y in person.positive:
                 painter.ellipse((x-5, y-5, x+5, y+5), outline='white', width=2)

@@ -30,6 +30,7 @@ class Person:
     raw_points: tuple = ()
     states: tuple = ()
     point_reasons: tuple = ()
+    mesh: tuple | None = None  # sampled screen triangles and a packed silhouette
 
 
 @dataclass(frozen=True)
@@ -166,6 +167,10 @@ def _contact_details(record):
             fields.append('crop search limited by budget')
         if 'remaining' in report:
             fields.append(f"jobs left={report['remaining']}")
+    for candidate in record.get('rf_contact_candidates', ()):
+        fields.append(f"{candidate['source']} proposal={candidate['result']}")
+    if generation := record.get('rf_mesh_generation'):
+        fields.append(f"mesh prompts={generation['peer']} ({generation.get('mesh', 'unavailable')})")
     mesh = report.get('mesh') or record.get('rf_negative_check', {}).get('mesh')
     if mesh:
         fields.append(f'3D fit={mesh}')
@@ -424,3 +429,36 @@ def rf_result(image, row):
         return
     title = 'RF ownership decision' if records else 'RF ownership decision | no confirmed pair'
     pose(image, title, [r['bounds'] for r in records], row, records=records, reset=True)
+
+
+@_snapshot
+def rf_mesh(image, boxes, points, faces, shapes, backend):
+    from .detection_body_mesh import pack
+    history = active(image)
+    if history.omitted:
+        history.omitted += 1
+        return
+    rows = []
+    for i, (box, xy, plane) in enumerate(zip(boxes, points, shapes, strict=True)):
+        wire = None if plane is None or not plane.any() else pack(xy, faces, plane, image.size)
+        note = 'invalid projection' if wire is None else 'body projection before ownership checks'
+        rows.append(Person(f'M{i}', tuple(box), note=note, mesh=wire))
+    _preview(history, f'Body mesh | {backend}', rows)
+
+
+@_snapshot
+def rf_generated(image, index, box, report, pixels):
+    import numpy as np
+    history = active(image)
+    if history.omitted:
+        history.omitted += 1
+        return
+    mask = None if pixels is None else (pixels.shape, np.packbits(pixels).tobytes())
+    note = report['result']
+    if report.get('scores'):
+        note += f" | SAM={report['scores'][0]:.3f}"
+    if 'removed_fraction' in report:
+        note += f" | removed={report['removed_fraction']:.1%}"
+    row = Person(f'P{index}', tuple(box), positive=_xy(report['own']), negative=_xy(report['rival']),
+                 mask=mask, note=note, rejected=report['result'] != 'applied')
+    _preview(history, f"P{index} | {report['source'].title()} candidate | {report['result']}", [row])
