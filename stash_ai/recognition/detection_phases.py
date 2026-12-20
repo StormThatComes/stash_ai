@@ -501,6 +501,8 @@ def rf_generated(image, index, box, report, pixels):
         return
     mask = None if pixels is None else (pixels.shape, np.packbits(pixels).tobytes())
     note = report['result']
+    if report.get('mesh_variant'):
+        note += ' | fit=' + '/'.join(report['mesh_variant'])
     if report.get('scores'):
         note += f" | SAM={report['scores'][0]:.3f}"
     if 'removed_fraction' in report:

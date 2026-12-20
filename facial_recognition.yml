@@ -356,6 +356,9 @@ pose:
     rf_contact_mesh_joint_ranking: false
     # Evaluate mixed mesh pairs across all available variants. Penalize duplicate ownership of distinct
     # measured joints. Requires rf_contact_mesh with ANNY off.
+    rf_contact_mesh_multi_candidates: false
+    # Decode up to three distinct, well-supported mesh prompt sets within the cue budget. Requires SAM
+    # 3D Body and mesh candidate generation. Each mask must retain its own projection.
     rf_contact_mesh_fov: false
     # Estimate camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Requires
     # rf_contact_mesh with ANNY off. Downloads about 152 MB on first use when permitted. Noncommercial weights.

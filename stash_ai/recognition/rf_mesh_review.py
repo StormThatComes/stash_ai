@@ -90,6 +90,10 @@ def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
         return None
     _, chosen, planes = ranked[0]
     report['mesh_selected'] = [c.source for c in chosen]
+    if state.settings.get('rf_contact_mesh_multi_candidates'):
+        # Keep CPU silhouettes only. All variants expire with this one cached pair.
+        state.mesh_alternatives = [(tuple(c.source for c in row), planes)
+                                   for quality, row, planes in ranked[:3] if quality >= ranked[0][0] - .15]
     if len(groups) > 1 or 'mesh_prompt' in report:
         detection_phases.mesh_review(state.image, boxes, poses, chosen, faces,
                                      camera.note if camera else '', 'Selected')
