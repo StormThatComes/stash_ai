@@ -4,6 +4,7 @@ import numpy as np
 from .mask_cleanup import inside
 from .rf_contact_mesh import evidence, _plane
 from .rf_instances import roi_for
+from .rf_mesh_masks import for_people
 
 EXTRA = {'extra_leg_bands', 'extra_foot_regions', 'multiple_face_regions', 'extra_head'}
 
@@ -17,7 +18,7 @@ def _peer(check, i, mask, own, distance):
             continue
         indices, _ = check._support(j, mask, avoid=own, distance=distance)
         if len(indices):
-            peers.append((check.bounds[j], (check.xy[j], check.valid[j]), 'pose'))
+            peers.append((check.bounds[j], (check.xy[j], check.valid[j]), 'pose', j))
     if len(peers) == 1:
         return peers[0]
     if peers or not check.settings.get('rf_contact_rtmo'):
@@ -35,7 +36,7 @@ def _peer(check, i, mask, own, distance):
         pts = xy[j, valid]
         box = roi_for([[*pts.min(axis=0), *(pts.max(axis=0)+1)]], check.state.size, .18)
         if min(box[2]-box[0], box[3]-box[1]) >= 12:
-            options.append((score, box, (xy[j], valid), f'rtmo_{angle}'))
+            options.append((score, box, (xy[j], valid), f'rtmo_{angle}', None))
     if options:
         return max(options, key=lambda item: item[0])[1:]
 
@@ -88,7 +89,8 @@ def propose(check, i, mask, distance, record, *, alternatives=0):
     if pair_retry or local_retry:
         reserve += 7 + alternatives
     report['reserved_jobs'] = reserve
-    fit = evidence(state, boxes, report, poses=poses, reserve=reserve)
+    masks = for_people(state, i, mask, [i, peer[3]] if peer else [i])
+    fit = evidence(state, boxes, report, poses=poses, reserve=reserve, masks=masks)
     if fit is None:
         return None
     for plane, (points, measured) in zip(fit, poses):

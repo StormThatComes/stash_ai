@@ -327,6 +327,9 @@ pose:
     rf_contact_parts_candidates: false
     # Generate a SAM mask proposal from additional feet or faces. Requires rf_contact_parts and
     # Negative Mask. Costs up to two extra decodes per person.
+    rf_contact_mesh_mask_conditioning: false
+    # Pass RF instance masks to SAM 3D Body with the original RGB frame. Requires rf_contact_mesh and
+    # ANNY off. Uses boxes alone when a reliable mask is missing for any fitted person.
     rf_contact_mesh_candidates: false
     # Generate a SAM proposal from one or two anchored body projections. Requires rf_contact_mesh and
     # Negative Mask. Enable rf_contact_rtmo to find an otherwise missing peer.

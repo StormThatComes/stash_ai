@@ -127,6 +127,7 @@ HELP = {
     'pose.mask.rf_contact_mesh': 'Use a body mesh for close RF pair rankings and Negative Mask ownership checks. With ANNY off, SAM 3D Body DINOv3 requires CUDA and approved Hugging Face access. Missing files download on first use when permitted.',
     'pose.mask.rf_contact_reserve_jobs': 'Keep part of the shared cue budget available after the first pose rotations for contact checks. Preserve rotations of weak unmatched primary poses. Zero disables reservation. Range 0 to 1024.',
     'pose.mask.rf_contact_parts_candidates': 'Generate a SAM mask proposal from additional feet or faces. Requires rf_contact_parts and Negative Mask. Costs up to two extra decodes per person.',
+    'pose.mask.rf_contact_mesh_mask_conditioning': 'Pass RF instance masks to SAM 3D Body with the original RGB frame. Requires rf_contact_mesh and ANNY off. Uses boxes alone when a reliable mask is missing for any fitted person.',
     'pose.mask.rf_contact_mesh_candidates': 'Generate a SAM proposal from one or two anchored body projections. Requires rf_contact_mesh and Negative Mask. Enable rf_contact_rtmo to find an otherwise missing peer.',
     'pose.mask.rf_contact_mesh_anny': 'Use the optional CPU ANNY rig fitted to measured poses for rf_contact_mesh instead of SAM 3D Body. Requires anny 0.6.2. No automatic substitution.',
     'pose.mask.rf_contact_mesh_fov': 'Estimate camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Requires rf_contact_mesh with ANNY off. Downloads about 152 MB on first use when permitted. Noncommercial weights.',

@@ -174,6 +174,11 @@ def _contact_details(record):
     mesh = report.get('mesh') or record.get('rf_negative_check', {}).get('mesh')
     if mesh:
         fields.append(f'3D fit={mesh}')
+    for fit in (generation, report, record.get('rf_negative_check')):
+        if fit and fit.get('mesh_conditioning') and fit.get('mesh') not in ('budget', 'other_pair'):
+            mode = fit['mesh_conditioning']
+            fields.append('3D input=RF masks' if mode == 'rf' else f'3D input=boxes ({mode})')
+            break
     return ''.join(' | ' + value for value in fields)
 
 
@@ -408,6 +413,19 @@ def rf_skip(image, index, reason):
         person = history.people[index]
         note = f'Negative Mask skipped | {reason}'
         _preview(history, f'{person.label} | {note}', [replace(person, note=note)])
+
+
+@_snapshot
+def rf_mesh_inputs(image, boxes, masks):
+    import numpy as np
+    history = active(image)
+    if history.omitted:
+        history.omitted += 1
+        return
+    rows = [Person(f'M{i}', tuple(box), note='RF mask supplied to SAM 3D Body',
+                   mask=(plane.shape, np.packbits(plane).tobytes()))
+            for i, (box, plane) in enumerate(zip(boxes, masks, strict=True))]
+    _preview(history, 'SAM 3D Body | RF mask inputs', rows)
 
 
 @_snapshot

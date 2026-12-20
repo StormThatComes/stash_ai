@@ -59,6 +59,7 @@ RF_DEFAULTS = dict(
     rf_contact_mesh=False,
     rf_contact_reserve_jobs=0,
     rf_contact_parts_candidates=False,
+    rf_contact_mesh_mask_conditioning=False,
     rf_contact_mesh_candidates=False,
     rf_contact_mesh_anny=False,
     rf_contact_mesh_fov=False,
@@ -169,6 +170,8 @@ def contract(settings, *, generic=False):
                 active.pop(key, None)
         if not active.get('rf_limb_guard'):
             active.pop('rf_limb_guard', None)
+        if not active.get('rf_contact_mesh') or active.get('rf_contact_mesh_anny'):
+            active.pop('rf_contact_mesh_mask_conditioning', None)
         if active.get('rf_contact_mesh') and active.get('rf_contact_mesh_anny'):
             from .rf_contact_anny import VERSION
             active['rf_contact_mesh_weights'] = ('anny', VERSION)

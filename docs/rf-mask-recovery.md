@@ -76,6 +76,23 @@ decodes. If both generators produce valid alternatives, prefer fewer rival
 prompt hits, then the higher SAM score and the smaller removal.
 `rf_mesh_generation` records the source, budget and fit decision.
 
+### Conditioning SAM 3D Body on RF masks
+
+Enable `pose.mask.rf_contact_mesh_mask_conditioning` in YAML or Tune Detection
+to pass RF masks alongside the original RGB frame and boxes. This option is
+off by default and only applies to SAM 3D Body. It adds no segmentation model
+or retry job. The **SAM 3D Body | RF mask inputs** phase shows the exact masks
+passed to the estimator, in fit order.
+
+For a single fit the input is the current RF candidate clipped to its box.
+This can still include a neighbour inside that box. For two fits, each person
+needs a separate mask. Shared pixels are excluded. When breaking a ranking
+tie only pixels agreed on by both candidates can condition the fit. Negative
+Mask checks use the mask before subtraction. Missing, duplicate, too small or
+poorly anchored masks leave the entire fit on boxes alone. A partial pose can
+qualify using legs and hips without visible shoulders. The mesh trace records
+`mesh_conditioning` as `rf` or the reason for using boxes alone.
+
 ### Inspecting the fit in Tune Detection
 
 Run detection and click **Mesh** next to **Final result**. A shared
