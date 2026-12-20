@@ -38,7 +38,36 @@ def test_symmetric_controls_and_no_credit_for_missing(tmp_path):
             archive.writestr('observations.jsonl','\n'.join(map(json.dumps,rows)))
         return path
     a,b,c = make('a','a'),make('b','b'),make('c',None)
-    assert exclusions(a,b)['corrected'] == 1
+    assert exclusions(a,b)['after']=={'separated':1}
+    assert exclusions(a,b)['corrected'] == 0
     assert exclusions(a,c)['after']=={'unassigned':1}
     assert exclusions(a,b)['before']==exclusions(b,a)['after']
     assert not split_gate(a,b)['passed']
+
+
+def test_holdout_blocks_entire_labelled_shot_and_preserves_every_label(tmp_path):
+    path=tmp_path/'a.zip'
+    with ZipFile(path,'w') as archive:
+        archive.writestr('goals.json',json.dumps(dict(groups=[dict(index=1,members=[dict(identity='a')])],
+            observation_exclusions=[dict(group=1,physical_sample=['0'])])))
+        archive.writestr('observations.jsonl','\n'.join(json.dumps(dict(id=str(n),scene='1',kind='face',
+            member='a',seconds=n,cue=n,view_shot=0,quality=dict(pixels=100,kim=1))) for n in range(10)))
+    result=exclusions(path,path)
+    assert result['held_shot_coverage']==[1,1]
+    assert result['after']=={'unknown_owner':1}
+
+
+def test_builder_queue_is_separate_from_draft(tmp_path):
+    from stash_ai.recognition.builder_holdout import queue
+    cfg,_,_,_ = face_fixture(tmp_path)
+    groups=[Group(['900']),Group(['901'])]
+    rows,owners=queue(Catalogue(cfg),groups)
+    assert len(owners)==2
+    assert all(r[1][0]!=r[2][0] for r in rows)
+    assert not any(g.exclude or g.include for g in groups)
+
+
+def test_stage_transitions_separate_splits_and_merges_from_loss():
+    from stash_ai.recognition.group_interventions import changes
+    assert changes(dict(a='x',b='x',c='z',d='m'),dict(a='n',b='p',c='p',e='s')) == dict(
+        splits=1,merges=1,lost=1,gained=1)

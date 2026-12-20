@@ -34,14 +34,17 @@ def queue(catalogue, groups):
             if not q.get('pixels'):
                 continue
             address = ((scene,cue,'face',row['seconds'],q['pixels']),q.get('kim'),1)
-            item = (group,row['id'],address)
+            item = (group,row['id'],address,json.loads(row['quality']).get('view_shot'))
             first.setdefault(group,item)
             if per_scene[scene] < 100:
                 for other in last.get(row['scan'], {}).values():
                     delta = cue - other[2][0][1]
-                    if other[0] != group and (delta == 0 or delta > 1):
-                        rows.append(('Same cue' if not delta else 'Return after gap', other, item))
+                    cut = item[3] is not None and other[3] is not None and item[3]!=other[3]
+                    if other[0] != group and (delta == 0 or delta > 1 or cut):
+                        rows.append(('Same cue' if not delta else 'Across cut' if cut else 'Return after gap', other, item))
                         per_scene[scene] += 1
+                        if per_scene[scene]>=100:
+                            break
             if row['scan'] not in last:
                 last = {row['scan']: {}}
             last[row['scan']][group] = item

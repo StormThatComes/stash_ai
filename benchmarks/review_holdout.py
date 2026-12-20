@@ -30,11 +30,15 @@ def coverage(old, counts, new, totals):
 def _read(path):
     with ZipFile(path) as archive:
         goals = json.loads(archive.read('goals.json'))
-        by_id = {r['id']: (location(r), r['quality'].get('kim'), r.get('member')) for r in samples(archive)}
+        by_id, shot_cues = {}, defaultdict(set)
+        for r in samples(archive):
+            by_id[r['id']] = location(r),r['quality'].get('kim'),r.get('member')
+            if r.get('view_shot') is not None:
+                shot_cues[r['scene'],r['view_shot']].add((r['scene'],r['cue']))
     counts = Counter(v[0] for v in by_id.values())
     owners = {m['identity']: g['index'] for g in goals['groups']
               for m in g['members'] + g.get('excluded_members', [])}
-    return goals, by_id, counts, owners
+    return goals, by_id, counts, owners, shot_cues
 
 
 def _fingerprint(value):
@@ -45,7 +49,7 @@ def exclusions(*paths):
     banks = [_read(path) for path in paths]
     held = set()
     labels = []
-    for side, (goals, rows, counts, _) in enumerate(banks):
+    for side, (goals, rows, counts, _, _) in enumerate(banks):
         for label in goals['observation_exclusions']:
             addresses = []
             for oid in label.get('physical_sample') or label['requested']:
@@ -57,8 +61,16 @@ def exclusions(*paths):
     # Shots are unavailable in older archives. Hold whole contiguous labelled
     # runs plus neighbouring cues on both sides, across both modalities.
     blocked = {(scene, int(cue)+step) for scene, cue in held for step in (-1, 0, 1)}
+    complete_shots = []
+    for *_, shot_cues in banks:
+        covered = set()
+        for episode in shot_cues.values():
+            if episode & held:
+                covered.update(episode & held)
+                blocked.update((s,int(c)) for s,c in episode)
+        complete_shots.append(len(covered))
     witnesses, tables = [], []
-    for goals, rows, counts, owners in banks:
+    for goals, rows, counts, owners, _ in banks:
         invalid = {(r['group'], r['scene']) for r in goals.get('scene_exclusions', [])}
         tables.append({loc: (kim, owner) for loc, kim, owner in rows.values() if loc})
         witnesses.append({loc: (kim, owners[owner]) for loc, kim, owner in rows.values()
@@ -110,6 +122,15 @@ def exclusions(*paths):
             return 'unresolved'
         return 'separated'
 
+    # A different owner satisfies a negative label. Only an independently
+    # labelled destination can certify that it is the right person.
+    positive = defaultdict(set)
+    for i,(goals,rows,counts,_,_) in enumerate(banks):
+        for label in goals.get('positive_observations',[]):
+            for oid in label.get('physical_sample') or label.get('requested',()):
+                loc, kim, _ = rows.get(oid,(None,None,None))
+                if loc and counts[loc]==1:
+                    positive[_fingerprint((loc,kim))].add(key(i,label['group']))
     union = {}
     for side, group, addresses in labels:
         denied = key(side, group)
@@ -117,10 +138,16 @@ def exclusions(*paths):
         item = union.setdefault(token, dict(id=token, origins=[0, 0],
             before=status(0, denied, addresses), after=status(1, denied, addresses)))
         item['origins'][side] += 1
+        approved = set().union(*(positive[_fingerprint((loc,kim))] for loc,kim,_ in addresses))
+        for index,name in enumerate(('before','after')):
+            if item[name]=='separated' and len(approved)==1 and all(
+                    maps[index][tables[index][loc][1]]==approved for loc,_,_ in addresses):
+                item[name]='verified_destination'
     return dict(controls=[union[k] for k in sorted(union)], labels=len(labels),
+                held_cues=len(held),held_shot_coverage=complete_shots,blocked_cues=len(blocked),
                 before=dict(Counter(r['before'] for r in union.values())),
                 after=dict(Counter(r['after'] for r in union.values())),
-                corrected=sum(r['before']=='violation' and r['after']=='separated' for r in union.values()))
+                corrected=sum(r['before']=='violation' and r['after']=='verified_destination' for r in union.values()))
 
 
 def split_gate(before, after, extra=()):

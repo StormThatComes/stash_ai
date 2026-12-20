@@ -1,5 +1,5 @@
 """Follow the same physical group through private RAM rebuilds, without rescanning."""
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import contextmanager, closing
 from hashlib import sha256
 import json
@@ -20,6 +20,19 @@ def summary(owners, evidence):
                 evidence=digest(evidence))
 
 
+def changes(previous,current):
+    before, after = defaultdict(set), defaultdict(set)
+    for k in previous.keys() & current.keys():
+        a,b = previous[k],current[k]
+        if a and b:
+            before[a].add(b)
+            after[b].add(a)
+    return dict(splits=sum(len(v)>1 for v in before.values()),
+                merges=sum(len(v)>1 for v in after.values()),
+                gained=sum(bool(v) and not previous.get(k) for k,v in current.items()),
+                lost=sum(bool(v) and not current.get(k) for k,v in previous.items()))
+
+
 def run(catalogue, group):
     config, scope = catalogue.config, catalogue.scope
     stages = ('global_view_merge','hybrid_merge','global_body_merge')
@@ -38,15 +51,13 @@ def run(catalogue, group):
             if previous:
                 now['membership_changed'] = previous['membership'] != now['membership']
                 now['evidence_changed'] = previous['evidence'] != now['evidence']
-                if now['identities'] > previous['identities']:
-                    now['event'] = 'split_or_birth'
-                elif now['pairs'] > previous['pairs']:
-                    now['event'] = 'join_or_assignment'
+
             now['stage'] = stage
             sequence.append(now)
 
         @contextmanager
         def context(name):
+            prior = {}
             def collect(stage, private):
                 check_cancelled()
                 owners, evidence = {}, {}
@@ -62,13 +73,20 @@ def run(catalogue, group):
                 for oid, data in private.execute("SELECT json_extract(payload,'$.observation'),payload FROM candidates "
                         "WHERE json_extract(payload,'$.observation') IN (SELECT value FROM json_each(?)) ORDER BY rowid",(wanted,)):
                     evidence[oid] = data
-                record(name,stage,summary(owners,evidence))
+                now = summary(owners,evidence)
+                if history.get(name):
+                    now.update(changes(prior,owners))
+                prior.clear()
+                prior.update(owners)
+                record(name,stage,now)
             with trial(None if name=='baseline' else name,visits.setdefault(name,{})), observe(collect):
                 yield
 
         def consume(name, observations, retained, predicted):
             result = summary({k: predicted.get(k) for k in rows}, {})
             result['stages'] = history.get(name, [])
+            result['first_change'] = {field:next((s['stage'] for s in result['stages'] if s.get(field)),None)
+                for field in ('splits','merges','membership_changed','evidence_changed','gained','lost')}
             result['visits'] = visits[name]
             return dict(group=result)
         return replay(config,{s:config for s in stages},source=db,scope=scope,trial_context=context,consume=consume)

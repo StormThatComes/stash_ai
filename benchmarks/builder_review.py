@@ -102,4 +102,7 @@ if __name__=='__main__':
     parser.add_argument('after')
     parser.add_argument('--holdout')
     args=parser.parse_args()
-    print(json.dumps(compare(args.before,args.after,args.holdout),indent=2))
+    result = compare(args.before,args.after,args.holdout)
+    print(json.dumps(result,indent=2))
+    if args.holdout and not result['split_gate']['passed']:
+        raise SystemExit(2)
