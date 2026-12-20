@@ -86,6 +86,8 @@ class Comparisons:
         self.scope, self.namespace = scope, namespace
         self.subgroups, self.scenarios = [], {}
         self.veto_remaining = config.data['sapiensid']['execution']['plan_bytes'] // 32
+        from .face_experiments import Experiments
+        self.experiments = Experiments(db,config,focus)
         self.policy = matching_policy(config)
         self.cores, self.views, self.hybrid, self.body = {}, {}, {}, {}
         if not focus:
@@ -119,6 +121,12 @@ class Comparisons:
                     return
                 from .view_plan_review import alternatives
                 variants = alternatives(plans)
+                from .face_experiments import rescore_rival
+                for candidate in plans[:128]:
+                    trial = variants[candidate['people']]
+                    if trial['selected'] and candidate.get('nearest_rival'):
+                        trial['independent_review'] = rescore_rival(db,bank,candidate,
+                            config.data['recognition']['match_threshold'],clustering['view_cohesion_threshold'])
                 self.subgroups.append(dict(route=name, people=list(map(person, sorted(people))),
                     graph_available=available, total=len(plans), truncated=len(plans)>128, proposals=[
                         dict(component(p), selected=p['people'] in allowed, simulation=variants[p['people']],
@@ -128,6 +136,8 @@ class Comparisons:
             plans = global_views.consolidation_plan(db, bank, _planner_config(config, name),
                         focus=focus, subcomponents=name != 'strict_core', trace=record, review_rivals=True) if enabled else ()
             self.register(name, plans)
+            if name=='strict_core':
+                self.experiments.prepare(bank)
             return index_views(v for v in bank if v.group.identifier in focus)
 
         for name, load in (('strict_core', strict), ('confirmed_views', views)):
@@ -355,6 +365,17 @@ class Comparisons:
                 check['scene_only'] = scores
                 local[scene] = check
             result['local_screen'] = local
+        guards = set()
+        if core.get('cooccurring') or core.get('body_overlap')=='distinct_or_unresolved':
+            guards.add('physical_conflict')
+        if relation!='same_person_goal' or self.split_ids.intersection(result['people']):
+            guards.add('negative_control')
+        for route in ('hybrid','body_global','confirmed_views'):
+            info = result.get(route,{})
+            if route!='confirmed_views':
+                guards.update(info.get('blockers',()))
+            guards.update(info.get('component_blockers',()))
+        result['face_experiments'] = self.experiments.pair(a,b,guards)
         return result
 
     def rows(self, scenes):
