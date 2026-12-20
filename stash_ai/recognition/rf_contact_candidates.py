@@ -85,6 +85,12 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
         parts = getattr(getattr(state, 'contact_source', state), 'part_labels', None)
         if parts is not None and trace.get('part_regions'):
             rival = prompts(support, parts, xy, valid, distance)
+            if settings.get('rf_contact_parts_limb_check') and trace.get('extra_limb_regions'):
+                from .rf_parts_limbs import extras
+                # A rerank can change support between the signal and the decode.
+                more = extras(support, parts, xy, valid)
+                if more:
+                    rival = np.vstack((rival, np.array([hit['point'] for hit in more], np.float32)))
             if len(rival):
                 options.append(('parts', own, rival))
                 # Conflicting distal prompts can bind SAM to both people. Retry once

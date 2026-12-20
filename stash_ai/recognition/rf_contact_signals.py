@@ -52,7 +52,7 @@ def measure(state, i, mask):
     points, valid, bounds = state.contact_points
     xy = np.rint(points[i])
     trace = state.trace[state.indices[i]]
-    for key in ('leg_profile', 'limb_width', 'contact_signals', 'contact_unsupported', 'part_regions'):
+    for key in ('leg_profile', 'limb_width', 'extra_limb_regions', 'contact_signals', 'contact_unsupported', 'part_regions'):
         trace.pop(key, None)
     reasons = []
     if state.settings.get('rf_contact_profile'):
@@ -82,6 +82,12 @@ def measure(state, i, mask):
         parts = labels(state)
         if parts is not None:
             counts = trace['part_regions'] = regions(mask, parts)
+            if state.settings.get('rf_contact_parts_limb_check'):
+                from .rf_parts_limbs import extras
+                found = extras(mask, parts, points[i], valid[i])
+                if found:
+                    trace['extra_limb_regions'] = found
+                    reasons.append('extra_limb_regions')
             if counts['heads'] >= 2:
                 reasons.append('multiple_face_regions')
             if counts['feet'] >= 3:

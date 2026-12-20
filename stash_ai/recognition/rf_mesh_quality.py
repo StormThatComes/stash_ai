@@ -41,7 +41,8 @@ def joint_weights(valid, confidence):
     return weights
 
 
-def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=None, mask=None, reference=None):
+def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=None, mask=None, reference=None,
+            part_limbs=False):
     """Missing cues have no weight. Never use inferred points to complete a partial pose."""
     xy, valid = pose
     valid = valid & np.isfinite(xy).all(1)
@@ -85,6 +86,11 @@ def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=No
                 support = cv2.resize(field.astype(np.uint8), plane.shape[::-1], interpolation=cv2.INTER_NEAREST)
                 if plane.any() and support.any():
                     metrics[key] = float((support[plane] != 0).mean())
+    if part_limbs and parts is not None:
+        from .rf_parts_limbs import alignment
+        aligned = alignment(parts, joints, size, valid)
+        if aligned is not None:
+            metrics['parts'] = aligned
     score = sum(WEIGHTS[k] * v for k, v in metrics.items()) / sum(WEIGHTS[k] for k in metrics)
     # A good silhouette alone cannot rescue an unrelated skeleton.
     return ({k: round(v, 4) for k, v in metrics.items()},

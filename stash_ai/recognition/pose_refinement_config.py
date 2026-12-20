@@ -70,6 +70,7 @@ RF_DEFAULTS = dict(
     rf_contact_mesh_rgb_verification=False,
     rf_contact_mesh_joint_ranking=False,
     rf_contact_mesh_multi_candidates=False,
+    rf_contact_parts_limb_check=False,
     rf_contact_mesh_fov=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
@@ -203,6 +204,8 @@ def contract(settings, *, generic=False):
                 active['rf_contact_mesh_camera'] = (SOURCE, WEIGHTS)
         if 'rf_contact_mesh_camera' not in active:
             active.pop('rf_contact_mesh_fov', None)
+        if not active.get('rf_contact_parts'):
+            active.pop('rf_contact_parts_limb_check', None)
         if active.get('rf_contact_parts'):
             from .rf_contact_parts import REVISION
             active['rf_contact_parts_revision'] = REVISION

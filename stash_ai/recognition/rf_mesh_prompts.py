@@ -6,7 +6,7 @@ from .rf_contact_mesh import evidence, _plane
 from .rf_instances import roi_for
 from .rf_mesh_masks import for_people
 
-EXTRA = {'wide_limb', 'extra_leg_bands', 'extra_foot_regions', 'multiple_face_regions', 'extra_head'}
+EXTRA = {'extra_limb_regions', 'wide_limb', 'extra_leg_bands', 'extra_foot_regions', 'multiple_face_regions', 'extra_head'}
 
 
 def _peer(check, i, mask, own, distance):
