@@ -1114,6 +1114,7 @@ pose:
 | `rf_contact_parts` | On suspicious frames, run Sapiens2 Seg 0.4B once. Count distinct foot and face regions and penalize extra parts in split candidates. |
 | `rf_contact_temporal` | Use continuous adjacent cues to protect currently measured segments in a subtraction or split. Shot changes, ambiguous anchors and missing current joints cannot supply evidence. |
 | `rf_contact_mesh` | Compare close RF pair rankings or veto subtraction of a well-supported limb with two body projections. Require distinct fits and disregard ambiguous shared pixels. |
+| `rf_contact_mesh_fov` | Estimate the camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Off by default. ANNY ignores this setting. |
 | `rf_contact_reserve_jobs` | Stop initial pose rotations when this many retry jobs remain. Applies with local recovery. Zero leaves scheduling unchanged. A weak unmatched primary keeps its rotations until there is an overlapping, well-supported earlier pose. Larger reserves can still skip useful rotations. |
 
 A large mask alone cannot authorize a cut. The shape checks trigger additional
@@ -1160,6 +1161,23 @@ coordinates. History capture uses the normal preview memory limit.
   Missing or mismatched files produce a setup error. Choosing ANNY or disabling
   mesh fitting skips these downloads. Fitted surfaces only supply supporting
   evidence. They never add hidden pixels.
+
+#### Optional camera calibration for SAM 3D Body
+
+In Tune Detection or under `pose.mask`, enable `rf_contact_mesh` and
+`rf_contact_mesh_fov` with `rf_contact_mesh_anny` off. The first mesh fit
+downloads the pinned [MoGe-2 ViT-S weights](https://huggingface.co/microsoft/moge-2-vits-normal)
+and source archive (about 152 MB combined) under
+`model_dir/moge_2_vits_normal` when `execution.models.download_missing` permits.
+The weights use the CC BY-NC-SA 4.0 license. Check the terms before enabling.
+Missing or corrupt local assets report an error when running offline.
+
+One full-frame camera estimate serves all boxes in the mesh call and costs
+one additional retry job. The **Mesh** preview shows horizontal field of view
+and focal length. A nonpositive, nonfinite or unsolvable estimate falls back
+to the original focal length of one image diagonal. Tight crops and unusual
+lenses can bias a single-image estimate. Compare against the default on the
+same cue before adopting this setting.
 
 ### Pose rotation
 

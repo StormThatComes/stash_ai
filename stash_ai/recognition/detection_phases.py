@@ -432,7 +432,7 @@ def rf_result(image, row):
 
 
 @_snapshot
-def rf_mesh(image, boxes, points, faces, shapes, backend):
+def rf_mesh(image, boxes, points, faces, shapes, backend, *, camera=''):
     from .detection_body_mesh import pack
     history = active(image)
     if history.omitted:
@@ -442,6 +442,8 @@ def rf_mesh(image, boxes, points, faces, shapes, backend):
     for i, (box, xy, plane) in enumerate(zip(boxes, points, shapes, strict=True)):
         wire = None if plane is None or not plane.any() else pack(xy, faces, plane, image.size)
         note = 'invalid projection' if wire is None else 'body projection before ownership checks'
+        if camera:
+            note += ' | ' + camera
         rows.append(Person(f'M{i}', tuple(box), note=note, mesh=wire))
     _preview(history, f'Body mesh | {backend}', rows)
 

@@ -333,6 +333,9 @@ pose:
     rf_contact_mesh_anny: false
     # Use the optional CPU ANNY rig fitted to measured poses for rf_contact_mesh instead of SAM 3D
     # Body. Requires anny 0.6.2. No automatic substitution.
+    rf_contact_mesh_fov: false
+    # Estimate camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Requires
+    # rf_contact_mesh with ANNY off. Downloads about 152 MB on first use when permitted. Noncommercial weights.
     rf_limb_guard: false
     # Check both masks for limb segments captured by the other person. Try an independent rotated
     # pair when enabled. Leave unresolved contact cases query-only.

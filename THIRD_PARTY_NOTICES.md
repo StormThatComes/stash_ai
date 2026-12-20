@@ -129,6 +129,13 @@ memory to use a private namespace, the local DINOv3 backbone and the verified
 MHR file. The gated [SAM 3D Body DINOv3 weights](https://huggingface.co/facebook/sam-3d-body-dinov3)
 require separate approval from Meta.
 
+The optional camera estimator downloads the [MoGe source](https://github.com/microsoft/MoGe)
+(MIT, including DINOv2 components with Apache-2.0 headers) and
+[MoGe-2 ViT-S Normal weights](https://huggingface.co/microsoft/moge-2-vits-normal)
+(CC BY-NC-SA 4.0). The loader imports a verified subset in memory and omits the
+optional 3D rendering dependencies. Only the point and mask outputs are needed
+for focal length estimation. Pins are in `stash_ai/recognition/sam_3d_body_fov.py`.
+
 RF-DETR-Seg Large, XL and 2XL use Roboflow's `rf-detr-seg-l-ft.pth`,
 `rf-detr-seg-xl-ft.pth` and `rf-detr-seg-2xl-ft.pth` respectively. The optional
 RF-DETR Keypoint Preview verifier uses `rf-detr-keypoint-preview-xlarge.pth`.
