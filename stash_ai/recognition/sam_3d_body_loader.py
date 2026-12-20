@@ -31,6 +31,14 @@ def _adapt(name, raw):
                         b'Using provided masks: {masks.shape}'):
             literal = (b'f' if b'{' in message else b'') + b'"' + message + b'"'
             raw = raw.replace(b'print(' + literal + b')', b'pass')
+    elif name == 'sam_3d_body/models/meta_arch/sam3d_body.py':
+        # The verified graph adds the mask after the image encoder. The reuse
+        # scope is one local batch with identical crops and camera intrinsics.
+        marker = b"        image_embeddings = self.backbone(\n            x.type(self.backbone_dtype), extra_embed=ray_cond\n        )"
+        if raw.count(marker) != 1:
+            raise RuntimeError('Unexpected SAM 3D Body image encoder.')
+        raw = raw.replace(marker, b"        from stash_ai.recognition.sam_3d_body_passes import encode\n"
+                          b"        image_embeddings = encode(self.backbone, x.type(self.backbone_dtype), ray_cond, batch)")
     elif name == 'sam_3d_body/utils/checkpoint.py':
         # Keep strict loads, unexpected keys, size errors and all other missing keys visible.
         marker = b'    if missing_keys:\n'

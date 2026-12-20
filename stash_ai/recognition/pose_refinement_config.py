@@ -34,6 +34,7 @@ LEGACY_CLEANUP = dict(min_island_pixels=4, min_island_fraction=.001,
                       min_limb_foreign_distance_pixels=3., min_foreign_island_points=2)
 
 
+MESH_MODES = ('single', 'adaptive', 'dual')
 RF_ROTATIONS = ('off', 'targeted', 'quarter', 'adaptive', 'all')
 
 NEGATIVE_DEFAULTS = dict(
@@ -63,6 +64,7 @@ RF_DEFAULTS = dict(
     rf_contact_mesh_candidates=False,
     rf_contact_mesh_anny=False,
     rf_contact_mesh_pose_ranking=False,
+    rf_contact_mesh_mode='single',
     rf_contact_mesh_fov=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
@@ -108,6 +110,8 @@ def validate(pose):
     for key, choices in NEGATIVE_CHOICES.items():
         if settings['rf_negative_' + key] not in choices:
             raise ValueError('pose.mask.rf_negative_mask.' + key + ' must be one of ' + ', '.join(choices))
+    if settings['rf_contact_mesh_mode'] not in MESH_MODES:
+        raise ValueError('pose.mask.rf_contact_mesh_mode must be one of ' + ', '.join(MESH_MODES))
     if settings['rf_rotation'] not in RF_ROTATIONS:
         raise ValueError(prefix + 'rf_rotation must be one of ' + ', '.join(RF_ROTATIONS) + '.')
     if settings['enabled'] and settings['rf_mask_first']:
@@ -174,6 +178,8 @@ def contract(settings, *, generic=False):
         if not active.get('rf_contact_mesh') or active.get('rf_contact_mesh_anny'):
             active.pop('rf_contact_mesh_mask_conditioning', None)
             active.pop('rf_contact_mesh_pose_ranking', None)
+        if not active.get('rf_contact_mesh_mask_conditioning') or active.get('rf_contact_mesh_mode') == 'single':
+            active.pop('rf_contact_mesh_mode', None)
         if active.get('rf_contact_mesh') and active.get('rf_contact_mesh_anny'):
             from .rf_contact_anny import VERSION
             active['rf_contact_mesh_weights'] = ('anny', VERSION)

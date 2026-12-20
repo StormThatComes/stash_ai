@@ -96,7 +96,8 @@ def propose(check, i, mask, distance, record, *, alternatives=0):
         confidence = [scores[i]]
         if peer:
             confidence.append(scores[peer[3]] if peer[3] is not None else None)
-    fit = evidence(state, boxes, report, poses=poses, reserve=reserve, masks=masks, confidence=confidence)
+    fit = evidence(state, boxes, report, poses=poses, reserve=reserve, masks=masks,
+                   confidence=confidence, suspect=bool(signals.intersection(EXTRA)))
     if fit is None:
         return None
     for plane, (points, measured) in zip(fit, poses):
