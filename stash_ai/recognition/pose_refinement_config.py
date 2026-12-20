@@ -72,6 +72,7 @@ RF_DEFAULTS = dict(
     rf_contact_mesh_multi_candidates=False,
     rf_contact_parts_limb_check=False,
     rf_contact_contour_edge_check=False,
+    rf_contact_mesh_temporal=False,
     rf_contact_mesh_fov=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
@@ -98,6 +99,11 @@ def defaults():
                 min_recovery_mask_score=None, adaptive_decoder_retries=False, recover_prompt_points=False, min_prompt_points=2, max_prompt_points=3, max_negative_prompt_points_per_neighbor=1, min_mask_score=.5,
                 min_prompt_coverage=1., max_foreign_coverage=0., **LEGACY_CLEANUP, **RF_DEFAULTS,
                 masked_identity_crop=False, expand_boxes=True, max_box_area_ratio=2., max_side_expansion=.5)
+
+
+def mesh_temporal(settings):
+    return (settings.get('rf_contact_mesh_temporal') and settings.get('rf_contact_mesh')
+            and not settings.get('rf_contact_mesh_anny'))
 
 
 def validate(pose):
@@ -188,6 +194,7 @@ def contract(settings, *, generic=False):
             active.pop('rf_contact_mesh_keypoint_prompt', None)
             active.pop('rf_contact_mesh_rgb_verification', None)
             active.pop('rf_contact_mesh_joint_ranking', None)
+            active.pop('rf_contact_mesh_temporal', None)
             active.pop('rf_contact_mesh_multi_candidates', None)
         if not active.get('rf_contact_mesh_candidates') or not active.get('rf_negative_enabled'):
             active.pop('rf_contact_mesh_multi_candidates', None)

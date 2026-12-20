@@ -8,7 +8,7 @@ def enabled(settings):
         return False
     return (settings.get('rf_contact_mesh_pose_ranking') or settings.get('rf_contact_mesh_keypoint_prompt')
             or settings.get('rf_contact_mesh_rgb_verification') or settings.get('rf_contact_mesh_joint_ranking')
-            or mode(settings) != 'single')
+            or settings.get('rf_contact_mesh_temporal') or mode(settings) != 'single')
 
 
 def mode(settings):
@@ -17,7 +17,7 @@ def mode(settings):
     return 'single'
 
 
-def evaluate(state, boxes, poses, confidence, masks, faces, results, source, refs):
+def evaluate(state, boxes, poses, confidence, masks, faces, results, source, refs, temporal):
     from .rf_contact_mesh import _coordinates, rasterize
     rows = []
     size = state.image.size
@@ -30,7 +30,8 @@ def evaluate(state, boxes, poses, confidence, masks, faces, results, source, ref
                                  poses[1-i] if len(poses) == 2 else None,
                                  getattr(state, 'part_labels', None), masks[i] if masks is not None else None,
                                  reference=refs.get(i),
-                                 part_limbs=state.settings.get('rf_contact_parts_limb_check'))
+                                 part_limbs=state.settings.get('rf_contact_parts_limb_check'),
+                                 temporal=temporal.get(i))
         rows.append(Candidate(source, xy, plane, joints, metrics, score))
     return rows
 
@@ -53,12 +54,14 @@ def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
     policy = mode(state.settings) if masks is not None else 'single'
     allowance = budget(state.image, state.settings)
     from .rf_mesh_rgb import references, checked_confidence
+    from . import rf_mesh_temporal
+    temporal = rf_mesh_temporal.references(state, boxes, poses, report)
     refs = references(state, boxes, poses, allowance, reserve, report)
     confidence = checked_confidence(confidence, poses, refs, boxes)
     groups = []
 
     def build(results, source):
-        rows = evaluate(state, boxes, poses, confidence, masks, faces, results, source, refs)
+        rows = evaluate(state, boxes, poses, confidence, masks, faces, results, source, refs, temporal)
         detection_phases.mesh_review(state.image, boxes, poses, rows, faces, camera.note if camera else '')
         return rows
 

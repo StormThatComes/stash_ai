@@ -52,7 +52,7 @@ for the extra-leg signal. `rf_contact_parts` contributes duplicate parts
 signals independently of its candidate switch. `rf_contact_rtmo` can
 identify a missing peer from unmasked RGB.
 
-One cue can fit at most two bodies in one call. A distinct second pose
+Each cue examines at most one group of two bodies. A distinct second pose
 allows negative prompts inside the rival's exclusive projection. For a
 single body we require independent evidence of extra legs, feet or heads
 and take deep prompts beyond the padded owner. A proposal must retain at
@@ -93,6 +93,97 @@ poorly anchored masks leave the entire fit on boxes alone. A partial pose can
 qualify using legs and hips without visible shoulders. The mesh trace records
 `mesh_conditioning` as `rf` or the reason for using boxes alone.
 
+### Comparing fits
+
+Each cue has one group of up to two people. The default `single` mode uses
+one fit per person. The following example enables the additional checks on
+a top-down pose estimator with an RF-DETR-Seg mask backend. Merge these
+keys into the existing configuration. Tune Detection exposes the same
+settings under **Pose → Mask**.
+
+```yaml
+pose:
+  mask:
+    enabled: true
+    rf_mask_first: true
+    rf_negative_mask:
+      enabled: true
+      mode: adaptive
+    rf_contact_profile: true
+    rf_contact_rtmo: true
+    rf_contact_parts: true
+    rf_contact_parts_candidates: true
+    rf_contact_mesh: true
+    rf_contact_mesh_anny: false
+    rf_contact_mesh_candidates: true
+    rf_contact_mesh_mask_conditioning: true
+    rf_contact_mesh_mode: adaptive
+    rf_contact_mesh_pose_ranking: true
+    rf_contact_limb_width_check: true
+    rf_contact_mesh_keypoint_prompt: true
+    rf_contact_mesh_rgb_verification: true
+    rf_contact_mesh_joint_ranking: true
+    rf_contact_mesh_multi_candidates: true
+    rf_contact_parts_limb_check: true
+    rf_contact_contour_edge_check: true
+    rf_contact_mesh_temporal: true
+```
+
+With a usable RF input, `dual` evaluates both the conditioned and box-only
+hypotheses. `adaptive` adds the box-only hypothesis on duplicate-body
+signals, a failed ownership check or a fit score below 0.78. Both modes
+enable pose scoring. A missing RF input leaves just the box hypothesis.
+The camera and RGB encoding are shared within the group. Each additional
+pass costs one retry job per fitted person. Low budgets can skip a pass.
+A keypoint correction reuses the selected group's embeddings and needs
+improvement on the prompted joints without degrading the held-out joints.
+
+The reviewer compares measured joints and limb directions, tests other
+people's distinct landmarks and uses available Parts and RF support.
+Independent RTMO-S measurements can challenge a joint from the masked
+pose. Joint ranking can combine different variants for the two people.
+Shared projections with insufficient exclusive support are discarded.
+The temporal option needs ordered cues from the same shot. It checks
+currently visible joints against motion-compensated neighbours. It does
+not fill missing joints or link unrelated still images.
+
+Width and duplicate-part signals request verification. They cannot
+remove pixels on their own. At most three distinct mesh prompt sets
+reach SAM. Each decode costs one retry job and must pass the usual
+ownership and area checks. The RGB boundary check examines only new
+cuts through old foreground. It abstains on short or low-contrast seams.
+Inspect `rf_mesh_generation`, `mesh_scores`, `mesh_selected` and
+`rf_contact_candidates` for component scores, skips and rejection reasons.
+
+### Repeating the paired-photo comparison
+
+Run from the repository root with a local dataset containing
+`images/<name>.jpg`, `cache/<name>.json` with `dims` and `faces`, and
+`points.csv` with columns `photo,person,n,x,y`. Supply ten visible
+samples for A and B in EXIF-corrected image pixels after scaling the
+long edge to at most 640 pixels. No photos or model weights are bundled.
+
+```sh
+python -m benchmarks.benchmark_mesh_contact DATASET --config RF_POLICY.yml --mode dual --output mesh-results.json
+```
+
+The live command requires CUDA and authorized SAM 3D Body weights.
+It keeps the RF and pose backends in the supplied YAML. Both runs use
+the same saved face detections, Parts, mesh generation, conditioning
+and adaptive Negative Mask. The second enables all nine checks and
+the specified comparison mode. It repeats detection and pose estimation
+on the photos and records per-photo metrics, retry counts, elapsed time
+including lazy loads, and peak CUDA allocation. Check the retry counts
+to confirm that a second pass actually ran. Independent photos cannot
+measure temporal accuracy.
+
+For an offline check of an archive with `results/<name>_main.json`,
+use `--reference-only` in place of `--config RF_POLICY.yml`. This only
+rescores recorded masks. Both paths use the best distinct assignment of
+admitted masks to the two people. A pass requires at least eight own
+samples and at most one foreign sample. A spill means at least two
+foreign samples. These sparse probes can miss changes between points.
+
 ### Inspecting the fit in Tune Detection
 
 Run detection and click **Mesh** next to **Final result**. A shared
@@ -102,7 +193,10 @@ when a run on that bar captured a valid projection. The mesh
 phase uses cyan and amber for the fitted bodies, in fit order. These
 are hypotheses before ownership checks, including fits subsequently
 rejected. The edges are sampled from actual projected triangles.
-The silhouette is the one rasterized for the check.
+The silhouette is the one rasterized for the check. Reviewed fits also
+show the measured and projected landmarks, their offsets and the scores.
+Use the phase controls to inspect RF, boxes, prompted and selected fits
+when those passes ran.
 
 Use **Next phase** to inspect Parts and Mesh candidate prompts and any
 proposed masks. A red cross marks a negative prompt, a white ring a

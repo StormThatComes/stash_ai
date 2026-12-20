@@ -365,6 +365,9 @@ pose:
     rf_contact_contour_edge_check: false
     # Compare proposed Negative Mask seams with local RGB edges. Reject clear misalignment and break
     # close candidate ties. Flat or very short boundaries abstain.
+    rf_contact_mesh_temporal: false
+    # Check SAM 3D geometry with motion-compensated limb endpoints from adjacent cues in the same shot.
+    # Requires current joint evidence and unambiguous people. Requires rf_contact_mesh with ANNY off.
     rf_contact_mesh_fov: false
     # Estimate camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Requires
     # rf_contact_mesh with ANNY off. Downloads about 152 MB on first use when permitted. Noncommercial weights.

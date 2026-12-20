@@ -1124,6 +1124,7 @@ pose:
 | `rf_contact_mesh_multi_candidates` | Decode up to three distinct, well-supported mesh prompt sets within the cue budget. Requires SAM 3D Body and mesh candidate generation. Each mask must retain its own projection. |
 | `rf_contact_parts_limb_check` | Use Sapiens2 upper arms, forearms, thighs and calves to check mesh alignment and find additional limb prompts. Requires rf_contact_parts. Only existing foreground can be removed. |
 | `rf_contact_contour_edge_check` | Compare proposed Negative Mask seams with local RGB edges. Reject clear misalignment and break close candidate ties. Flat or very short boundaries abstain. |
+| `rf_contact_mesh_temporal` | Check SAM 3D geometry with motion-compensated limb endpoints from adjacent cues in the same shot. Requires current joint evidence and unambiguous people. Requires rf_contact_mesh with ANNY off. |
 | `rf_contact_mesh_fov` | Estimate the camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Off by default. ANNY ignores this setting. |
 | `rf_contact_reserve_jobs` | Stop initial pose rotations when this many retry jobs remain. Applies with local recovery. Zero leaves scheduling unchanged. A weak unmatched primary keeps its rotations until there is an overlapping, well-supported earlier pose. Larger reserves can still skip useful rotations. |
 

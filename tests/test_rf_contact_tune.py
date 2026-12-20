@@ -7,6 +7,7 @@ from stash_ai.recognition import detection_phases as phases
 from stash_ai.recognition.config import load
 from stash_ai.recognition.pose_refinement_config import RF_DEFAULTS
 from stash_ai.recognition.tune_editor import Settings, bounds, parameter_help
+from tests.test_recognition_detection_tuner import root
 from tests.test_recognition_rf_workflow import pipeline
 from tests.test_rf_pair_recovery import SPLIT, WIDE
 from tests.test_rf_rerank import BOTH, LEFT, RIGHT
@@ -196,3 +197,29 @@ def test_reservation_does_not_starve_unmatched_primary_or_use_unrelated_pose():
     assert _reserve(state, settings, WIDE, 0, object(), weak) == 12
     state.retry_budget = object()
     assert _reserve(state, settings, WIDE, 2, None, weak) == 0
+
+
+def test_tune_mesh_switches_and_mode_clipboard(root):
+    from stash_ai.recognition.tune_editor import ParameterEditor
+    settings = Settings(load(Path(__file__).resolve().parents[1] / 'facial_recognition.yml'))
+    editor = ParameterEditor(root, settings, lambda *args: None, pytest.fail)
+    editor.pack()
+    switches = ('mesh_pose_ranking', 'limb_width_check', 'mesh_keypoint_prompt',
+                'mesh_rgb_verification', 'mesh_joint_ranking', 'mesh_multi_candidates',
+                'parts_limb_check', 'contour_edge_check', 'mesh_temporal')
+    expected = {'rf_contact_' + key: True for key in switches}
+    expected['rf_contact_mesh_mode'] = 'dual'
+    for name, value in expected.items():
+        path = 'pose.mask.' + name
+        editor.tree.selection_set(path)
+        editor.show_value()
+        assert editor.path == path and editor.help.get()
+        if value is True:
+            assert editor.toggle.grid_info()
+            editor.toggle.invoke()
+        else:
+            assert tuple(editor.value_input.cget('values')) == ('single', 'adaptive', 'dual')
+            editor.commit(value)
+    editor.copy_diff()
+    assert yaml.safe_load(root.clipboard_get()) == {'pose': {'mask': expected}}
+    assert settings.effective().data['sapiensid']['pose']['refinement']['rf_contact_mesh_mode'] == 'dual'

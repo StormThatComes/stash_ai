@@ -8,7 +8,7 @@ from .mask_cleanup import inside
 # Compose MHR70_TO_OPENPOSE with OPENPOSE_TO_COCO in the pinned Meta metadata.
 COCO = [0, 1, 2, 3, 4, 5, 6, 7, 8, 62, 41, 9, 10, 11, 12, 13, 14]
 SEGMENTS = ((5, 7), (7, 9), (6, 8), (8, 10), (11, 13), (13, 15), (12, 14), (14, 16))
-WEIGHTS = dict(joints=40, limbs=25, separation=20, parts=10, rf=5, rgb=20)
+WEIGHTS = dict(joints=40, limbs=25, separation=20, parts=10, rf=5, rgb=20, temporal=15)
 
 
 @dataclass
@@ -42,7 +42,7 @@ def joint_weights(valid, confidence):
 
 
 def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=None, mask=None, reference=None,
-            part_limbs=False):
+            part_limbs=False, temporal=None):
     """Missing cues have no weight. Never use inferred points to complete a partial pose."""
     xy, valid = pose
     valid = valid & np.isfinite(xy).all(1)
@@ -91,6 +91,9 @@ def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=No
         aligned = alignment(parts, joints, size, valid)
         if aligned is not None:
             metrics['parts'] = aligned
+    if temporal:
+        delta = np.array([np.linalg.norm(joints[k]-point) / unit for k, point in temporal.items()])
+        metrics['temporal'] = float(np.mean(1 / (1 + (delta / .07)**2)))
     score = sum(WEIGHTS[k] * v for k, v in metrics.items()) / sum(WEIGHTS[k] for k in metrics)
     # A good silhouette alone cannot rescue an unrelated skeleton.
     return ({k: round(v, 4) for k, v in metrics.items()},
