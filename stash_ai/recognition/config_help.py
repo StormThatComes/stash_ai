@@ -131,6 +131,7 @@ HELP = {
     'pose.mask.rf_contact_mesh_candidates': 'Generate a SAM proposal from one or two anchored body projections. Requires rf_contact_mesh and Negative Mask. Enable rf_contact_rtmo to find an otherwise missing peer.',
     'pose.mask.rf_contact_mesh_anny': 'Use the optional CPU ANNY rig fitted to measured poses for rf_contact_mesh instead of SAM 3D Body. Requires anny 0.6.2. No automatic substitution.',
     'pose.mask.rf_contact_mesh_pose_ranking': 'Score SAM 3D Body fits against measured joints, limb directions and other visible people. Reject unreliable projections. Requires rf_contact_mesh with ANNY off.',
+    'pose.mask.rf_contact_mesh_mode': 'SAM 3D Body with mask conditioning. single uses one fit, adaptive retries suspicious fits, dual compares RF and box fits. Comparison includes pose scoring. One camera and encoder pass serve both variants.',
     'pose.mask.rf_contact_mesh_fov': 'Estimate camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Requires rf_contact_mesh with ANNY off. Downloads about 152 MB on first use when permitted. Noncommercial weights.',
     'pose.mask.rf_limb_guard': 'Check both masks for limb segments captured by the other person. Try an independent rotated pair when enabled. Leave unresolved contact cases query-only.',
     'pose.mask.rf_rerank_candidates': 'Recheck available RF proposals after pose estimation. Prefer supported masks that exclude another head, torso or separate instance. Requires rf_mask_first.',

@@ -19,6 +19,15 @@ def test_tune_contact_yaml_roundtrip_and_bounds():
     assert len(names) >= 10
     for name in names:
         path = 'pose.mask.' + name
+        if name == 'rf_contact_mesh_mode':
+            assert editor.value(path) == 'single' and parameter_help(path, editor)
+            from stash_ai.recognition.tune_editor import CHOICES
+            assert CHOICES[path] == ('single', 'adaptive', 'dual')
+            editor.edit(path, 'unknown')
+            with pytest.raises(ValueError, match='rf_contact_mesh_mode'):
+                editor.effective()
+            editor.edit(path, 'dual')
+            continue
         assert not editor.value(path)
         assert len(parameter_help(path, editor).splitlines()) >= 2
         editor.edit(path, '12' if name == 'rf_contact_reserve_jobs' else 'true')

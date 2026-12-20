@@ -19,7 +19,7 @@ class Mesh:
             from .sam_3d_body_fov import MoGeFov
             self.estimator.fov_estimator = MoGeFov(config, device)
 
-    def infer(self, image, boxes, *, masks=None):
+    def options(self, image, boxes, masks):
         options = {}
         if masks is not None:
             from .detection_phases import rf_mesh_inputs
@@ -29,6 +29,10 @@ class Mesh:
                                  'Disable pose.mask.rf_contact_mesh_mask_conditioning.')
             options.update(masks=masks, use_mask=True)
             rf_mesh_inputs(image, boxes, masks)
+        return options
+
+    def infer(self, image, boxes, *, masks=None):
+        options = self.options(image, boxes, masks)
         import torch
         from .sam_3d_body_notices import torchscript_notices
         with image.convert('RGB') as frame, torch.cuda.device(self.device), torch.inference_mode(), torchscript_notices():
@@ -86,8 +90,8 @@ def rasterize(xy, faces, size):
     return projected.astype(bool)
 
 
-def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confidence=None):
-    """One fit of up to two bodies per cue. Keep pose confirmation jobs available."""
+def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confidence=None, suspect=False):
+    """One pair per cue. Keep pose confirmation jobs available."""
     key = tuple(tuple(box) for box in boxes)
     state = getattr(state, 'contact_source', state)
     inputs = {}
@@ -133,7 +137,8 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confide
     if w.contact_mesh is None:
         w.contact_mesh = Anny() if rig else Mesh(w.config, w.device, estimate_fov=fov)
     if ranked:
-        shapes = rf_mesh_review.review(state, boxes, poses, confidence, inputs.get('masks'), report)
+        shapes = rf_mesh_review.review(state, boxes, poses, confidence, inputs.get('masks'), report,
+                                       reserve=reserve, suspect=suspect)
     elif rig:
         shapes = w.contact_mesh.predict(state.image, boxes, poses=poses)
     else:
