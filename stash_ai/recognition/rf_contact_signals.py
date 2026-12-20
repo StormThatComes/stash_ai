@@ -52,7 +52,7 @@ def measure(state, i, mask):
     points, valid, bounds = state.contact_points
     xy = np.rint(points[i])
     trace = state.trace[state.indices[i]]
-    for key in ('leg_profile', 'contact_signals', 'contact_unsupported', 'part_regions'):
+    for key in ('leg_profile', 'limb_width', 'contact_signals', 'contact_unsupported', 'part_regions'):
         trace.pop(key, None)
     reasons = []
     if state.settings.get('rf_contact_profile'):
@@ -61,6 +61,12 @@ def measure(state, i, mask):
             trace['leg_profile'] = profile
             if profile['flagged']:
                 reasons.append('extra_leg_bands')
+    if state.settings.get('rf_contact_limb_width_check'):
+        from .rf_limb_width import profile as limb_width
+        widths = limb_width(mask, xy, valid[i])
+        if widths:
+            trace['limb_width'] = widths
+            reasons.append('wide_limb')
     fraction = unsupported(mask, xy, valid[i])
     if fraction is not None:
         trace['contact_unsupported'] = round(fraction, 4)

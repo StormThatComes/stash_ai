@@ -134,6 +134,8 @@ def _contact_details(record):
         fields.append('contact=' + ', '.join(reasons))
     if profile := trace.get('leg_profile'):
         fields.append(f"leg bands={profile['peak']} across {profile['consecutive']} rows")
+    for width in trace.get('limb_width', ()):
+        fields.append(f"limb {width['segment']} width={width['width']} px offset={width['offset']:.0%}")
     if 'contact_unsupported' in trace:
         fields.append(f"outside pose={trace['contact_unsupported']:.1%}")
     if parts := trace.get('part_regions'):

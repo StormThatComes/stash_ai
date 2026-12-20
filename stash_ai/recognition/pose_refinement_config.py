@@ -65,6 +65,7 @@ RF_DEFAULTS = dict(
     rf_contact_mesh_anny=False,
     rf_contact_mesh_pose_ranking=False,
     rf_contact_mesh_mode='single',
+    rf_contact_limb_width_check=False,
     rf_contact_mesh_fov=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
