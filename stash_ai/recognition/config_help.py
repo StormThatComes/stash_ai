@@ -139,6 +139,7 @@ HELP = {
     'pose.mask.rf_contact_mesh_multi_candidates': 'Decode up to three distinct, well-supported mesh prompt sets within the cue budget. Requires SAM 3D Body and mesh candidate generation. Each mask must retain its own projection.',
     'pose.mask.rf_contact_parts_limb_check': 'Use Sapiens2 upper arms, forearms, thighs and calves to check mesh alignment and find additional limb prompts. Requires rf_contact_parts. Only existing foreground can be removed.',
     'pose.mask.rf_contact_contour_edge_check': 'Compare proposed Negative Mask seams with local RGB edges. Reject clear misalignment and break close candidate ties. Flat or very short boundaries abstain.',
+    'pose.mask.rf_contact_mesh_temporal': 'Check SAM 3D geometry with motion-compensated limb endpoints from adjacent cues in the same shot. Requires current joint evidence and unambiguous people. Requires rf_contact_mesh with ANNY off.',
     'pose.mask.rf_contact_mesh_fov': 'Estimate camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Requires rf_contact_mesh with ANNY off. Downloads about 152 MB on first use when permitted. Noncommercial weights.',
     'pose.mask.rf_limb_guard': 'Check both masks for limb segments captured by the other person. Try an independent rotated pair when enabled. Leave unresolved contact cases query-only.',
     'pose.mask.rf_rerank_candidates': 'Recheck available RF proposals after pose estimation. Prefer supported masks that exclude another head, torso or separate instance. Requires rf_mask_first.',

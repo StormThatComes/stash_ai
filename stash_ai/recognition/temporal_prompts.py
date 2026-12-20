@@ -32,7 +32,7 @@ def adjacent(previous, current):
     return continuous(pixels,image,verified=len(later[0])>4 and later[0][4])
 
 
-def borrow(previous, current, i, indices, minimum, record, *, local=None):
+def borrow(previous, current, i, indices, minimum, record, *, local=None, projected=None):
     if not previous or not current:
         return indices
     box, joints = current[1][i]
@@ -88,6 +88,7 @@ def borrow(previous, current, i, indices, minimum, record, *, local=None):
         def uncontested(xy, boxes):
             return all(not blocked(xy, other) for other in boxes)
         added = []
+        predictions = {}
         for joint in wanted:
             if joint not in old or joint in indices:
                 continue
@@ -106,9 +107,11 @@ def borrow(previous, current, i, indices, minimum, record, *, local=None):
             path = np.linspace(old[joint],point,5)
             if (inside(point, box, -.01) and uncontested(old[joint], old_peers)
                     and all(uncontested(p, peers) for p in path)):
+                if projected is not None and joint in SUPPORT:
+                    predictions[joint] = expected
                 added.append((joint,point.tolist()))
                 if len(indices)+len(added)>=minimum:
-                    return added
+                    return added, predictions
         return None
 
     paths = []
@@ -118,7 +121,10 @@ def borrow(previous, current, i, indices, minimum, record, *, local=None):
             if added:
                 paths.append(added)
     if len(paths) == 1:
-        record['temporal_prompts'] = paths[0]
+        prompts, predictions = paths[0]
+        if projected is not None:
+            projected.update(predictions)
+        record['temporal_prompts'] = prompts
         record['temporal_source_cue'] = previous[0][1]
-        return np.append(indices,[k for k,_ in paths[0]])
+        return np.append(indices,[k for k,_ in prompts])
     return indices

@@ -36,6 +36,7 @@ def _view_bytes(image, bounds, limit):
 @pipeline_stage('rf_mask_first')
 def _mask_first(pose, states):
     """Run the initial views together, then batch only the admitted rotations."""
+    from .pose_refinement_config import mesh_temporal
     from .rf_seg_batch import prime
     prime(states)
     with ExitStack() as stack:
@@ -46,7 +47,8 @@ def _mask_first(pose, states):
             raise ValueError('Unexpected RF conditioned pose count.')
         pipeline_count('rf_mask_first_cues', len(states))
         pipeline_count('rf_first_pass_inputs', len(flat))
-        if states[0].settings['rf_temporal_limbs'] or states[0].settings.get('rf_contact_temporal'):
+        policy = states[0].settings
+        if policy['rf_temporal_limbs'] or policy.get('rf_contact_temporal') or mesh_temporal(policy):
             _prepare_neighbours(pose, states)
         requests, plans, offset = [], [], 0
         remaining = states[0].workflow.refined.queue_bytes

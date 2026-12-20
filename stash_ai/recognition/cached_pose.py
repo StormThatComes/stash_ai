@@ -40,6 +40,7 @@ class Pose:
         settings = config.data['sapiensid']['pose']
         refinement = settings.get('refinement', {})
         self.face_prompts = refinement.get('enabled') and (refinement.get('recover_prompt_points') or refinement.get('rf_mask_first'))
+        from .pose_refinement_config import mesh_temporal
         self.refinement_settings=refinement
         # A face prompt is already part of the key. Only neighbouring cues
         # require ordered replay when the RF mask decision is otherwise local.
@@ -47,7 +48,7 @@ class Pose:
             self.face_prompts and refinement.get('backend') in RF_BACKENDS
             and settings['backend'] in TOP_DOWN
             and not (refinement.get('rf_mask_first') and (refinement.get('rf_temporal_limbs')
-                or refinement.get('rf_contact_temporal')))
+                or refinement.get('rf_contact_temporal') or mesh_temporal(refinement)))
             and not (refinement.get('recover_prompt_points')
                      and applications(refinement, generic=settings['backend'] != 'pmpose')['pose_refinement'])
         )
