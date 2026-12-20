@@ -140,6 +140,8 @@ def _contact_details(record):
         fields.append(f"outside pose={trace['contact_unsupported']:.1%}")
     if parts := trace.get('part_regions'):
         fields.append(f"parts feet={parts['feet']} heads={parts['heads']}")
+    if extra := trace.get('extra_limb_regions'):
+        fields.append('surplus parts=' + ', '.join(hit['part'] for hit in extra))
     if trace.get('rtmo_crop'):
         fields.append(f"RTMO crop={trace['rtmo_crop']}")
     if 'rtmo_rivals' in trace:

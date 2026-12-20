@@ -29,7 +29,8 @@ def evaluate(state, boxes, poses, confidence, masks, faces, results, source, ref
                                  confidence[i] if confidence is not None else None,
                                  poses[1-i] if len(poses) == 2 else None,
                                  getattr(state, 'part_labels', None), masks[i] if masks is not None else None,
-                                 reference=refs.get(i))
+                                 reference=refs.get(i),
+                                 part_limbs=state.settings.get('rf_contact_parts_limb_check'))
         rows.append(Candidate(source, xy, plane, joints, metrics, score))
     return rows
 
