@@ -10,7 +10,7 @@ from .refinement_budget import budget
 def finish(state, owner, image, bounds, prediction, *, defer=None):
     from .rf_single_box import retry
     if any(state.settings.get(k) for k in ('rf_contact_profile', 'rf_contact_rtmo', 'rf_contact_roi_retry',
-                                           'rf_contact_parts', 'rf_contact_mesh_candidates')):
+                                           'rf_contact_parts', 'rf_contact_mesh_candidates', 'rf_contact_limb_width_check')):
         from .rf_contact_signals import inspect
         inspect(state, prediction, bounds)
     retry(state,prediction)
