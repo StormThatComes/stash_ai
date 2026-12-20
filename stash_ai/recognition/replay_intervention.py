@@ -52,3 +52,20 @@ def allow(stage):
     omitted, counts = value
     counts[stage] = counts.get(stage, 0) + 1
     return stage not in omitted
+
+
+_listener = ContextVar('group_replay_listener', default=None)
+
+
+@contextmanager
+def observe(listener):
+    token = _listener.set(listener)
+    try:
+        yield
+    finally:
+        _listener.reset(token)
+
+
+def checkpoint(stage, db):
+    if callback := _listener.get():
+        callback(stage, db)

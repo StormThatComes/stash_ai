@@ -536,10 +536,13 @@ def apply_global_views(database, selected, config, *, progress=None):
     attached=whole_views(db,config,anchors,views) if allow('global_whole_view') else set()
     views=tuple(v for v in views if v.group.identifier not in attached)
     plan=tuple(d for d in plan if not attached.intersection(d['people']))
+    from .replay_intervention import checkpoint
+    checkpoint('before_global_views',db)
     if allow('global_view_merge'):
         views = merge_views(database,views,config,policy,neighbours=neighbours,plan=plan)
     anchors = [Group(canonical(db,group.identifier),group.samples,True,group.sample_ids) for group in anchors
                if group.identifier not in attached]
+    checkpoint('after_global_views',db)
     if allow('global_view_query'):
         recover(database,selected,config,views,anchors,policy)
     usage.emit(force=True)

@@ -72,5 +72,55 @@ def audit(matches, previous, current, flags):
                         for kind in ('face', 'body')}
     fixed['by_group'] = {key: _metrics([p for p in stable if p[0]['group'] == key])
                          for key in votes if candidates[key] is not None and incoming[candidates[key]] == 1}
-    return dict(fixed=fixed, omitted=dict(omitted), group_changes=changes,
+    return dict(fixed=fixed, continuity=breakdown(stable), omitted=dict(omitted), group_changes=changes,
                 owner_probe=dict(before=_coverage(previous), after=_coverage(current)))
+
+
+def continuity(rows):
+    """Count intersecting pairs with four histograms, even for large groups."""
+    groups = defaultdict(list)
+    for pair in rows:
+        groups[pair[0]['group']].append(pair)
+    fields = ('possible_pairs', 'before_pairs', 'after_pairs', 'retained_pairs')
+    result = {}
+    for region in ('within_scene', 'cross_scene'):
+        groups_by_key = {}
+        sums = Counter()
+        for key, pairs in groups.items():
+            scenes = defaultdict(list)
+            for pair in pairs:
+                scenes[pair[0]['scene']].append(pair)
+            total = _metrics(pairs)
+            local = [_metrics(scene) for scene in scenes.values()]
+            counts = {k: sum(row[k] for row in local) for k in fields}
+            if region == 'cross_scene':
+                counts = {k: total[k] - counts[k] for k in fields}
+            counts['delta'] = counts['after_pairs'] - counts['before_pairs']
+            counts['lost'] = counts['before_pairs'] - counts['retained_pairs']
+            counts['gained'] = counts['after_pairs'] - counts['retained_pairs']
+            groups_by_key[key] = counts
+            sums.update(counts)
+        valid = [g for g in groups_by_key.values() if g['possible_pairs']]
+        scores = {}
+        for side in ('before', 'after'):
+            field = side + '_pairs'
+            scores[side] = dict(
+                weighted=sums[field] / sums['possible_pairs'] if valid else None,
+                macro=sum(g[field] / g['possible_pairs'] for g in valid) / len(valid) if valid else None)
+        result[region] = dict(**{k: sums[k] for k in (*fields, 'lost', 'gained', 'delta')},
+                              scores=scores, groups_scored=len(valid), by_group=groups_by_key)
+    return dict(samples=len(rows), **result)
+
+
+def breakdown(stable):
+    cues = defaultdict(list)
+    for left, right in stable:
+        cues[left['group'], left['scene'], left['cue']].append((left, right))
+    # A divided cue cannot silently cast a vote for one of its owners.
+    single = [rows[0] for rows in cues.values()
+              if len({(a['member'], b['member']) for a, b in rows}) == 1]
+    faces = [p for p in stable if p[0]['kind'] == 'face']
+    return dict(all=continuity(stable), face=continuity(faces),
+                strict=continuity([p for p in faces if all(i.get('strict') for i in p)]),
+                body=continuity([p for p in stable if p[0]['kind'] == 'body']),
+                cue=continuity(single), divided_cues=len(cues)-len(single))

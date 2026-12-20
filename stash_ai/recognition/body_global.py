@@ -250,6 +250,8 @@ def reconcile(database,selected,config):
     plan_limit = config.data['sapiensid']['execution']['plan_bytes']
     fresh = None
     from .replay_intervention import allow
+    from .replay_intervention import checkpoint
+    checkpoint('before_global_body',db)
     decisions = result['decisions'] if config.data['sapiensid']['global_matching']['enabled'] and allow('global_body_merge') else ()
     applied = {}
     from .final_body_pass import after_changes
@@ -330,4 +332,5 @@ def reconcile(database,selected,config):
         proof_bytes += len(saved_proof)
         check_plan(proof_bytes, plan_limit)
         db.execute('INSERT INTO identity_merges VALUES (?,?,?,?,?)',(source,target,time.time(),saved_proof,'local'))
+    checkpoint("after_global_body",db)
     return result
