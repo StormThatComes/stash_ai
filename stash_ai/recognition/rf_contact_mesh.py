@@ -19,7 +19,7 @@ class Mesh:
             from .sam_3d_body_fov import MoGeFov
             self.estimator.fov_estimator = MoGeFov(config, device)
 
-    def predict(self, image, boxes, *, masks=None):
+    def infer(self, image, boxes, *, masks=None):
         options = {}
         if masks is not None:
             from .detection_phases import rf_mesh_inputs
@@ -32,8 +32,11 @@ class Mesh:
         import torch
         from .sam_3d_body_notices import torchscript_notices
         with image.convert('RGB') as frame, torch.cuda.device(self.device), torch.inference_mode(), torchscript_notices():
-            results = self.estimator.process_one_image(
+            return self.estimator.process_one_image(
                 np.array(frame), bboxes=np.asarray(boxes, dtype=np.float32), inference_type='body', **options)
+
+    def predict(self, image, boxes, *, masks=None):
+        results = self.infer(image, boxes, masks=masks)
         if len(results) != len(boxes):
             return None
         faces = self.estimator.faces
@@ -83,7 +86,7 @@ def rasterize(xy, faces, size):
     return projected.astype(bool)
 
 
-def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None):
+def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confidence=None):
     """One fit of up to two bodies per cue. Keep pose confirmation jobs available."""
     key = tuple(tuple(box) for box in boxes)
     state = getattr(state, 'contact_source', state)
@@ -96,6 +99,14 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None):
             # Reuse a fit only for the same ordered (box, mask) pairs, including reversed order.
             key = tuple((box, hashlib.sha256(np.packbits(plane)).digest())
                         for box, plane in zip(key, planes, strict=True))
+    from . import rf_mesh_review
+    ranked = poses is not None and rf_mesh_review.enabled(state.settings)
+    if ranked:
+        def identity(i):
+            xy, valid = poses[i]
+            return (key[i], valid.tobytes(), xy[valid].tobytes(),
+                    None if confidence is None or confidence[i] is None else confidence[i][valid].tobytes())
+        key = tuple(identity(i) for i in range(len(boxes)))
     if hasattr(state, 'mesh_fit'):
         previous, fit = state.mesh_fit
         if key == previous[::-1] and key != previous:
@@ -121,9 +132,20 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None):
     w = state.workflow
     if w.contact_mesh is None:
         w.contact_mesh = Anny() if rig else Mesh(w.config, w.device, estimate_fov=fov)
-    shapes = (w.contact_mesh.predict(state.image, boxes, poses=poses) if rig
-              else w.contact_mesh.predict(state.image, boxes, **inputs))
-    if not shapes or len(shapes) != len(boxes) or any(m is None or m.sum() < 32 for m in shapes):
+    if ranked:
+        shapes = rf_mesh_review.review(state, boxes, poses, confidence, inputs.get('masks'), report)
+    elif rig:
+        shapes = w.contact_mesh.predict(state.image, boxes, poses=poses)
+    else:
+        shapes = w.contact_mesh.predict(state.image, boxes, **inputs)
+    result = exclusive(shapes, len(boxes))
+    state.mesh_fit = key, result
+    report['mesh'] = 'ambiguous' if result is None else 'single' if len(result) == 1 else 'distinct'
+    return result
+
+
+def exclusive(shapes, count):
+    if not shapes or len(shapes) != count or any(m is None or m.sum() < 32 for m in shapes):
         result = None
     elif len(shapes) == 1:
         result = shapes
@@ -135,8 +157,6 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None):
         exclusive = [m & ~padded[1-i] for i, m in enumerate(shapes)]
         # Shared projections have unknown depth ordering. Require two independent fits.
         result = exclusive if all(e.sum() >= .30 * m.sum() for e, m in zip(exclusive, shapes)) else None
-    state.mesh_fit = key, result
-    report['mesh'] = 'ambiguous' if result is None else 'single' if len(result) == 1 else 'distinct'
     return result
 
 
@@ -155,7 +175,7 @@ def _cost(pair, fit):
     return total
 
 
-def choose(state, ranked, report):
+def choose(state, ranked, report, *, original=None, replaced=()):
     """Only break near ties. Stronger core or chain evidence always wins."""
     first, a = ranked[0]
     if len(ranked) < 2:
@@ -164,7 +184,14 @@ def choose(state, ranked, report):
     if first[0] != second[0] or first[1]-second[1] > .05 or abs(first[2]-second[2]) > .12:
         return a
     masks = rf_mesh_masks.consensus(a, b) if rf_mesh_masks.enabled(state) else None
-    fit = evidence(state, [p.extent() for p in a.proposals], report, reserve=2, masks=masks)
+    poses = confidence = None
+    if original is not None and len(replaced) == 2:
+        from .prompt_recovery import eligible
+        valid = eligible(*original[:3], [r['bounds'] for r in original[3]], state.settings)[0]
+        poses = [(original[0][j], valid[j]) for j in replaced]
+        confidence = [original[1][j] for j in replaced]
+    fit = evidence(state, [p.extent() for p in a.proposals], report, reserve=2, masks=masks,
+                   poses=poses, confidence=confidence)
     if fit is not None:
         costs = [_cost(pair, fit) for pair in (a, b)]
         report['mesh_spill'] = costs
@@ -180,7 +207,8 @@ def conflicts(check, i, before, after, report):
         return False
     poses = list(zip(check.xy, check.valid))
     masks = rf_mesh_masks.for_people(check.state, i, before, range(2))
-    fit = evidence(check.state, check.bounds, report, poses=poses, masks=masks)
+    fit = evidence(check.state, check.bounds, report, poses=poses, masks=masks,
+                   confidence=getattr(check, 'confidence', None))
     if fit is None:
         return False
     from .mask_cleanup import inside

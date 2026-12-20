@@ -120,7 +120,9 @@ def _shortlist(state, options, original, replaced, retained, report):
     ranked = nlargest(2, map(evaluate, safe), key=lambda item: item[0])
     if len(ranked) == 2 and settings.get('rf_contact_mesh'):
         from .rf_contact_mesh import choose
-        if choose(state, ranked, report) is ranked[1][1]:
+        from .rf_mesh_review import enabled
+        context = dict(original=original, replaced=replaced) if enabled(settings) else {}
+        if choose(state, ranked, report, **context) is ranked[1][1]:
             ranked.reverse()
     return [p for _, p in ranked]
 
