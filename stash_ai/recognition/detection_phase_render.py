@@ -18,6 +18,8 @@ def render(source, phase):
              'Raw points precede output quality filters.']
     if any(p.mesh is not None for p in phase.people):
         lines = [phase.title, 'Cyan and amber show fitted bodies. Edges are sampled from projected triangles.']
+        if any(p.alignment for p in phase.people):
+            lines.append('White rings mark measured joints. Pink dots mark projected joints.')
     lines += [f'{person.label}: {person.note}' for person in phase.people if person.note]
     lines = _wrap(lines, font, width - 16)
     line_height = font.getbbox('Ag')[3] - font.getbbox('Ag')[1] + 6
@@ -35,6 +37,10 @@ def render(source, phase):
         for i, person in enumerate(phase.people):
             color = COLORS[i] if person.mesh is not None else _person_color(i)
             _draw(overlay, person.bounds, person.points, box_color=color, point_color=color)
+            for (x, y), (u, v) in person.alignment:
+                painter.line((x, y, u, v), fill=(253, 140, 212), width=2)
+                painter.ellipse((u-2, v-2, u+2, v+2), fill=(255, 75, 181))
+                painter.ellipse((x-4, y-4, x+4, y+4), outline='white', width=2)
             for x, y in person.positive:
                 painter.ellipse((x-5, y-5, x+5, y+5), outline='white', width=2)
             for x, y in person.negative:

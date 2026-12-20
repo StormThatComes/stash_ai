@@ -30,6 +30,7 @@ class Person:
     raw_points: tuple = ()
     states: tuple = ()
     point_reasons: tuple = ()
+    alignment: tuple = ()
     mesh: tuple | None = None  # sampled screen triangles and a packed silhouette
 
 
@@ -447,6 +448,29 @@ def rf_result(image, row):
         return
     title = 'RF ownership decision' if records else 'RF ownership decision | no confirmed pair'
     pose(image, title, [r['bounds'] for r in records], row, records=records, reset=True)
+
+
+@_snapshot
+def mesh_review(image, boxes, poses, candidates, faces, camera, label=''):
+    import numpy as np
+    from .detection_body_mesh import pack
+    history = active(image)
+    if history.omitted:
+        history.omitted += 1
+        return
+    rows = []
+    for i, (box, pose, fit) in enumerate(zip(boxes, poses, candidates, strict=True)):
+        wire = None if fit.plane is None or not fit.plane.any() else pack(fit.xy, faces, fit.plane, image.size)
+        points, valid = pose
+        links = ()
+        if fit.joints is not None:
+            ok = valid & np.isfinite(fit.joints).all(1) & (np.abs(fit.joints) < 8 * max(image.size)).all(1)
+            links = tuple(zip(_xy(points[ok]), _xy(fit.joints[ok])))
+        values = ' '.join(f'{k}={v:.2f}' for k, v in fit.metrics.items())
+        score = 'rejected' if fit.score is None else f'score={fit.score:.3f}'
+        rows.append(Person(f'M{i}', tuple(box), note=f'{fit.source} {score} {values}', mesh=wire, alignment=links))
+    title = 'Body mesh | SAM 3D Body | ' + (label or candidates[0].source)
+    _preview(history, title + (f' | {camera}' if camera else ''), rows)
 
 
 @_snapshot

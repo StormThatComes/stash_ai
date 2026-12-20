@@ -90,7 +90,13 @@ def propose(check, i, mask, distance, record, *, alternatives=0):
         reserve += 7 + alternatives
     report['reserved_jobs'] = reserve
     masks = for_people(state, i, mask, [i, peer[3]] if peer else [i])
-    fit = evidence(state, boxes, report, poses=poses, reserve=reserve, masks=masks)
+    scores = getattr(check, 'confidence', None)
+    confidence = None
+    if scores is not None:
+        confidence = [scores[i]]
+        if peer:
+            confidence.append(scores[peer[3]] if peer[3] is not None else None)
+    fit = evidence(state, boxes, report, poses=poses, reserve=reserve, masks=masks, confidence=confidence)
     if fit is None:
         return None
     for plane, (points, measured) in zip(fit, poses):

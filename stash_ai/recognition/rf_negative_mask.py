@@ -147,6 +147,7 @@ class NegativeMask:
     def __init__(self, state, bounds, prediction, cores):
         self.state, self.settings = state, state.settings
         self.bounds, self.xy, self.cores = bounds, prediction[0], cores
+        self.confidence = prediction[1]
         self.valid = eligible(*prediction, bounds, self.settings)[0]
         self.heads = [self.xy[i, [k for k in ks if k < 5]] for i, ks in enumerate(cores)]
         self.attempted = set()
