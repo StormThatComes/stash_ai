@@ -106,7 +106,10 @@ def body_origin(db, record, owner, grouping):
 def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold=None, owners=None):
     """Bound even a single massive veto. Count distinct scan/cue endpoints, not votes from aliases."""
     import numpy as np
-    if not all(sides) or len(sides[0])*len(sides[1]) > budget:
+    import json
+    if not all(sides):
+        return dict(complete=False,reason='missing_face',measured=False)
+    if len(sides[0])*len(sides[1]) > budget:
         return dict(complete=False, reason='budget_or_missing')
     from .isolated_face_veto import Support
     from .independent_evidence import unit
@@ -118,9 +121,15 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
                            's.status,o.rejected,m.person,('+predicate()+') AS active FROM observations o '
                            'JOIN scans s ON s.id=o.scan LEFT JOIN members m ON m.observation=o.id WHERE o.id=?', (i,)).fetchone()
             if r:
+                if not r['embedding']:
+                    continue
                 keys = (('cue',r['scan'],r['cue']), ('time',r['scan'],r['seconds']), ('crop',unit(r)))
                 witness = dict(id=obs(i), origin=origin, scene=r['scene'], cue=r['cue'])
+                q = json.loads(r['quality'] or '{}')
+                angle = q.get('pose_deviation')
+                witness.update(shot=q.get('view_shot'), pose=int(angle//15) if isinstance(angle,(float,int)) else None)
                 if owners is not None:
+                    witness['previous_owner'] = person(owners[index])
                     witness['source_state'] = ('inactive_scan' if not r['active'] or r['status']!='complete'
                         else 'missing_owner' if not r['person'] else 'different_owner' if r['person']!=owners[index]
                         else 'rejected' if r['rejected'] else 'current')
@@ -132,6 +141,8 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
     worst_six = []
     remaining = dict(comparisons=0, violations=0, weakest=None)
     by_source = [Counter(),Counter()]
+    distinct = [{},{}]
+    shots = [set(),set()]
     def excluded(i, witness):
         if not restrictions_by_side:
             return False
@@ -151,6 +162,12 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
             measured += 1
             if value < floor:
                 count += 1
+                for side, endpoint, physical in ((int(flip),a,ax),(1-int(flip),b,by)):
+                    key = physical[-1]
+                    if key not in distinct[side]:
+                        distinct[side][key] = endpoint
+                        if endpoint['shot'] is not None:
+                            shots[side].add((endpoint['scene'],endpoint['shot']))
                 seen[int(flip)].add(first)
                 seen[1-int(flip)].add(second)
                 by_source[int(flip)][a['id']] += 1
@@ -176,7 +193,15 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
             if match_threshold is not None:
                 drops[-1]['retained_matches'] = support.retained(w['id'])
     remaining['assessable'] = bool(complete and remaining['comparisons'])
-    return dict(complete=complete, weakest=worst, lowest=worst_six, omit_endpoint=drops,
+    def distribution(group):
+        counts = Counter((w['scene'],w['shot'],w['pose'],w['origin'],w.get('previous_owner'),
+                          w.get('current_owner')) for w in group.values())
+        return [dict(scene=s,shot=t,pose_bin=p,origin=o,previous_owner=old,current_owner=new,samples=n)
+                for (s,t,p,o,old,new),n in counts.most_common(64)]
+    return dict(complete=complete, measured=bool(measured), shot_conflicts=list(map(distribution,distinct)),
+                distinct_violators=list(map(len,distinct)), shot_counts=list(map(len,shots)),
+                repeated_independent_conflict=all(len(s)>=2 for s in shots) if complete else None,
+                weakest=worst, lowest=worst_six, omit_endpoint=drops,
                 after_exclusions=remaining, violation_rate=count/measured if measured else None,
                 repeated_across_both_sides=all(len(s)>=2 for s in seen) if complete else None,
                 comparisons=measured, violations=count, violating_cues=list(map(len, seen)))

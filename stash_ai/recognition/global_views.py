@@ -223,7 +223,7 @@ def cohort_evidence(db, left, right, config, *, cooccurs=None):
 
 
 @scoped
-def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=None,focus=None,subcomponents=True,trace=None,review_rivals=False,preview=None):
+def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=None,focus=None,subcomponents=True,trace=None,review_rivals=False,preview=None,shadow_trace=None):
     """Strong complete components with margin checks against frozen outsiders.
 
     Weak edges are competition evidence, not transitive component membership.
@@ -383,6 +383,8 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
         for people in tracked:
             if focus is not None and not focus.intersection(people):
                 continue
+            if shadow_trace is not None:
+                shadow_trace(people,edges,threshold,decision)
             complete=len(people)>1 and all(degrees[p]==len(people)-1 for p in people)
             if complete or len(people)<3 or not subcomponents:
                 result.append(decision(people,complete))
