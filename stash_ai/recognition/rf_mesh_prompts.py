@@ -62,9 +62,7 @@ def _deep(region, avoid, distance):
     return np.asarray(points, np.float32).reshape(-1, 2)
 
 
-def propose(check, i, mask, distance, record, *, alternatives=0):
-    import cv2
-    from .rf_contact_candidates import target_points
+def propose(check, i, mask, distance, record, *, alternatives=0, extra=None):
     state = check.state
     signals = set(state.trace[state.indices[i]].get('contact_signals', ()))
     if not signals:
@@ -100,6 +98,41 @@ def propose(check, i, mask, distance, record, *, alternatives=0):
                    confidence=confidence, suspect=bool(signals.intersection(EXTRA)))
     if fit is None:
         return None
+    source = getattr(state, 'contact_source', state)
+    variants = getattr(source, 'mesh_alternatives', ()) if extra is not None else ()
+    if len(variants) < 2:
+        return _seeds(fit, poses, mask, state, distance, report)
+
+    reverse = fit[0] is not variants[0][1][0]
+    tried, first = set(), None
+    reports = report['variants'] = []
+    for names, planes in variants:
+        if reverse:
+            names, planes = names[::-1], planes[::-1]
+        attempt = dict(sources=list(names))
+        reports.append(attempt)
+        proposal = _seeds(planes, poses, mask, state, distance, attempt)
+        if proposal is None:
+            continue
+        positive, negative, _ = proposal
+        key = tuple(tuple(sorted(map(tuple, np.rint(points)))) for points in (positive, negative))
+        if key in tried:
+            attempt['mesh'] = 'duplicate_prompts'
+            continue
+        tried.add(key)
+        if first is None:
+            first = proposal
+            report.update(prompt_count=len(negative), variant=list(names))
+        else:
+            extra.append((*proposal, list(names)))
+    return first
+
+
+def _seeds(fit, poses, mask, state, distance, report):
+    import cv2
+    from .rf_contact_candidates import target_points
+    xy, valid = poses[0]
+    own = xy[valid]
     for plane, (points, measured) in zip(fit, poses):
         scaled = points[measured] * np.asarray(plane.shape[::-1]) / state.size
         if inside(plane, scaled).sum() < max(3, .45 * len(scaled)):
@@ -109,7 +142,7 @@ def propose(check, i, mask, distance, record, *, alternatives=0):
     if (mask & projected).sum() < .5 * projected.sum():
         report['mesh'] = 'unrelated'
         return None
-    if peer:
+    if len(fit) == 2:
         unexplained = mask & _plane(fit[1], mask)
     else:
         # Without a second fit, require an independent duplicate-body signal

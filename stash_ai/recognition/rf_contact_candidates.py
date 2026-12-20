@@ -93,22 +93,30 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
                 if (len(rival) >= 2 and len(core) >= max(3, settings['min_prompt_points'])
                         and not np.array_equal(xy[core], own)):
                     options.append(('parts', xy[core], rival))
-    projected = None
+    options = [(source, pos, neg, None, None) for source, pos, neg in options]
     if settings.get('rf_contact_mesh_candidates') and settings.get('rf_contact_mesh'):
         from .rf_mesh_prompts import propose
-        proposal = propose(check, i, support, distance, record, alternatives=len(options))
+        extra = []
+        proposal = propose(check, i, support, distance, record, alternatives=len(options), extra=extra)
         if proposal is not None:
             pos, neg, projected = proposal
-            # A charged fit gets a decode even on the last available job.
-            options.insert(0, ('mesh', pos, neg))
+            generation = record['rf_mesh_generation']
+            options.insert(0, ('mesh', pos, neg, projected, generation.get('variant')))
+            # Reserve the original Parts and mesh decodes, the ordinary paired
+            # retry and any rotation search promised to the rest of the cue.
+            spare = budget(state.image, settings).remaining - len(options) - max(2, generation['reserved_jobs'] - 1)
+            for pos, neg, plane, names in extra[:max(0, spare)]:
+                options.append(('mesh', pos, neg, plane, names))
     from .detection_phases import rf_generated
     accepted = []
-    for source, own, rival in options:
-        if accepted and accepted[-1][1]['source'] == source:
+    for source, own, rival, projected, variant_names in options:
+        if source == 'parts' and accepted and accepted[-1][1]['source'] == source:
             continue
         report = dict(source=source, result='shared_retry_budget', query=query, rf_reason=reason,
                       before_pixels=int(raw.sum()), before_clean_pixels=int(support.sum()),
                       guard=protection(xy, valid, distance), own=own.tolist(), rival=rival.tolist())
+        if variant_names:
+            report['mesh_variant'] = variant_names
         reports.append(report)
         record['rf_contact_candidates'] = reports
         if not budget(state.image, settings).admit('rf_contact_' + source + '_candidate'):
@@ -135,7 +143,7 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
         return None
     # Prefer the result that excludes more of the independent rival prompts.
     # On a tie keep the stronger target decode, then the smaller change.
-    prompts = np.unique(np.concatenate([rival for _, _, rival in options]), axis=0)
+    prompts = np.unique(np.concatenate([option[2] for option in options]), axis=0)
 
     def rank(item):
         (_, assessment), report = item
