@@ -137,13 +137,12 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confide
     if w.contact_mesh is None:
         w.contact_mesh = Anny() if rig else Mesh(w.config, w.device, estimate_fov=fov)
     if ranked:
-        shapes = rf_mesh_review.review(state, boxes, poses, confidence, inputs.get('masks'), report,
+        result = rf_mesh_review.review(state, boxes, poses, confidence, inputs.get('masks'), report,
                                        reserve=reserve, suspect=suspect)
-    elif rig:
-        shapes = w.contact_mesh.predict(state.image, boxes, poses=poses)
     else:
-        shapes = w.contact_mesh.predict(state.image, boxes, **inputs)
-    result = exclusive(shapes, len(boxes))
+        shapes = (w.contact_mesh.predict(state.image, boxes, poses=poses) if rig
+                  else w.contact_mesh.predict(state.image, boxes, **inputs))
+        result = exclusive(shapes, len(boxes))
     state.mesh_fit = key, result
     report['mesh'] = 'ambiguous' if result is None else 'single' if len(result) == 1 else 'distinct'
     return result

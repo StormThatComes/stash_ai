@@ -61,6 +61,7 @@ _GROUPS = (
      'rf_contact_limb_width_check '
      'rf_contact_mesh_keypoint_prompt '
      'rf_contact_mesh_rgb_verification '
+     'rf_contact_mesh_joint_ranking '
      'rf_contact_mesh_fov '
      'rf_limb_guard '
      'max_retry_jobs_per_cue max_retry_jobs_per_scene max_mask_combinations bidirectional_prompts negative_limb_prompts joint_limb_ownership max_limb_length_ratio max_decoder_attempts limb_drift_fraction limb_peer_distance_fraction limb_peer_min_pixels limb_contact_reach_ratio min_keypoint_score min_presence min_visibility '

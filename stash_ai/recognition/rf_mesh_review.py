@@ -7,7 +7,8 @@ def enabled(settings):
     if settings.get('rf_contact_mesh_anny'):
         return False
     return (settings.get('rf_contact_mesh_pose_ranking') or settings.get('rf_contact_mesh_keypoint_prompt')
-            or settings.get('rf_contact_mesh_rgb_verification') or mode(settings) != 'single')
+            or settings.get('rf_contact_mesh_rgb_verification') or settings.get('rf_contact_mesh_joint_ranking')
+            or mode(settings) != 'single')
 
 
 def mode(settings):
@@ -40,16 +41,10 @@ def score(rows):
     return .5 * (min(c.score for c in rows) + sum(c.score for c in rows) / len(rows))
 
 
-def select(groups, report):
-    from .rf_contact_mesh import exclusive
-    for rows in sorted(groups, key=score, reverse=True):
-        if score(rows) >= 0 and exclusive([c.plane for c in rows], len(rows)) is not None:
-            return rows
-
-
 def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
     from . import sam_3d_body_passes
     from .refinement_budget import budget
+    from .rf_mesh_pairs import combinations
 
     model = state.workflow.contact_mesh
     faces = model.estimator.faces
@@ -77,8 +72,8 @@ def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
         with sam_3d_body_passes.shared(model, state.image, boxes, masks) as session:
             outputs = [session.run(masks is not None)]
             groups.append(build(sam_3d_body_passes.unpack(outputs[0]), source))
-            first = select(groups, {})
-            retry = policy == 'dual' or suspect or first is None or min(c.score for c in first) < .78
+            first = combinations(groups, poses, state.image.size, False, {})
+            retry = policy == 'dual' or suspect or not first or min(c.score for c in groups[0]) < .78
             if policy != 'single' and retry:
                 if allowance.remaining >= reserve + len(boxes) and allowance.admit('rf_mesh_compare', len(boxes)):
                     outputs.append(session.run(False))
@@ -89,11 +84,13 @@ def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
                 from .rf_mesh_correction import correct
                 correct(session, outputs, groups, poses, confidence, boxes, allowance, reserve, build, report)
     report['mesh_scores'] = [[c.summary() for c in group] for group in groups]
-    chosen = select(groups, report)
-    if chosen is None:
+    ranked = combinations(groups, poses, state.image.size,
+                          state.settings.get('rf_contact_mesh_joint_ranking'), report)
+    if not ranked:
         return None
+    _, chosen, planes = ranked[0]
     report['mesh_selected'] = [c.source for c in chosen]
     if len(groups) > 1 or 'mesh_prompt' in report:
         detection_phases.mesh_review(state.image, boxes, poses, chosen, faces,
                                      camera.note if camera else '', 'Selected')
-    return [c.plane for c in chosen]
+    return planes
