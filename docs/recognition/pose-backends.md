@@ -1118,6 +1118,7 @@ pose:
 | `rf_contact_mesh_pose_ranking` | Score SAM 3D Body fits against measured joints, limb directions and other visible people. Reject unreliable projections. Requires rf_contact_mesh with ANNY off. |
 | `rf_contact_mesh_mode` | SAM 3D Body with mask conditioning. single uses one fit, adaptive retries suspicious fits, dual compares RF and box fits. Comparison includes pose scoring. One camera and encoder pass serve both variants. |
 | `rf_contact_limb_width_check` | Inspect cross sections along measured arms and legs for persistent off-center widening. Triggers verification only. Works with a single visible limb segment. |
+| `rf_contact_mesh_keypoint_prompt` | Retry a displaced SAM 3D Body fit with up to two reliable limb joints per person. Keep the original unless the fit improves without losing other measured joints. Requires rf_contact_mesh with ANNY off. |
 | `rf_contact_mesh_fov` | Estimate the camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Off by default. ANNY ignores this setting. |
 | `rf_contact_reserve_jobs` | Stop initial pose rotations when this many retry jobs remain. Applies with local recovery. Zero leaves scheduling unchanged. A weak unmatched primary keeps its rotations until there is an overlapping, well-supported earlier pose. Larger reserves can still skip useful rotations. |
 

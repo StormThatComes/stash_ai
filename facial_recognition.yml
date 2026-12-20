@@ -346,6 +346,10 @@ pose:
     rf_contact_limb_width_check: false
     # Inspect cross sections along measured arms and legs for persistent off-center widening. Triggers
     # verification only. Works with a single visible limb segment.
+    rf_contact_mesh_keypoint_prompt: false
+    # Retry a displaced SAM 3D Body fit with up to two reliable limb joints per person. Keep the
+    # original unless the fit improves without losing other measured joints. Requires rf_contact_mesh
+    # with ANNY off.
     rf_contact_mesh_fov: false
     # Estimate camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Requires
     # rf_contact_mesh with ANNY off. Downloads about 152 MB on first use when permitted. Noncommercial weights.
