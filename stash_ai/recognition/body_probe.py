@@ -39,7 +39,7 @@ def prepare(mode, model, image, value, person, people, masks, metadata, resize, 
     q = metadata['quality']
     if mode=='off' or value is None:
         return
-    extra = mode=='audit' and (q.get('query_only') or q.get('contact_face_evidence')
+    extra = mode=='audit' and (metadata.get('_separated_probe') or q.get('query_only') or q.get('contact_face_evidence')
             or not any(min(p) >= 0 for p in value[1][:3]))
     if (not extra and (q.get('query_only') or
             not (max(q.get('box_overlap',0),q.get('overlap',0))>=.25

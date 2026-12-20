@@ -1367,3 +1367,22 @@ Inspect per-photo `rf_recovery`, runtime counters, clean masks, correct joints,
 partner-joint hits and missed people. Static photos cannot measure temporal
 ownership. Compare adjacent VTT cues separately before changing a production
 configuration. Switching the pipeline changes the body evidence fingerprint.
+
+### Identity disagreements in RF recovery
+
+The legacy `rf_single_box_risk` switch enables both checks. Set it to false
+to control `rf_unsupported_area` and `rf_partial_pair_torso` independently.
+Strong second-head and independent proposal evidence remains active on RF retry paths.
+The optional `rf_separated_probe` retains alternate inputs for separated queries
+and strict-face reference candidates. It leaves foreground enforcement in charge
+when `foreground_probe` is set to enforce. Use off or audit to enable the paired
+experiment. A new measurement needs an original scene scan.
+
+Run `python -m benchmarks.rf_identity_queue report.zip --per-scene 4` to print
+a bounded queue. Add `--detect config.yml` to evaluate dual SAM 3D Body fits
+with and without FOV on original Stash frames. Start with a working RF contact
+recovery and SAM 3D Body configuration. Empty mesh results mean the cue did
+not produce a fit. Add `--risk-factors` for the four area and torso combinations.
+CUDA intervals include waiting on the stream. Face associations are local
+indices. Validate any change in identity on a separate recognition replay.
+Mask agreement alone provides no independent identity vote.

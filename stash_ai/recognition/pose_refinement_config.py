@@ -77,6 +77,9 @@ RF_DEFAULTS = dict(
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
     rf_single_box_risk=False,
+    rf_unsupported_area=False,
+    rf_partial_pair_torso=False,
+    rf_separated_probe=False,
     rf_recover_pair=False,
     rf_seg_rotation_retry=False,
     rf_mask_first=False, rf_soft_masks=True, rf_match_margin=.08, rf_min_coverage=.65,
@@ -179,6 +182,9 @@ def contract(settings, *, generic=False):
             active.pop('rf_seg_rotation_retry', None)
         if not active.get('rf_recover_pair'):
             active.pop('rf_recover_pair', None)
+        for key in ('rf_unsupported_area','rf_partial_pair_torso','rf_separated_probe'):
+            if not active.get(key):
+                active.pop(key,None)
         if not active.get('rf_single_box_risk'):
             active.pop('rf_single_box_risk', None)
         if not active.get('rf_detector_retry_score'):

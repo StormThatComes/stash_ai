@@ -121,7 +121,7 @@ class RefinedPMPose:
             self.next_cue = context.get((scan, signature[0]+1))
         self.previous_cue = None
         audit_pair = (len(bounds) == 2 and getattr(image, '_rf_state', None) is not None
-                      and (settings.get('rf_limb_guard') or settings.get('rf_single_box_risk')))
+                      and (settings.get('rf_limb_guard') or (settings.get('rf_single_box_risk') or settings.get('rf_partial_pair_torso'))))
         if recovery or audit_pair:
             valid, tests = prompt_recovery.eligible(points, scores, probabilities, bounds, settings)
         if recovery:

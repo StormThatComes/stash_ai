@@ -290,6 +290,12 @@ pose:
     rf_single_box_risk: false
     # Flag large continuous mask regions far from measured joints when only one person was detected.
     # Unresolved cases stay query-only. Also guard weak torso evidence after pair recovery.
+    rf_unsupported_area: false
+    # Check unsupported mask area for one box. Disable rf_single_box_risk for independent control.
+    rf_partial_pair_torso: false
+    # Guard incomplete torsos after pair recovery. Disable rf_single_box_risk for independent control.
+    rf_separated_probe: false
+    # Collect alternate masked inputs for verified separate queries and face witnesses. Adds encoder work. Auxiliary only.
     rf_detector_retry_score: 0.0
     # Keep weaker RF-DETR-XL boxes for one local contact trial if fewer than two people were
     # confirmed. Use 0.45 with a primary score of 0.55. Zero disables the trial.
