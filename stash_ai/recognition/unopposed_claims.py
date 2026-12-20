@@ -63,6 +63,7 @@ def review(rows, decisions, graph, settings, cuts, *, scores=None):
     from .body_identity import quality
 
     protected = None
+    pairs = separated_pair(graph,decisions,set(cuts),settings,scores)
     intervals = None
     for row in rows:
         d = decisions[row['id']]
@@ -73,6 +74,9 @@ def review(rows, decisions, graph, settings, cuts, *, scores=None):
         weak = (d.get('rival') is None and d.get('runner', -1.) == -1.
                 and d.get('score', 1.) < WEAK_COSINE)
         if not unresolved and not weak:
+            continue
+        if unresolved and row['id'] in pairs:
+            d.update(claim_review='supported_separated_pair',endpoint_review=pairs[row['id']])
             continue
         if protected is None:
             protected = set(defended(graph, decisions, settings, set(cuts)))
@@ -91,3 +95,51 @@ def review(rows, decisions, graph, settings, cuts, *, scores=None):
                    track_blocker=dict(reason='unresolved_partner', cue=row['cue']))
         for key in ('rooted_view', 'rooted_track', 'retry_when'):
             d.pop(key, None)
+
+
+def separated_pair(graph,decisions,cuts,settings,scores):
+    """Both query-only bodies need their own separated mask and two face witnesses."""
+    import json
+    from .body_identity import independent,quality
+    from .rf_single_box import separated
+    floor = max(settings['match_threshold'],settings['cohesion_threshold'])
+    result = {}
+    if scores is None:
+        return result
+    for chain,strengths in graph or ():
+        for i in range(len(chain)-3):
+            block = chain[i:i+4]
+            first,a,b,last = block
+            d = [decisions[r['id']] for r in block]
+            if not all(quality(r).get('query_only_reason')=='unresolved_single_box' for r in (a,b)):
+                continue
+            if (not d[0].get('person') or any(v.get('person')!=d[0]['person'] or v.get('status')!='accepted'
+                    or v.get('contested_by') or v.get('view_exclusion') for v in d)
+                    or any(v.get('role')!='anchor' or v.get('reason')!='measured_face_association' for v in (d[0],d[3]))
+                    or any(v.get('role')!='auxiliary' or v.get('reason')!='frozen_face_body_bank'
+                           or v.get('rival') is not None or v.get('runner',-1.)!=-1.
+                           or v.get('failed_checks') or v.get('track_blocker') for v in d[1:3])):
+                continue
+            shot = quality(first).get('view_shot')
+            if shot is None or any(quality(r).get('view_shot')!=shot for r in block):
+                continue
+            if any(y['cue'] in cuts or y['cue']!=x['cue']+1 or not 0<y['seconds']-x['seconds']<=2
+                   for x,y in zip(block,block[1:])):
+                continue
+            def safe(row):
+                pose = row.get('geometry') or {}
+                if isinstance(pose,str):
+                    pose = json.loads(pose)
+                ref = pose.get('pose_refinement') or {}
+                return (ref.get('mask_valid') and not ref.get('mask_conflict') and separated(ref)
+                        and not ref.get('foreign_prompt_hits') and
+                        (quality(row).get('foreground_probe') or {}).get('status') not in ('inconsistent','rival'))
+            if not all(safe(r) for r in (a,b)) or len(independent(block,settings))!=4:
+                continue
+            if len(strengths[i:i+3])!=3 or min(strengths[i:i+3])<floor:
+                continue
+            direct = [[scores.compare_query(r,[w])[0] for w in (first,last)] for r in (a,b)]
+            if min(map(min,direct))>=floor:
+                for r,values in zip((a,b),direct):
+                    result[r['id']] = dict(scores=values,endpoints=[first['id'],last['id']])
+    return result

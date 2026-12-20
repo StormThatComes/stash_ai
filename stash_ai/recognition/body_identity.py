@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v69-bank-conflict-review'
+LOCAL_POLICY_VERSION = 'body-local-v70-held-shot-claims'
 
 
 def defaults():
@@ -765,6 +765,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     arbitrate(rows, decisions, contact_checks, roots, graph, starts, frozen, settings)
     recheck(rows, decisions, contact_checks, roots, frozen, guard, settings,
             record.get('unlinked_faces', ()), head_error_limit(config), cuts=starts)
+    from . import episode_claims
+    episode_claims.contact_endpoints(graph,decisions,contact_checks,roots,settings,scores,set(starts))
     from .contact_attachment import attach as attach_contact
     attach_contact(rows, decisions, contact_checks, roots)
     if settings['anchor_min_person_pixels'] is not None:
@@ -789,6 +791,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
     from .vtt_bank_guard import review as guard_bank
     guard_bank(rows, decisions, frozen)
+    episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))
+    episode_claims.large_cores(rows,decisions,banks,scores,settings,graph,set(starts))
     return record,rows,decisions
 
 

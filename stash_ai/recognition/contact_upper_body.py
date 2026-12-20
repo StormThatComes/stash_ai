@@ -357,6 +357,23 @@ def measure(face, person, people, *, faces=(), mask_cache, head_error=FULL_LIMIT
         result['competing_face'] = rival
     region = contact_mask_path.ContactRegion(face.box, paths)
     peers = result['peers'] = peer_evidence(region, person, people, mask_cache, face, error, head_error)
+    if paths and shoulders and own_mask is not None and landmarks is not None and indices == [0,1,2]:
+        head_local = [points[i] for i in indices]
+        def connected(subject, mask, targets):
+            return contact_mask_path.connected_path(subject,mask,region,scale,head_local,targets,landmarks)['reason']=='confirmed'
+        if connected(person,own_mask[0],shoulders):
+            result['local_path'] = 'exclusive'
+            for peer in people:
+                if peer is person:
+                    continue
+                other = pose_points(peer)
+                targets = [other[k] for k in (5,6) if k in other]
+                mask = _mask(peer,mask_cache)
+                if mask is None or not targets:
+                    result['local_path'] = 'unmeasured_peer'
+                elif any(connected(peer,mask[0],[target]) for target in targets):
+                    result['local_path'] = 'competing_path'
+                    break
     if veto := peer_veto(peers):
         result['reason'] = veto
         return result

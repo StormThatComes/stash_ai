@@ -349,6 +349,20 @@ def decision(row, payload, expected, *, body):
         if isinstance(split := proof.get('track_split'), dict):
             result['track_split'] = dict(reason=code(split.get('reason')),
                 **numbers(split, ('tracks', 'supported', 'untracked', 'between')))
+        if proof.get('reason')=='ambiguous_or_insufficient_face_body_bank':
+            from .episode_claims import condition
+            result['bank_condition'] = condition(proof)
+        if isinstance(item := proof.get('outside_shot'),dict):
+            from .paired_body_banks import export as export_paired
+            result['outside_shot'] = dict(export_paired(item), **numbers(item,('confirmed','segment_size','other_collision_cues')))
+        if isinstance(item := proof.get('shot_stability'),dict):
+            result['shot_stability'] = numbers(item,('anchors','attachments','collisions','support','local','stable','mean','minimum'))
+        if proof.get('contact_endpoint'):
+            result['contact_endpoint'] = obs(proof['contact_endpoint'])
+        if isinstance(item := proof.get('contact_confirmation'),dict):
+            upper = item.get('same_frame',{}).get('upper_body',{})
+            if upper.get('local_path'):
+                result['contact_path'] = code(upper['local_path'])
         if isinstance(proof.get('paired_banks'), dict):
             from .paired_body_banks import export as export_paired
             result['paired_banks'] = export_paired(proof['paired_banks'])
@@ -466,6 +480,12 @@ def tally(counts, record):
     if record['kind']=='body':
         from .kim_retry_outcomes import stages
         kind.update('kim_retry.'+stage for stage in stages(record))
+        if decision.get('bank_condition'):
+            kind['bank_condition.'+decision['bank_condition']['reason']] += 1
+        if decision.get('outside_shot'):
+            kind['outside_shot.'+decision['outside_shot']['status']] += 1
+        if decision.get('claim_review')=='supported_separated_pair':
+            kind['supported_separated_pair'] += 1
     kind['observations'] += 1
     kind['memberships'] += int(record['member'] is not None)
     if record.get('contract_matches_current') is False:
