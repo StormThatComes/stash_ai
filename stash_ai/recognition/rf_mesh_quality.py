@@ -8,7 +8,7 @@ from .mask_cleanup import inside
 # Compose MHR70_TO_OPENPOSE with OPENPOSE_TO_COCO in the pinned Meta metadata.
 COCO = [0, 1, 2, 3, 4, 5, 6, 7, 8, 62, 41, 9, 10, 11, 12, 13, 14]
 SEGMENTS = ((5, 7), (7, 9), (6, 8), (8, 10), (11, 13), (13, 15), (12, 14), (14, 16))
-WEIGHTS = dict(joints=40, limbs=25, separation=20, parts=10, rf=5)
+WEIGHTS = dict(joints=40, limbs=25, separation=20, parts=10, rf=5, rgb=20)
 
 
 @dataclass
@@ -41,7 +41,7 @@ def joint_weights(valid, confidence):
     return weights
 
 
-def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=None, mask=None):
+def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=None, mask=None, reference=None):
     """Missing cues have no weight. Never use inferred points to complete a partial pose."""
     xy, valid = pose
     valid = valid & np.isfinite(xy).all(1)
@@ -72,6 +72,12 @@ def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=No
         separate = np.linalg.norm(other[:, None] - xy[valid], axis=-1).min(axis=1) > .05 * unit
         if separate.any():
             metrics['separation'] = 1. - float(inside(plane, other[separate] * factor).mean())
+    if reference is not None:
+        rgb, ok = reference
+        ok = ok & np.isfinite(joints).all(1)
+        if ok[5:].sum() >= 3:
+            delta = np.linalg.norm(joints[ok] - rgb[ok], axis=1) / unit
+            metrics['rgb'] = float(np.average(1 / (1 + (delta / .07)**2), weights=joint_weights(ok, None)[ok]))
     if parts is not None or mask is not None:
         import cv2
         for key, field in (('parts', parts), ('rf', mask)):

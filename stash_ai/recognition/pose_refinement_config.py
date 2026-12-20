@@ -67,6 +67,7 @@ RF_DEFAULTS = dict(
     rf_contact_mesh_mode='single',
     rf_contact_limb_width_check=False,
     rf_contact_mesh_keypoint_prompt=False,
+    rf_contact_mesh_rgb_verification=False,
     rf_contact_mesh_fov=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
@@ -181,6 +182,7 @@ def contract(settings, *, generic=False):
             active.pop('rf_contact_mesh_mask_conditioning', None)
             active.pop('rf_contact_mesh_pose_ranking', None)
             active.pop('rf_contact_mesh_keypoint_prompt', None)
+            active.pop('rf_contact_mesh_rgb_verification', None)
         if not active.get('rf_contact_mesh_mask_conditioning') or active.get('rf_contact_mesh_mode') == 'single':
             active.pop('rf_contact_mesh_mode', None)
         if active.get('rf_contact_mesh') and active.get('rf_contact_mesh_anny'):
@@ -198,7 +200,7 @@ def contract(settings, *, generic=False):
         if active.get('rf_contact_parts'):
             from .rf_contact_parts import REVISION
             active['rf_contact_parts_revision'] = REVISION
-        if active.get('rf_contact_rtmo'):
+        if active.get('rf_contact_rtmo') or active.get('rf_contact_mesh_rgb_verification'):
             from .rtmo_registry import SHA256 as rtmo_digest
             active['rf_contact_rtmo_weights'] = rtmo_digest
         if settings['rf_keypoint_check']:

@@ -33,6 +33,9 @@ def views(state):
     allowance = budget(state.image, state.settings)
     state.rtmo_views = []
     for angle in (0, 180, 90, 270):
+        if angle == 0 and hasattr(state, 'rtmo_rgb'):
+            state.rtmo_views.append(state.rtmo_rgb)
+            continue
         if allowance.remaining <= 2 or not allowance.admit('rf_contact_rtmo'):
             break
         state.rtmo_views.append(_predict(state, state.image, angle, (0, 0)))
