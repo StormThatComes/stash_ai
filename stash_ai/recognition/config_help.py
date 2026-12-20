@@ -135,6 +135,7 @@ HELP = {
     'pose.mask.rf_contact_limb_width_check': 'Inspect cross sections along measured arms and legs for persistent off-center widening. Triggers verification only. Works with a single visible limb segment.',
     'pose.mask.rf_contact_mesh_keypoint_prompt': 'Retry a displaced SAM 3D Body fit with up to two reliable limb joints per person. Keep the original unless the fit improves without losing other measured joints. Requires rf_contact_mesh with ANNY off.',
     'pose.mask.rf_contact_mesh_rgb_verification': 'Check SAM 3D joints against an unmasked RTMO-S view. Reuses a cached orientation or consumes one spare retry job. Skip ambiguous matches. Requires rf_contact_mesh with ANNY off.',
+    'pose.mask.rf_contact_mesh_joint_ranking': 'Evaluate mixed mesh pairs across all available variants. Penalize duplicate ownership of distinct measured joints. Requires rf_contact_mesh with ANNY off.',
     'pose.mask.rf_contact_mesh_fov': 'Estimate camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Requires rf_contact_mesh with ANNY off. Downloads about 152 MB on first use when permitted. Noncommercial weights.',
     'pose.mask.rf_limb_guard': 'Check both masks for limb segments captured by the other person. Try an independent rotated pair when enabled. Leave unresolved contact cases query-only.',
     'pose.mask.rf_rerank_candidates': 'Recheck available RF proposals after pose estimation. Prefer supported masks that exclude another head, torso or separate instance. Requires rf_mask_first.',

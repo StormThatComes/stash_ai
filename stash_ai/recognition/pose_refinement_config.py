@@ -68,6 +68,7 @@ RF_DEFAULTS = dict(
     rf_contact_limb_width_check=False,
     rf_contact_mesh_keypoint_prompt=False,
     rf_contact_mesh_rgb_verification=False,
+    rf_contact_mesh_joint_ranking=False,
     rf_contact_mesh_fov=False,
     rf_limb_guard=False,
     rf_detector_retry_score=0.0,
@@ -183,6 +184,7 @@ def contract(settings, *, generic=False):
             active.pop('rf_contact_mesh_pose_ranking', None)
             active.pop('rf_contact_mesh_keypoint_prompt', None)
             active.pop('rf_contact_mesh_rgb_verification', None)
+            active.pop('rf_contact_mesh_joint_ranking', None)
         if not active.get('rf_contact_mesh_mask_conditioning') or active.get('rf_contact_mesh_mode') == 'single':
             active.pop('rf_contact_mesh_mode', None)
         if active.get('rf_contact_mesh') and active.get('rf_contact_mesh_anny'):
