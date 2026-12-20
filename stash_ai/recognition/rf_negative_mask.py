@@ -312,6 +312,13 @@ class NegativeMask:
             points = self.xy[i, self.valid[i]] if protect_all else own
             if (inside(support, points) & ~inside(mask, points)).any():
                 failure = 'lost_own_keypoints'
+        if failure is None and self.settings.get('rf_contact_contour_edge_check'):
+            from .rf_contour_edges import support as edge_support
+            edge = edge_support(self.state.image, support, mask)
+            if edge:
+                report['seam'] = edge
+                if edge['conflict']:
+                    failure = 'misaligned_contour'
         if failure is None and self.settings.get('rf_contact_temporal'):
             from .rf_contact_temporal import lost
             if lost(record.get('rf_pose', {}), support, mask):

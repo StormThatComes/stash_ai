@@ -362,6 +362,9 @@ pose:
     rf_contact_parts_limb_check: false
     # Use Sapiens2 upper arms, forearms, thighs and calves to check mesh alignment and find additional
     # limb prompts. Requires rf_contact_parts. Only existing foreground can be removed.
+    rf_contact_contour_edge_check: false
+    # Compare proposed Negative Mask seams with local RGB edges. Reject clear misalignment and break
+    # close candidate ties. Flat or very short boundaries abstain.
     rf_contact_mesh_fov: false
     # Estimate camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Requires
     # rf_contact_mesh with ANNY off. Downloads about 152 MB on first use when permitted. Noncommercial weights.

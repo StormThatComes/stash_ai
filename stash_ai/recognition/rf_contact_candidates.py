@@ -153,7 +153,9 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
 
     def rank(item):
         (_, assessment), report = item
-        return (-int(inside(assessment[1], prompts).sum()), report['scores'][0], -report['removed_fraction'])
+        alignment = report.get('seam', {}).get('alignment', .5)
+        quality = report['scores'][0] + .05 * (alignment - .5)
+        return (-int(inside(assessment[1], prompts).sum()), quality, -report['removed_fraction'])
 
     revised, selected = max(accepted, key=rank)
     for candidate, report in accepted:
