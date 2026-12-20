@@ -30,7 +30,11 @@ class TrialScore:
         # Fully solved candidates prioritize collateral, then assignments, then
         # tighter thresholds. Partial candidates compare their goal quality first.
         if solved:
-            priorities = collateral + assignments + threshold_preference
+            continuity_score = ()
+            if status.get('goal_policy',{}).get('name')=='identity':
+                from .merge_goal_identity import continuity
+                continuity_score = continuity(status)
+            priorities = collateral + assignments + continuity_score + threshold_preference
             winner_quality = (True, *priorities, *goal_quality)
         else:
             winner_quality = _PARTIAL_PREFIX + evidence

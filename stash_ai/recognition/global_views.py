@@ -189,8 +189,8 @@ def cohort_evidence(db, left, right, config, *, cooccurs=None):
     grouping,settings=config.data['clustering'],config.data['recognition']
     threshold=max(settings['match_threshold'],grouping['view_match_threshold'])
     score=float(np.dot(left.group.samples[0],right.group.samples[0]))
-    from .run_cache import cross_scores
-    low,mean=cross_scores(left.examples,right.examples)
+    from .view_pair_cache import score as numeric_pair
+    low,mean=numeric_pair(left,right,config)
     strict=left.authority==right.authority=='strict_core'
     if strict:
         score=mean # Normalized centroids only shortlist; original vectors decide.
@@ -389,8 +389,11 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
                 continue
             if preview is not None:
                 from .view_group_preview import evaluate
-                for item in evaluate(people, edges, threshold, decision):
+                review = {}
+                for item in evaluate(people, edges, threshold, decision,audit=review):
                     preview(item)
+                if hasattr(preview,'searches'):
+                    preview.searches.append(review)
             candidates=set(edges.proposals(people, min(settings['match_threshold'],threshold), margin))
             # Retain bounded reciprocal-pair fallback when the graph budget fills.
             for person in sorted(people):
@@ -412,6 +415,9 @@ def consolidation_plan(db,views,config,*,neighbours=None,mixed=False,cooccurs=No
                 blocked['parent_component']=tuple(sorted(people))
                 blocked['blocker']='incomplete_strong_component'
                 result.append(blocked)
+    from .view_pair_cache import record as record_plan
+    if subcomponents:
+        record_plan(result,edges)
     return tuple(result)
 
 

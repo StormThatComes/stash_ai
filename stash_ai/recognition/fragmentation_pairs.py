@@ -125,6 +125,8 @@ class Comparisons:
                              execution_checks=self.check_plan(p['people']),
                              overlap_or_subset=p['outcome']=='merge' and p['people'] not in allowed)
                         for p in plans[:128]]))
+                from .view_review_details import coverage
+                self.subgroups[-1]['coverage'] = coverage(len(plans),128,available=available)
             plans = global_views.consolidation_plan(db, bank, _planner_config(config, name),
                         focus=focus, subcomponents=name != 'strict_core', trace=record, review_rivals=True) if enabled else ()
             self.register(name, plans)
