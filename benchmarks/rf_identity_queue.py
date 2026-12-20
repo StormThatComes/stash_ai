@@ -8,7 +8,7 @@ import sys
 import time
 from zipfile import ZipFile
 
-from .fixed_controls import samples
+from .fixed_controls import location, samples
 
 
 def queue(path, per_scene=4):
@@ -16,6 +16,9 @@ def queue(path, per_scene=4):
         raise ValueError('Specify a positive per-scene cue limit.')
     events, stats = {}, defaultdict(Counter)
     with ZipFile(path) as archive:
+        goals = json.loads(archive.read('goals.json')) if 'goals.json' in archive.namelist() else {}
+        disputes = {oid for label in goals.get('observation_exclusions',())
+                    for oid in label.get('physical_sample',())}
         for r in samples(archive):
             if r['kind']!='body':
                 continue
@@ -30,13 +33,18 @@ def queue(path, per_scene=4):
             counts['additional_calls']+=(q.get('foreground_probe') or {}).get('extra_calls',0)
             counts['alternate_requested']+=int(bool(info.get('alternate_requested')))
             counts['auxiliary']+=int(d.get('reason')=='separated_masked_attachment')
-            if not signal and q.get('query_only_reason')!='unresolved_single_box' and d.get('reason') not in (
+            disputed = r.get('id') in disputes or r.get('face') in disputes
+            if not disputed and not signal and q.get('query_only_reason')!='unresolved_single_box' and d.get('reason') not in (
                     'body_copresence_conflict','unconfirmed_contact_face','conflicting_body_inputs',
                     'body_owner_unconfirmed','joint_body_claim','ambiguous_or_insufficient_face_body_bank'):
                 continue
             key = r['scene'], r['cue']
             item = events.setdefault(key,dict(scene=key[0],cue=key[1],priority=0,reasons=Counter(),owners=[]))
             item['reasons'][signal or d.get('reason') or 'unknown']+=1
+            if disputed:
+                # Selection for a manual measurement only. Labels never enter
+                # detection, mask ranking, bank scoring or assignment.
+                item['reviewed_dispute'] = True
             m = d.get('measurements') or {}
             item['priority']+=1+min(8,m.get('independent_support') or d.get('witness_count') or 0)
             if (d.get('outside_shot') or {}).get('other_collision_cues')==0:
@@ -46,8 +54,43 @@ def queue(path, per_scene=4):
     groups = defaultdict(list)
     for row in events.values():
         groups[row['scene']].append(row)
-    result = [r for s in sorted(groups) for r in sorted(groups[s],key=lambda r:(-r['priority'],r['cue']))[:per_scene]]
+    def order(item):
+        important = item.get('reviewed_dispute') or item['reasons']['joint_body_claim']>=2
+        return not important,-item['priority'],item['cue']
+    result = [r for s in sorted(groups) for r in sorted(groups[s],key=order)[:per_scene]]
     return dict(candidates=len(events),queued=len(result),by_people=dict(stats),cues=result)
+
+
+def compare_owners(result, before, after):
+    def index(path):
+        wanted = {(r['scene'],r['cue']) for r in result['cues']}
+        records = defaultdict(lambda:defaultdict(list))
+        with ZipFile(path) as archive:
+            for r in samples(archive):
+                key = (r['scene'],r['cue'])
+                if key in wanted and r['kind']=='body':
+                    records[key][location(r)].append((r['quality'].get('kim'),r.get('member'),
+                                                       (r.get('decision') or {}).get('reason')))
+        return records
+    left,right = index(before),index(after)
+    for cue in result['cues']:
+        key = cue['scene'],cue['cue']
+        outcomes = Counter()
+        for loc in left[key].keys()|right[key].keys():
+            a,b = left[key][loc],right[key][loc]
+            if not a or not b:
+                outcomes['missing' if not b else 'new']+=1
+            elif not loc or len(a)!=1 or len(b)!=1:
+                outcomes['ambiguous']+=1
+            elif a[0][0]!=b[0][0]:
+                outcomes['measurement_changed']+=1
+            elif a[0][1] is None or b[0][1] is None:
+                outcomes['lost' if a[0][1] else 'new_assignment' if b[0][1] else 'unassigned']+=1
+            else:
+                outcomes['same_id' if a[0][1]==b[0][1] else 'id_changed']+=1
+        cue['identity_replay'] = dict(changes=outcomes,
+            conflicts=[sum(r[2]=='body_copresence_conflict' for values in bank[key].values() for r in values)
+                       for bank in (left,right)])
 
 
 def variants(config, factors):
@@ -59,7 +102,11 @@ def variants(config, factors):
                 yield f'area_{int(area)}_pair_{int(pair)}',apply_edits(config,{'pose.mask.'+k:v for k,v in edits.items()},
                                                                      detection_preview=True)[0]
     else:
-        edits = dict(rf_contact_mesh=True,rf_contact_mesh_anny=False,rf_contact_mesh_pose_ranking=True,
+        mask = config.data['sapiensid']['pose']['refinement']
+        if not (mask['enabled'] and mask.get('rf_mask_first')):
+            raise ValueError('Use an enabled RF mask-first configuration for SAM 3D Body review.')
+        edits = dict(rf_contact_recovery=True,rf_contact_rank=True,
+                     rf_contact_mesh=True,rf_contact_mesh_anny=False,rf_contact_mesh_pose_ranking=True,
                      rf_contact_mesh_mask_conditioning=True,rf_contact_mesh_mode='dual',
                      rf_contact_mesh_rgb_verification=True)
         for fov in (False,True):
@@ -119,9 +166,12 @@ if __name__=='__main__':
     parser.add_argument('archive')
     parser.add_argument('--per-scene',type=int,default=4)
     parser.add_argument('--detect',metavar='YAML')
+    parser.add_argument('--after',metavar='ZIP',help='Compare owner IDs from an independent recognition export')
     parser.add_argument('--risk-factors',action='store_true')
     args=parser.parse_args()
     result=queue(args.archive,args.per_scene)
+    if args.after:
+        compare_owners(result,args.archive,args.after)
     if args.detect:
         from stash_ai.recognition.config import load
         detect(result,load(args.detect,detection_preview=True),args.risk_factors)

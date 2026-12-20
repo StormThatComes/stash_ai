@@ -1386,3 +1386,8 @@ not produce a fit. Add `--risk-factors` for the four area and torso combinations
 CUDA intervals include waiting on the stream. Face associations are local
 indices. Validate any change in identity on a separate recognition replay.
 Mask agreement alone provides no independent identity vote.
+
+Use `--after second.zip` to compare retained owner IDs and physical
+conflicts after a separate run. Changed IDs describe churn, not corrected
+ownership. The queue prioritises explicit disputes and simultaneous joint
+claims. Their labels do not affect the detector or reference bank.
