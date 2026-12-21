@@ -81,11 +81,21 @@ def assess_set(evidence, observations, predicted, destinations):
     scene_support, shared, raw_shared = {}, Counter(), Counter()
     squared, raw_squared = Counter(), Counter()
     within, raw_within = [], []
+    preceding = Counter()
+    seen = possible = kept = 0
     for scene, frozen in evidence['scenes'].items():
         counts, _ = votes(frozen['membership_units'], observations, predicted)
         scene_support[scene] = {d: n for d, n in counts.items() if d in destinations}
         scores, _ = votes(frozen['scoring_units'], observations, predicted)
         total_scores = len(frozen['scoring_units'])
+        # Frozen missing units stay in the denominator. Accumulate each
+        # cross-scene pair once without constructing a Cartesian product.
+        possible += seen*total_scores
+        seen += total_scores
+        for dest,n in scores.items():
+            if dest in destinations:
+                kept += preceding[dest]*n
+                preceding[dest] += n
         raw_within.append(sum(n*(n-1) for n in scores.values())/(total_scores*(total_scores-1))
                           if total_scores > 1 else float(bool(scores)))
         within.append(sum(n*(n-1) for d, n in scores.items() if d in destinations)/(total_scores*(total_scores-1))
@@ -135,6 +145,8 @@ def assess_set(evidence, observations, predicted, destinations):
                 set_core_destinations=dict(core), set_core_retention=sum(core.values())/total if total else 0.,
                 set_shared_coverage=max(shared.values(), default=0.)/scenes if scenes else 0.,
                 set_pair_fraction=pairs(shared, squared, within),
+                cross_scene_pairs=possible,cross_scene_retained=kept,
+                cross_scene_continuity=kept/possible if possible else None,
                 # The exploratory frontier deliberately keeps overmerges for
                 # later repair. These raw scores never select the winner.
                 raw_set_pair_fraction=pairs(raw_shared, raw_squared, raw_within),

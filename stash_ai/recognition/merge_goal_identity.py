@@ -6,7 +6,7 @@ receives these goals; only the offline evaluator and proposal diagnostics do.
 from collections import Counter, defaultdict
 from math import floor
 
-POLICY = dict(name='identity', version=4, preservation='set_scene_coverage', core_outlier_fraction=.2,
+POLICY = dict(name='identity', version=5, preservation='set_scene_coverage', core_outlier_fraction=.2,
               minimum_core_outlier_allowance=1, minimum_core_support=2,
               soft_loss_fraction=.2, minimum_soft_loss_allowance=3,
               protected_scene_support=2)
@@ -123,6 +123,16 @@ def apply(goals, status, observations, predicted):
     for source, group in zip(goals['groups'], status['groups']):
         destinations = set_destinations(group['index'], raw_owners, owners)
         group.update(assess_set(source['identity_evidence'], observations, predicted, destinations))
+        cue_owners = defaultdict(set)
+        missing = 0
+        for member in source['members']:
+            for row in member['observations']:
+                target = predicted.get(row['id'])
+                if target is None:
+                    missing += 1
+                elif row.get('cue') is not None:
+                    cue_owners[row['scene'],row['cue']].add(target)
+        group.update(divided_cues=sum(len(ids)>1 for ids in cue_owners.values()),unassigned_samples=missing)
     conflicts = []
     raw_groups = {g['index']: g for g in status['groups']}
     for destination, sets in sorted(owners.items()):
@@ -140,6 +150,16 @@ def apply(goals, status, observations, predicted):
     return status
 
 
+def continuity(status):
+    groups = status['groups']
+    if not status['admissible'] or not status['disjoint']:
+        return (0,0,0.,0.)
+    values = [g['cross_scene_continuity'] for g in groups if g.get('cross_scene_continuity') is not None]
+    return (-sum(g.get('divided_cues',0) for g in groups),
+            -sum(g.get('unassigned_samples',0) for g in groups),
+            min(values,default=0.),sum(values)/len(values) if values else 0.)
+
+
 def objective(status):
     groups = status['groups']
     def worst(key): return min(g[key] for g in groups)
@@ -150,7 +170,7 @@ def objective(status):
             worst('set_shared_coverage'), mean('set_shared_coverage'),
             worst('set_pair_fraction'), mean('set_pair_fraction'),
             -mean('soft_loss_fraction'), -sum(g['soft_budget_excess'] for g in groups),
-            mean('set_core_retention'))
+            mean('set_core_retention')) + continuity(status)
 
 
 def unmet(status):

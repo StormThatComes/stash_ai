@@ -394,6 +394,9 @@ def decision(row, payload, expected, *, body):
         result['prior_attempts'] = [comparison(a) for a in proof.get('previous_attempts', ())]
     else:
         if isinstance(payload.get('final_view_review'), list):
+            limits = payload.get('final_view_coverage') or {}
+            result['final_view_coverage'] = dict(status=code(limits.get('status')) or 'legacy_unknown',
+                **numbers(limits,('version','total','shown','omitted')))
             result['final_view_review'] = [dict(reason=code(r.get('reason')),
                 component=key('v', r.get('component')), mapped=person(r.get('mapped')),
                 current=person(r.get('current')), **frozen_review(r), **numbers(r, ('size', 'simulated')))
