@@ -85,6 +85,10 @@ class GoalBuilder:
                    command=partial(self.shared_cues, previous=True)).pack(side='left')
         ttk.Button(plan_actions,text='Shared cues & ownership…',command=self.shared_cues).pack(side='left')
         ttk.Button(plan_actions, text='Remove selected item', command=lambda: self.edit(self.remove)).pack(side='left')
+        validation = ttk.Frame(right)
+        validation.pack(fill='x')
+        ttk.Button(validation,text='Review negative controls…',command=self.controls).pack(side='left')
+        ttk.Button(validation,text='Replay group without each stage…',command=self.ablate).pack(side='left')
         bottom = ttk.Frame(window, padding=5)
         bottom.pack(fill='x')
         self.preview = tk.Text(bottom, height=3, width=70, wrap='word', state='disabled')
@@ -190,6 +194,26 @@ class GoalBuilder:
         if isinstance(group, str):
             raise ValueError('Select the destination merge group.')
         return group
+
+    def controls(self):
+        from .builder_holdout import queue, show
+        self.gallery.zoom_worker.request(partial(queue,self.catalogue,deepcopy(self.plan.groups)),
+                                         partial(show,self), self.gallery.failed)
+
+    def ablate(self):
+        from .group_interventions import run
+        import json
+        try:
+            group = deepcopy(self.group())
+        except ValueError as error:
+            self.message.set(str(error))
+            return
+        path = filedialog.asksaveasfilename(parent=self.window,defaultextension='.json')
+        if path:
+            def saved(result):
+                Path(path).write_text(json.dumps(result,indent=2),encoding='utf8')
+                self.message.set('Saved four private rebuilds to '+path)
+            self.gallery.zoom_worker.request(partial(run,self.catalogue,group),saved,self.gallery.failed)
 
     def shared_cues(self, *, previous=False):
         from .builder_collisions import show

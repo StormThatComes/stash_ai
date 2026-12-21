@@ -20,7 +20,7 @@ def read(path):
             group = groups.get(member)
             address = location(row)
             item = dict(group=group,member=member,id=row['id'],kind=row['kind'],scene=row['scene'],
-                        cue=row['cue'],excluded=row['id'] in excluded,kim=row['quality'].get('kim'))
+                        cue=row['cue'],strict=row.get('strict_authority'),excluded=row['id'] in excluded,kim=row['quality'].get('kim'))
             if address:
                 counts[address] += 1
                 rows[address] = item
@@ -30,7 +30,7 @@ def read(path):
     return groups,rows,counts,occupied
 
 
-def compare(before,after):
+def compare(before,after,holdout=None):
     _,old,counts,previous=read(before)
     groups,new,totals,occupied=read(after)
     matches=[]
@@ -75,6 +75,22 @@ def compare(before,after):
             if reasons:
                 review.append(dict(scene=row['scene'],cue=row['cue'],observation=row['id'],
                     group=row['group'],excluded=row['excluded'],reasons=sorted(reasons)))
+    from .review_holdout import coverage, exclusions, split_gate
+    metrics['coverage'] = dict(before=coverage(old,counts,new,totals), after=coverage(new,totals,old,counts))
+    metrics['exclusions'] = exclusions(before,after)
+    extra = []
+    if holdout:
+        with open(holdout, encoding='utf8') as stream:
+            manifest = json.load(stream)
+            extra = [[(tuple(loc),kim,count) for loc,kim,count in pair] for pair in manifest['pairs']]
+        held = set(manifest['excluded_members'])
+        excluded_groups = {a['group'] for a,b in matches if a['member'] in held or b['member'] in held}
+        if not excluded_groups:
+            raise ValueError('Holdout owners could not be resolved. Recreate controls on this catalogue.')
+        metrics['tuning'] = audit([pair for pair in matches if pair[0]['group'] not in excluded_groups],
+                                  {}, {}, defaultdict(set))['continuity']
+        metrics['held_groups'] = sorted(excluded_groups)
+    metrics['split_gate'] = split_gate(before,after,extra)
     return dict(matched=len(matches),before_excess=sum(len(v)-1 for v in old_ids.values()),
                 after_excess=sum(len(v)-1 for v in new_ids.values()),groups=len(old_ids),
                 warnings=review, redirected_probes=dict(translated), **metrics)
@@ -84,5 +100,9 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('before')
     parser.add_argument('after')
+    parser.add_argument('--holdout')
     args=parser.parse_args()
-    print(json.dumps(compare(args.before,args.after),indent=2))
+    result = compare(args.before,args.after,args.holdout)
+    print(json.dumps(result,indent=2))
+    if args.holdout and not result['split_gate']['passed']:
+        raise SystemExit(2)

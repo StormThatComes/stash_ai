@@ -172,9 +172,12 @@ def rebuild(database,selected,config,ordinary,results):
         if births and allow('hybrid_query'):
             with file_stage('Hybrid recover births', boundary=True):
                 recover(database,selected,config,births=births)
+        from .replay_intervention import checkpoint
+        checkpoint('before_hybrid',db)
         if allow('hybrid_merge'):
             with file_stage('Hybrid merge', boundary=True):
                 apply(database,selected,config,compact=True)
+        checkpoint('after_hybrid',db)
         if allow('hybrid_query'):
             with file_stage('Hybrid recover remaining', boundary=True):
                 recover(database,selected,config)

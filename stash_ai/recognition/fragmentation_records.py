@@ -456,6 +456,7 @@ class Records:
     @staticmethod
     def record(row, quality, admission, recorded, kind, **extra):
         return dict(id=obs(row['id']), kind=kind, cue=row['cue'], seconds=row['seconds'],
+                    view_shot=quality.get('view_shot') if type(quality.get('view_shot')) is int else None,
                     member=person(row['person']), rejection=code(row['rejected']),
                     quality=quality_record(quality), gates=gates(admission), decision=recorded, **extra)
 
