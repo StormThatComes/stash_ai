@@ -87,7 +87,7 @@ def retry(workflow, image, bounds, original):
             original[3][0]['retry_budget'] = dict(remaining=allowance.remaining,
                                                    used=dict(allowance.used), skipped=dict(allowance.skipped))
         return original
-    if workflow.settings.get('rf_single_box_risk'):
+    if (workflow.settings.get('rf_single_box_risk') or workflow.settings.get('rf_partial_pair_torso')):
         from .rf_pose_risk import check_recovered
         check_recovered(row[3])
     report['result'] = 'recovered'

@@ -40,7 +40,7 @@ _GROUPS = (
      'rf_sam_fallback rf_sam_score rf_temporal_limbs rf_max_instances rf_rerank_candidates '
      'rf_seg_rotation_retry '
      'rf_recover_pair '
-     'rf_single_box_risk '
+     'rf_single_box_risk rf_unsupported_area rf_partial_pair_torso rf_separated_probe '
      'rf_detector_retry_score '
      'rf_contact_recovery '
      'rf_contact_profile '

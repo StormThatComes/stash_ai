@@ -92,7 +92,10 @@ MEASUREMENTS = (*BODY_MEASUREMENTS, 'ranking_score', 'minimum_query_support', 'b
 
 def quality_record(quality):
     result = numbers(quality, QUALITY)
-    for field in ('embedding_foreground', 'embedding_mask_reason'):
+    if isinstance(item := quality.get('single_box_review'),dict):
+        result['single_box_review'] = dict(signal=code(item.get('signal')),encoder=code(item.get('encoder')),
+            **numbers(item,('separated','mask_valid','unsupported_fraction','alternate_requested')))
+    for field in ('embedding_foreground', 'embedding_mask_reason', 'merged_pose_risk','query_only_reason'):
         if value := code(quality.get(field)):
             result[field] = value
     if isinstance(quality.get('collection_failures'), list):
@@ -343,6 +346,9 @@ def decision(row, payload, expected, *, body):
         if type(size) is int:
             result.update(reference_count=size, examples_shown=len(result['witnesses']),
                           witnesses_truncated=size > len(result['witnesses']) or result['witnesses_truncated'])
+        if isinstance(item := proof.get('separated_probe'),dict):
+            result['separated_probe'] = dict(status=code(item.get('status')),
+                **numbers(item,('score','margin','support','minimum','confirmed')))
         if isinstance(review := proof.get('core_review'), dict):
             result['core_review'] = dict(reason=code(review.get('reason')),
                 **numbers(review, ('reference_count', 'score', 'minimum', 'threshold', 'cohesion_threshold')))

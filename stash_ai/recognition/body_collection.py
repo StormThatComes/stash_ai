@@ -342,7 +342,13 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         value=model.person_geometry(image,person,usable_face) if reason is None else None
         if value is not None and refinement.get('encoder_mask'):
             value = (*value, refinement['encoder_mask'])
-        if (probe := settings.get('foreground_probe','off'))!='off':
+        probe = settings.get('foreground_probe','off')
+        if config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe'):
+            from .separated_probe import request
+            if probe!='enforce' and request(measured, refinement, face_accepted):
+                metadata['_separated_probe'] = True
+                probe = 'audit'
+        if probe!='off':
             from .body_probe import prepare
             prepare(probe, model, image, value, person, people, masks, metadata, resize,
                     queue=getattr(pipeline,'queue_probe',None))

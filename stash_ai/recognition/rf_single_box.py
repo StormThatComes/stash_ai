@@ -51,7 +51,7 @@ def signals(state, box):
 def retry(state, prediction):
     from .rf_workflow import extract
     rerank = state.settings.get('rf_rerank_candidates')
-    risk = state.settings.get('rf_single_box_risk')
+    risk = (state.settings.get('rf_single_box_risk') or state.settings.get('rf_unsupported_area'))
     if len(state.bounds)!=1 or 0 not in state.active or not (state.settings['rf_local_retry'] or rerank or risk):
         return
     kind,heads = signals(state,state.bounds[0])
@@ -127,6 +127,14 @@ def separated(refinement):
 
 def protect(refinement, quality):
     trace = refinement.get('rf_pose',{})
+    if trace.get('merged_signal') or 'unsupported_fraction' in trace:
+        valid = bool(refinement.get('mask_valid'))
+        split = bool(separated(refinement))
+        cause = ('unverified_separation' if not split else 'invalid_mask' if not valid else
+                 'mask_conflict' if refinement.get('mask_conflict') else
+                 'full_input' if not refinement.get('encoder_mask') else 'masked')
+        quality['single_box_review'] = dict(signal=trace.get('merged_signal'),separated=split,
+            mask_valid=valid,encoder=cause,unsupported_fraction=trace.get('unsupported_fraction'))
     if refinement.get('rf_limb_check', {}).get('result') == 'unresolved':
         quality.update(query_only=True, query_only_reason='rf_limb_conflict')
         return

@@ -126,7 +126,7 @@ def recover(workflow, image, bounds, original):
         report['result'] = 'unconfirmed'
         return retain()
     pipeline_count('rf_pair_recovered')
-    if settings.get('rf_single_box_risk'):
+    if (settings.get('rf_single_box_risk') or settings.get('rf_partial_pair_torso')):
         from .rf_pose_risk import check_recovered
         check_recovered(row[3])
     report['result'] = 'recovered'
