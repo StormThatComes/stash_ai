@@ -128,6 +128,9 @@ def attach(rows, decisions, checks, roots):
             occupied.add((*frame, d['person']))
         elif d['reason'] == 'unconfirmed_contact_face' and key in checks:
             evaluation = checks[key]['attachment_review'] = assessment(checks[key])
+            upper = checks[key].get('same_frame',{}).get('upper_body',{})
+            if upper.get('local_path')=='competing_path':
+                evaluation.update(eligible=False,reason='competing_head_shoulder_path')
             if evaluation['eligible'] and checks[key].get('competing_body') is not None:
                 evaluation.update(eligible=False, reason='disputed_body_claim')
             if evaluation['eligible']:

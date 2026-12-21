@@ -162,6 +162,10 @@ def recover(database,selected,config):
                     len(refs)<=prior.get('independent_support',0)):
                 continue
             runner,rival = max(((item[5],item[2]) for item in ranking if item[2]!=person), default=(-1., None))
+            if prior['reason']=='ambiguous_or_insufficient_face_body_bank':
+                from .episode_claims import improved
+                if not improved(prior,mean,minimum,len(refs),runner):
+                    continue
             recovering = lost_veto(prior, decisions)
             if recovering and (root(prior['query_owner']) != person or not stable(
                     row, witnesses, scores, settings, decisions, runner)):
