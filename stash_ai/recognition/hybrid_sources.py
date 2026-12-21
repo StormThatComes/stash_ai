@@ -94,6 +94,15 @@ def resolve(db, identifier, owner, scope, namespace, expected, admission, *, dia
     # Diagnostics may explain the mismatch but cannot authorize a substitute.
     if diagnostic is not None:
         diagnostic.update(_source(db, row['id'], owner, row['person']))
+        diagnostic['strict'] = bool(row['authority'])
+        if row['person'] and row['person'] != owner:
+            from .final_body_pass import checked_root
+            try:
+                current = checked_root(db,row['person'],scope,namespace)
+                original = checked_root(db,owner,scope,namespace)
+                diagnostic['verified_alias'] = bool(current and current == original)
+            except ValueError:
+                diagnostic['verified_alias'] = False
     mismatch = diagnostic['owner_relation'] if diagnostic else 'different_owner'
     failure = (mismatch if row['person'] != owner else
                'face_rejected' if row['rejected'] is not None else
@@ -244,7 +253,16 @@ def review(db, config, scope, namespace, result, focus):
                                                         expected, diagnostic=details)
                     if details:
                         record['active_candidate'] = details
-                gaps[obs(i)] = dict(record, owner=person(owner))
+                active = record.get('active_candidate', {})
+                if active.get('verified_alias'):
+                    state = 'verified_alias_veto_only'
+                elif active.get('owner_relation') in ('historical_alias','alias_cycle','different_owner'):
+                    state = 'owner_changed_or_unverified'
+                elif active.get('strict') is False:
+                    state = 'lost_strict'
+                else:
+                    state = record.get('replacement',record['reason'])
+                gaps[obs(i)] = dict(record, owner=person(owner), provenance=state, positive_support=False)
                 if record['scene'] is not None:
                     scenes.add(record['scene'])
         if not {'unsupported_body_mode','incomplete_body_mode_coverage'}.intersection(p['blockers']):

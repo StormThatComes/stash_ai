@@ -805,7 +805,9 @@ def rebuild(database,selected,config,result):
             with db:
                 if not db.in_transaction:
                     db.execute('BEGIN')
-                reconcile(database,selected,config)
+                from .final_view_shadow import transaction as shadow_transaction
+                with shadow_transaction(db,selected,config):
+                    reconcile(database,selected,config)
                 recover(database,selected,config)
                 from .merged_contacts import recheck as recheck_contacts
                 recheck_contacts(db, selected, config)
@@ -870,7 +872,9 @@ def rebuild(database,selected,config,result):
                 enqueue(db,scan['scope'],scan['namespace'],item,config,scan['scene'] in changed,'body_scene_rebuild')
             if plans:
                 from .body_global import reconcile
-                reconcile(database,selected,config)
+                from .final_view_shadow import transaction as shadow_transaction
+                with shadow_transaction(db,selected,config):
+                    reconcile(database,selected,config)
                 from .body_recovery import recover
                 recover(database,selected,config)
                 from .merged_contacts import recheck as recheck_contacts
