@@ -49,7 +49,7 @@ def shared_cpu_sessions():
 
 
 @pipeline_stage('onnx_session_create')
-def session(config, model, *, runtime_info=None, cpu_fallback=True, cpu_threads=1):
+def session(config, model, *, runtime_info=None, cpu_fallback=True, cpu_threads=1, quiet_cuda_warnings=False):
     if type(cpu_threads) is not int or not 1<=cpu_threads<=16:
         raise ValueError('Recognition CPU session threads must be between one and sixteen.')
     ort, providers = runtime_info or runtime(config)
@@ -64,20 +64,26 @@ def session(config, model, *, runtime_info=None, cpu_fallback=True, cpu_threads=
             from .profiling import pipeline_count
             pipeline_count('onnx_session_reused')
             return cached,'cpu'
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = cpu_threads
-    options.inter_op_num_threads = 1
-    if config.data['models']['device'] == 'cuda' and not cpu_fallback:
-        # Expression models contain CUDA-supported float operators. Refuse a
-        # partially CPU-assigned graph as well as a CPU-only provider fallback.
-        options.add_session_config_entry('session.disable_cpu_ep_fallback', '1')
-        providers = [item for item in providers if item != 'CPUExecutionProvider']
+
+    def create(selected):
+        # A CPU retry must not inherit CUDA-specific diagnostics or options.
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = cpu_threads
+        options.inter_op_num_threads = 1
+        if quiet_cuda_warnings and 'CUDAExecutionProvider' in selected:
+            options.log_severity_level = 3  # Native errors and fatal diagnostics remain visible.
+        if config.data['models']['device'] == 'cuda' and not cpu_fallback:
+            # Expression models require a fully CUDA-assigned graph.
+            options.add_session_config_entry('session.disable_cpu_ep_fallback', '1')
+            selected = [item for item in selected if item != 'CPUExecutionProvider']
+        return ort.InferenceSession(model, sess_options=options, providers=selected)
+
     try:
-        result = ort.InferenceSession(model, sess_options=options, providers=providers)
+        result = create(providers)
     except Exception:
         if config.data['models']['device'] != 'auto' or 'CUDAExecutionProvider' not in providers:
             raise
-        result = ort.InferenceSession(model, sess_options=options, providers=['CPUExecutionProvider'])
+        result = create(['CPUExecutionProvider'])
     active = result.get_providers()
     device = 'cuda' if active and active[0] == 'CUDAExecutionProvider' else 'cpu'
     if config.data['models']['device'] == 'cuda' and device != 'cuda':

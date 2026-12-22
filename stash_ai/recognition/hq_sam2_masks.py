@@ -9,7 +9,7 @@ def load(config, device):
     from .sapiensid_downloads import install
     from .sapiensid_loading import checked_bytes
     from .sapiensid_inference import load_verified_weights
-    from .sam_pose2seg import source_imports, Segmenter
+    from .sam_pose2seg import sam2_source, source_imports, Segmenter
     try:
         from hydra.utils import instantiate
         from omegaconf import OmegaConf
@@ -22,7 +22,8 @@ def load(config, device):
         if not path.exists():
             _require_download(config, path)
             install(registry.SOURCE_URL + name, path, spec['size'], spec['sha256'])
-        sources[name] = checked_bytes(path, spec['sha256'], limit=spec['size'])
+        raw = checked_bytes(path, spec['sha256'], limit=spec['size'])
+        sources[name] = sam2_source(name, raw)
     path = checkpoint(config, 'hq_sam2_large', registry.SOURCE_REVISION, registry.NAME,
                       registry.URL, registry.SIZE, registry.SHA256)
     # Rename only after verification; never shadow an installed sam2 package or

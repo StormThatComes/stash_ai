@@ -6,6 +6,7 @@ from . import rtmo_registry as registry
 
 
 def load(config):
+    from stash_ai.runtime.console import current_report
     from .sapiensid_loading import local_path,checked_bytes
     from .sapiensid_assets import _require_download
     from .sapiensid_downloads import install
@@ -16,7 +17,10 @@ def load(config):
     if not path.exists():
         _require_download(config,path)
         install(registry.URL,path,registry.SIZE,registry.SHA256,byte_range=registry.BYTE_RANGE,archive_size=registry.ARCHIVE_SIZE)
-    runtime,device=session(config,checked_bytes(path,registry.SHA256,limit=registry.SIZE))
+    # The pinned torch_jit graph can require CPU/GPU copies. ORT's native
+    # logger only offers severity filtering, so limit it to this CUDA session.
+    blob = checked_bytes(path, registry.SHA256, limit=registry.SIZE)
+    runtime, device = session(config, blob, quiet_cuda_warnings=not getattr(current_report(), 'verbose', False))
     return RTMO(runtime,device,settings)
 
 

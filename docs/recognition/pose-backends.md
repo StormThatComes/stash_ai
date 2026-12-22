@@ -1173,6 +1173,25 @@ coordinates. History capture uses the normal preview memory limit.
   mesh fitting skips these downloads. Fitted surfaces only supply supporting
   evidence. They never add hidden pixels.
 
+#### Model startup diagnostics
+
+Use `recognition run --progress-style verbose` with your usual scene selection
+to see the following diagnostics.
+
+- RTMO-S uses the ONNX graph named `torch_jit`, including for optional RF
+  contact checks. ONNX Runtime can insert copies between CPU and CUDA nodes.
+  Their count alone does not measure the cost. The Python API filters native
+  logs by severity, so normal output shows only errors and fatal messages
+  from this CUDA session. Verbose mode restores the native warnings.
+- SAM 3D Body loads a verified TorchScript MHR asset. PyTorch flags this
+  format as unsupported on Python 3.14+. Keep the pinned GPU environment.
+  Lightning also imports an optional FLOP counter. Missing Triton support
+  for that counter does not affect inference. Model failures still surface.
+
+SAM-pose2seg and HQ-SAM 2 run their image resize and normalization directly
+in PyTorch. The loader skips scripting those transforms after checking the
+upstream source hashes. Cached files stay unchanged.
+
 #### Optional camera calibration for SAM 3D Body
 
 In Tune Detection or under `pose.mask`, enable `rf_contact_mesh` and
