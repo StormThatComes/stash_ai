@@ -64,7 +64,9 @@ def correct(session, outputs, groups, poses, confidence, boxes, allowance, reser
         report['mesh_prompt_skip'] = 'budget'
         return
     # run_keypoint_prompt mutates its output mapping. Keep the unprompted CPU fits.
-    output, _ = session.model.run_keypoint_prompt(session.batch, dict(outputs[index]), payload)
+    from .contact_profile import forward
+    with forward('sam3d', getattr(payload, 'device', None)):
+        output, _ = session.model.run_keypoint_prompt(session.batch, dict(outputs[index]), payload)
     trial = evaluate(unpack(output), baseline[0].source + '+points')
     used = [improved(old, new, pose, keys, box) for old, new, pose, keys, box in
             zip(baseline, trial, poses, selected, boxes, strict=True)]

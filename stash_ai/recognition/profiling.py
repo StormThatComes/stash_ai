@@ -419,7 +419,13 @@ def pipeline_cuda_timing(name,device):
         yield
         end.record()
         allocated=torch.cuda.memory_allocated(device);reserved=torch.cuda.memory_reserved(device)
+        if name.startswith('contact_'):
+            free, total = torch.cuda.mem_get_info(device)
+            high = torch.cuda.max_memory_allocated(device)
     with state.lock:
+        if name.startswith('contact_'):
+            row['device_used_bytes_max'] = max(row.get('device_used_bytes_max', 0), total-free)
+            row['process_allocation_peak_bytes'] = max(row.get('process_allocation_peak_bytes', 0), high)
         row['allocated_bytes_max']=max(row['allocated_bytes_max'],allocated)
         row['reserved_bytes_max']=max(row['reserved_bytes_max'],reserved)
         state.cuda_pending.append((name,start,end))

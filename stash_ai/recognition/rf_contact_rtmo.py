@@ -14,7 +14,9 @@ def _predict(state, image, angle, offset):
     if w.contact_rtmo is None:
         w.contact_rtmo = rtmo_detector.load(w.config)
     with (image.transpose(getattr(Image.Transpose, f'ROTATE_{angle}')) if angle else image.copy()) as view:
-        prediction = w.contact_rtmo.predict(view, conf=.32, iou=.6, max_det=12)[0]
+        from .contact_profile import forward
+        with forward('rtmo', getattr(w.contact_rtmo, 'device', None)):
+            prediction = w.contact_rtmo.predict(view, conf=.32, iou=.6, max_det=12)[0]
     xy = prediction.keypoints.xy.numpy()
     x, y = xy.transpose(2, 0, 1)
     if angle == 90:

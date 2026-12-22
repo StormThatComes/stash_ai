@@ -69,7 +69,9 @@ def labels(state):
                     return Parts(config, device)
                 key = ('rf_contact_parts', str(config.model_dir), REVISION, str(device))
                 w.contact_parts = Stage(key, load, device) if current() is not None else load()
-            state.part_labels = w.contact_parts.predict(state.image)
+            from .contact_profile import forward
+            with forward('parts', getattr(w, 'device', None)):
+                state.part_labels = w.contact_parts.predict(state.image)
     return state.part_labels
 
 
