@@ -474,7 +474,15 @@ class Records:
             yield self.record(row, metadata.get('quality', {}), admission, recorded, 'body',
                               mask_stats=mask_stats(geometry), **({'negative_mask': check} if check else {}),
                               face=obs(row['face']), contract_matches_current=row['contract'] == self.contract,
-                              anchor_reason=code(admission['anchor_gate'].get('reason')))
+                              anchor_reason=code(admission['anchor_gate'].get('reason')),
+                              **self._area_trial(scan, row, metadata, geometry, recorded))
+
+    def _area_trial(self, scan, row, metadata, geometry, recorded):
+        from .area_trial import assess, linked_only
+        trial = assess(metadata, geometry, recorded, row['contract'] == self.contract,
+                       self.config.data['sapiensid'],
+                       lambda: linked_only(self.db, scan['id'], row, self.config.data['clustering']))
+        return {'unsupported_area_trial': code(trial)} if trial else {}
 
     @staticmethod
     def record(row, quality, admission, recorded, kind, **extra):
@@ -488,6 +496,8 @@ def tally(counts, record):
     decision = record['decision'] or {}
     kind = counts.setdefault(record['kind'], Counter())
     if record['kind']=='body':
+        if record.get('unsupported_area_trial'):
+            kind['unsupported_area_trial.'+record['unsupported_area_trial']] += 1
         from .kim_retry_outcomes import stages
         kind.update('kim_retry.'+stage for stage in stages(record))
         if decision.get('bank_condition'):
