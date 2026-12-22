@@ -99,3 +99,39 @@ def test_negative_ownership_changes_cache_key_and_keeps_old_rivals():
     current = contract(cfg)
     with previous_negative_ownership():
         assert contract(cfg) == current
+
+
+def test_all_prompt_generators_are_exported():
+    import ast
+    from pathlib import Path
+    from stash_ai.recognition import rf_negative_mask, rf_contact_candidates
+    from stash_ai.recognition.mask_attempts import SOURCES
+    names = set()
+    for module in (rf_negative_mask, rf_contact_candidates):
+        for node in ast.walk(ast.parse(Path(module.__file__).read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Tuple) and len(node.elts) in (3, 5):
+                if isinstance(node.elts[0], ast.Constant) and isinstance(node.elts[0].value, str):
+                    names.add(node.elts[0].value)
+    assert names == set(SOURCES)
+    for name in names:
+        assert project(dict(rf_negative_check=dict(source=name)))['source'] == name
+
+
+def test_candidate_history_keeps_selection_separate_from_validation():
+    check = dict(source='mesh', result='applied', scores=[.91,.92], query=8,
+                 digest='private', mesh_variant=['RF', 'boxes+points'])
+    rejected = dict(source='parts', result='runner_up', own=[[3,7]], scores=[.9,.94])
+    data = dict(rf_negative_check=check, rf_negative=dict(check), mask_valid=True, mask_instance=8,
+                rf_contact_candidates=[rejected, dict(check)], rf_negative_skip='already attempted',
+                rf_mesh_generation=dict(boxes='private', mesh_selected=['RF','private']))
+    row = project(data)
+    assert 'private' not in json.dumps(row) and '"own"' not in json.dumps(row)
+    assert row['mesh_generation']['selected'] == ['RF','unknown']
+    assert [r['selected'] for r in row['attempts']] == [False, True]
+    assert not any(r['selected'] for r in project(dict(data, mask_conflict=True))['attempts'])
+    result = summarize([dict(kind='body', negative_mask=row)])
+    assert result['candidate_decodes'] == 2 and result['paired_decodes'] == 1
+    assert result['corrected_by_variant'] == {'mesh/RF/boxes+points': 1}
+    skip = project(dict(rf_negative_skip='multiple rival poses', rf_contact_candidates=[rejected]))
+    assert skip['skip'] == 'multiple_rival_poses' and skip['result'] == 'skipped'
+    assert len(skip['attempts']) == 1 and not skip['attempts'][0]['primary']
