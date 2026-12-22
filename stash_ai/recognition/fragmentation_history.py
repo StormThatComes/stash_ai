@@ -33,7 +33,7 @@ def latest(db, scope, namespace):
 def select(db, config, context, scenes, *, latest_scans=None):
     scope, namespace = context['scope'], context['namespace']
     args = [scope, namespace, encoded(sorted(scenes))]
-    sql = ('SELECT s.id,s.scene,s.status,s.total,s.cursor,s.policy_sha FROM scans s WHERE s.scope=? '
+    sql = ('SELECT s.id,s.scene,s.status,s.total,s.cursor,s.policy_sha,s.input_sha FROM scans s WHERE s.scope=? '
            'AND s.namespace=? AND s.scene IN (SELECT value FROM json_each(?)) AND '+predicate()+
            ' ORDER BY CAST(s.scene AS INTEGER),s.scene')
     scans = {r['scene']: dict(r) for r in db.execute(sql, args)}
