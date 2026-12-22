@@ -90,6 +90,8 @@ def compare(before,after,holdout=None):
         metrics['tuning'] = audit([pair for pair in matches if pair[0]['group'] not in excluded_groups],
                                   {}, {}, defaultdict(set))['continuity']
         metrics['held_groups'] = sorted(excluded_groups)
+    from .core_owner_review import review as review_cores
+    metrics['final_body_cores'] = review_cores(after)
     metrics['split_gate'] = split_gate(before,after,extra)
     return dict(matched=len(matches),before_excess=sum(len(v)-1 for v in old_ids.values()),
                 after_excess=sum(len(v)-1 for v in new_ids.values()),groups=len(old_ids),
