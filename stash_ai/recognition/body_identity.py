@@ -55,6 +55,8 @@ def local_policy(config):
     inputs.append('independent-body-core-review-v1')
     inputs.append('committed-contact-rival-v1')
     inputs.append('single-anchor-influence-v1')
+    if config.data['sapiensid']['pose'].get('refinement', {}).get('rf_separated_probe'):
+        inputs.append('separated-probe-trace-v1')
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
