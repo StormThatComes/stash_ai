@@ -141,6 +141,7 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
     worst_six = []
     remaining = dict(comparisons=0, violations=0, weakest=None)
     by_source = [Counter(),Counter()]
+    shot_pairs, shot_failures = Counter(), Counter()
     distinct = [{},{}]
     shots = [set(),set()]
     def excluded(i, witness):
@@ -160,6 +161,12 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
         for y, second, b, by in right:
             value = float(np.dot(x, y))
             measured += 1
+            # A shot can occur in both banks. Remove its pair only once.
+            for key in {(a['scene'], a['shot']), (b['scene'], b['shot'])}:
+                if key[1] is not None:
+                    shot_pairs[key] += 1
+                    if value < floor:
+                        shot_failures[key] += 1
             if value < floor:
                 count += 1
                 for side, endpoint, physical in ((int(flip),a,ax),(1-int(flip),b,by)):
@@ -192,6 +199,12 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
                               violations=count-by_source[i][w['id']]))
             if match_threshold is not None:
                 drops[-1]['retained_matches'] = support.retained(w['id'])
+    omitted = []
+    if complete and count:
+        for (scene, shot), failed in shot_failures.most_common(6):
+            retained = measured - shot_pairs[scene, shot]
+            omitted.append(dict(scene=scene, shot=shot, comparisons=retained,
+                                violations=count-failed, assessable=bool(retained)))
     remaining['assessable'] = bool(complete and remaining['comparisons'])
     def distribution(group):
         counts = Counter((w['scene'],w['shot'],w['pose'],w['origin'],w.get('previous_owner'),
@@ -201,7 +214,7 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
     return dict(complete=complete, measured=bool(measured), shot_conflicts=list(map(distribution,distinct)),
                 distinct_violators=list(map(len,distinct)), shot_counts=list(map(len,shots)),
                 repeated_independent_conflict=all(len(s)>=2 for s in shots) if complete else None,
-                weakest=worst, lowest=worst_six, omit_endpoint=drops,
+                weakest=worst, lowest=worst_six, omit_endpoint=drops, omit_shot=omitted,
                 after_exclusions=remaining, violation_rate=count/measured if measured else None,
                 repeated_across_both_sides=all(len(s)>=2 for s in seen) if complete else None,
                 comparisons=measured, violations=count, violating_cues=list(map(len, seen)))
