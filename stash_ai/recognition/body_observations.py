@@ -110,6 +110,7 @@ def compatible_contracts(config):
                 if old_probe or version != VERSION:
                     current.append(contract(config, previous_probe=old_probe))
                 if prior_retry:
+                    current.append(contract(config, previous_probe=old_probe, previous_isolated_retry='v8'))
                     current.append(contract(config, previous_probe=old_probe, previous_isolated_retry='v7'))
                     current.append(contract(config, previous_probe=old_probe, previous_isolated_retry='v6'))
                     current.append(contract(config, previous_probe=old_probe, previous_isolated_retry='v5'))

@@ -62,15 +62,32 @@ def retry_weak(state, index, positive, record, check):
     from .profiling import pipeline_timing
     policy = isolated_mask_policy(getattr(state.workflow, 'config', None))
     trace = state.trace[index]
-    if (not policy or len(state.bounds) != 1 or 'local_retry' in trace or 'rf_seed' in record
+    if (not policy or len(state.bounds) not in (1, 2) or 'local_retry' in trace or 'rf_seed' in record
             or 'face_prompt' in record or record.get('temporal_prompts') or not check['foreign_clear']
             or check['own'] < 2 or check['regions'] < 2 or not len(positive)):
         return None
+    peer = None
+    if len(state.bounds) == 2:
+        import numpy as np
+        other = 1 - index
+        peer = state.matches.get(other)
+        support = getattr(state, 'weak_support', {})
+        if (peer is None or peer.score < state.settings['min_mask_score']
+                or set(support) != {0,1} or not check.get('independent')
+                or state.trace[other].get('local_retry', {}).get('kind') == 'weak_mask'
+                or record.get('mask_conflict') or trace.get('merged_signal')):
+            return None
+        own, _ = support[index]
+        rival, protected = support[other]
+        if (any(len(pts) < 2 or np.ptp(pts, axis=0).max() < 4 for pts in (own, rival))
+                or not inside(peer.mask, rival).all() or inside(peer.mask, own).any()
+                or inside(peer.mask, positive).any()):
+            return None
     l, t, r, b = state.bounds[index]
     if min(r-l, b-t) < policy[1]:
         return None
-    roi = rf_instances.roi_for(state.bounds, state.size, state.settings['rf_roi_padding'])
-    if roi == [0, 0, *state.size]:
+    roi = rf_instances.roi_for([state.bounds[index]], state.size, state.settings['rf_roi_padding'])
+    if roi == [0, 0, *state.size] or (peer is not None and roi == getattr(state, "roi", None)):
         return None
     retry = trace['local_retry'] = dict(kind='weak_mask', result='budget')
     pipeline_count('rf_retry_weak_mask_eligible')
@@ -79,10 +96,14 @@ def retry_weak(state, index, positive, record, check):
     pipeline_count('rf_retry_weak_mask_jobs')
     with pipeline_timing('rf_retry_weak_mask'):
         pool = extract(state.workflow, state.image, roi)
-        matches, _ = rf_instances.match(state.bounds, pool, state.settings, evidence={index: positive})
-    proposal = matches.get(index)
+        matches, _ = rf_instances.match([state.bounds[index]], pool, state.settings, evidence={0: positive})
+    proposal = matches.get(0)
     if proposal is None or not inside(proposal.mask, positive).all():
         retry['result'] = 'no_match'
+        return None
+    if peer is not None and ((proposal.mask & peer.mask).any() or inside(proposal.mask, protected).any()
+                             or not inside(proposal.mask, own).all()):
+        retry.update(result='rejected', reason='peer_protection')
         return None
     return proposal, roi, retry
 
