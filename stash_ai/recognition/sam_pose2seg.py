@@ -13,6 +13,18 @@ def source_manifest():
     return {name: dict(spec) for name, spec in registry.SOURCE_FILES.items()}
 
 
+def sam2_source(name, raw):
+    """Adapt only the verified SAM2 image transforms, in memory before import."""
+    if name not in ('bboxmaskpose/sam2/utils/transforms.py', 'sam-hq2/sam2/utils/transforms.py'):
+        return raw
+    # Both pins script only Resize + Normalize. Keep the same nn.Sequential
+    # in eager mode so Python 3.14 never has to compile this preprocessing.
+    marker = b'self.transforms = torch.jit.script(\n            nn.Sequential('
+    if raw.count(marker) != 1:
+        raise RuntimeError(f'Unexpected SAM2 image transforms in {name}.')
+    return raw.replace(marker, marker.replace(b'torch.jit.script', b''))
+
+
 def assets(config):
     from .sapiensid_assets import _require_download
     from .sapiensid_downloads import install
@@ -27,7 +39,8 @@ def assets(config):
         if not path.exists():
             _require_download(config, path)
             install(registry.SOURCE_URL + name, path, spec['size'], spec['sha256'])
-        sources[name] = checked_bytes(path, spec['sha256'], limit=spec['size'])
+        raw = checked_bytes(path, spec['sha256'], limit=spec['size'])
+        sources[name] = sam2_source(name, raw)
     path = root / registry.NAME
     if not path.exists():
         _require_download(config, path)

@@ -7,7 +7,7 @@ from zipfile import ZipFile
 
 from . import sam_3d_body_assets as assets
 from .sam_pose2seg import source_imports
-from .sam_3d_body_notices import torchscript_notices
+from .sam_3d_body_notices import import_notices, torchscript_notices
 
 NAMESPACE = '_stash_body3d'
 _load_lock = RLock()
@@ -78,7 +78,10 @@ def load(config, device):
     import torch
     if not torch.cuda.is_available():
         raise ValueError('SAM 3D Body requires an available CUDA device.')
-    # Check GPU-only requirements before starting a multi-gigabyte download.
+    # Check the actual MHR loader before starting a multi-gigabyte download.
+    if not callable(getattr(getattr(torch, 'jit', None), 'load', None)):
+        raise RuntimeError('SAM 3D Body requires torch.jit.load for the MHR asset. '
+                           'Install the PyTorch version pinned in requirements-gpu.txt.')
     for name in ('braceexpand', 'yacs', 'pytorch_lightning', 'roma'):
         if find_spec(name) is None:
             raise RuntimeError(f'SAM 3D Body requires {name}. Install requirements-gpu.txt.')
@@ -93,7 +96,8 @@ def load(config, device):
 
 def _estimator(root, device):
     try:
-        from _stash_body3d.sam_3d_body import SAM3DBodyEstimator, load_sam_3d_body
+        with import_notices():
+            from _stash_body3d.sam_3d_body import SAM3DBodyEstimator, load_sam_3d_body
         model, cfg = load_sam_3d_body(checkpoint_path=str(root / 'model.ckpt'), device=device,
                                       mhr_path=str(root / 'assets/mhr_model.pt'))
         return SAM3DBodyEstimator(model, cfg)

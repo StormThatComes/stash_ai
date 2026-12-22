@@ -99,6 +99,10 @@ def test_missing_gpu_or_dependencies_fail_before_download(weights, monkeypatch):
     monkeypatch.setattr(loader, 'find_spec', lambda name: None if name == 'pytorch_lightning' else True)
     with pytest.raises(RuntimeError, match='pytorch_lightning.*requirements-gpu'):
         mesh.Mesh(config, 'cuda')
+    monkeypatch.setattr(loader, 'find_spec', lambda name: True)
+    monkeypatch.setattr(torch.jit, 'load', None)
+    with pytest.raises(RuntimeError, match=r'torch\.jit\.load.*MHR.*requirements-gpu'):
+        mesh.Mesh(config, 'cuda')
     assert not requests and not root.exists()
 
 

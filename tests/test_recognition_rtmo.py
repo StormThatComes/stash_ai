@@ -1,3 +1,4 @@
+import hashlib
 from types import SimpleNamespace
 import numpy as np
 import pytest
@@ -20,6 +21,41 @@ class Session:
 def settings():
     result=defaults()['sapiensid']['pose'];result.update(detector='rtmo',backend='rtmo',batch_size=2)
     return result
+
+
+@pytest.mark.parametrize('device,verbose,expected', [
+    ('cuda', False, [3]), ('cuda', True, [-1]), ('cpu', False, [-1]), ('auto', False, [3, -1]),
+])
+def test_native_warnings_only_quiet_for_rtmo_cuda(tmp_path, monkeypatch, device, verbose, expected):
+    from stash_ai.recognition import rtmo_detector, rtmo_registry, runtime
+    from stash_ai.runtime import console
+
+    data = defaults()
+    data['models']['device'] = device
+    data['sapiensid']['pose']['rtmo_directory'] = str(tmp_path)
+    config = SimpleNamespace(data=data, source_path=None)
+    blob = b'rtmo'
+    (tmp_path / 'end2end.onnx').write_bytes(blob)
+    monkeypatch.setattr(rtmo_registry, 'SHA256', hashlib.sha256(blob).hexdigest())
+    monkeypatch.setattr(console, 'current_report', lambda: SimpleNamespace(verbose=verbose))
+    levels = []
+
+    def create(model, *, sess_options, providers):
+        levels.append(sess_options.log_severity_level)
+        if model == blob and device == 'auto' and providers[0] == 'CUDAExecutionProvider':
+            raise RuntimeError('CUDA unavailable')
+        session = Session()
+        session.get_providers = lambda: providers
+        return session
+
+    ort = SimpleNamespace(SessionOptions=lambda: SimpleNamespace(log_severity_level=-1), InferenceSession=create)
+    providers = ['CUDAExecutionProvider', 'CPUExecutionProvider'] if device != 'cpu' else ['CPUExecutionProvider']
+    monkeypatch.setattr(runtime, 'runtime', lambda _: (ort, providers))
+    detector = rtmo_detector.load(config)
+    assert detector.device == ('cuda' if device == 'cuda' else 'cpu')
+    assert levels == expected
+    runtime.session(config, b'other model')
+    assert levels[-1] == -1
 
 
 def test_batched_one_stage_output_restores_source_coordinates_and_bgr():

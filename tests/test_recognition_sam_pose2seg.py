@@ -47,6 +47,31 @@ def test_foreign_upstream_package_is_never_silently_reused():
             with sam.source_imports({}):pass
 
 
+@pytest.mark.parametrize('name', ['bboxmaskpose/sam2/utils/transforms.py', 'sam-hq2/sam2/utils/transforms.py'])
+def test_verified_sam2_preprocessing_keeps_resize_and_normalize_without_scripting(name):
+    import torch
+    from torchvision.transforms import Normalize, Resize
+
+    source = b'''class Transforms:
+    def __init__(self):
+        self.transforms = torch.jit.script(
+            nn.Sequential(
+                Resize((8, 8)),
+                Normalize([.5] * 3, [.25] * 3),
+            )
+        )
+'''
+    scope = dict(nn=torch.nn, Resize=Resize, Normalize=Normalize)
+    exec(sam.sam2_source(name, source), scope)
+    transform = scope['Transforms']().transforms
+    assert isinstance(transform, torch.nn.Sequential)
+    image = torch.arange(3 * 5 * 9).reshape(3, 5, 9).float() / 255
+    assert torch.equal(transform(image), (Resize((8, 8))(image) - .5) / .25)
+    assert sam.sam2_source('other/transforms.py', source) == source
+    with pytest.raises(RuntimeError, match='Unexpected SAM2'):
+        sam.sam2_source(name, b'unexpected structure')
+
+
 def test_missing_and_corrupted_source_and_checkpoint_policy(tmp_path,monkeypatch):
     from stash_ai.recognition import sapiensid_downloads
     config=configuration(tmp_path)

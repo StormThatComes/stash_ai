@@ -1,4 +1,6 @@
 """Only expected diagnostics from the hash-verified body model may be hidden."""
+from concurrent.futures import ThreadPoolExecutor
+import logging
 from types import SimpleNamespace
 import warnings
 
@@ -6,6 +8,8 @@ import pytest
 
 from stash_ai.recognition import sam_3d_body_notices as notices
 from stash_ai.recognition.sam_3d_body_loader import _adapt
+from stash_ai.runtime import console
+from stash_ai.runtime.report import RunReport
 
 
 def test_private_estimator_notices_leave_other_prints_alone(capsys):
@@ -50,9 +54,12 @@ def test_dinov3_skips_only_ignored_training_argument():
     assert b'drop_path' not in adapted and b'pretrained=False' in adapted
 
 
-def test_torchscript_notices_are_exact_scoped_and_reported_once(monkeypatch, caplog):
+@pytest.mark.parametrize('verbose', [False, True])
+def test_torchscript_notices_are_exact_scoped_and_reported_only_at_import(monkeypatch, caplog, verbose):
     monkeypatch.setattr(notices, 'sys', SimpleNamespace(version_info=(3, 14)))
-    notices._compatibility_notice.cache_clear()
+    messages = []
+    report = RunReport(verbose, messages.append)
+    monkeypatch.setattr(console, 'current_report', lambda: report)
     load = ('`torch.jit.load` is not supported in Python 3.14+ and may break. '
             'Please switch to `torch.export`.')
     script = ('`torch.jit.script` is not supported in Python 3.14+ and may break. '
@@ -63,7 +70,7 @@ def test_torchscript_notices_are_exact_scoped_and_reported_once(monkeypatch, cap
 
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter('always')
-        with notices.torchscript_notices():
+        with notices.torchscript_notices(), notices.import_notices():
             emit(load)
             emit(script, 'torch.jit._script')
             emit(load, 'another.module')
@@ -73,5 +80,37 @@ def test_torchscript_notices_are_exact_scoped_and_reported_once(monkeypatch, cap
             raise RuntimeError('failed')
         emit(load)
         assert [str(w.message) for w in seen] == [load, load, 'different warning', load]
-    assert caplog.text.count('SAM 3D Body uses TorchScript') == 1
-    notices._compatibility_notice.cache_clear()
+    assert 'SAM 3D Body uses TorchScript' not in caplog.text
+    assert len(messages) == int(verbose)
+    if verbose:
+        assert 'TorchScript' in messages[0] and '3.14+' in messages[0]
+
+
+@pytest.mark.parametrize('verbose', [False, True])
+def test_flop_counter_filter_is_exact_thread_local_and_removed_on_failure(monkeypatch, caplog, verbose):
+    logger = logging.getLogger('torch.utils.flop_counter')
+    monkeypatch.setattr(logger, 'handlers', [caplog.handler])
+    monkeypatch.setattr(logger, 'propagate', False)
+    messages = []
+    report = RunReport(verbose, messages.append)
+    monkeypatch.setattr(console, 'current_report', lambda: report)
+    notice = 'triton not found; flop counting will not work for triton kernels'
+
+    def emit(message=notice, level=logging.WARNING, module='flop_counter', stack=None):
+        logger.handle(logging.LogRecord(logger.name, level, module + '.py', 113, message, (), None, sinfo=stack))
+
+    before = list(logger.filters)
+    with pytest.raises(RuntimeError, match='bad import'), notices.import_notices():
+        emit()
+        emit('another warning')
+        emit(level=logging.ERROR)
+        emit(module='other')
+        emit(stack='diagnostic')
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(emit).result(timeout=5)
+        raise RuntimeError('bad import')
+    assert logger.filters == before
+    emit()
+    assert sum(notice in line for line in messages) == int(verbose)
+    assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == logger.name] == [
+        (logging.WARNING, 'another warning'), (logging.ERROR, notice), *[(logging.WARNING, notice)] * 4]
