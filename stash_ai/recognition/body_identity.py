@@ -63,6 +63,7 @@ def local_policy(config):
     inputs.append('two-anchor-attachment-review-v3-contiguous')
     inputs.append('sparse-vtt-diagnostics-v1')
     inputs.append('paired-bank-review-v2-high-support')
+    inputs.append('unstable-single-witness-v1')
     return digest(inputs)
 
 
@@ -794,7 +795,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     from .owner_probe import review as audit_owners
     audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
     from .vtt_bank_guard import review as guard_bank
-    guard_bank(rows, decisions, frozen)
+    guard_bank(rows, decisions, frozen, graph=graph, starts=starts)
     episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))
     episode_claims.large_cores(rows,decisions,banks,scores,settings,graph,set(starts))
     return record,rows,decisions

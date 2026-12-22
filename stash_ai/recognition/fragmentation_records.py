@@ -372,6 +372,9 @@ def decision(row, payload, expected, *, body):
         if isinstance(proof.get('paired_banks'), dict):
             from .paired_body_banks import export as export_paired
             result['paired_banks'] = export_paired(proof['paired_banks'])
+        if isinstance(stability := proof.get('bank_stability'), dict):
+            result['bank_stability'] = dict(side=code(stability.get('side')),
+                neighbors=code(stability.get('neighbors')), durable=stability.get('durable') is True)
         if isinstance(proof.get('owner_probe'), dict):
             from .owner_probe import export
             result['owner_probe'] = export(proof['owner_probe'])
