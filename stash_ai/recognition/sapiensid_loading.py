@@ -1,12 +1,12 @@
 """Revision-pinned SapiensID construction with lazy missing-asset downloads."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import importlib
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from threading import RLock
+from threading import RLock, get_ident
 import warnings
 
 from stash_ai.runtime.stdout_filter import suppress_stdout_line
@@ -21,7 +21,7 @@ _source_lock = RLock()
 _RPE_NOTICE = 'Failed to import cuda/cpp RPEIndexFunction'
 
 
-def _import_model_type():
+def _import_model_package():
     # The pinned encoder uses torch.gather for KPRPE. Both extension notices
     # come from imports, before model construction or checkpoint loading.
     with suppress_stdout_line(_RPE_NOTICE), warnings.catch_warnings():
@@ -32,7 +32,31 @@ def _import_model_type():
             'ignore', r'(?:\x1b\[91m)?\s*\[WARNING\] The module `rpe_ops` is not built\. '
             r'For better training performance, please build `rpe_ops`\.(?:\x1b\[00m)?\Z',
             UserWarning, r'src\.models\.sapiens_id\.rpe\.RPE\Z')
-        return importlib.import_module('src.models.sapiens_id').SapiensModel
+        return importlib.import_module('src.models.sapiens_id')
+
+
+@contextmanager
+def _quiet_model_construction(package):
+    # Under _source_lock, intercept the two pinned print calls before PyTorch
+    # formats the multiline KPRPE tree. Leave builtins and the live console alone.
+    owner = get_ident()
+    kprpe = getattr(getattr(package, 'rpe', None), 'KPRPE', None)
+
+    def model_print(*args, **kwargs):
+        if not kwargs and get_ident() == owner and args and isinstance(args[0], str):
+            if args == ('Making 2D Sine Cosine Pos Embedding',):
+                return
+            if len(args) == 2 and args[0] == 'RPE module: use True' and type(args[1]) is kprpe:
+                return
+        print(*args, **kwargs)
+
+    with ExitStack() as stack:
+        for name in ('preproc_backbone', 'mrm'):
+            module = getattr(package, name, None)
+            if module is not None and 'print' not in vars(module):
+                module.print = model_print
+                stack.callback(delattr, module, 'print')
+        yield
 
 
 def local_path(config, value):
@@ -121,9 +145,10 @@ def load_encoder(config):
         # Keep the source path stable through import and model construction.
         with _source_lock, source_imports(root):
             from omegaconf import OmegaConf
-            model_type = _import_model_type()
+            package = _import_model_package()
             cfg.update(start_from='', pretrained_path='', freeze=True)
-            model = model_type.from_config(OmegaConf.create(cfg))
+            with _quiet_model_construction(package):
+                model = package.SapiensModel.from_config(OmegaConf.create(cfg))
         load_verified_weights(model, directory / 'model.pth', **integrity)
         from .inference_contracts import body_encoder
         return SapiensIDV1Encoder(model, None, device=config.data['models']['device'],

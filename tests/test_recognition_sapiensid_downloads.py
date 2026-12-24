@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 import sys
 from threading import Thread
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import warnings
 import zipfile
 import zlib
@@ -336,6 +336,53 @@ def test_encoder_quiets_only_known_import_notices(upstream, monkeypatch, capsys,
     assert captured.out == (notice + ' (unexpected failure)\n' + notice + '\n' +
                             ('Partial diagnostic' if fail_import else notice + '\n'))
     assert captured.err == 'CUDA diagnostic\n'
+
+
+@pytest.mark.parametrize('fail_construction', [False, True])
+def test_encoder_quiets_only_sapiensid_constructor_prints(upstream, monkeypatch, capsys, fail_construction):
+    from stash_ai.recognition import sapiensid_loading as loading
+
+    embedding = 'Making 2D Sine Cosine Pos Embedding'
+    prefix = 'RPE module: use True'
+
+    class KPRPE:
+        def __repr__(self):
+            return 'KPRPE(\n  (keypoint_linear): NonlinearMappingNetwork(\n    (fc): Sequential()\n  )\n)'
+
+    # Resolve print in each upstream module's own globals, just as the real constructors do.
+    preproc = ModuleType('src.models.sapiens_id.preproc_backbone')
+    mrm = ModuleType('src.models.sapiens_id.mrm')
+    for module in (preproc, mrm):
+        exec('def emit(*args, **kwargs): print(*args, **kwargs)', vars(module))
+
+    def construct(cfg):
+        preproc.emit(embedding)
+        mrm.emit(prefix, KPRPE())
+        mrm.emit(prefix, 'unexpected configuration')
+        preproc.emit(embedding, file=sys.stderr)
+        worker = Thread(target=preproc.emit, args=(embedding,))
+        worker.start()
+        worker.join()
+        if fail_construction:
+            raise RuntimeError('construction failed')
+        return object()
+
+    package = SimpleNamespace(SapiensModel=SimpleNamespace(from_config=construct),
+                              preproc_backbone=preproc, mrm=mrm, rpe=SimpleNamespace(KPRPE=KPRPE))
+    monkeypatch.setitem(sys.modules, 'omegaconf', SimpleNamespace(OmegaConf=SimpleNamespace(create=dict)))
+    monkeypatch.setattr(loading, 'importlib', SimpleNamespace(import_module=lambda name: package))
+    monkeypatch.setattr(loading, 'load_verified_weights', lambda *a, **k: None)
+    monkeypatch.setattr(loading, 'SapiensIDV1Encoder', lambda obj, *a, **k: obj)
+    if fail_construction:
+        with pytest.raises(RuntimeError, match='construction failed'):
+            loading.load_encoder(upstream.config)
+    else:
+        loading.load_encoder(upstream.config)
+
+    assert 'print' not in vars(preproc) and 'print' not in vars(mrm)
+    captured = capsys.readouterr()
+    assert captured.out == prefix + ' unexpected configuration\n' + embedding + '\n'
+    assert captured.err == embedding + '\n'
 
 
 def test_other_variants_weights_in_custom_directory_fail_before_loading(upstream, monkeypatch):
