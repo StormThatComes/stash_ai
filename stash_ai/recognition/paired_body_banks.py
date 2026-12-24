@@ -30,7 +30,11 @@ def rank(query, bank, prepared, *, mode_cache=None):
     if not pair:
         return dict(status='query_unavailable')
     from .body_identity import independent
+    from .paired_consumers import compared
     ranks = [{}, {}]
+    peaks = [{}, {}]
+    backfill = []
+    examined = 0
     query_digest = pixel(query)
     settings = {'min_appearance_distance': 0, **bank.settings}
     required = max(2,bank.settings.get('attach_min_support',2))
@@ -40,7 +44,8 @@ def rank(query, bank, prepared, *, mode_cache=None):
     for owner, modes in bank.modes.items():
         for mode in modes:
             # Remove the same cue and duplicate crops in both domains together.
-            candidates = []
+            candidates, absent = [], []
+            examined += len(mode)
             for row in mode:
                 oid = row['id']
                 if oid not in prepared:
@@ -49,6 +54,8 @@ def rank(query, bank, prepared, *, mode_cache=None):
                 if not vectors:
                     reason = 'invalid_input' if row.get('_paired_input') or row.get('_owner_probe') else 'no_alternate'
                     missing[reason] += 1
+                    if reason=='no_alternate' and row['cue']!=query['cue'] and digest!=query_digest:
+                        absent.append(row)
                 elif row['cue']==query['cue']:
                     missing['same_cue'] += 1
                 elif digest==query_digest:
@@ -58,32 +65,45 @@ def rank(query, bank, prepared, *, mode_cache=None):
             # Only reuse an unchanged set. Even one excluded cue or repeated
             # crop can change the independent matching of all other witnesses.
             reusable = mode_cache is not None and len(candidates) == len(mode)
-            refs = mode_cache.get(id(mode)) if reusable else None
-            if refs is None:
-                refs = [prepared[r['id']][0] for r in independent(candidates, settings)]
+            cached = mode_cache.get(id(mode)) if reusable else None
+            if cached is None:
+                ids = tuple(r['id'] for r in independent(candidates, settings))
+                refs = [prepared[oid][0] for oid in ids]
                 if reusable:
-                    mode_cache[id(mode)] = refs
+                    mode_cache[id(mode)] = ids,refs
+            else:
+                ids,refs = cached
             missing['dependent'] += len(candidates)-len(refs)
             if len(refs)<required:
                 missing['short_modes'] += 1
                 missing['missing_votes'] += required-len(refs)
                 incomplete = True
+                # A single missing input can complete this exact mode. A hint is not a vote.
+                if (len(refs)+1==required and len(absent)==1 and len(backfill)<4 and
+                        len(independent(candidates+absent,settings))>=required):
+                    backfill.append(absent[0]['id'])
                 continue
+            compared(query,ids)
             for i, vector in enumerate(pair):
                 scores = [float(vector @ ref[i]) for ref in refs]
                 result = (sum(scores)/len(refs), min(scores), len(refs))
                 if owner not in ranks[i] or result>ranks[i][owner]:
                     ranks[i][owner] = result
+                    peaks[i][owner] = max(scores)
+    missing['examined'] = examined
+    missing['independent'] = examined-sum(missing[k] for k in (
+        'no_alternate','invalid_input','same_cue','repeated_crop','dependent'))
     if not ranks[0]:
-        return dict(status='no_paired_support', deficiencies=missing)
+        return dict(status='no_paired_support', deficiencies=missing,missing_references=backfill)
     result = dict(owners=len(ranks[0]), complete=not incomplete)
     if incomplete:
         result['deficiencies'] = missing
-    for side, scores in zip(('full','masked'),ranks):
+        result['missing_references'] = backfill
+    for side, scores, high in zip(('full','masked'),ranks,peaks):
         ordered = sorted(scores, key=lambda p:(-scores[p][0],p))
         winner = ordered[0]
         mean, low, count = scores[winner]
-        result[side] = dict(owner=winner,score=mean,minimum=low,support=count,
+        result[side] = dict(owner=winner,score=mean,minimum=low,maximum=high[winner],support=count,
                             margin=mean-scores[ordered[1]][0] if len(ordered)>1 else None)
     result['status'] = ('incomplete' if incomplete else 'unopposed' if len(ranks[0])<2
                         else 'same' if result['full']['owner']==result['masked']['owner'] else 'changed')
@@ -128,12 +148,15 @@ def disputed(rows, decisions, frozen):
 def export(proof):
     from .fragmentation_records import code, numbers, person
     result = dict(status=code(proof['status']), **numbers(proof,('owners','complete','high_support')))
+    if proof.get('missing_references'):
+        from .fragmentation_records import obs
+        result['missing_references'] = [obs(i) for i in proof['missing_references'][:4]]
     if isinstance(proof.get('deficiencies'), dict):
         result['deficiencies'] = numbers(proof['deficiencies'], ('no_alternate','invalid_input',
-            'same_cue','repeated_crop','dependent','short_modes','missing_votes'))
+            'same_cue','repeated_crop','dependent','short_modes','missing_votes','examined','independent'))
     for name in ('full','masked'):
         if name in proof:
             item = proof[name]
             result[name] = dict(owner=person(item['owner']),
-                                **numbers(item,('score','minimum','support','margin','matches_claim')))
+                                **numbers(item,('score','minimum','maximum','support','margin','matches_claim')))
     return result

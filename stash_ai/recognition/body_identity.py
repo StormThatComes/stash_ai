@@ -781,25 +781,27 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             d.pop('retry_when', None)
             transition(d, person=None, status='withheld', role='auxiliary', reason=REASON)
             d['view_exclusion'] = proof
-    if config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe'):
-        from .separated_probe import verify
-        verify(rows,decisions,frozen,settings,graph,starts,scores=scores)
-    from .small_core_review import review as review_small
-    review_small(rows, decisions, banks, scores, settings, graph, starts)
-    from .sparse_vtt_review import review as sparse_diagnostics
-    sparse_diagnostics(rows, decisions, contact_checks, roots, settings, starts)
-    for oid, evaluation in core_checks.items():
-        decisions[oid]['core_review'] = evaluation
-    for oid, evaluation in track_splits.items():
-        decisions[oid]['track_split'] = evaluation
-    for oid, proof in contact_checks.items():
-        decisions[oid]['contact_confirmation'] = proof
-    from .owner_probe import review as audit_owners
-    audited = audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
-    from .vtt_bank_guard import review as guard_bank
-    guard_bank(rows, decisions, frozen, graph=graph, starts=starts, audited=audited)
-    episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))
-    episode_claims.large_cores(rows,decisions,banks,scores,settings,graph,set(starts))
+    from .paired_consumers import observe
+    with observe(rows,decisions):
+        if config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe'):
+            from .separated_probe import verify
+            verify(rows,decisions,frozen,settings,graph,starts,scores=scores)
+        from .small_core_review import review as review_small
+        review_small(rows, decisions, banks, scores, settings, graph, starts)
+        from .sparse_vtt_review import review as sparse_diagnostics
+        sparse_diagnostics(rows, decisions, contact_checks, roots, settings, starts)
+        for oid, evaluation in core_checks.items():
+            decisions[oid]['core_review'] = evaluation
+        for oid, evaluation in track_splits.items():
+            decisions[oid]['track_split'] = evaluation
+        for oid, proof in contact_checks.items():
+            decisions[oid]['contact_confirmation'] = proof
+        from .owner_probe import review as audit_owners
+        audited = audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
+        from .vtt_bank_guard import review as guard_bank
+        guard_bank(rows, decisions, frozen, graph=graph, starts=starts, audited=audited)
+        episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))
+        episode_claims.large_cores(rows,decisions,banks,scores,settings,graph,set(starts))
     return record,rows,decisions
 
 

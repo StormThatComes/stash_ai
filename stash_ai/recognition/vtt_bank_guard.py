@@ -19,6 +19,8 @@ def review(rows, decisions, frozen, *, graph=None, starts=(), audited=None):
         if proof['score'] < .075 and (disputed or overlap >= .50):
             reason = 'weak_contact_bank'
         elif frozen and row.get('_paired_input') and domain(row) in ('full', 'masked'):
+            from .paired_consumers import compared
+            compared(row)
             # The transient audit buffer must never decide a membership.
             reuse = (audited and audited[0] is frozen and
                      audited[1]==frozen.settings.get('mixed_mask_score_penalty',0.) and

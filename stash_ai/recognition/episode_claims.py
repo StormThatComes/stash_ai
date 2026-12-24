@@ -23,6 +23,19 @@ def condition(proof):
     return dict(reason='unknown')
 
 
+def deficits(proof):
+    if not proof.get('query_owner'):
+        return
+    for name,key,gate in (('support','independent_support','required_support'),
+                          ('minimum','minimum','cohesion_threshold'),('mean','score','threshold'),
+                          ('rival','margin','required_margin')):
+        value = proof.get(key)
+        if name=='rival' and None not in (proof.get('score'),proof.get('runner')):
+            value = proof['score']-proof['runner']
+        if value is not None and proof.get(gate) is not None and value < proof[gate]:
+            yield name
+
+
 def improved(prior, mean, low, count, runner):
     gate = condition(prior)
     value = dict(support=count,minimum=low,mean=mean,rival=mean-runner).get(gate['reason'])
@@ -102,7 +115,7 @@ def review(rows, decisions, frozen, settings, cuts, faces):
     for r in rows:
         d = decisions[r['id']]
         if (d.get('reason')=='ambiguous_or_insufficient_face_body_bank'
-                and d.get('status')=='withheld' and condition(d)['reason']=='rival'
+                and d.get('status')=='withheld' and 'rival' in deficits(d)
                 and r.get('_paired_input')):
             d['outside_shot'] = external(r, frozen, prepared, cache=cache)
         if d.get('role')!='auxiliary' or not d.get('person') or d.get('status')!='accepted':

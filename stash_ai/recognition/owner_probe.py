@@ -151,15 +151,6 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
     for row in rows:
         row.pop('_owner_probe', None)
     if original_bank is not None:
-        from .profiling import pipeline_count
-        reference_ids = {w['id'] for groups in original_bank.modes.values() for mode in groups for w in mode}
-        for row in rows:
-            if row.get('_paired_input'):
-                d = decisions[row['id']]
-                reference = row['id'] in reference_ids
-                query = any(k in d for k in ('paired_banks','separated_probe')) or row['id'] in reusable
-                role = 'both' if reference and query else 'reference' if reference else 'query' if query else 'audit'
-                pipeline_count('paired_input_use_'+role)
         return original_bank, original_bank.settings.get('mixed_mask_score_penalty',0.), reusable
 
 

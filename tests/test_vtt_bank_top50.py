@@ -77,3 +77,25 @@ def test_projection_cache_keeps_exclusions_and_missing_support():
     rows[2].pop('_paired_input')
     details=export(rank(query,bank,{}))['deficiencies']
     assert details['no_alternate']==details['missing_votes']==1
+
+
+def test_measured_consumers_exclude_skipped_references_and_redact_gaps():
+    from stash_ai.recognition.paired_consumers import observe
+    from stash_ai.recognition.fragmentation_records import obs
+    rows,bank,d=inputs()
+    with observe(rows,d):
+        rank(rows[1],bank,{})
+    assert [d[r['id']]['paired_use'] for r in rows]==['reference','query','reference']
+    rows[2].pop('_paired_input')
+    proof=export(rank(rows[1],bank,{}))
+    assert proof['missing_references']==[obs('2')]
+    assert proof['deficiencies']['examined']==2 and proof['deficiencies']['independent']==1
+    rows[2]['cue']=1
+    assert not export(rank(rows[1],bank,{})).get('missing_references')
+
+
+def test_simultaneous_rival_and_mean_deficits():
+    d=dict(query_owner='p',score=.15,runner=.16,threshold=.20,required_margin=.05,
+           independent_support=2,required_support=2,minimum=.1,cohesion_threshold=.05)
+    assert claims.condition(d)['reason']=='mean'
+    assert list(claims.deficits(d))==['mean','rival']
