@@ -66,21 +66,33 @@ def adjudicate(pair, bank, cfg, evidence):
     # At most 100,000 bits plus one short integer per left witness.
     # Do not let same-shot hits consume slots before the weak view is known.
     strong = [0] * len(sides[0])
-    for i, (left, x) in enumerate(sides[0]):
+    # Stream right-side blocks. Repeated full-bank LRU scans can evict
+    # every right vector before the following left witness gets to it.
+    right_side = sides[1]
+    capacity = getattr(evidence, 'cache_bytes', 0)
+    stride = max(1, min(len(right_side), capacity//(2*(512+4*max(
+        (r.get('dimensions') or 512 for r,_ in right_side))))))
+    if not hasattr(evidence,'cache_bytes'):
+        stride = len(right_side)
+    for start in range(0,len(right_side),stride):
         check_cancelled()
-        v = evidence.feature(left, 'face')
-        for j, (right, y) in enumerate(sides[1]):
-            score = float(np.dot(v, evidence.feature(right,'face')))
-            if not np.isfinite(score):
-                return
-            if score < floor:
-                violations += 1
-                endpoints = [(r['id'],m) for r,m in ((left,x),(right,y)) if m[0]=='unsupported_track_link']
-                if len(endpoints)!=1 or (weak and endpoints[0]!=weak):
+        block = right_side[start:start+stride]
+        vectors = [evidence.feature(r,'face') for r,_ in block]
+        for i, (left, x) in enumerate(sides[0]):
+            check_cancelled()
+            v = evidence.feature(left, 'face')
+            for j, ((right, y), vector) in enumerate(zip(block,vectors),start):
+                score = float(np.dot(v, vector))
+                if not np.isfinite(score):
                     return
-                weak = endpoints[0]
-            elif score >= threshold and x[0]==y[0]=='strict':
-                strong[i] |= 1 << j
+                if score < floor:
+                    violations += 1
+                    endpoints = [(r['id'],m) for r,m in ((left,x),(right,y)) if m[0]=='unsupported_track_link']
+                    if len(endpoints)!=1 or (weak and endpoints[0]!=weak):
+                        return
+                    weak = endpoints[0]
+                elif score >= threshold and x[0]==y[0]=='strict':
+                    strong[i] |= 1 << j
     if not weak:
         return
     _, (_, scan, shot, _) = weak
@@ -111,6 +123,16 @@ def independent_pair_count(edges, left, right):
             bits |= indices.get(key, 0)
         return bits
 
+    union = 0
+    for hits in edges:
+        union |= hits & valid
+        if union.bit_count() >= 2:
+            break
+    if not union:
+        return 0
+    if union.bit_count() == 1:
+        return int(any(hits & union and keys and len(set(keys))==len(keys)
+                       and not (conflicts(keys) & union) for hits,keys in zip(edges,left)))
     blocked = [conflicts(keys) for keys in right]
     previous = []
     for hits, stamps in zip(edges, left):
