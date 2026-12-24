@@ -51,7 +51,16 @@ def full_support(rows):
             and min(metrics.values(),default=0)>=.95)
 
 
-def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
+def references(state, boxes, poses, confidence, report, reserve):
+    from .refinement_budget import budget
+    from .rf_mesh_rgb import references as rgb, checked_confidence
+    from . import rf_mesh_temporal
+    temporal = rf_mesh_temporal.references(state, boxes, poses, report)
+    refs = rgb(state, boxes, poses, budget(state.image, state.settings), reserve, report)
+    return refs, temporal, checked_confidence(confidence, poses, refs, boxes)
+
+
+def review(state, boxes, poses, masks, report, context, *, reserve, suspect):
     from . import sam_3d_body_passes
     from .refinement_budget import budget
     from .rf_mesh_pairs import combinations
@@ -61,11 +70,7 @@ def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
     camera = getattr(model.estimator, 'fov_estimator', None)
     policy = mode(state.settings) if masks is not None else 'single'
     allowance = budget(state.image, state.settings)
-    from .rf_mesh_rgb import references, checked_confidence
-    from . import rf_mesh_temporal
-    temporal = rf_mesh_temporal.references(state, boxes, poses, report)
-    refs = references(state, boxes, poses, allowance, reserve, report)
-    confidence = checked_confidence(confidence, poses, refs, boxes)
+    refs, temporal, confidence = context
     groups = []
     comparison = report['mesh_comparison'] = dict(policy=policy, people=len(boxes),
         suspect=bool(suspect), second_jobs=0)

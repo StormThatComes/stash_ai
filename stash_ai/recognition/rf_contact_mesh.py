@@ -17,7 +17,9 @@ class Mesh:
         self.estimator = load(config, device)
         if estimate_fov:
             from .sam_3d_body_fov import MoGeFov
-            self.estimator.fov_estimator = MoGeFov(config, device)
+            from .profiling import pipeline_timing
+            with pipeline_timing('contact_fov_load'):
+                self.estimator.fov_estimator = MoGeFov(config, device)
 
     def options(self, image, boxes, masks):
         options = {}
@@ -141,18 +143,14 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confide
     if fov:
         allowance.admit('rf_contact_mesh_fov', 1)
     w = state.workflow
-    if w.contact_mesh is None:
-        w.contact_mesh = Anny() if rig else Mesh(w.config, w.device, estimate_fov=fov)
-    if ranked:
-        result = rf_mesh_review.review(state, boxes, poses, confidence, inputs.get('masks'), report,
-                                       reserve=reserve, suspect=suspect)
+    if rig:
+        if w.contact_mesh is None:
+            w.contact_mesh = Anny()
+        result = exclusive(w.contact_mesh.predict(state.image, boxes, poses=poses), len(boxes))
     else:
-        shapes = (w.contact_mesh.predict(state.image, boxes, poses=poses) if rig
-                  else w.contact_mesh.predict(state.image, boxes, **inputs))
-        result = exclusive(shapes, len(boxes))
-    if fov:
-        camera = getattr(getattr(w.contact_mesh, 'estimator', None), 'fov_estimator', None)
-        report['fov_used'] = state.mesh_fov_used = bool(getattr(camera, 'calibrated', False))
+        from .contact_cache import fit
+        result = fit(state, boxes, inputs.get('masks'), poses, confidence, report, allowance=allowance,
+                     reserve=reserve, suspect=suspect, fov=fov, ranked=ranked)
     state.mesh_fit = key, result
     report['mesh'] = 'ambiguous' if result is None else 'single' if len(result) == 1 else 'distinct'
     return result
