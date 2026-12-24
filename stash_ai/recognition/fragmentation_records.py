@@ -515,11 +515,14 @@ def negative_mask(geometry):
     """Project one paired decode without seeds, coordinates, queries or digests."""
     record = (geometry or {}).get('pose_refinement') or {}
     check = record.get('rf_negative_check') or record.get('rf_negative')
+    from .mask_attempts import SOURCES, history, variants
     if not isinstance(check, dict):
-        return None
-    outcome = code(check.get('result')) or 'unknown'
-    source = check.get('source')
-    if source not in ('peer_keypoints', 'unassigned_face', 'unassigned_instance'):
+        if not any(record.get(k) for k in ('rf_contact_candidates', 'rf_negative_skip', 'rf_mesh_generation')):
+            return None
+        check = {}
+    outcome = (code(check.get('result')) or 'unknown') if check else 'skipped'
+    source = check.get('source') if check else 'none'
+    if check and source not in SOURCES:
         source = 'unknown'
     scores = check.get('scores')
     paired = isinstance(scores, (list, tuple)) and len(scores) == 2
@@ -554,7 +557,8 @@ def negative_mask(geometry):
                                      **numbers(joint, ('overlap_pixels', 'peer_preserved')))
     else:
         report['joint_check'] = dict(result='not_recorded')
-    return dict(report, source=source, result=outcome, rf_reason=code(check.get('rf_reason')),
+    report.update(history(record, check, choice == 'corrected'))
+    return dict(report, source=source, variant=variants(check.get('mesh_variant')), result=outcome, rf_reason=code(check.get('rf_reason')),
                 scores=[v if numeric(v) else None for v in scores] if paired else None,
                 final=choice, final_reason=code(record.get('reason')),
                 final_pixels=record.get('mask_pixels') if numeric(record.get('mask_pixels')) else None)

@@ -9,7 +9,8 @@ from .fixed_controls import samples
 
 def summarize(rows):
     results, sources, choices, transitions = (Counter() for _ in range(4))
-    bodies = decoded = 0
+    skips, candidates, corrected = Counter(), Counter(), Counter()
+    bodies = decoded = calls = 0
     for row in rows:
         if row['kind'] != 'body':
             continue
@@ -18,13 +19,22 @@ def summarize(rows):
         if not attempt:
             continue
         decoded += int(attempt.get('scores') is not None)
+        if attempt.get('skip'):
+            skips[attempt['skip']] += 1
+        for proposal in attempt.get('attempts', [attempt]):
+            calls += int(proposal.get('scores') is not None)
+            label = '/'.join([proposal['source'], *(proposal.get('variant') or [])])
+            candidates[label + '/' + proposal['result']] += 1
+            if proposal.get('selected', attempt['final'] == 'corrected'):
+                corrected[label] += 1
         results[attempt['result']] += 1
         sources[attempt['source']] += 1
         choices[attempt['final']] += 1
         transitions[attempt['result'] + '/' + attempt['final']] += 1
     return dict(bodies=bodies, recorded=sum(results.values()), paired_decodes=decoded,
                 without_record=bodies-sum(results.values()), sources=sources,
-                results=results, final=choices, transitions=transitions)
+                results=results, final=choices, transitions=transitions, skips=skips,
+                candidate_decodes=calls, candidates=candidates, corrected_by_variant=corrected)
 
 
 if __name__ == '__main__':
