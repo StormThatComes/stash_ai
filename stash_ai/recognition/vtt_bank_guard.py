@@ -3,7 +3,9 @@ from .body_attempts import transition
 from .body_numeric import domain
 
 
-def review(rows, decisions, frozen):
+def review(rows, decisions, frozen, *, graph=None, starts=()):
+    from .bank_stability import unstable, neighbors, paths
+    indexed, cuts = None, set(starts)
     from .body_identity import quality
     from .owner_probe import challenge, _prepared_bank, _prepared_row
     bank = None
@@ -21,12 +23,32 @@ def review(rows, decisions, frozen):
             if bank is None:
                 bank = _prepared_bank(frozen)
             vote = challenge(_prepared_row(row), row['_paired_input'], bank)
-            if vote['status'] != 'changed' or any(
-                    (vote[side]['margin'] or 0.) <= .05 for side in ('full', 'masked')):
+            if vote['status'] != 'changed':
                 continue
-            reason = 'conflicting_body_inputs'
+            strong = all((vote[side]['margin'] or 0.) > .05 for side in ('full', 'masked'))
+            status = None
+            side = unstable(vote, proof.get('person'))
+            if side:
+                if indexed is None:
+                    indexed = paths(graph)
+                status = neighbors(row, proof, decisions, indexed, cuts, frozen.settings)
+                proof['bank_stability'] = dict(side=side, neighbors=status, durable=True)
+                proof['owner_probe'] = vote
+            if strong:
+                reason = 'conflicting_body_inputs'
+            elif side and status != 'confirmed':
+                reason = 'unstable_bank_winner'
+            else:
+                continue
             proof['owner_probe'] = vote
         else:
+            # Transient diagnostic inputs can explain a decision but never veto it.
+            side = unstable(proof.get('owner_probe'), proof.get('person'))
+            if side:
+                if indexed is None:
+                    indexed = paths(graph)
+                status = neighbors(row, proof, decisions, indexed, cuts, frozen.settings if frozen else {})
+                proof['bank_stability'] = dict(side=side, neighbors=status, durable=False)
             continue
         proof.pop('retry_when', None)
         transition(proof, person=None, role='auxiliary', status='withheld', reason=reason)
