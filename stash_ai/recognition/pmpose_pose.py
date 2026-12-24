@@ -72,6 +72,10 @@ def _load_model(config, device):
     allowed = checkpoint_globals()
     with torch.serialization.safe_globals(allowed):
         load_verified_weights(model, path, expected_size=spec.size, expected_sha256=spec.sha256)
+    # Keep upstream error tensors through strict loading only. Forward never
+    # reads this training head. Exclude it from both GPU and parked weights.
+    if hasattr(getattr(model, 'head', None), 'error_layers'):
+        model.head.error_layers = None
     model = model.float().to(device).eval()
     from .pose_crop_policy import CropPolicy
     settings = config.data['sapiensid']['pose']
