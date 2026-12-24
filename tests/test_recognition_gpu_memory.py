@@ -386,3 +386,48 @@ def test_scan_comparison_detects_individual_withheld_reason_changes(tmp_path):
         [change] = row['differences']
         assert change['observation'] == 'body' and change['before'] == (None,'face','withheld','a')
         assert change['after'] == (None,None,'withheld','b')
+
+
+@pytest.mark.parametrize('size', [1, 2, 4])
+@pytest.mark.parametrize('needed', [False, True])
+def test_sequential_reclaims_before_first_face_retry_only(tmp_path, monkeypatch, size, needed):
+    from stash_ai.recognition import rotated_faces
+    from stash_ai.recognition.person_collection import PersonCollector
+
+    config, _, services, faces = setup(tmp_path, monkeypatch)
+    config = configured(config, 'sequential')
+    config.data['sapiensid']['enabled'] = True
+    config.data['execution']['sequential_scene_batch_size'] = size
+    events = []
+    factory = services.backend
+
+    def load(*args):
+        events.append('face')
+        return factory(*args)
+
+    def enrich(self, db, scan, source):
+        assert all(model.closed for model in faces)
+        if self.model is None:
+            self.model = SimpleNamespace(close=lambda: events.append('close'))
+        return 0
+
+    def recover(db, scan, source, config, acquire, visibility, release):
+        if needed:
+            acquire().close()
+            release()
+
+    services.backend = load
+    monkeypatch.setattr(rotated_faces, 'enabled', lambda _: True)
+    monkeypatch.setattr(rotated_faces, 'recover', recover)
+    monkeypatch.setattr(PersonCollector, 'enrich', enrich)
+    monkeypatch.setattr(gpu_memory, 'reclaim', lambda: events.append('reclaim'))
+    assert run(config, services, '1', '2') == 0
+    groups = 2 if size == 1 else 1
+    assert events.count('close') == groups
+    assert events.count('face') == groups * (1 + int(needed))
+    for index, event in enumerate(events):
+        if event == 'close':
+            assert events[index + 1] == 'reclaim'
+            if needed:
+                assert events[index + 2] == 'face'
+    assert all(model.closed for model in faces)
