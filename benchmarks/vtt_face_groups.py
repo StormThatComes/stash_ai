@@ -36,10 +36,26 @@ class Groups:
                             scene=w.get('scene'), cue=w.get('cue'), violations=veto.get('violations'),
                             passes=bool(replay.get('passes')), blockers=replay.get('blockers', [])))
 
-    def report(self, observations=()):
+    def report(self, observations=(), searches=()):
         wanted = {k for g,k in self.outliers}
-        origins = {r['id']: dict(reason=(r.get('decision') or {}).get('reason'),
-                   strict=r.get('strict_authority')) for r in observations if r['id'] in wanted}
+        origins, linked = {}, defaultdict(list)
+        for row in observations:
+            decision = row.get('decision') or {}
+            if row['id'] in wanted:
+                origins[row['id']] = dict(reason=decision.get('reason'),strict=row.get('strict_authority'))
+            if row.get('face') in wanted and len(linked[row['face']])<8:
+                linked[row['face']].append(dict(scene=row['scene'],cue=row['cue'],shot=row.get('view_shot'),
+                    owner=row.get('member'), role=decision.get('role'), reason=decision.get('reason')))
+        # Reorder only the bounded proposals produced by the real frozen subgroup generator.
+        # The original decision and outsider margin remain authoritative.
+        proposals = defaultdict(list)
+        by_owner = {p:g for g,people in self.members.items() for p in people}
+        for search in searches:
+            for candidate in search.get('proposals',())[:128]:
+                people = tuple(sorted(candidate.get('people',())))
+                groups = {by_owner.get(p) for p in people}
+                if len(groups)==1 and None not in groups and 2<=len(people)<=64:
+                    proposals[next(iter(groups))].append((people,search.get('route'),candidate))
         result = []
         for g, edges in sorted(self.edges.items()):
             near = defaultdict(set)
@@ -60,11 +76,21 @@ class Groups:
                 return [dict(pair=pair, supported=hit, blockers=guards)
                         for pair in combinations(sorted(group), 2)
                         for hit,guards in [edges.get(pair, (False, ['unmeasured']))]]
-            result.append(dict(group=g, active=len(self.members[g]), truncated=g in self.truncated,
+            ranked = []
+            for people,route,plan in proposals[g]:
+                verified = inspect(people)
+                hits = sum(r['supported'] for r in verified)
+                guarded = any(r['blockers'] for r in verified)
+                ranked.append(dict(people=people,route=route,checks=verified,
+                    fraction=hits/len(verified),all_pairs_checked=not guarded and hits==len(verified),
+                    original_outcome=plan.get('outcome'), selected=plan.get('selected',False),
+                    nearest_rival=plan.get('nearest_rival'), execution=plan.get('execution_checks')))
+            ranked.sort(key=lambda r:(not r['all_pairs_checked'],-r['fraction'],-len(r['people']),r['people']))
+            result.append(dict(group=g, generator_review=ranked[:8], active=len(self.members[g]), truncated=g in self.truncated,
                 supported_edges=sum(map(len,near.values()))//2,
-                unsupported_pairs=[r for r in inspect(near) if not r['supported']],
+                unsupported_pairs=[r for r in inspect(self.members[g]) if not r['supported']],
                 complete_subsets=[dict(people=q, checks=inspect(q)) for q in
                                   sorted(candidates,key=lambda x:(-len(x),x))[:8]],
-                linked_vetoes=[dict(observation=k, authority=origins.get(k), trials=trials)
+                linked_vetoes=[dict(observation=k, authority=origins.get(k), body_links=linked[k], trials=trials)
                                for (index,k),trials in sorted(self.outliers.items()) if index==g]))
         return result

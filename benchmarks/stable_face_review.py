@@ -19,7 +19,7 @@ def evidence(item):
     return result
 
 
-def queue(pairs, focus=(), observations=()):
+def queue(pairs, focus=(), observations=(), searches=()):
     from benchmarks.vtt_face_groups import Groups
     review = Groups()
     coverage = defaultdict(Counter)
@@ -66,7 +66,7 @@ def queue(pairs, focus=(), observations=()):
             minimum_shots=shots, p05=tail.get('p05'), supported_profiles=support, physical_veto=physical, blocking=sorted(locks),
             competition=trial.get('competition'), conflicts=evidence(item))))
     return dict(mode='review_only', totals=totals, coverage=coverage,
-                group_review=review.report(observations), queue=[r for _,r in sorted(waiting,key=lambda x:x[0])])
+                group_review=review.report(observations, searches), queue=[r for _,r in sorted(waiting,key=lambda x:x[0])])
 
 
 if __name__ == '__main__':
@@ -77,4 +77,6 @@ if __name__ == '__main__':
     with ZipFile(args.archive) as source, source.open('pairs.jsonl') as stream:
         from benchmarks.fixed_controls import samples
         rows = samples(source) if 'observations.jsonl' in source.namelist() else ()
-        print(json.dumps(queue(map(json.loads, stream), args.focus, rows), indent=2, sort_keys=True))
+        searches = (json.loads(source.read('catalogue.json')).get('subgroup_search',())
+                    if 'catalogue.json' in source.namelist() else ())
+        print(json.dumps(queue(map(json.loads, stream), args.focus, rows, searches), indent=2, sort_keys=True))

@@ -98,3 +98,34 @@ def test_explicit_non_reference_attachment_is_not_inherited_as_new_evidence(tmp_
         assert not witnesses()
         db.execute("UPDATE body_members SET proof='{}'")
         assert witnesses()[0]['id']=='linked'
+
+
+def test_complete_budget_precedes_partial_and_preserves_every_rival():
+    from types import SimpleNamespace as NS
+    from stash_ai.recognition.face_experiments import competition_order
+    def candidate(n):
+        return NS(support=range(n),examples=range(n))
+    a,b,c,d=map(candidate,[10,20,1,1])
+    assert competition_order([[a,b],[c,d]],32,100,100)==[c,d,a,b]
+    assert competition_order([[a,b],[c,d]],32,1000,25)==[c,d,a,b]
+
+
+def test_frozen_generator_review_never_clears_a_missing_rival():
+    trial = dict(competition=['supported','supported'],cohort_stability={
+        p:dict(supported=True, numeric_edges=2,comparisons=3) for p in PROFILES})
+    pairs = [dict(groups=[7,7],people=[a,b],relation='same_person_goal',face_experiments=trial)
+             for a,b in [('a','b'),('b','c')]]
+    searches = [dict(route='views',proposals=[
+        dict(people=['a','b','c'],outcome='blocked'),dict(people=['a','b'],outcome='blocked')])]
+    review=queue(pairs,searches=searches)['group_review'][0]['generator_review']
+    assert review[0]['people']==('a','b') and review[0]['original_outcome']=='blocked'
+    assert not review[1]['all_pairs_checked'] and len(review[1]['checks'])==3
+
+
+def test_isolated_active_identity_is_not_silently_removed_from_denominator():
+    rows = [dict(groups=[3,3], people=[a,b],relation='same_person_goal',face_experiments=dict(
+            cohort_stability={p:dict(supported=hit) for p in PROFILES}))
+            for a,b,hit in [('a','b',True),('b','c',False),('a','c',False)]]
+    group, = queue(rows)['group_review']
+    assert group['active']==3 and group['supported_edges']==1
+    assert len(group['unsupported_pairs'])==2
