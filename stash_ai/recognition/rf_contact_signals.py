@@ -77,9 +77,13 @@ def measure(state, i, mask):
     _, heads = signals(state, bounds[i])
     if len(heads) >= 2:
         reasons.append('extra_head')
+    from .rf_contact_priority import classify
+    priority = classify(state,state.indices[i],mask,xy,valid[i],reasons,trace)
     if state.settings.get('rf_contact_parts') and (reasons or (fraction or 0.) >= .08):
         from .rf_contact_parts import labels, regions
-        parts = labels(state)
+        # Weak geometry alone may consume cached labels but cannot request a new forward pass.
+        parts = (getattr(getattr(state,'contact_source',state),'part_labels',None)
+                 if priority in ('observe','local') else labels(state))
         if parts is not None:
             counts = trace['part_regions'] = regions(mask, parts)
             if state.settings.get('rf_contact_parts_limb_check'):
@@ -92,5 +96,6 @@ def measure(state, i, mask):
                 reasons.append('multiple_face_regions')
             if counts['feet'] >= 3:
                 reasons.append('extra_foot_regions')
+    trace['contact_priority'] = ('normal' if set(reasons)-{'wide_limb','local_overhang'} else priority)
     if reasons:
         trace['contact_signals'] = reasons

@@ -3,6 +3,7 @@ SOURCES = ('peer_keypoints', 'unassigned_face', 'unassigned_instance',
            'mesh', 'parts', 'rtmo_chain', 'rtmo_island')
 VARIANTS = ('RF', 'boxes', 'RF+points', 'boxes+points')
 SKIPS = {
+    'local evidence only': 'local_evidence_only',
     'already attempted': 'already_attempted',
     'geometric seed only': 'geometric_seed_only',
     'rejected masks only': 'rejected_masks_only',
@@ -28,6 +29,10 @@ def history(record, check, corrected):
     if mesh:
         result['mesh_generation'] = dict(status=code(mesh.get('mesh')),
             selected=variants(mesh.get('mesh_selected')), compare_skip=code(mesh.get('mesh_compare_skip')))
+        if isinstance(compare := mesh.get('mesh_comparison'),dict):
+            from .fragmentation_records import numbers
+            result['mesh_generation']['comparison'] = dict(policy=code(compare.get('policy')),
+                **numbers(compare,('people','suspect','second_jobs','max_disagreement','second_selected')))
     rows = [r for r in record.get('rf_contact_candidates') or () if isinstance(r, dict)]
     # The selected candidate is copied into the check before JSON serialization.
     if check and check not in rows:

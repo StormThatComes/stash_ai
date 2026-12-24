@@ -57,7 +57,8 @@ def retry(state, prediction):
     kind,heads = signals(state,state.bounds[0])
     if not kind and 'extra_leg_bands' in state.trace[0].get('contact_signals', ()):
         kind = 'extra_leg_bands'
-    if not kind and 'wide_limb' in state.trace[0].get('contact_signals', ()):
+    if (not kind and 'wide_limb' in state.trace[0].get('contact_signals', ())
+            and state.trace[0].get('contact_priority') not in ('observe','local')):
         kind = 'wide_limb'
     if not kind and risk:
         from .rf_pose_risk import inspect

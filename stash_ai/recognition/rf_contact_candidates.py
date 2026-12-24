@@ -90,7 +90,9 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
                 # A rerank can change support between the signal and the decode.
                 more = extras(support, parts, xy, valid)
                 if more:
-                    rival = np.vstack((rival, np.array([hit['point'] for hit in more], np.float32)))
+                    # Prefer the deepest component disjoint from all measured limbs.
+                    # Never fuse unrelated component prompts across two people.
+                    rival = np.asarray([more[0]['point']],np.float32)
             if len(rival):
                 options.append(('parts', own, rival))
                 # Conflicting distal prompts can bind SAM to both people. Retry once

@@ -100,6 +100,9 @@ def _instance_seed(state, index, query, mask, own):
 
 
 def _decode(workflow, image, raw, report):
+    if 'consensus_pose' in report:
+        from .rf_contact_consensus import decode
+        return decode(workflow,image,raw,report)
     if 'guard' in report:
         from .rf_contact_candidates import decode
         return decode(workflow, image, raw, report)
@@ -137,6 +140,8 @@ def replay(workflow, image, raw, saved):
     report = dict(own=saved['own'], rival=saved['rival'])
     if 'guard' in saved:
         report['guard'] = saved['guard']
+    if 'consensus_pose' in saved:
+        report['consensus_pose'] = saved['consensus_pose']
     if 'island_views' in saved:
         report.update(island_views=saved['island_views'], protected=saved['protected'])
     result = _decode(workflow, image, raw, report)
@@ -189,6 +194,7 @@ class NegativeMask:
         from .mask_candidates import spread_indices
 
         self.island_views = []
+        self.consensus = False
         self.skip_reason = 'no independent rival pose, face or instance'
         xy = self.xy[i]
         ks, own_limb = self._support(i, mask)
@@ -222,10 +228,14 @@ class NegativeMask:
                     self.skip_reason = 'ambiguous rival face'
                     return None
                 return 'unassigned_face', positive, rival, own_limb, False
+        if self.state.trace[self.state.indices[i]].get('contact_priority') in ('observe','local'):
+            self.skip_reason = 'local evidence only'
+            return
         if self.settings['rf_negative_use_unassigned_instances']:
             rival = _instance_seed(self.state, self.state.indices[i], query, mask, own)
             if rival is not None and _distinct(rival, own, distance).all():
                 return 'unassigned_instance', positive, rival, own_limb, False
+        trace = self.state.trace[self.state.indices[i]]
         if self.settings.get('rf_contact_rtmo'):
             from .rf_contact_rtmo import rivals
             if self.settings.get('rf_contact_islands'):
@@ -235,6 +245,14 @@ class NegativeMask:
                     seeds = np.asarray(self.island_views[0]['rival'], dtype=np.float32)
                     return 'rtmo_island', positive, seeds, own_limb, True
             poses = rivals(self.state, i, mask, own, distance)
+            if (poses and self.settings.get('rf_contact_islands') and (trace.get('contact_unsupported') or 0)>=.20
+                    and budget(self.state.image,self.settings).remaining>=4):
+                from .rf_contact_consensus import views
+                pair = views(poses,distance)
+                if pair:
+                    self.consensus = True
+                    self.island_views = pair
+                    return 'rtmo_island', positive, poses[0][2], own_limb, True
             if poses:
                 return 'rtmo_chain', positive, poses[0][2], own_limb, True
         return None
@@ -259,7 +277,8 @@ class NegativeMask:
         query = edits['mask_instance']
         support = clean if clean is not None else raw
         generate_masks = self.settings.get('rf_contact_parts_candidates') or self.settings.get('rf_contact_mesh_candidates')
-        if generate_masks and 'rf_contact_candidates' not in record:
+        priority = self.state.trace[self.state.indices[i]].get('contact_priority')
+        if generate_masks and priority not in ('observe','local') and 'rf_contact_candidates' not in record:
             from .rf_contact_candidates import generate
             revised = generate(self, i, variant, support, reason, query, assess, positive, negative, record)
             if revised is not None:
@@ -277,6 +296,8 @@ class NegativeMask:
             report['limb_support'] = 'both' if own_limb and peer_limb else 'target' if own_limb else 'rival'
         if source == 'rtmo_island':
             report.update(island_views=self.island_views, protected=self.xy[i, self.valid[i]].tolist())
+            if self.consensus:
+                report['consensus_pose'] = [[int(k),self.xy[i,k].tolist()] for k in np.flatnonzero(self.valid[i])]
         jobs = 4 if source == 'rtmo_island' else 2
         if not budget(self.state.image, self.settings).admit('rf_negative_mask', jobs, record=record):
             return None
@@ -308,10 +329,19 @@ class NegativeMask:
             total = int(support.sum())
             if (total - retained) / max(1, total) > self.settings['rf_negative_max_removed_fraction']:
                 failure = 'unsafe_area'
-            protect_all = 'guard' in report or self.settings['rf_negative_protect_own_keypoints']
+            protect_all = 'consensus_pose' in report or 'guard' in report or self.settings['rf_negative_protect_own_keypoints']
             points = self.xy[i, self.valid[i]] if protect_all else own
             if (inside(support, points) & ~inside(mask, points)).any():
                 failure = 'lost_own_keypoints'
+        if failure is None and ('consensus_pose' in report or 'guard' in report):
+            from .rf_contact_consensus import preserved
+            if not preserved(support,mask,self.xy[i],self.valid[i]):
+                failure = 'lost_own_segment'
+            elif 'consensus_pose' in report:
+                if (total-retained)/max(total,1)>.30:
+                    failure = 'unsafe_area'
+                elif any(inside(mask,v['rival']).any() for v in report['island_views']):
+                    failure = 'lost_rival_separation'
         if failure is None and self.settings.get('rf_contact_contour_edge_check'):
             from .rf_contour_edges import support as edge_support
             edge = edge_support(self.state.image, support, mask)

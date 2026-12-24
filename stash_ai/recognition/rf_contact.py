@@ -161,9 +161,13 @@ def recover_local(workflow, image, bounds, original):
     # a large merged foreground. Keep the original order in the result.
     owners = enumerate(original[3])
     if workflow.settings.get('rf_contact_roi_retry'):
-        owners = sorted(owners, key=lambda item: -(item[1].get('mask_pixels') or 0))
+        from .rf_contact_priority import priority
+        owners = sorted(owners, key=lambda item: (-priority(item[1].get('rf_pose',{})),
+                                                    -(item[1].get('mask_pixels') or 0)))
     for index, owner in owners:
         if owner.get('rf_roi'):
+            continue
+        if owner.get('rf_pose',{}).get('contact_priority')=='observe':
             continue
         suspect = owner.get('rf_pose', {}).get('contact_signals')
         if recovered and (not suspect or len(original[3]) != 2):
