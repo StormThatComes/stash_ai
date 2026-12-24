@@ -263,3 +263,42 @@ def test_variant_assets_and_network_shapes(tmp_path, monkeypatch, variant, width
         assert model.backbone.pos_embed.shape == (1, 192, width)
         outputs = model(torch.empty(2, 3, 256, 192))
         assert [tuple(out.shape) for out in outputs] == [(2, 17, 64, 48)] + [(2, 17)] * 3
+
+
+def test_training_head_checked_before_removal_and_device_transfer(tmp_path, monkeypatch):
+    torch = pytest.importorskip('torch')
+    from stash_ai.recognition import pmpose_network
+    spec = registry.Model('b', 32, 1, 4, 0, '')
+    network = pmpose_network.PMPoseNetwork
+    reference = network(spec).eval()
+    checkpoint = tmp_path / 'fixture.pth'
+    monkeypatch.setattr(pmpose_pose, 'assets', lambda _: checkpoint)
+    transfers = []
+
+    class Tracked(network):
+        def to(self, *args, **kwargs):
+            transfers.append(self.head.error_layers is None)
+            return super().to(*args, **kwargs)
+
+    monkeypatch.setattr(pmpose_network, 'PMPoseNetwork', Tracked)
+    config = configuration(tmp_path)
+
+    def load(state):
+        torch.save({'state_dict': state}, checkpoint)
+        raw = checkpoint.read_bytes()
+        monkeypatch.setitem(registry.MODELS, 'b', replace(
+            spec, size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
+        return pmpose_pose._load_model(config, 'cpu').model
+
+    state = reference.state_dict()
+    loaded = load(state)
+    assert transfers == [True]
+    assert not any('error_layers' in name for name in loaded.state_dict())
+    with torch.inference_mode():
+        for batch in (1, 2, 4):
+            x = torch.randn(batch, 3, 256, 192)
+            assert all(torch.equal(a, b) for a, b in zip(reference(x), loaded(x), strict=True))
+    del state[next(k for k in state if 'error_layers' in k)]
+    with pytest.raises(RuntimeError, match='error_layers'):
+        load(state)
+    assert transfers == [True]
