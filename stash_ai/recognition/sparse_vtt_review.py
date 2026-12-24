@@ -175,11 +175,23 @@ def review(rows, decisions, checks, roots, settings, cuts):
                       if budget >= len(clean) else dict(reason='budget'))
             if 'scores' in result:
                 budget -= len(clean)
+            endpoint = decisions[oid].get('contact_endpoint')
+            if endpoint and checks.get(oid, {}).get('same_frame', {}).get('upper_body', {}).get('local_path')=='exclusive':
+                local = result.get('same_shot') or {}
+                peer = next((p for p, _ in clean if p['id']==endpoint), None)
+                valid = (peer and row.get('scan') and row['scan']==peer.get('scan')
+                         and abs(row['cue']-peer['cue'])==1 and local.get('witnesses')==[endpoint]
+                         and local.get('reason')=='insufficient_anchors'
+                         and (local.get('observed_margin') is None or
+                              local['observed_margin']>=settings['ambiguity_margin']))
+                result['contact_endpoint'] = 'auxiliary_candidate' if valid else 'unconfirmed'
             decisions[oid]['sparse_review'] = dict(result, route='contact')
 
 
 def export(record):
     result = _export_pair(record)
+    if record.get('contact_endpoint') in ('auxiliary_candidate', 'unconfirmed'):
+        result['contact_endpoint'] = record['contact_endpoint']
     if isinstance(local := record.get('same_shot'), dict):
         result['same_shot'] = _export_pair(local)
     return result
