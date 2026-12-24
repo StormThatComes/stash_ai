@@ -229,7 +229,9 @@ class PersonCollector:
                             lease.image._recognition_pose_source = image._recognition_pose_source
                         self.pose_frames.append((db, scan, index, lease.image, rows, seconds, fresh, lease))
                         self.pose_bytes += size
-                        if len(self.pose_frames) >= self.config.data['sapiensid']['pose']['batch_size']:
+                        # The adapter still chunks its own detector forwards.
+                        frames = getattr(self.model, 'pose_window', self.config.data['sapiensid']['pose']['batch_size'])
+                        if len(self.pose_frames) >= frames:
                             self._flush_pose()
                         return
             self._finish_quality()

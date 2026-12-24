@@ -244,6 +244,10 @@ class Workflow:
         # Bidirectional prompts require unconditioned neighbouring poses even
         # when both cues happen to be present in the same detector batch.
         single = self.refined.requires_second_pass and self.settings['bidirectional_prompts']
+        from .pose_window import frames as pose_window
+        # RF segmentation still splits work at frame_batch_size. Only the
+        # downstream pose queue benefits from additional independent frames.
+        window_limit = pose_window(self.config, self.refined.frame_batch_size)
         for image, bounds in frames:
             pixels = image.width * image.height
             use_rf = len(bounds) > 0 and (self.settings['mode'] != 'overlap' or any(
@@ -255,7 +259,7 @@ class Workflow:
                 pipeline_count('rf_frame_limit')
                 use_rf = False
             amount = _view_bytes(image, bounds, limit) if use_rf else 0
-            if window and (single or active != use_rf or len(window) >= self.refined.frame_batch_size
+            if window and (single or active != use_rf or len(window) >= window_limit
                            or charge + amount > self.refined.queue_bytes
                            or any(previous is image for previous, _ in window)):
                 flush()
