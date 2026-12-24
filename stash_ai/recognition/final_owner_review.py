@@ -47,12 +47,16 @@ def assess(data, cue, owner, pose):
     peers = [(p, f) for p, f in faces.get(cue, ()) if p != owner and len(seen.get((owner,p), ())) >= 2]
     if peers:
         levels = ('separate', 'mismatch', 'unknown', 'aligned')
-        return dict(repeated=len({p for p, _ in peers}), cues=max(len(seen[owner,p]) for p, _ in peers),
-                    spatial=max((spatial(f, pose) for _, f in peers), key=levels.index), diagnostic_only=True)
+        level, count = max((levels.index(spatial(f, pose)), len(seen[owner,p])) for p,f in peers)
+        result = dict(repeated=len({p for p, _ in peers}), cues=count,
+                      spatial=levels[level], diagnostic_only=True)
+        if result['repeated']>1:
+            result['max_peer_cues'] = max(len(seen[owner,p]) for p,_ in peers)
+        return result
 
 
 def joint_warning(reason, probe, paired):
-    if reason != 'joint_body_claim' or any(v.get('status') != 'changed' for v in (probe, paired)):
+    if reason != 'joint_body_claim' or any(v.get('resolved_status',v.get('status')) != 'changed' for v in (probe, paired)):
         return
     def describe(v):
         def side(key):

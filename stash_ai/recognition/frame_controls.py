@@ -26,3 +26,33 @@ def control(scan, row, person, quality):
 
 def frame(scan, row):
     return key('f', (scan['scene'], scan['input_sha'], row['cue'], float(row['seconds'])))
+
+
+def source_frames(db, scan):
+    """One bounded manifest read per scan. Never export sheet URLs or rectangles."""
+    row = db.execute('SELECT manifest FROM scans WHERE id=?',(scan['id'],)).fetchone()
+    manifest = json.loads(row[0]) if row and row[0] else {}
+    if not isinstance(manifest,dict):
+        return {}
+    sheets, by_cue, cues = (manifest.get(k) or [] for k in ('sheets','cue_sheets','cues'))
+    if not all(isinstance(items,list) for items in (sheets,by_cue,cues)):
+        return {}
+    # Sanitized URLs can collide. An ambiguous legacy sheet cannot serve as
+    # a fallback address unless the manifest has a per-cue digest.
+    digests = {}
+    for item in sheets:
+        if isinstance(item,list) and len(item)==2 and all(isinstance(s,str) for s in item):
+            name, value = item
+            digests[name] = value if digests.get(name,value)==value else None
+    result = {}
+    for i,entry in enumerate(cues):
+        if not isinstance(entry,list) or len(entry)!=4:
+            continue
+        start, end, sheet, rect = entry
+        if not isinstance(sheet,str) or not all(type(v) in (float,int) and math.isfinite(v) for v in (start,end)):
+            continue
+        digest = by_cue[i] if i<len(by_cue) else digests.get(sheet)
+        if (isinstance(digest,str) and digest and isinstance(rect,list) and len(rect)==4
+                and all(type(v) is int for v in rect)):
+            result[i] = key('v',(scan['scene'],start,end,digest,tuple(rect)))
+    return result

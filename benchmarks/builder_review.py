@@ -107,10 +107,12 @@ def compare(before,after,holdout=None):
     from .builder_controls import freeze_builder, evaluate_builder
     frozen = freeze_builder(before, hold_episodes=True)
     results = [evaluate_builder(frozen, path) for path in (before,after)]
+    from .builder_controls import transitions
     metrics['frozen_labels'] = dict(sha256=results[0]['control_sha256'],
+        transitions=transitions(*results),
         before=results[0]['counts'], after=results[1]['counts'],
         has_positives=any(kind=='positive_observations' for kind, *_ in frozen['labels']),
-        verified_gains=sum(a['kind']=='positive_observations' and a['outcome']!='satisfied'
+        verified_gains=sum(a['kind']=='positive_observations' and a['outcome']=='violation'
             and b['outcome']=='satisfied' for a,b in zip(results[0]['controls'],results[1]['controls'])),
         lost_positives=sum(a['kind']=='positive_observations' and a['outcome']=='satisfied'
             and b['outcome']!='satisfied' for a,b in zip(results[0]['controls'],results[1]['controls'])))
