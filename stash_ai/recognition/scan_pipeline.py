@@ -320,9 +320,39 @@ def needs_visibility(entry, backend, config):
             and entry['quality'].get('alignment_valid', False))
 
 
+def _visibility_pixels(image, entry, config, backend):
+    from .visibility import prepare_measurement, VisibilityGeometryError
+    try:
+        rgb = recognition_pixels(image, entry, backend)
+        policy = config.data['detection']
+        return prepare_measurement(image, entry['face'], policy['min_face_source_fraction'],
+                                   recognition_pixels=rgb, defer_source_check=True,
+                                   region_mode=policy['visibility_region'], method=face_filter(config.data))
+    except VisibilityGeometryError as error:
+        return error
+
+
+def _early_visibility(visibility, config, stage):
+    # supports_prepared() may open ONNX sessions. Never probe it on a worker
+    # or open a lazy session just to plan optional input preparation.
+    from .visibility import LazyVisibility, FaceVisibility
+    from .pose_policy import measurement_required
+    if stage.workers <= 1 or visibility is None or not measurement_required(config):
+        return 0
+    if isinstance(visibility, LazyVisibility):
+        provider = visibility.model if visibility.model is not None else visibility.factory
+        if provider is not FaceVisibility and not isinstance(provider, FaceVisibility):
+            return 0
+    elif callable(getattr(visibility, 'supports_prepared', None)):
+        return 0
+    if not callable(getattr(visibility, 'measure_prepared_many', None)):
+        return 0
+    return min(8, stage.limit // (4 * (_VISIBILITY_BYTES + 4096)))
+
+
 def cue_visibility(frames,prepared,visibility,config,stage,backend=None):
     from .pose_policy import measurement_required
-    from .visibility import prepare_measurement,VisibilityGeometryError,VisibilityError
+    from .visibility import VisibilityGeometryError, VisibilityError
     if not measurement_required(config) or visibility is None:return visibility
     requests=[(image,e) for (_,_,image),entries in zip(frames,prepared) for e in entries if needs_visibility(e, backend, config)]
     if not requests:return visibility
@@ -332,33 +362,34 @@ def cue_visibility(frames,prepared,visibility,config,stage,backend=None):
     supports=getattr(visibility,'supports_prepared',None)
     use_prepared=callable(prepared_many) and (not callable(supports) or supports())
     step=max(1,min(8,stage.limit//(_VISIBILITY_BYTES+4096)))
-    def pixels(image,entry):
-        try:
-            rgb = recognition_pixels(image, entry, backend)
-            return prepare_measurement(image, entry['face'], config.data['detection']['min_face_source_fraction'], recognition_pixels=rgb, defer_source_check=True, region_mode=config.data['detection']['visibility_region'], method=face_filter(config.data))
-        except VisibilityGeometryError as error:
-            return error
-    for start in range(0,len(requests),step):
-        chunk=requests[start:start+step]
-        if use_prepared:
-            pending=[];inputs=[]
-            for image,entry in chunk:
-                if not stage.can_submit(image,extra=_VISIBILITY_BYTES):
-                    inputs.extend(f.result() for f in pending);pending=[]
-                pending.append(stage.submit(pixels,image,entry,extra=_VISIBILITY_BYTES))
-            inputs.extend(f.result() for f in pending)
-            measured=prepared_many(inputs)
-        elif callable(many):measured=many([(image,entry['face']) for image,entry in chunk])
-        else:
-            measured=[]
-            for image,entry in chunk:
-                try:measured.append(visibility.measure(image,entry['face']))
-                except VisibilityGeometryError as error:measured.append(error)
-        if len(measured)!=len(chunk):raise VisibilityError('Recognition visibility returned an incompatible batch.')
-        if use_prepared:
-            from .face_recovery import retry
-            measured = [retry(image,entry,v,config,backend,prepared_many) for (image,entry),v in zip(chunk,measured)]
-        values.update(((id(image),id(entry['face'])),value) for (image,entry),value in zip(chunk,measured))
+    def pixels(image, entry):
+        return _visibility_pixels(image, entry, config, backend)
+
+    # Keep one bounded producer active during inference. The iterator owns
+    # worker futures and drains them if an earlier model call fails.
+    from contextlib import closing, nullcontext
+    missing = [(image, entry) for image, entry in requests if entry.get('visibility_input') is None]
+    batches = closing(stage.ordered_frames(pixels, missing, extra=_VISIBILITY_BYTES)) if use_prepared else nullcontext()
+    with batches as stream:
+        for start in range(0,len(requests),step):
+            chunk=requests[start:start+step]
+            if use_prepared:
+                inputs = []
+                for _, entry in chunk:
+                    item, entry['visibility_input'] = entry.get('visibility_input'), None
+                    inputs.append(next(stream) if item is None else item)
+                measured = prepared_many(inputs)
+            elif callable(many):measured=many([(image,entry['face']) for image,entry in chunk])
+            else:
+                measured=[]
+                for image,entry in chunk:
+                    try:measured.append(visibility.measure(image,entry['face']))
+                    except VisibilityGeometryError as error:measured.append(error)
+            if len(measured)!=len(chunk):raise VisibilityError('Recognition visibility returned an incompatible batch.')
+            if use_prepared:
+                from .face_recovery import retry
+                measured = [retry(image,entry,v,config,backend,prepared_many) for (image,entry),v in zip(chunk,measured)]
+            values.update(((id(image),id(entry['face'])),value) for (image,entry),value in zip(chunk,measured))
     return CueVisibility(values)
 
 
@@ -384,12 +415,8 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
         return prepare_record(pixels,pair,config,cue,assess,rejection,geometry_contract)
 
     def visibility_pixels(pixels, entry):
-        from .visibility import prepare_measurement
-        try:
-            rgb = recognition_pixels(pixels, entry, backend)
-            entry['visibility_input'] = prepare_measurement(pixels, entry['face'], config.data['detection']['min_face_source_fraction'], recognition_pixels=rgb, defer_source_check=True, region_mode=config.data['detection']['visibility_region'], method=face_filter(config.data))
-        except VisibilityGeometryError as error:
-            entry['visibility_input'] = error
+        if entry['visibility_input'] is None:
+            entry['visibility_input'] = _visibility_pixels(pixels, entry, config, backend)
         return entry
 
     def align(pixels, entry):
@@ -598,10 +625,18 @@ def process_cues(batch, backend, visibility, config, *, stage, **callbacks):
     prepared = [None] * len(batch)
     pending = deque()
 
+    early = _early_visibility(visibility, config, stage) if len(batch) > 1 else 0
+
     def prepare_face(pixels, task):
-        cue, pair = task
-        return prepare_record(pixels, pair, config, cue, callbacks['assess'],
-                              callbacks['rejection'], callbacks['geometry_contract'])
+        cue, pair, ahead = task
+        entry = prepare_record(pixels, pair, config, cue, callbacks['assess'],
+                               callbacks['rejection'], callbacks['geometry_contract'])
+        if ahead and needs_visibility(entry, backend, config):
+            from .profiling import pipeline_count
+            with pipeline_timing('visibility_prepare_ahead'):
+                entry['visibility_input'] = _visibility_pixels(pixels, entry, config, backend)
+            pipeline_count('visibility_prepared_ahead')
+        return entry
 
     def consume():
         position, future = pending.popleft()
@@ -632,7 +667,11 @@ def process_cues(batch, backend, visibility, config, *, stage, **callbacks):
             for pair in enumerate(faces):
                 while pending and (len(pending) >= 2*stage.workers or not stage.can_submit(image)):
                     consume()
-                future = stage.submit(prepare_face, image, (cue, pair))
+                ahead = early > 0 and stage.can_submit(image, extra=_VISIBILITY_BYTES)
+                if ahead:
+                    early -= 1
+                future = stage.submit(prepare_face, image, (cue, pair, ahead),
+                                      extra=_VISIBILITY_BYTES if ahead else 0)
                 pending.append((position, future))
     while pending:
         consume()
