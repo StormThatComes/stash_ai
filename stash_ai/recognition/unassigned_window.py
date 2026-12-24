@@ -39,7 +39,7 @@ class UnassignedInspector(Inspector):
         self.evidence = ttk.Combobox(filters, values=('', *FILTERS), state='readonly', width=34)
         self.evidence.pack(side='left', padx=3)
         self.evidence.bind('<<ComboboxSelected>>', lambda _: self.search())
-        self.build_list(panel, extra_columns=(('state', 'State', 205), ('reason', 'Reason', 200),
+        self.build_list(panel, extra_columns=(('state', 'State', 205), ('reason', 'Decision reason', 200),
                                               ('gap', 'Kim excess', 85), ('id', 'Observation ID', 255)))
 
     def search(self):
