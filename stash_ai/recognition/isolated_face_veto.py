@@ -34,6 +34,8 @@ def simulate(route, proof, *, copresent=False, protected=False, control=False):
             continue
         blockers = set(proof.get('blockers', ())) - {'face_contradiction'}
         blockers.update(proof.get('component_blockers', ()))
+        if drop.get('scene_anchor_review'):
+            blockers.add('scene_anchor_link')
         if copresent or proof.get('cooccurring'):
             blockers.add('copresence')
         if protected:

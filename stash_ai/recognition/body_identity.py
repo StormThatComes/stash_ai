@@ -68,6 +68,7 @@ def local_policy(config):
     if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'audit':
         inputs.append('vtt-paired-consumers-v1')
     inputs.append('unstable-single-witness-v1')
+    inputs.append('held-shot-claim-trials-v1')
     return digest(inputs)
 
 
@@ -543,9 +544,13 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     remaining=[]
     borderline=[]
     cue_choices={}
+    below_gate={}
     from . import bank_evidence
     for row in queries:
         ranked, trace = bank_evidence.rank(row, frozen, guard)
+        if ranked and all(r[5] < settings['match_threshold']-settings['ambiguity_margin'] for r in ranked):
+            # Preserve the complete raw competition only for the read-only trial.
+            below_gate[row['id']] = ranked
         if ranked and max(r[5] for r in ranked)>=settings['match_threshold']-settings['ambiguity_margin']:
             choices=[r for r in ranked if r[4]]
             # If every owner failed, explain the strongest competitor with
@@ -805,6 +810,11 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     guard_bank(rows, decisions, frozen, graph=graph, starts=starts, audited=audited)
     episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))
     episode_claims.large_cores(rows,decisions,banks,scores,settings,graph,set(starts))
+    from .claim_trials import review as review_trials
+    review_trials(rows,decisions,{**below_gate, **cue_choices},settings,frozen,
+                  reflection=max(config.data['recognition']['match_threshold'],
+                                 config.data['recognition']['cooccurrence_merge_threshold']),
+                  limit=config.data['sapiensid']['execution']['max_witness_comparisons'])
     return record,rows,decisions
 
 

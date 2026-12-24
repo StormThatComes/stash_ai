@@ -147,14 +147,29 @@ def review(rows, decisions, frozen, settings, cuts, faces):
             d = decisions[r['id']]
             result = external(r,frozen,prepared,cache=cache)
             result['confirmed'] = strong(result,d['person'],settings)
-            result['segment_size'] = len(part)
+            result.update(segment_size=len(part), surviving_size=0, segment_endpoint=False)
             d['outside_shot'] = result
             if (r.get('_paired_input') and result['status']=='changed'
                     and all(v['margin']>=settings['ambiguity_margin'] for v in (result['full'],result['masked']))
                     and all(w.get('_paired_input') for modes in frozen.modes.values()
                             for mode in modes for w in mode if w.get('face_anchor') and shot(w)!=shot(r))):
-                _withdraw(d,'fragment_domain_switch')
-                d.pop('retry_when',None)
+                credible = all(v['score'] >= settings['match_threshold'] and
+                               v['minimum'] >= settings['cohesion_threshold']
+                               for v in (result['full'],result['masked']))
+                result['credible_switch'] = credible
+                cause = 'fragment_domain_switch' if credible else 'weak_fragment_alternative'
+                transition(d, person=None, status='withheld', reason=cause, claim_review=cause)
+                for key in ('retry_when','rooted_view','rooted_track','fragment_support'):
+                    d.pop(key,None)
+    # Re-segment the survivors. The original off-shot measurement excluded the
+    # whole shot, so neither a withdrawn bridge nor its peers can support an end.
+    for part in segments(rows,decisions,set(cuts)):
+        for i,r in enumerate(part):
+            result = decisions[r['id']]['outside_shot']
+            end = i == 0 or i == len(part)-1
+            result.update(surviving_size=len(part),segment_endpoint=end)
+            if end:
+                result['endpoint_confirmed'] = result['confirmed']
 
 
 def large_cores(rows, decisions, banks, scores, settings, graph, cuts):

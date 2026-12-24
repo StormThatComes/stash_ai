@@ -75,7 +75,10 @@ def current(db, person, grouping, alias_sources, plan_limit, history_bytes):
             AND NOT (m.role='auxiliary' AND json_extract(m.proof,'$.reference_scope') IS 'none')
             AND NOT {_corrected('b.face')} AND {current_scan()}
         )
-        SELECT face,body,o.dimensions,s.id AS active, face IN (SELECT face FROM history) AS inherited FROM sources
+        SELECT face,body,o.dimensions,s.id AS active, face IN (SELECT face FROM history) AS inherited,
+               (edge.role='anchor' AND edge.status='accepted' AND
+                json_extract(edge.proof,'$.reference_scope')='scene') AS scene_anchor
+        FROM sources LEFT JOIN body_members edge ON edge.observation=sources.body
         LEFT JOIN observations o ON o.id=face AND o.rejected IS NULL
         LEFT JOIN scans s ON s.id=o.scan AND {current_scan()} ORDER BY face,body
     """
@@ -99,6 +102,9 @@ def current(db, person, grouping, alias_sources, plan_limit, history_bytes):
                 check_plan(working, plan_limit)
                 links.append(body)
             witness['body_links'] = links
+            if len(links) == 1 and not first['inherited'] and first['scene_anchor']:
+                witness['scene_anchor_link'] = True
+                check_plan(working + 128, plan_limit)
         yield witness
 
 
