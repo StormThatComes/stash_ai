@@ -447,6 +447,8 @@ class Records:
                                                   self.policies, scan['policy_sha'])
                 item = self.record(row, quality, admission, decision(row, payload, self.face_policy, body=False),
                                    'face', strict_authority=bool(row['authority']))
+                from .frame_controls import frame
+                item['control'] = dict(frame=frame(scan, row))
                 if self.associated:
                     metadata = json.loads(row['person_metadata'] or '{}')
                     item['associated_person'] = dict(status=code(row['person_status']) or 'no_current_record',
@@ -470,9 +472,11 @@ class Records:
             recorded = decision(row, json.loads(row['proof'] or '{}'), self.body_policy, body=True)
             from .bank_evidence import mask_stats
             geometry = json.loads(row['geometry'] or '{}')
+            from .frame_controls import control
+            locator = control(scan, row, geometry, metadata.get('quality') or {})
             check = negative_mask(geometry)
             yield self.record(row, metadata.get('quality', {}), admission, recorded, 'body',
-                              mask_stats=mask_stats(geometry), **({'negative_mask': check} if check else {}),
+                              control=locator, mask_stats=mask_stats(geometry), **({'negative_mask': check} if check else {}),
                               face=obs(row['face']), contract_matches_current=row['contract'] == self.contract,
                               anchor_reason=code(admission['anchor_gate'].get('reason')))
 
