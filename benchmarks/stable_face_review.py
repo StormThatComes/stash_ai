@@ -19,7 +19,10 @@ def evidence(item):
     return result
 
 
-def queue(pairs, focus=()):
+def queue(pairs, focus=(), observations=(), searches=()):
+    from benchmarks.vtt_face_groups import Groups
+    review = Groups()
+    coverage = defaultdict(Counter)
     totals = defaultdict(Counter)
     waiting = []
     priority = {number: i for i, number in enumerate(focus)}
@@ -33,22 +36,37 @@ def queue(pairs, focus=()):
         counts['measured'] += int(measured)
         counts['stable'] += int(support == 4)
         locks = set(trial.get('blocking') or ())
+        physical = bool(locks & {'physical_conflict','person_copresence'}
+                        or any((item.get(route) or {}).get('cooccurring')
+                               for route in ('strict_core', 'confirmed_views', 'hybrid', 'body_global')))
+        control = item['relation'] != 'same_person_goal' or 'negative_control' in locks
+        groups = item['groups']
+        scope = item.get('scene_relation', 'unknown')
+        coverage[item['relation']][scope] += 1
+        inactive = scope == 'missing_current_members'
+        if not inactive:
+            coverage[item['relation']]['active'] += 1
+            if not control:
+                review.add(item, trial, support==4, physical)
         if 'face_contradiction' not in locks:
             continue
         counts['contradictions'] += 1
-        physical = bool(locks & {'physical_conflict','person_copresence'}
-                        or any((item.get(route) or {}).get('cooccurring')
-                               for route in ('strict_core', 'confirmed_views')))
-        control = item['relation'] != 'same_person_goal' or 'negative_control' in locks
-        groups = item['groups']
+        ratios = [profiles[p]['numeric_edges']/profiles[p]['comparisons'] for p in PROFILES
+                  if profiles.get(p,{}).get('comparisons') and 'numeric_edges' in profiles[p]]
+        fraction = min(ratios) if len(ratios)==4 else None
+        tail = trial.get('tail') or {}
+        shots = min(tail.get('shot_counts') or [0])
         order = min((priority.get(g, len(priority)) for g in groups), default=len(priority))
         status = ('control' if control else 'physical_veto' if physical else
                   'unmeasured' if not measured else 'stable' if support == 4 else 'partial')
-        rank = (control, physical, not measured, -support, order, groups, item['people'])
+        rank = (inactive, control, physical, not measured, -support, order, -(fraction or 0),
+                -shots, -tail.get('p05', -1.), groups, item['people'])
         waiting.append((rank, dict(groups=groups, people=item['people'], status=status,
-            supported_profiles=support, physical_veto=physical, blocking=sorted(locks),
+            active=not inactive, scope=scope, minimum_edge_fraction=fraction,
+            minimum_shots=shots, p05=tail.get('p05'), supported_profiles=support, physical_veto=physical, blocking=sorted(locks),
             competition=trial.get('competition'), conflicts=evidence(item))))
-    return dict(mode='review_only', totals=totals, queue=[r for _,r in sorted(waiting,key=lambda x:x[0])])
+    return dict(mode='review_only', totals=totals, coverage=coverage,
+                group_review=review.report(observations, searches), queue=[r for _,r in sorted(waiting,key=lambda x:x[0])])
 
 
 if __name__ == '__main__':
@@ -57,4 +75,8 @@ if __name__ == '__main__':
     parser.add_argument('--focus', type=int, nargs='+', default=[])
     args = parser.parse_args()
     with ZipFile(args.archive) as source, source.open('pairs.jsonl') as stream:
-        print(json.dumps(queue(map(json.loads, stream), args.focus), indent=2, sort_keys=True))
+        from benchmarks.fixed_controls import samples
+        rows = samples(source) if 'observations.jsonl' in source.namelist() else ()
+        searches = (json.loads(source.read('catalogue.json')).get('subgroup_search',())
+                    if 'catalogue.json' in source.namelist() else ())
+        print(json.dumps(queue(map(json.loads, stream), args.focus, rows, searches), indent=2, sort_keys=True))

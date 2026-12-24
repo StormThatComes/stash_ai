@@ -72,6 +72,7 @@ def current(db, person, grouping, alias_sources, plan_limit, history_bytes):
             JOIN scans s ON s.id=b.scan JOIN observations o ON o.id=b.face
             WHERE m.person=? AND b.rejected IS NULL AND o.rejected IS NULL
             AND json_extract(m.proof,'$.reason') IS NOT 'contact_face_attachment'
+            AND NOT (m.role='auxiliary' AND json_extract(m.proof,'$.reference_scope') IS 'none')
             AND NOT {_corrected('b.face')} AND {current_scan()}
         )
         SELECT face,body,o.dimensions,s.id AS active, face IN (SELECT face FROM history) AS inherited FROM sources

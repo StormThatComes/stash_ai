@@ -117,6 +117,24 @@ def tail(rows, other, threshold, cohesion):
                 cohesion_preserved=not bool(weak.any()),measured_shots=all(n>=2 for n in counts))
 
 
+def competition_order(groups, total, budget, room):
+    # Reserve both directions before starting any partial competition search.
+    chosen, deferred = [], []
+    for group in groups:
+        pair = group[:2]
+        size = sum(len(v.support) for v in pair)
+        cost = sum(len(v.support)*(total-len(v.examples)) for v in pair)
+        if (len(pair)==2 and size<=room and cost<=budget and
+                all(0<len(v.support)<=256 and len(v.support)==len(v.examples) for v in pair)):
+            chosen.extend(pair)
+            room -= size
+            budget -= cost
+            deferred.extend(group[2:])
+        else:
+            deferred.extend(group)
+    return chosen + deferred
+
+
 class Experiments:
     def __init__(self,db,config,focus):
         self.db = db
@@ -128,7 +146,20 @@ class Experiments:
         self.remaining = min(8192,self.grouping['max_reference_bytes']//16384)
 
     def prepare(self, bank):
+        # Work through related endpoints together. Catalogue order must not
+        # decide which pairs can get two complete competition measurements.
+        bank = list(bank)
+        members = defaultdict(list)
         for v in bank:
+            key = v.group.identifier
+            if key in self.focus:
+                members[self.focus[key]].append(v)
+        groups = [sorted(group, key=lambda v: (len(v.support), v.group.identifier))
+                  for group in members.values()]
+        groups.sort(key=lambda group: (-len(group), group[0].group.identifier))
+        total = sum(len(t.examples) for t in bank)
+        priority = competition_order(groups,total,self.budget,self.remaining)
+        for v in priority:
             p = v.group.identifier
             if p not in self.focus:
                 continue
@@ -156,7 +187,7 @@ class Experiments:
                          'pose_or_cohesion' if not self.variants[p]['standard'] else 'none',variants=stages)
             # Store only top two owner scores after reviewing the entire catalogue.
             # No filtered shortlist can manufacture a missing rival.
-            cost = len(rows)*sum(len(t.examples) for t in bank if t.group.identifier!=p)
+            cost = len(rows)*(total-len(v.examples))
             if cost>self.budget:
                 self.stages[p]['competition']='budget'
                 continue

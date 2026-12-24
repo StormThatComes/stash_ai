@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v11-corroborated-links'
+GLOBAL_POLICY_VERSION = 'body-global-v12-independent-links'
 
 
 def key(selected,config):
