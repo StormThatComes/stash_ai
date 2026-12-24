@@ -47,8 +47,6 @@ def retry(state, evidence):
         return _count('skip_repeated_roi')
     trace = state.trace[i]['local_retry'] = dict(kind='targeted_contact', result='budget')
     _count('eligible')
-    if not budget(state.image, state.settings).admit('rf_local'):
-        return _count('skip_budget')
 
     def finish(result):
         trace['result'] = result
@@ -57,7 +55,11 @@ def retry(state, evidence):
     # Keep the existing deterministic shared allowance for subsequent retries.
     if not _possible(state, state.bounds[i]):
         return finish('insufficient_free_area')
+    if not budget(state.image, state.settings).admit('rf_local'):
+        return _count('skip_budget')
     x, y = own[0]
+    if hasattr(state, 'tried_rois'):
+        state.tried_rois.add(tuple(roi))
     _count('jobs')
     with pipeline_timing('rf_retry_targeted_contact'):
         with pipeline_timing('rf_targeted_extract'):

@@ -50,6 +50,10 @@ def retry(state, index, positive, negative, record, previous_roi, trial):
     lo = np.floor(np.minimum(required.min(axis=0), [x,y])).astype(int) - padding
     hi = np.ceil(np.maximum(required.max(axis=0)+1, [x+w,y+h])).astype(int) + padding
     roi = [int(v) for v in (max(l,lo[0]), max(t,lo[1]), min(r,hi[0]), min(b,hi[1]))]
+    if not own.intersection((0,1,2)) or not {5,6} <= own:
+        return stop('insufficient_head_shoulders')
+    if tuple(roi) in getattr(state,'tried_rois',()):
+        return stop('repeated_roi')
     if roi in (list(state.bounds[index]), previous_roi, getattr(state,'roi',None),
                getattr(state,'local_rois',{}).get(index)):
         return stop('repeated_roi')
@@ -64,6 +68,8 @@ def retry(state, index, positive, negative, record, previous_roi, trial):
         return stop('ambiguous_face')
     if not budget(state.image, state.settings).admit('rf_local', record=record):
         return stop('budget')
+    if hasattr(state,'tried_rois'):
+        state.tried_rois.add(tuple(roi))
     pipeline_count('rf_kim_face_crop_jobs')
     with pipeline_timing('rf_kim_face_crop'):
         pool = extract(state.workflow, state.image, roi)

@@ -157,6 +157,11 @@ def recover_local(workflow, image, bounds, original):
     limit = (workflow.config.data['sapiensid']['pose']['max_people_per_frame']
              if workflow.config else workflow.settings['rf_max_instances'])
     allowance = budget(image, workflow.settings)
+    if workflow.settings.get('rf_contact_roi_retry') and workflow.settings.get('rf_local_retry'):
+        from .rf_rejected_pair import recover
+        rescued = recover(state,original,limit)
+        if rescued is not None:
+            return rescued
     # A peripheral spectator must not spend all the crop retries before
     # a large merged foreground. Keep the original order in the result.
     owners = enumerate(original[3])

@@ -18,6 +18,34 @@ def alternative(state, index, target, positive, record):
     return matches.get(index)
 
 
+def torso_review(points, reliable, mask, region):
+    from .mask_cleanup import inside
+    h, w = mask.shape
+    visible, outside = [], 0
+    for k in region:
+        x,y = points[k]
+        if (x,y)==(-1,-1):
+            continue
+        if not (0<=x<w and 0<=y<h):
+            outside += 1
+        elif k in reliable:
+            visible.append(k)
+    missed = sum(not hit for hit in inside(mask, points[visible]))
+    support = [k for k in (0,1,2,5,6,11,12) if k in reliable]
+    return dict(reason='visible_missed' if missed else 'outside_tile' if outside else 'unmeasured',
+                outside=outside, missed=int(missed), retained=int(inside(mask,points[support]).sum()),
+                available=len(support))
+
+
+def repairable(record, policy):
+    if 'first_pass_pixels' not in record:
+        return True
+    failed = 0
+    for bits in record.get('point_exclusions',{}).values():
+        failed |= bits
+    return 17-failed.bit_count() >= policy[2]
+
+
 def trace(details, foreground, kim):
     pose = details['rf_pose']
     retry = pose.get('local_retry') or {}
@@ -43,7 +71,7 @@ def trace(details, foreground, kim):
     retained = bool(details.get('mask_valid') and chosen is not None
                     and chosen == ranking.get('selected') and not details.get('rf_sam')
                     and not details.get('rf_roi')) if ranking else None
-    return dict(stage=stage, reason=details.get('reason'), matched=target is not None,
+    return dict(torso_review=details.get('torso_review'),stage=stage, reason=details.get('reason'), matched=target is not None,
                 ranking=ranking, ranked_retained=retained, rerank_skip=pose.get('rerank_skip'),
                 sam_reason=sam.get('reason'), sam_score=sam.get('score'), sam_checked=bool(sam),
                 fallback=bool(details.get('rf_sam')), replacement=target is not None and
@@ -66,6 +94,10 @@ def retry_weak(state, index, positive, record, check):
             or 'face_prompt' in record or record.get('temporal_prompts') or not check['foreign_clear']
             or check['own'] < 2 or check['regions'] < 2 or not len(positive)):
         return None
+    if not repairable(record,policy):
+        trace['kim_retry_skip'] = 'pose_required'
+        pipeline_count('rf_kim_retry_other_gate')
+        return
     peer = None
     if len(state.bounds) == 2:
         import numpy as np
@@ -96,6 +128,12 @@ def retry_weak(state, index, positive, record, check):
     pipeline_count('rf_retry_weak_mask_jobs')
     with pipeline_timing('rf_retry_weak_mask'):
         pool = extract(state.workflow, state.image, roi)
+        # Exclude only hard failures before computing the margin. Keep all eligible rivals.
+        def allowed(p):
+            return (p.score>=state.settings['min_mask_score'] and inside(p.mask,positive).all()
+                    and (peer is None or (not (p.mask & peer.mask).any()
+                         and not inside(p.mask,protected).any() and inside(p.mask,own).all())))
+        pool = [p for p in pool if allowed(p)]
         matches, _ = rf_instances.match([state.bounds[index]], pool, state.settings, evidence={0: positive})
     proposal = matches.get(0)
     if proposal is None or not inside(proposal.mask, positive).all():
@@ -150,13 +188,9 @@ def retry_supported(state, index, positive, negative, record, reason):
     shoulders, hips = own & {5,6}, own & {11,12}
     if not (shoulders and (hips or face or own & {0,1,2})) or len(positive)<2:
         return skip('insufficient_own_support')
-    if 'first_pass_pixels' in record:
-        failed = 0
-        for bits in record.get('point_exclusions',{}).values():
-            failed |= bits
-        if 17-failed.bit_count()<policy[2]:
-            pipeline_count('rf_kim_retry_other_gate')
-            return skip('other_gate')
+    if not repairable(record,policy):
+        pipeline_count('rf_kim_retry_other_gate')
+        return skip('other_gate')
     roi = rf_instances.roi_for([state.bounds[index]],state.size,state.settings['rf_roi_padding'])
     if missing and (roi == [0,0,*state.size] or roi == getattr(state,'roi',None)
                     or last.get('kind') in ('isolated','targeted_contact')):
@@ -187,8 +221,14 @@ def retry_supported(state, index, positive, negative, record, reason):
         if candidate is not None:
             return candidate, roi, trial
         return
+    if missing and tuple(roi) in getattr(state, 'tried_rois', ()):
+        trial.update(result='no_match', repeated_roi=True)
+        from .rf_face_retry import retry
+        return retry(state,index,positive,negative,record,roi,trial)
     if not budget(state.image,state.settings).admit('rf_local',record=record):
         return
+    if hasattr(state,'tried_rois'):
+        state.tried_rois.add(tuple(roi))
     pipeline_count('rf_kim_supported_jobs')
     with pipeline_timing('rf_kim_supported_retry'):
         pool = extract(state.workflow,state.image,roi)

@@ -101,6 +101,10 @@ def compatible_contracts(config):
     # Contact, foreground auditing and RF retries can be rolled out separately.
     # Preserve each real combination as a rival without making it a cache hit.
     current = [contract(config)]
+    if config.data['sapiensid']['pose'].get('refinement', {}).get('rf_local_retry'):
+        from .pose_refinement_config import previous_rf_pipeline
+        with previous_rf_pipeline(3):
+            current.append(contract(config))
     audit = config.data['sapiensid']['collection'].get('foreground_probe') == 'audit'
     retry = isolated_mask_policy(config)
     prior_retry = bool(retry and retry[0] == 'face-crop-kim-v8')

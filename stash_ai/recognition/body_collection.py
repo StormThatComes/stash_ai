@@ -118,6 +118,10 @@ def _collection_record(measured, settings, kim=None, *, quality_passed=False):
     if settings.get('measure_kim_blur'):
         result['kim_blur'] = kim
         failures.extend(kim_policy.failure_codes(kim, settings))
+        if 'person_kim_blur_unavailable' in failures:
+            other = set(failures)-{'person_kim_blur_unavailable'}
+            result['kim_recovery'] = ('mask_only' if not other else
+                'pose_required' if other=={'person_keypoints'} else 'other_gates')
     return result
 
 

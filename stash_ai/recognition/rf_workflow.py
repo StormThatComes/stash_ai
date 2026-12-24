@@ -73,7 +73,10 @@ def _prepare_neighbours(pose, states):
         if signature and source:
             key = id(source[0]), id(source[1]), image._recognition_scan, signature[0]
             available[key] = state
-            if budget(image, state.settings).admit('rf_neighbours', 2):
+            cue = signature[0]
+            count = int(cue>0) + int(cue+1<len(source[0].cues))
+            if count and budget(image, state.settings).admit('rf_neighbours', count):
+                pipeline_count('rf_neighbour_reservations', count)
                 state.neighbours = {}
 
     requested = {}
@@ -94,6 +97,7 @@ def _prepare_neighbours(pose, states):
     if requested:
         # A conditioned pose could already include feedback from its neighbour.
         # Evaluate each distinct unconditioned frame once, including normal dedup.
+        pipeline_count('rf_neighbour_batch_frames', len(requested))
         rows = pose.predict_many([(other.image, other.bounds) for other in requested])
         for (other, targets), row in zip(requested.items(), rows, strict=True):
             image = other.image
@@ -305,6 +309,7 @@ class Frame:
         self.seg_angle = 0
         self.roi = None
         self.local_rois = {}
+        self.tried_rois = set()
         self.neighbours = self.prompt_stack = self.decoder = None
 
     @contextmanager
@@ -329,6 +334,8 @@ class Frame:
         s, image = self.settings, self.image
 
         def match(roi):
+            if roi:
+                self.tried_rois.add(tuple(roi))
             if roi is None and self.initial_pool is not None:
                 pool, self.initial_pool = self.initial_pool, None
             else:
