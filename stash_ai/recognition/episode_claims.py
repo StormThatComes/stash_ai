@@ -23,6 +23,19 @@ def condition(proof):
     return dict(reason='unknown')
 
 
+def deficits(proof):
+    if not proof.get('query_owner'):
+        return
+    for name,key,gate in (('support','independent_support','required_support'),
+                          ('minimum','minimum','cohesion_threshold'),('mean','score','threshold'),
+                          ('rival','margin','required_margin')):
+        value = proof.get(key)
+        if name=='rival' and None not in (proof.get('score'),proof.get('runner')):
+            value = proof['score']-proof['runner']
+        if value is not None and proof.get(gate) is not None and value < proof[gate]:
+            yield name
+
+
 def improved(prior, mean, low, count, runner):
     gate = condition(prior)
     value = dict(support=count,minimum=low,mean=mean,rival=mean-runner).get(gate['reason'])
@@ -35,17 +48,27 @@ def shot(row):
     return (row.get('scan'),value) if value is not None else None
 
 
-def external(row, frozen, prepared, *, excluded=()):
+def external(row, frozen, prepared, *, excluded=(), cache=None):
     """Preserve every owner, including a rival left with zero eligible votes."""
     here = shot(row)
     if here is None or not frozen or not frozen.modes:
         return dict(status='unknown_shot_or_bank')
+    # Cache lifetime is one review of one immutable scene bank. Each projection
+    # owns its mode arrays, so eviction cannot recycle an id in another cache.
+    if cache is not None and not excluded and here in cache:
+        bank, modes_cache = cache[here]
+        return rank(row, bank, prepared, mode_cache=modes_cache)
     modes = {}
     for owner, groups in frozen.modes.items():
         modes[owner] = [[w for w in group if shot(w) not in (None,here) and
                          w['id'] not in excluded and w.get('face_anchor')] for group in groups]
     projected = SimpleNamespace(settings=frozen.settings,modes=modes)
-    return rank(row,projected,prepared)
+    if cache is None or excluded:
+        return rank(row,projected,prepared)
+    if len(cache)>=4:
+        cache.pop(next(iter(cache)))
+    cache[here] = projected, {}
+    return rank(row, projected, prepared, mode_cache=cache[here][1])
 
 
 def strong(proof, owner, settings):
@@ -88,9 +111,13 @@ def review(rows, decisions, frozen, settings, cuts, faces):
         if d.get('status')=='accepted' and d.get('person'):
             for peer in by_cue[r['cue']]-{d['person']}:
                 collisions[d['person'],peer].add(r['cue'])
-    prepared = {}
+    prepared, cache = {}, {}
     for r in rows:
         d = decisions[r['id']]
+        if (d.get('reason')=='ambiguous_or_insufficient_face_body_bank'
+                and d.get('status')=='withheld' and 'rival' in deficits(d)
+                and r.get('_paired_input')):
+            d['outside_shot'] = external(r, frozen, prepared, cache=cache)
         if d.get('role')!='auxiliary' or not d.get('person') or d.get('status')!='accepted':
             continue
         owner = d['person']
@@ -99,7 +126,9 @@ def review(rows, decisions, frozen, settings, cuts, faces):
             continue
         if not counts and d['reason']!='frozen_face_body_bank':
             continue
-        result = external(r,frozen,prepared)
+        if d['reason']=='fragment_body_attachment':
+            continue  # the segment pass below includes all fragment exclusions
+        result = external(r,frozen,prepared,cache=cache)
         result['confirmed'] = strong(result,owner,settings)
         result['other_collision_cues'] = max(counts)-1 if counts else None
         d['outside_shot'] = result
@@ -113,10 +142,10 @@ def review(rows, decisions, frozen, settings, cuts, faces):
             _withdraw(d,'off_shot_ownership_lost')
             d.pop('retry_when',None)
     for part in segments(rows,decisions,set(cuts)):
-        exclude = {r['id'] for r in part}
+        # All rows in one segment have the same shot, already excluded.
         for r in part:
             d = decisions[r['id']]
-            result = external(r,frozen,prepared,excluded=exclude)
+            result = external(r,frozen,prepared,cache=cache)
             result['confirmed'] = strong(result,d['person'],settings)
             result['segment_size'] = len(part)
             d['outside_shot'] = result

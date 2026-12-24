@@ -346,6 +346,8 @@ def decision(row, payload, expected, *, body):
         if type(size) is int:
             result.update(reference_count=size, examples_shown=len(result['witnesses']),
                           witnesses_truncated=size > len(result['witnesses']) or result['witnesses_truncated'])
+        if proof.get('paired_use') in ('query','reference','both','audit'):
+            result['paired_use'] = proof['paired_use']
         if isinstance(item := proof.get('separated_probe'),dict):
             result['separated_probe'] = dict(status=code(item.get('status')), skip=code(item.get('skip')),
                 path=code(item.get('path')), **numbers(item,('score','margin','support','minimum',
@@ -357,8 +359,9 @@ def decision(row, payload, expected, *, body):
             result['track_split'] = dict(reason=code(split.get('reason')),
                 **numbers(split, ('tracks', 'supported', 'untracked', 'between')))
         if proof.get('reason')=='ambiguous_or_insufficient_face_body_bank':
-            from .episode_claims import condition
+            from .episode_claims import condition, deficits
             result['bank_condition'] = condition(proof)
+            result['bank_deficits'] = list(deficits(proof))
         if isinstance(item := proof.get('outside_shot'),dict):
             from .paired_body_banks import export as export_paired
             result['outside_shot'] = dict(export_paired(item), **numbers(item,('confirmed','segment_size','other_collision_cues')))

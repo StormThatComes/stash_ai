@@ -3,7 +3,7 @@ from .body_attempts import transition
 from .body_numeric import domain
 
 
-def review(rows, decisions, frozen, *, graph=None, starts=()):
+def review(rows, decisions, frozen, *, graph=None, starts=(), audited=None):
     from .bank_stability import unstable, neighbors, paths
     indexed, cuts = None, set(starts)
     from .body_identity import quality
@@ -19,10 +19,19 @@ def review(rows, decisions, frozen, *, graph=None, starts=()):
         if proof['score'] < .075 and (disputed or overlap >= .50):
             reason = 'weak_contact_bank'
         elif frozen and row.get('_paired_input') and domain(row) in ('full', 'masked'):
+            from .paired_consumers import compared
+            compared(row)
             # The transient audit buffer must never decide a membership.
-            if bank is None:
-                bank = _prepared_bank(frozen)
-            vote = challenge(_prepared_row(row), row['_paired_input'], bank)
+            reuse = (audited and audited[0] is frozen and
+                     audited[1]==frozen.settings.get('mixed_mask_score_penalty',0.) and
+                     audited[2].get(row['id']))
+            if (reuse and reuse[0] is row and reuse[1] is row['_paired_input']
+                    and reuse[2] is row['_vector']):
+                vote = reuse[3]
+            else:
+                if bank is None:
+                    bank = _prepared_bank(frozen)
+                vote = challenge(_prepared_row(row), row['_paired_input'], bank)
             if vote['status'] != 'changed':
                 continue
             strong = all((vote[side]['margin'] or 0.) > .05 for side in ('full', 'masked'))

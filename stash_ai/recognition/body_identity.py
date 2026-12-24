@@ -56,7 +56,7 @@ def local_policy(config):
     inputs.append('committed-contact-rival-v1')
     inputs.append('single-anchor-influence-v1')
     if config.data['sapiensid']['pose'].get('refinement', {}).get('rf_separated_probe'):
-        inputs.append('separated-probe-trace-v1')
+        inputs.append('separated-probe-bracket-v2')
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
@@ -65,6 +65,8 @@ def local_policy(config):
     inputs.append('two-anchor-attachment-review-v3-contiguous')
     inputs.append('sparse-vtt-diagnostics-v1')
     inputs.append('paired-bank-review-v2-high-support')
+    if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'audit':
+        inputs.append('vtt-paired-consumers-v1')
     inputs.append('unstable-single-witness-v1')
     return digest(inputs)
 
@@ -457,20 +459,23 @@ def scene_plan(db,scan,config):
 
 
 def _plan(db,config,record,rows,roots,origins_by_key,owners,frozen_faces=None, *, capture_hints=None):
-    exclusions = {}
-    while True:
-        retry = _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,capture_hints,exclusions)
-        if isinstance(retry,tuple):
-            return retry
-        exclusions.update(retry)
-        updated = []
-        for row in rows:
-            if row['id'] in retry:
-                meta = json.loads(row['quality'])
-                meta['quality'].update(query_only=True,query_only_reason='held_out_rival')
-                row = dict(row,quality=encoded(meta))
-            updated.append(row)
-        rows = updated
+    from .paired_consumers import observe, report
+    with observe() as usage:
+        exclusions = {}
+        while True:
+            retry = _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,capture_hints,exclusions)
+            if isinstance(retry,tuple):
+                report(retry[1], retry[2], usage)
+                return retry
+            exclusions.update(retry)
+            updated = []
+            for row in rows:
+                if row['id'] in retry:
+                    meta = json.loads(row['quality'])
+                    meta['quality'].update(query_only=True,query_only_reason='held_out_rival')
+                    row = dict(row,quality=encoded(meta))
+                updated.append(row)
+            rows = updated
 
 
 def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,capture_hints,exclusions):
@@ -783,7 +788,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             d['view_exclusion'] = proof
     if config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe'):
         from .separated_probe import verify
-        verify(rows,decisions,frozen,settings,graph,starts)
+        verify(rows,decisions,frozen,settings,graph,starts,scores=scores)
     from .small_core_review import review as review_small
     review_small(rows, decisions, banks, scores, settings, graph, starts)
     from .sparse_vtt_review import review as sparse_diagnostics
@@ -795,9 +800,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     for oid, proof in contact_checks.items():
         decisions[oid]['contact_confirmation'] = proof
     from .owner_probe import review as audit_owners
-    audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
+    audited = audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
     from .vtt_bank_guard import review as guard_bank
-    guard_bank(rows, decisions, frozen, graph=graph, starts=starts)
+    guard_bank(rows, decisions, frozen, graph=graph, starts=starts, audited=audited)
     episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))
     episode_claims.large_cores(rows,decisions,banks,scores,settings,graph,set(starts))
     return record,rows,decisions
