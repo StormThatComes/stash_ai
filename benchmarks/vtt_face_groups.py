@@ -1,5 +1,5 @@
 """Bounded review of pair coverage. Never returns an executable merge plan."""
-from collections import defaultdict
+from collections import defaultdict, Counter
 from itertools import combinations
 
 
@@ -59,19 +59,29 @@ class Groups:
         result = []
         for g, edges in sorted(self.edges.items()):
             near = defaultdict(set)
+            clear = defaultdict(set)
+            blockers = Counter()
+            for (a,b), (hit,reasons) in edges.items():
+                if hit and not reasons:
+                    clear[a].add(b)
+                    clear[b].add(a)
+                if hit:
+                    blockers.update(reasons)
             for (a,b), (hit,_) in edges.items():
                 if hit:
                     near[a].add(b)
                     near[b].add(a)
             # One deterministic complete subset per seed. No exponential enumeration.
-            order = sorted(near, key=lambda x: (-len(near[x]), x))
-            candidates = set()
-            for seed in order:
-                group = [seed]
-                for member in order:
-                    if all(member in near[k] for k in group):
-                        group.append(member)
-                candidates.add(tuple(sorted(group)))
+            def subsets(graph):
+                order = sorted(graph, key=lambda x: (-len(graph[x]), x))
+                candidates = set()
+                for seed in order:
+                    group = [seed]
+                    for member in order:
+                        if all(member in graph[k] for k in group):
+                            group.append(member)
+                    candidates.add(tuple(sorted(group)))
+                return sorted(candidates,key=lambda x:(-len(x),x))[:8]
             def inspect(group):
                 return [dict(pair=pair, supported=hit, blockers=guards)
                         for pair in combinations(sorted(group), 2)
@@ -88,9 +98,11 @@ class Groups:
             ranked.sort(key=lambda r:(not r['all_pairs_checked'],-r['fraction'],-len(r['people']),r['people']))
             result.append(dict(group=g, generator_review=ranked[:8], active=len(self.members[g]), truncated=g in self.truncated,
                 supported_edges=sum(map(len,near.values()))//2,
+                clear_edges=sum(map(len,clear.values()))//2, blockers=dict(blockers.most_common()),
+                clear_subsets=[dict(people=q,checks=inspect(q)) for q in subsets(clear)],
                 unsupported_pairs=[r for r in inspect(self.members[g]) if not r['supported']],
                 complete_subsets=[dict(people=q, checks=inspect(q)) for q in
-                                  sorted(candidates,key=lambda x:(-len(x),x))[:8]],
+                                  subsets(near)],
                 linked_vetoes=[dict(observation=k, authority=origins.get(k), body_links=linked[k], trials=trials)
                                for (index,k),trials in sorted(self.outliers.items()) if index==g]))
         return result

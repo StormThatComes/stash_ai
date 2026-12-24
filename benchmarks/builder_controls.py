@@ -7,12 +7,14 @@ from zipfile import ZipFile
 from benchmarks.fixed_controls import location, samples
 
 
-def _index(path):
+def _index(path, addresses=None):
     rows, counts = {}, Counter()
     with ZipFile(path) as archive:
         for row in samples(archive):
             loc = location(row)
             counts[loc] += 1
+            if addresses is not None:
+                addresses.add(row, loc)
             rows[row['id']] = loc, (row.get('quality') or {}).get('kim'), row.get('member')
     return rows, counts
 
@@ -20,7 +22,9 @@ def _index(path):
 def freeze_builder(path, *, hold_episodes=False):
     with ZipFile(path) as archive:
         goals = json.loads(archive.read('goals.json'))
-    rows, counts = _index(path)
+    from .fixed_controls import Addresses
+    addresses = Addresses()
+    rows, counts = _index(path, addresses)
     groups = {m['identity']: g['index'] for g in goals.get('groups', ())
               for m in g['members'] + g.get('excluded_members', [])}
     labels, held = [], set()
@@ -28,7 +32,7 @@ def freeze_builder(path, *, hold_episodes=False):
 
     def address(oid):
         loc, kim, _ = rows.get(oid, (None, None, None))
-        return loc, kim, counts[loc]
+        return addresses.freeze(loc), kim, counts[loc]
 
     for kind in ('observation_exclusions', 'positive_observations'):
         for item in goals.get(kind, ()):
@@ -55,21 +59,27 @@ def freeze_builder(path, *, hold_episodes=False):
 
 
 def evaluate_builder(frozen, path):
-    rows, counts = _index(path)
+    from .fixed_controls import Addresses
+    index = Addresses()
+    rows, counts = _index(path,index)
     current = {loc: (kim, owner) for loc, kim, owner in rows.values() if loc}
     scenes = defaultdict(set)
     for loc, _, owner in rows.values():
         if loc and owner:
             scenes[loc[0]].add(owner)
 
-    def match(address):
+    def match(address, *, tally=False):
         loc, kim, count = address
+        loc = index.resolve(loc,current)
         if not loc or loc not in current:
             return None, 'missing'
         if count != 1 or counts[loc] != 1:
             return None, 'ambiguous'
         measurement, owner = current[loc]
-        if kim is not None and kim != measurement:
+        if tally:
+            from .fixed_controls import measurement_change
+            availability[measurement_change(kim,measurement)] += 1
+        if kim != measurement:
             return None, 'changed_measurement'
         return (owner, None) if owner else (None, 'unassigned')
 
@@ -79,10 +89,11 @@ def evaluate_builder(frozen, path):
         if owner:
             mapping[owner].add(group)
     controls, totals = [], defaultdict(Counter)
+    availability = Counter()
     for kind, group, scene, addresses in frozen['labels']:
         owners, flags = set(), set()
         for address in addresses:
-            owner, flag = match(address)
+            owner, flag = match(address,tally=True)
             if flag:
                 flags.add(flag)
             else:
@@ -103,4 +114,24 @@ def evaluate_builder(frozen, path):
         controls.append(dict(kind=kind, group=group, scene=scene, outcome=outcome, flags=sorted(flags),
                              locations=[loc[:3] if loc else None for loc, _, _ in addresses]))
     return dict(control_sha256=sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest(),
-                counts=dict(totals), controls=controls)
+                counts=dict(totals), controls=controls, measurement_availability=dict(availability))
+
+
+def transitions(before, after):
+    """Compare the same frozen labels and keep loss of coverage explicit."""
+    if before['control_sha256'] != after['control_sha256']:
+        raise ValueError('Different frozen controls.')
+    matrix = defaultdict(Counter)
+    flags = defaultdict(Counter)
+    comparable = Counter()
+    for a,b in zip(before['controls'],after['controls'],strict=True):
+        if any(a[k]!=b[k] for k in ('kind','group','scene','locations')):
+            raise ValueError('Misaligned controls.')
+        kind = a['kind']
+        matrix[kind][a['outcome']+'_to_'+b['outcome']] += 1
+        if 'unscored' not in (a['outcome'],b['outcome']):
+            comparable[kind] += 1
+        for side, item in (('before',a),('after',b)):
+            flags[side].update(item['flags'])
+    return dict(matrix=dict(matrix), comparable=dict(comparable), flags=dict(flags),
+                kim_before=before['measurement_availability'], kim_after=after['measurement_availability'])

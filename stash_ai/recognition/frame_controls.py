@@ -26,3 +26,22 @@ def control(scan, row, person, quality):
 
 def frame(scan, row):
     return key('f', (scan['scene'], scan['input_sha'], row['cue'], float(row['seconds'])))
+
+
+def source_frames(db, scan):
+    """One bounded manifest read per scan. Never export sheet URLs or rectangles."""
+    row = db.execute('SELECT manifest FROM scans WHERE id=?',(scan['id'],)).fetchone()
+    manifest = json.loads(row[0]) if row and row[0] else {}
+    if not isinstance(manifest,dict):
+        return {}
+    sheets = dict(manifest.get('sheets') or ())
+    by_cue = manifest.get('cue_sheets') or []
+    result = {}
+    for i,entry in enumerate(manifest.get('cues') or ()):
+        if not isinstance(entry,list) or len(entry)!=4:
+            continue
+        start, end, sheet, rect = entry
+        digest = by_cue[i] if i<len(by_cue) else sheets.get(sheet)
+        if digest and isinstance(rect,list) and len(rect)==4:
+            result[i] = key('v',(scan['scene'],start,end,digest,tuple(rect)))
+    return result

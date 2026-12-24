@@ -63,4 +63,7 @@ def normalized(probe, aliases, *, raw=False):
         if vote and vote.get('owner'):
             token = person(vote['owner']) if raw else vote['owner']
             result[side] = dict(vote, owner=aliases.get(token, token))
+    owners = [(result.get(side) or {}).get('owner') for side in ('full','masked')]
+    if probe.get('status') in ('same','changed') and all(owners):
+        result['resolved_status'] = 'same' if owners[0]==owners[1] else 'changed'
     return result

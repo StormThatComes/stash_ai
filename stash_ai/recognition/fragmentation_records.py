@@ -475,6 +475,8 @@ class Records:
             return
         from . import final_owner_review as final
         final_index = None
+        from .frame_controls import source_frames
+        frames = source_frames(self.db,scan)
         anchor = body_face_sql(settings=self.config.data['sapiensid']['identities'])
         rows = self.db.execute(
             "SELECT b.id,b.cue,b.seconds,b.quality,b.geometry,b.rejected,b.face,b.contract,m.status,m.role,m.proof,m.policy,"
@@ -496,6 +498,8 @@ class Records:
                     recorded['final_owner_review'] = clash
             from .frame_controls import control
             locator = control(scan, row, geometry, metadata.get('quality') or {})
+            if row['cue'] in frames:
+                locator['source_frame'] = frames[row['cue']]
             check = negative_mask(geometry)
             yield self.record(row, metadata.get('quality', {}), admission, recorded, 'body',
                               control=locator, mask_stats=mask_stats(geometry), **({'negative_mask': check} if check else {}),

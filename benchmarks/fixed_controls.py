@@ -18,6 +18,49 @@ def location(row):
     return (row['scene'],row['cue'],row['kind'],*values)
 
 
+def measurement_change(a,b):
+    if a is None:
+        return 'both_missing' if b is None else 'gained'
+    if b is None:
+        return 'lost'
+    return 'same' if a==b else 'changed'
+
+
+def source_key(row):
+    control = row.get('control') or {}
+    if (row['kind']=='body' and control.get('source_frame') and control.get('detector')
+            and row.get('seconds') is not None):
+        return (row['scene'],row['seconds'],control['source_frame'],*control['detector'])
+
+
+class Addresses:
+    """Resolve exact locations first, then uniquely anchored source times."""
+    def __init__(self):
+        self.by_source = {}
+        self.by_location = {}
+        self.counts = Counter()
+
+    def add(self,row,loc):
+        key = source_key(row)
+        if loc and key:
+            self.by_source[key] = loc
+            self.by_location[loc] = key
+            self.counts[key] += 1
+
+    def freeze(self,loc):
+        key = self.by_location.get(loc)
+        return (*loc,'source',*key) if key and self.counts[key]==1 else loc
+
+    def resolve(self,loc,known):
+        if loc and loc[2:4]==('body','vtt') and loc[9:10]==('source',):
+            exact, source = loc[:9],loc[10:]
+            if exact in known:
+                return exact
+            if self.counts[source]==1:
+                return self.by_source[source]
+        return loc
+
+
 def samples(archive):
     for line in archive.open('observations.jsonl'):
         row = json.loads(line)
@@ -30,35 +73,40 @@ def freeze(path):
         goals = json.loads(archive.read('goals.json'))
         groups = [g['different_people'] for g in goals['splits']]
         wanted = {oid for group in groups for oid in group}
-        by_id, counts = {}, Counter()
+        by_id, counts, addresses = {}, Counter(), Addresses()
         for row in samples(archive):
             loc = location(row)
             counts[loc] += 1
+            addresses.add(row,loc)
             if row['id'] in wanted:
                 by_id[row['id']] = (loc, (row.get('quality') or {}).get('kim'))
-        return [[(*by_id[oid],counts[by_id[oid][0]]) if oid in by_id else (None,None,0)
+        return [[(addresses.freeze(by_id[oid][0]),by_id[oid][1],counts[by_id[oid][0]]) if oid in by_id else (None,None,0)
                  for oid in group] for group in groups]
 
 
 def evaluate(frozen, path):
-    wanted = {loc for group in frozen for loc,_,_ in group if loc}
+    addresses = Addresses()
+    wanted = {loc[:9] for group in frozen for loc,_,_ in group if loc}
+    sources = {loc[10:] for group in frozen for loc,_,_ in group if loc and len(loc)>10}
     matched = defaultdict(list)
     with ZipFile(path) as archive:
         for row in samples(archive):
             loc = location(row)
-            if loc in wanted:
+            if loc in wanted or source_key(row) in sources:
+                addresses.add(row,loc)
                 matched[loc].append((row.get('member'),(row.get('quality') or {}).get('kim')))
     outcomes = []
     for group in frozen:
         owners, flags = [], set()
         for loc, kim, count in group:
-            if not loc or not matched[loc]:
+            loc = addresses.resolve(loc,matched)
+            if not loc or not matched.get(loc):
                 flags.add('missing')
             elif count!=1 or len(matched[loc])!=1:
                 flags.add('ambiguous')
             else:
                 owner, current = matched[loc][0]
-                if kim is not None and current != kim:
+                if current != kim:
                     flags.add('changed_measurement')
                 elif not owner:
                     flags.add('unassigned')

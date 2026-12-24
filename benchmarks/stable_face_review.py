@@ -19,12 +19,21 @@ def evidence(item):
     return result
 
 
+def competition(trial):
+    values = trial.get('competition') or []
+    missing = [i for i in range(2) if i>=len(values) or values[i] in (None,'competition_unavailable','budget')]
+    failed = [i for i,value in enumerate(values[:2]) if i not in missing and value!='supported']
+    state = 'missing' if missing else 'failed' if failed else 'confirmed'
+    return dict(state=state, missing_directions=missing, failed_directions=failed)
+
+
 def queue(pairs, focus=(), observations=(), searches=()):
     from benchmarks.vtt_face_groups import Groups
     review = Groups()
     coverage = defaultdict(Counter)
     totals = defaultdict(Counter)
     waiting = []
+    competition_counts = Counter()
     priority = {number: i for i, number in enumerate(focus)}
     for item in pairs:
         trial = item.get('face_experiments') or {}
@@ -59,13 +68,21 @@ def queue(pairs, focus=(), observations=(), searches=()):
         order = min((priority.get(g, len(priority)) for g in groups), default=len(priority))
         status = ('control' if control else 'physical_veto' if physical else
                   'unmeasured' if not measured else 'stable' if support == 4 else 'partial')
-        rank = (inactive, control, physical, not measured, -support, order, -(fraction or 0),
+        rivals = competition(trial)
+        if status=='stable' and not inactive:
+            competition_counts[rivals['state']] += 1
+        # Only missing directions without a known defeat benefit from filling
+        # a competition slot. Measured vetoes stay in the review list.
+        replay = (not inactive and status=='stable' and rivals['state']=='missing'
+                  and not rivals['failed_directions'])
+        rank = (inactive, control, physical, not measured, -support, not replay, order, -(fraction or 0),
                 -shots, -tail.get('p05', -1.), groups, item['people'])
         waiting.append((rank, dict(groups=groups, people=item['people'], status=status,
             active=not inactive, scope=scope, minimum_edge_fraction=fraction,
             minimum_shots=shots, p05=tail.get('p05'), supported_profiles=support, physical_veto=physical, blocking=sorted(locks),
-            competition=trial.get('competition'), conflicts=evidence(item))))
-    return dict(mode='review_only', totals=totals, coverage=coverage,
+            competition=trial.get('competition'), competition_review=rivals,
+            retry_directions=rivals['missing_directions'] if replay else [], conflicts=evidence(item))))
+    return dict(mode='review_only', totals=totals, coverage=coverage, stable_competition=dict(competition_counts),
                 group_review=review.report(observations, searches), queue=[r for _,r in sorted(waiting,key=lambda x:x[0])])
 
 
