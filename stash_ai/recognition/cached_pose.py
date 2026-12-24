@@ -54,7 +54,11 @@ class Pose:
         )
         if self.local_rf:
             # Generic estimators also use this floor during joint ownership.
-            self.contract = self.contract, 'local-rf-v1', settings['keypoint_score_threshold']
+            # Invalidate derived contact decisions without dropping the raw model caches.
+            changed = refinement.get('rf_mask_first') and any(refinement.get(k) for k in (
+                'rf_local_retry','rf_contact_recovery','rf_negative_enabled','rf_contact_mesh'))
+            version = 'local-rf-v2' if changed else 'local-rf-v1'
+            self.contract = self.contract, version, settings['keypoint_score_threshold']
     def __getattr__(self,name):return getattr(self.model,name)
     def predict(self,image,bounds):return self.predict_many([(image,bounds)])[0]
     def _calculate(self, frames):
@@ -84,6 +88,12 @@ class Pose:
                 from .refinement_budget import Budget
                 inputs = (frame, sorted(reserves.items()), [list(f.row) for f in faces],
                           Budget(frame[0], self.refinement_settings).remaining)
+                if self.refinement_settings.get('rf_mask_first') and self.refinement_settings.get('rf_local_retry'):
+                    from .rf_single_box import control_slot
+                    signature = getattr(frame[0], '_recognition_cue_signature', None)
+                    # Only the admission bit is relevant, not the scene or ordinal.
+                    inputs += (control_slot(getattr(frame[0], '_recognition_scan', None), signature[0])
+                               if signature else None,)
                 if (self.refinement_settings.get('rf_recover_pair')
                         or self.refinement_settings.get('rf_contact_recovery')):
                     inputs += (getattr(frame[0], '_rf_detection_skipped', False),)

@@ -7,7 +7,7 @@ BONES = ((0, 5), (0, 6), (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
          (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16))
 
 
-def unsupported(mask, points, valid):
+def unsupported(mask, points, valid, *, diagnostic=None):
     import cv2
     trusted = valid & inside(mask, points)
     torso = [k for k in (5, 6, 11, 12) if trusted[k]]
@@ -33,7 +33,11 @@ def unsupported(mask, points, valid):
         cv2.fillConvexPoly(distance, cv2.convexHull(xy[torso]), 0)
     far = mask & (cv2.distanceTransform(distance, cv2.DIST_L2, 3) > max(5, .14 * span))
     _, _, stats, _ = cv2.connectedComponentsWithStats(far.astype(np.uint8))
-    return float(stats[1:, cv2.CC_STAT_AREA].max(initial=0) / mask.sum())
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    total = mask.sum()
+    if diagnostic is not None and len(areas) >= 2:
+        diagnostic['pair'] = float(np.partition(areas, -2)[-2:].sum() / total)
+    return float(areas.max(initial=0) / total)
 
 
 def inspect(state, points, valid):

@@ -95,8 +95,12 @@ def _safe(pair, row, retained):
 
 
 def candidates(state, row, index, pool, ref, report):
-    yield from rotation.pairs(pool, ref, 0)
-    if state.settings.get('rf_contact_roi_retry'):
+    emitted = 0
+    for option in rotation.pairs(pool, ref, 0):
+        emitted += 1
+        yield option
+    # Extra static candidates must never open a new rotation search.
+    if emitted < state.settings.get('max_mask_combinations', 256) and state.settings.get('rf_contact_roi_retry'):
         from .rf_contact_roi import search
         yield from search(state, row[3][index], pool, report)
 
@@ -107,8 +111,9 @@ def _shortlist(state, options, original, replaced, retained, report):
     from .rf_contact_rank import rank
 
     settings = state.settings
-    limited = islice(options, settings['max_mask_combinations'])
-    safe = (p for p in limited if _safe(p, original, retained))
+    limit = settings['max_mask_combinations']
+    limited = islice(options, min(4096, 2 * limit))
+    safe = islice((p for p in limited if _safe(p, original, retained)), limit)
     if not settings.get('rf_contact_rank'):
         return nlargest(1, safe, key=lambda p: p.rank)
 

@@ -131,6 +131,24 @@ def match(bounds, pool, settings, faces=(), evidence=None):
     return matches, margins
 
 
+def torso_trial(box, pool, settings, record, positive, negative):
+    """Diagnostic only. Require named, separated landmarks and a genuine ambiguity."""
+    from .mask_cleanup import inside
+    indices = sorted(set(record.get('support_indices', ())))
+    if (len(indices) != 2 or indices[0] not in (5,6) or indices[1] not in (11,12)
+            or len(positive) != 2 or record.get('first_pass_pixels') is None):
+        return 'unverified'
+    points = np.asarray(record['first_pass_pixels'])[indices]
+    if (not (np.allclose(points, positive, atol=.5) or np.allclose(points[::-1], positive, atol=.5))
+            or np.linalg.norm(points[1]-points[0]) < .1*max(box[2]-box[0], box[3]-box[1])):
+        return 'unverified'
+    strong = [p for p in pool if p.score >= settings['min_mask_score']]
+    if len(strong) < 2 or match([box], strong, settings)[0]:
+        return 'no_tie'
+    clear = [p for p in strong if inside(p.mask, points).all() and not inside(p.mask, negative).any()]
+    return 'unique' if len(clear) == 1 and match([box],clear,settings)[0] else 'ambiguous'
+
+
 def shared(one, two):
     return np.count_nonzero(one.mask & two.mask) / max(1, min(one.area(), two.area()))
 

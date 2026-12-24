@@ -72,7 +72,7 @@ def test_budget_reason_and_preservation_are_visible():
 def test_rerank_remeasures_selected_mask(monkeypatch):
     from stash_ai.recognition import rf_pose_risk
     calls = []
-    def unsupported(mask, points, valid):
+    def unsupported(mask, points, valid, *, diagnostic=None):
         calls.append(int(mask.sum()))
         return .25 if mask.sum() == LEFT[1].sum() else 0
     monkeypatch.setattr(rf_pose_risk, 'unsupported', unsupported)

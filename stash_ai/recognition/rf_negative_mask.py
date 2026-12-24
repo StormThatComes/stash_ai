@@ -246,14 +246,14 @@ class NegativeMask:
                     seeds = np.asarray(self.island_views[0]['rival'], dtype=np.float32)
                     return 'rtmo_island', positive, seeds, own_limb, True
             poses = rivals(self.state, i, mask, own, distance)
-            if (poses and self.settings.get('rf_contact_islands') and (trace.get('contact_unsupported') or 0)>=.20
+            if (poses and self.settings.get('rf_contact_islands') and 'unsupported_area' in trace.get('contact_signals', ())
                     and budget(self.state.image,self.settings).remaining>=4):
                 from .rf_contact_consensus import views
-                pair = views(poses,distance)
+                pair = views(poses,distance,trial=trace)
                 if pair:
                     self.consensus = True
                     self.island_views = pair
-                    return 'rtmo_island', positive, poses[0][2], own_limb, True
+                    return 'rtmo_island', positive, np.asarray(pair[0]['rival'], np.float32), own_limb, True
             if poses:
                 return 'rtmo_chain', positive, poses[0][2], own_limb, True
         return None

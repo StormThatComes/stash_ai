@@ -491,6 +491,8 @@ class Records:
             recorded = decision(row, json.loads(row['proof'] or '{}'), self.body_policy, body=True)
             from .bank_evidence import mask_stats
             geometry = json.loads(row['geometry'] or '{}')
+            from .mask_attempts import contact_review
+            trials = contact_review(geometry.get('pose_refinement') or {})
             if row['person'] and recorded and recorded.get('route') in final.ROUTES:
                 if final_index is None:
                     final_index = final.index(self.db, scan['id'])
@@ -503,6 +505,7 @@ class Records:
             check = negative_mask(geometry)
             yield self.record(row, metadata.get('quality', {}), admission, recorded, 'body',
                               control=locator, mask_stats=mask_stats(geometry), **({'negative_mask': check} if check else {}),
+                              **({'contact_trials': trials} if trials else {}),
                               face=obs(row['face']), contract_matches_current=row['contract'] == self.contract,
                               anchor_reason=code(admission['anchor_gate'].get('reason')),
                               **self._area_trial(scan, row, metadata, geometry, recorded))

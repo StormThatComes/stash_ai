@@ -79,13 +79,18 @@ def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=No
         if ok[5:].sum() >= 3:
             delta = np.linalg.norm(joints[ok] - rgb[ok], axis=1) / unit
             metrics['rgb'] = float(np.average(1 / (1 + (delta / .07)**2), weights=joint_weights(ok, None)[ok]))
+    projection_ok = True
     if parts is not None or mask is not None:
         import cv2
         for key, field in (('parts', parts), ('rf', mask)):
             if field is not None:
                 support = cv2.resize(field.astype(np.uint8), plane.shape[::-1], interpolation=cv2.INTER_NEAREST)
                 if plane.any() and support.any():
-                    metrics[key] = float((support[plane] != 0).mean())
+                    shared = np.count_nonzero(support[plane])
+                    metrics[key] = float(shared / np.count_nonzero(plane))
+                    if key == 'rf':
+                        projection_ok = (shared >= .05 * np.count_nonzero(support)
+                                         and inside(plane, joints[valid] * factor).sum() >= 3)
     if part_limbs and parts is not None:
         from .rf_parts_limbs import alignment
         aligned = alignment(parts, joints, size, valid)
@@ -95,6 +100,9 @@ def measure(joints, plane, box, size, pose, confidence=None, peer=None, parts=No
         delta = np.array([np.linalg.norm(joints[k]-point) / unit for k, point in temporal.items()])
         metrics['temporal'] = float(np.mean(1 / (1 + (delta / .07)**2)))
     score = sum(WEIGHTS[k] * v for k, v in metrics.items()) / sum(WEIGHTS[k] for k in metrics)
+    # Veto only the adaptive shortcut. Preserve the calibrated ranking score.
+    if not projection_ok:
+        metrics['projection_valid'] = 0.
     # A good silhouette alone cannot rescue an unrelated skeleton.
     return ({k: round(v, 4) for k, v in metrics.items()},
             round(float(score), 5) if quality >= .25 and np.count_nonzero(error <= .15) >= 3 else None)
