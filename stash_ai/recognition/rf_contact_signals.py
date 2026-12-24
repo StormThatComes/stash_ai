@@ -52,7 +52,7 @@ def measure(state, i, mask):
     points, valid, bounds = state.contact_points
     xy = np.rint(points[i])
     trace = state.trace[state.indices[i]]
-    for key in ('leg_profile', 'limb_width', 'extra_limb_regions', 'contact_signals', 'contact_unsupported', 'part_regions'):
+    for key in ('leg_profile', 'limb_width', 'extra_limb_regions', 'contact_signals', 'contact_unsupported', 'part_regions', 'confirmed_overhang_trial', 'rtmo_consensus_trial'):
         trace.pop(key, None)
     reasons = []
     if state.settings.get('rf_contact_profile'):
@@ -67,7 +67,8 @@ def measure(state, i, mask):
         if widths:
             trace['limb_width'] = widths
             reasons.append('wide_limb')
-    fraction = unsupported(mask, xy, valid[i])
+    diagnostic = {}
+    fraction = unsupported(mask, xy, valid[i], diagnostic=diagnostic)
     if fraction is not None:
         trace['contact_unsupported'] = round(fraction, 4)
     if fraction is not None and fraction >= .2:
@@ -96,6 +97,10 @@ def measure(state, i, mask):
                 reasons.append('multiple_face_regions')
             if counts['feet'] >= 3:
                 reasons.append('extra_foot_regions')
+    independent = {'extra_head','extra_limb_regions','multiple_face_regions','extra_foot_regions'}
+    if 'pair' in diagnostic and (independent.intersection(reasons) or priority == 'confirmed'):
+        trace['confirmed_overhang_trial'] = dict(fraction=round(diagnostic['pair'],4),
+                                                   flagged=diagnostic['pair'] >= .2)
     trace['contact_priority'] = ('normal' if set(reasons)-{'wide_limb','local_overhang'} else priority)
     if reasons:
         trace['contact_signals'] = reasons

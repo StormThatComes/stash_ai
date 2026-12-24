@@ -47,7 +47,7 @@ def full_support(rows):
     if len(rows)!=1 or rows[0].score is None:
         return False
     metrics = rows[0].metrics
-    return (metrics.get('joints',0)>=.98 and metrics.get('limbs',0)>=.98 and metrics.get('rf',0)>=.95
+    return (metrics.get('projection_valid', 1) > 0 and metrics.get('joints',0)>=.98 and metrics.get('limbs',0)>=.98 and metrics.get('rf',0)>=.95
             and min(metrics.values(),default=0)>=.95)
 
 

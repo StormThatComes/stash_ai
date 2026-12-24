@@ -48,6 +48,15 @@ def signals(state, box):
     return None,heads
 
 
+def control_slot(scan, cue):
+    """Sample one stable slot per block independently of the scene quota remainder."""
+    import hashlib
+    if scan is None:
+        return cue % 16 == 0
+    seed = f'{scan}/{cue // 16}'.encode()
+    return cue % 16 == hashlib.blake2s(seed, digest_size=1).digest()[0] % 16
+
+
 def retry(state, prediction):
     from .rf_workflow import extract
     rerank = state.settings.get('rf_rerank_candidates')
@@ -93,12 +102,24 @@ def retry(state, prediction):
         return
     signature = getattr(state.image, '_recognition_cue_signature', None)
     if signature and kind in ('unsupported_area','wide_limb') and not getattr(state,'converging',False):
-        # Keep one deterministic control in 16. The merged-signal veto still applies.
-        if signature[0] % 16:
-            report['result'] = 'no_second_signal'
-            pipeline_count('rf_single_box_no_second_signal')
+        report['budget_before'] = budget(state.image, state.settings).remaining
+        report['control'] = control_slot(getattr(state.image, '_recognition_scan', None), signature[0])
+        if kind == 'wide_limb' and details.get('contact_priority') == 'confirmed':
+            # Score a single existing pool only. No extra inference or live admission.
+            from .rf_rerank import splits
+            candidates = [] if rerank else splits(getattr(state, 'pool', ()), state.bounds[0],
+                                                    state.settings, xy, core, heads)
+            report['confirmed_trial'] = [int(p.query) for p in candidates]
+            if not candidates and not rerank:
+                report['confirmed_trial_status'] = 'no_separation'
+            elif candidates:
+                report['confirmed_trial_status'] = 'unique' if len(candidates) == 1 else 'ambiguous'
+            else:
+                report['confirmed_trial_status'] = 'already_checked'
+        if not report['control']:
+            report['result'] = 'confirmed_trial_only' if 'confirmed_trial' in report else 'no_second_signal'
+            pipeline_count('rf_single_box_'+report['result'])
             return
-        report['control'] = True
         pipeline_count('rf_single_box_control')
     if not budget(state.image,state.settings).admit('rf_local'):
         return

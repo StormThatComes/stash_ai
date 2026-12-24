@@ -22,7 +22,14 @@ def references(state, boxes, poses, report):
             if distance < .08:
                 costs[i, j] = len(common) / 4 - 2*distance
 
+    unique = {}
+    for other in neighbours:
+        if other is None:
+            continue
+        key = tuple(other[0][:2]) if isinstance(other, (tuple,list)) else other
+        unique.setdefault(key, other)
     refs = {}
+    support = report['mesh_temporal_support'] = [{} for _ in poses]
     for i, j, _ in assignment(costs, .12):
         xy, valid = poses[i]
         core = [k for k in TORSO if valid[k] and k in current[1][j][1]]
@@ -31,12 +38,18 @@ def references(state, boxes, poses, report):
             if not valid[k]:
                 continue
             samples = []
-            for other in neighbours:
+            for other in unique.values():
                 predicted = {}
                 borrow(other, current, j, core, 1, {}, local={k: xy[k]}, projected=predicted)
                 if k in predicted:
                     samples.append(predicted[k])
-            if samples and np.linalg.norm(samples[0]-samples[-1]) <= .08 * scale(boxes[i]):
+            if not samples:
+                continue
+            status = 'single' if len(samples) == 1 else 'agreed'
+            if len(samples) > 1 and np.linalg.norm(np.ptp(samples, axis=0)) > .08 * scale(boxes[i]):
+                status = 'conflict'
+            support[i][str(k)] = dict(sources=len(samples), status=status)
+            if status != 'conflict':
                 expected[k] = np.mean(samples, axis=0)
         if len(expected) >= 2:
             refs[i] = expected

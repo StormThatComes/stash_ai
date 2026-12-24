@@ -232,17 +232,23 @@ def retry_supported(state, index, positive, negative, record, reason):
     pipeline_count('rf_kim_supported_jobs')
     with pipeline_timing('rf_kim_supported_retry'):
         pool = extract(state.workflow,state.image,roi)
-        matches,_ = rf_instances.match([state.bounds[index]],pool,state.settings,evidence={0:positive})
+        eligible = [p for p in pool if p.score >= state.settings['min_mask_score']
+                    and inside(p.mask,positive).all()]
+        clear = [p for p in eligible if not inside(p.mask,negative).any()]
+        if eligible and not clear:
+            trial.update(result='shared_foreground',peer_result='negative_prompt_veto')
+            pipeline_count('rf_kim_peer_result_negative_prompt_veto')
+            return
+        matches,_ = rf_instances.match([state.bounds[index]],clear,state.settings,evidence={0:positive})
+        if len(pool) > 1 and len(positive) == 2:
+            trial['torso_trial'] = rf_instances.torso_trial(state.bounds[index], pool, state.settings,
+                record, positive, negative)
     candidate = matches.get(0)
-    if candidate is None or not inside(candidate.mask,positive).all():
+    if candidate is None:
         trial['result']='no_match'
         if missing:
             from .rf_face_retry import retry
             return retry(state, index, positive, negative, record, roi, trial)
-        return
-    if len(negative) and inside(candidate.mask,negative).any():
-        trial.update(result='shared_foreground',peer_result='negative_prompt_veto')
-        pipeline_count('rf_kim_peer_result_negative_prompt_veto')
         return
     if any(np.any(candidate.mask & mask) for mask in neighbours):
         trial['result']='shared_foreground'

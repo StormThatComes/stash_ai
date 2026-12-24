@@ -28,17 +28,16 @@ def _predict(state, image, angle, offset):
     return angle, xy + np.asarray(offset, dtype=xy.dtype), prediction.keypoints.conf.numpy(), prediction.boxes.conf.numpy()
 
 
-def views(state):
+def views(state, *, reserve=2, limit=4):
     state = getattr(state, 'contact_source', state)
-    if hasattr(state, 'rtmo_views'):
-        return state.rtmo_views
     allowance = budget(state.image, state.settings)
-    state.rtmo_views = []
-    for angle in (0, 180, 90, 270):
+    if not hasattr(state, 'rtmo_views'):
+        state.rtmo_views = []
+    for angle in (0, 180, 90, 270)[len(state.rtmo_views):limit]:
         if angle == 0 and hasattr(state, 'rtmo_rgb'):
             state.rtmo_views.append(state.rtmo_rgb)
             continue
-        if allowance.remaining <= 2 or not allowance.admit('rf_contact_rtmo'):
+        if allowance.remaining <= reserve or not allowance.admit('rf_contact_rtmo'):
             break
         state.rtmo_views.append(_predict(state, state.image, angle, (0, 0)))
     return state.rtmo_views
@@ -67,13 +66,29 @@ def cropped(state, mask, trace):
             yield _predict(state, image, angle, (l, t))
 
 
+def _matching(edges):
+    """Maximum number of one-to-one landmark matches (at most 17 joints)."""
+    by_joint = {}
+    def place(i, seen):
+        for j in np.flatnonzero(edges[i]):
+            if j in seen:
+                continue
+            seen.add(j)
+            if j not in by_joint or place(by_joint[j], seen):
+                by_joint[j] = i
+                return True
+        return False
+    return sum(place(i, set()) for i in np.flatnonzero(edges.any(axis=1)))
+
+
 def anchors(mask, xy, confidence, scores, own, distance):
     """Match the owner by multiple landmarks. Only an unambiguous other chain can prompt."""
     valid = (confidence >= .45) & (xy >= 0).all(axis=2)
     if len(xy) < 2 or len(own) < 2:
         return
     nearest = np.linalg.norm(xy[:, :, None] - own[None], axis=-1)
-    agreement = (np.where(valid[:, :, None], nearest, np.inf).min(axis=1) < 2*distance).sum(axis=1)
+    edges = valid[:, :, None] & (nearest < 2*distance)
+    agreement = np.asarray([_matching(row) for row in edges])
     first, second = np.argsort(-agreement, kind='stable')[:2]
     if agreement[first] < 2 or agreement[first] <= agreement[second] or scores[first] < .55:
         return
@@ -105,10 +120,18 @@ def rivals(state, i, mask, own, distance):
     if not (trace.get('contact_signals') or trace.get('merged_signal')):
         return []
     found = []
-    for angle, xy, conf, scores in views(state):
-        hit = anchors(mask, xy, conf, scores, own, distance)
-        if hit:
-            found.append((hit[0], angle, hit[1]))
+    from .rf_contact_consensus import views as agreement
+    reserve = 4 if state.settings.get('rf_contact_islands') and 'unsupported_area' in trace.get('contact_signals', ()) else 2
+    start = 0
+    for keep, limit in (((4, 2), (4, 4), (2, 4)) if reserve == 4 else ((2, 4),)):
+        ready = views(state, reserve=keep, limit=limit)
+        for angle, xy, conf, scores in ready[start:]:
+            hit = anchors(mask, xy, conf, scores, own, distance)
+            if hit:
+                found.append((hit[0], angle, hit[1]))
+        start = len(ready)
+        if keep == 4 and agreement(sorted(found, key=lambda x: -x[0]), distance):
+            break
     if not found and state.settings.get('rf_contact_roi_retry'):
         for angle, xy, conf, scores in cropped(state, mask, trace):
             hit = anchors(mask, xy, conf, scores, own, distance)

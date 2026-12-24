@@ -37,26 +37,22 @@ def alternatives(state, mask, own, distance):
     window = np.zeros_like(mask)
     window[t:b, l:r] = True
     options = []
-    for angle, xy, conf, scores in views(state):
+    for angle, xy, conf, scores in views(state, reserve=4, limit=2):
         hit = anchors(window, xy, conf, scores, own, distance)
         if hit:
             options.append((hit[0], angle, hit[1]))
     options.sort(key=lambda hit: -hit[0])
     if len(options) < 2:
         return []
-    first = options[0][2]
-    for option in options[1:]:
-        second = option[2]
-        closest = np.linalg.norm(first[:, None] - second, axis=-1).min(axis=1)
-        if np.count_nonzero(closest < 3*distance) >= 2 and not np.array_equal(first, second):
-            return [dict(angle=a, rival=p.tolist()) for _, a, p in (options[0], option)]
-    return []
+    from .rf_contact_consensus import views as consensus
+    return consensus(options, distance) or []
 
 
 def decode(workflow, image, raw, report):
     own = np.asarray(report['own'], np.float32)
     views = report['island_views']
-    if len(views) != 2 or views[0]['angle'] == views[1]['angle']:
+    if (len(views) != 2 or views[0]['angle'] == views[1]['angle']
+            or set(map(tuple, views[0]['rival'])) == set(map(tuple, views[1]['rival']))):
         return None
     candidates = list(islands(raw, report['protected']))
     if not candidates:
