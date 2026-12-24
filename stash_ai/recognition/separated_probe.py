@@ -54,6 +54,8 @@ def masked(query, frozen, settings):
 
 def witness(ref, step, row, shot, owner, decisions):
     from .body_identity import quality
+    if ref.get('scan') != row.get('scan') or row.get('scan') is None:
+        return 'different_scan'
     if ref['cue'] != row['cue'] + step:
         return 'missing_neighbor'
     if quality(ref).get('view_shot') != shot:
@@ -86,12 +88,39 @@ def refusal(row, q, d, result, occupied):
         return 'unknown_shot'
 
 
-def verify(rows, decisions, frozen, settings, graph, starts):
+def _bracket(row, q, by_cue, settings, scores):
+    """Test exactly two edges, without putting a query-only row in the training graph."""
+    import json
+    from .body_tracklets import paths
+    if (scores is None or not q.get('query_only') or q.get('query_only_reason')!='unresolved_single_box'
+            or not q['single_box_review'].get('separated') or not row.get('_paired_input')):
+        return
+    window = [by_cue.get((row.get('scan'),row['cue']+i), ()) for i in (-1,0,1)]
+    if not all(len(group)==1 for group in window):
+        return
+    left, middle, right = (group[0] for group in window)
+    if not left.get('face_anchor') or not right.get('face_anchor'):
+        return
+    if any(not r.get('geometry') for r in (left,middle,right)):
+        return
+    # Retain frame continuity, pose, overlap and similarity checks in paths().
+    data = json.loads(row['quality'])
+    data['quality']['query_only'] = False
+    shadow = dict(row,quality=json.dumps(data))
+    chains = list(paths([left,shadow,right], settings, scores))
+    if len(chains)==1 and len(chains[0][0])==3:
+        return left, right
+
+
+def verify(rows, decisions, frozen, settings, graph, starts, *, scores=None):
     from .body_identity import independent, quality
     from .body_attempts import transition
     cuts = set(starts)
     occupied = {(r['cue'], decisions[r['id']].get('person')) for r in rows}
     proposed, interiors = defaultdict(list), defaultdict(list)
+    by_cue = defaultdict(list)
+    for r in rows:
+        by_cue[r.get('scan'),r['cue']].append(r)
     connected = set()
     for chain, _ in graph or ():
         connected.update(r['id'] for r in chain)
@@ -108,6 +137,15 @@ def verify(rows, decisions, frozen, settings, graph, starts):
         result['path'] = 'interior' if pairs else 'endpoint' if oid in connected else 'absent'
         if skip := refusal(row, q, d, result, occupied):
             result['skip'] = skip
+            continue
+        if not pairs and oid not in connected and not cuts.intersection((row['cue'],row['cue']+1)):
+            bracket = _bracket(row, q, by_cue, settings, scores)
+            if bracket:
+                pairs = [bracket]
+                result['path'] = 'isolated_bracket'
+        if pairs and len(pairs)>1:
+            same = len({(a['id'],b['id']) for a,b in pairs})==1
+            result['skip'] = 'duplicate_claim' if same else 'ambiguous_path'
             continue
         if not pairs:
             result['skip'] = 'missing_neighbor' if oid in connected else 'no_path'

@@ -128,6 +128,7 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
             unavailable = 'comparison_budget'
 
     original_bank = frozen
+    reusable = {}
     if frozen and sum('_owner_probe' in row for row in rows) > 1:
         frozen = _prepared_bank(frozen)
     for row in rows:
@@ -135,6 +136,9 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
         if value is not None:
             decisions[row['id']]['owner_probe'] = (challenge(_prepared_row(row), value, frozen) if frozen
                 and domain(row) in ('full','masked') else dict(status=unavailable))
+            if (original_bank is not None and value is row.get('_paired_input')
+                    and decisions[row['id']].get('reason')=='frozen_face_body_bank'):
+                reusable[row['id']] = (row, value, row['_vector'], decisions[row['id']]['owner_probe'])
         elif config and config.data['sapiensid']['collection'].get('foreground_probe') == 'audit':
             from .body_identity import quality
             probe = quality(row).get('foreground_probe') or {}
@@ -146,6 +150,17 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
     disputed(rows, decisions, original_bank)
     for row in rows:
         row.pop('_owner_probe', None)
+    if original_bank is not None:
+        from .profiling import pipeline_count
+        reference_ids = {w['id'] for groups in original_bank.modes.values() for mode in groups for w in mode}
+        for row in rows:
+            if row.get('_paired_input'):
+                d = decisions[row['id']]
+                reference = row['id'] in reference_ids
+                query = any(k in d for k in ('paired_banks','separated_probe')) or row['id'] in reusable
+                role = 'both' if reference and query else 'reference' if reference else 'query' if query else 'audit'
+                pipeline_count('paired_input_use_'+role)
+        return original_bank, original_bank.settings.get('mixed_mask_score_penalty',0.), reusable
 
 
 def export(proof):

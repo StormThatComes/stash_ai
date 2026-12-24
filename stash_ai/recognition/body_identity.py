@@ -56,7 +56,7 @@ def local_policy(config):
     inputs.append('committed-contact-rival-v1')
     inputs.append('single-anchor-influence-v1')
     if config.data['sapiensid']['pose'].get('refinement', {}).get('rf_separated_probe'):
-        inputs.append('separated-probe-trace-v1')
+        inputs.append('separated-probe-bracket-v2')
     if identities.get('correct_contact_face_links'):
         # Old local decisions cannot identify the face pointer that was corrected.
         inputs.append('contact-correction-original-face-v1')
@@ -783,7 +783,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             d['view_exclusion'] = proof
     if config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe'):
         from .separated_probe import verify
-        verify(rows,decisions,frozen,settings,graph,starts)
+        verify(rows,decisions,frozen,settings,graph,starts,scores=scores)
     from .small_core_review import review as review_small
     review_small(rows, decisions, banks, scores, settings, graph, starts)
     from .sparse_vtt_review import review as sparse_diagnostics
@@ -795,9 +795,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     for oid, proof in contact_checks.items():
         decisions[oid]['contact_confirmation'] = proof
     from .owner_probe import review as audit_owners
-    audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
+    audited = audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
     from .vtt_bank_guard import review as guard_bank
-    guard_bank(rows, decisions, frozen, graph=graph, starts=starts)
+    guard_bank(rows, decisions, frozen, graph=graph, starts=starts, audited=audited)
     episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))
     episode_claims.large_cores(rows,decisions,banks,scores,settings,graph,set(starts))
     return record,rows,decisions
