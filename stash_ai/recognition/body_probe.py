@@ -57,7 +57,8 @@ def prepare(mode, model, image, value, person, people, masks, metadata, resize, 
     # Keep ordinary inputs in the original batches, including in audit mode.
     with pipeline_timing('body_foreground_probe'), encoder_crop(image,bounds,mask) as crop:
         prepared = prepare_person_input(crop,points,resize)
-        if mode == 'audit' and queue is not None:
+        if queue is not None and (mode == 'audit' or
+                getattr(getattr(queue, '__self__', None), 'deferred', None) is not None):
             metadata['_pending_probe'] = queue(prepared)
             return
         [vector] = model.embed_inputs([prepared])

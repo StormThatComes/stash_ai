@@ -32,6 +32,9 @@ execution:
     sequential_scene_batch_size: 8
     # Scenes per face/body phase when model_policy is sequential. Inputs share the run sprite budget. Range:
     # 1..16.
+    deferred_body_mb: 512
+    # Sequential PMPose only. Buffer SapiensID misses until geometry finishes per scene. Overflow uses a
+    # private temporary file. Range 0..4096 MB. Zero keeps inline inference.
     sam_frame_batch_size: 4
     # Images per SAM or RF mask-first encoder batch. Range: 1..16. CUDA OOM halves the batch.
     sam_prompt_batch_size: 8

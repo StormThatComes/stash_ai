@@ -104,34 +104,36 @@ class PersonCollector:
         if profile is not None:
             profile.start_collection(len(missing))
         try:
-            with closing(frames,name='close person source frames') as stream:
-                with work('Collect SapiensID evidence', len(missing), unit='cue') as progress:
-                    for index,cue,image in stream:
-                        with image:
-                            if reconstruct:
-                                from .perspective_shots import advance
-                                shot = advance(image,index,shot,evidence=True)
-                                image._recognition_cue_signature = shot
-                                if not shots or shots[-1][1]!=shot[1]:
-                                    shots.append([index,shot[1]])
-                            if index in missing:
-                                if loaded!=blocks[index]:
-                                    loaded=blocks[index]
-                                    cues=[i for i in range(loaded*64,(loaded+1)*64) if i in missing]
-                                    lookup={i:[] for i in cues}
-                                    for row in db.execute('SELECT cue,id,geometry,rejected FROM observations WHERE scan=? '
-                                            'AND cue IN (SELECT value FROM json_each(?)) ORDER BY cue,id',(scan,json.dumps(cues))):
-                                        lookup[row['cue']].append(row)
-                                which = bisect_right(starts,index)-1
-                                if which>=0:
-                                    image._recognition_cue_signature = (index,shots[which][1],frame_signature(image),None,
-                                        index<len(motion) and motion[index]=='1')
-                                rows=lookup[index]
-                                self.collect_records(db,scan,index,image,rows,seconds=cue.start,defer=False,fresh=False)
-                                progress.advance()
-                                if profile is not None:
-                                    profile.advance(queued=bool(self.pose_frames))
-            self.flush()
+            from .deferred_body import separate
+            with separate(self):
+                with closing(frames,name='close person source frames') as stream:
+                    with work('Collect SapiensID evidence', len(missing), unit='cue') as progress:
+                        for index,cue,image in stream:
+                            with image:
+                                if reconstruct:
+                                    from .perspective_shots import advance
+                                    shot = advance(image,index,shot,evidence=True)
+                                    image._recognition_cue_signature = shot
+                                    if not shots or shots[-1][1]!=shot[1]:
+                                        shots.append([index,shot[1]])
+                                if index in missing:
+                                    if loaded!=blocks[index]:
+                                        loaded=blocks[index]
+                                        cues=[i for i in range(loaded*64,(loaded+1)*64) if i in missing]
+                                        lookup={i:[] for i in cues}
+                                        for row in db.execute('SELECT cue,id,geometry,rejected FROM observations WHERE scan=? '
+                                                'AND cue IN (SELECT value FROM json_each(?)) ORDER BY cue,id',(scan,json.dumps(cues))):
+                                            lookup[row['cue']].append(row)
+                                    which = bisect_right(starts,index)-1
+                                    if which>=0:
+                                        image._recognition_cue_signature = (index,shots[which][1],frame_signature(image),None,
+                                            index<len(motion) and motion[index]=='1')
+                                    rows=lookup[index]
+                                    self.collect_records(db,scan,index,image,rows,seconds=cue.start,defer=False,fresh=False)
+                                    progress.advance()
+                                    if profile is not None:
+                                        profile.advance(queued=bool(self.pose_frames))
+                self.flush()
             if reconstruct and shot is not None and shot[0]+1==len(source.cues):
                 from .database import encoded
                 from .body_observations import contract as body_contract
@@ -146,7 +148,7 @@ class PersonCollector:
                                    "AND contract=?",(*args,self.body_contract))
                     db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)',('cue-view-shots:'+scan,encoded(shots)))
         except BaseException:
-            if self.quality_batch is not None or self.pose_frames:
+            if self.quality_batch is not None or self.pose_frames or self.pipeline is not None:
                 self.abort()
             raise
         finally:
