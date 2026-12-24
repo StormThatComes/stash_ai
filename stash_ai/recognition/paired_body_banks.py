@@ -5,24 +5,29 @@ import numpy as np
 from .body_numeric import domain, pixel
 
 
-def _pair(row):
-    alternate = row.get('_paired_input') or row.get('_owner_probe')
-    kind = domain(row)
-    if not alternate or kind not in ('full','masked'):
-        return
+def _eligible(row):
+    if domain(row) not in ('full','masked'):
+        return False
     pose = row.get('geometry') or {}
     if isinstance(pose, str):
         pose = json.loads(pose)
     if not isinstance(pose,dict):
-        return
+        return False
     mask = pose.get('pose_refinement') or {}
     correction = mask.get('rf_negative') or {}
     if (mask.get('mask_conflict') or mask.get('foreign_prompt_hits') or
             mask.get('reason') in ('foreign_core_in_mask','negative_prompt_in_mask') or
             correction.get('retained_joints',0) < correction.get('supported_joints',0)):
+        return False
+    return True
+
+
+def _pair(row):
+    alternate = row.get('_paired_input') or row.get('_owner_probe')
+    if not alternate or not _eligible(row):
         return
     vectors = row['_vector'], np.frombuffer(alternate, '<f4')
-    return vectors if kind=='full' else vectors[::-1]
+    return vectors if domain(row)=='full' else vectors[::-1]
 
 
 def rank(query, bank, prepared, *, mode_cache=None):
@@ -49,10 +54,13 @@ def rank(query, bank, prepared, *, mode_cache=None):
             for row in mode:
                 oid = row['id']
                 if oid not in prepared:
-                    prepared[oid] = (_pair(row), pixel(row) or oid)
-                vectors, digest = prepared[oid]
+                    vectors = _pair(row)
+                    absent_input = not (row.get('_paired_input') or row.get('_owner_probe'))
+                    fillable = absent_input and _eligible(row)
+                    prepared[oid] = (vectors, pixel(row) or oid, fillable)
+                vectors, digest, fillable = prepared[oid]
                 if not vectors:
-                    reason = 'invalid_input' if row.get('_paired_input') or row.get('_owner_probe') else 'no_alternate'
+                    reason = 'no_alternate' if fillable else 'invalid_input'
                     missing[reason] += 1
                     if reason=='no_alternate' and row['cue']!=query['cue'] and digest!=query_digest:
                         absent.append(row)

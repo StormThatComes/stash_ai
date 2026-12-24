@@ -80,11 +80,12 @@ def test_projection_cache_keeps_exclusions_and_missing_support():
 
 
 def test_measured_consumers_exclude_skipped_references_and_redact_gaps():
-    from stash_ai.recognition.paired_consumers import observe
+    from stash_ai.recognition.paired_consumers import observe, report
     from stash_ai.recognition.fragmentation_records import obs
     rows,bank,d=inputs()
-    with observe(rows,d):
+    with observe() as usage:
         rank(rows[1],bank,{})
+    report(rows,d,usage)
     assert [d[r['id']]['paired_use'] for r in rows]==['reference','query','reference']
     rows[2].pop('_paired_input')
     proof=export(rank(rows[1],bank,{}))
@@ -99,3 +100,80 @@ def test_simultaneous_rival_and_mean_deficits():
            independent_support=2,required_support=2,minimum=.1,cohesion_threshold=.05)
     assert claims.condition(d)['reason']=='mean'
     assert list(claims.deficits(d))==['mean','rival']
+
+
+def test_quarantine_usage_survives_replanning(monkeypatch):
+    from stash_ai.recognition.paired_consumers import compared
+    rows, bank, decisions = inputs()
+
+    def plan_once(*args):
+        if not args[-1]:
+            compared(rows[0])
+            return {'0': dict(reason='influential_single_body_anchor')}
+        compared(rows[1], ('0',))
+        return {}, rows, decisions
+
+    monkeypatch.setattr(body_identity, '_plan_once', plan_once)
+    body_identity._plan(None, None, {}, rows, {}, {}, {})
+    assert [decisions[str(i)]['paired_use'] for i in range(3)] == ['both', 'query', 'audit']
+
+
+def test_invalid_mask_is_not_a_backfill_candidate():
+    rows, bank, _ = inputs()
+    rows[2].pop('_paired_input')
+    rows[2]['geometry'] = dict(pose_refinement=dict(mask_conflict=True))
+    result = rank(rows[1], bank, {})
+    assert result['deficiencies']['invalid_input'] == 1 and not result['missing_references']
+
+
+def test_trial_backfills_only_one_decisive_reference():
+    from benchmarks.vtt_bank_replay import compare
+    from stash_ai.recognition.fragmentation_records import obs
+    rows, bank, d = inputs()
+    others = [row(i, [0, 1], [0, 1]) for i in (3, 4)]
+    bank.modes['b'] = [others]
+
+    def compute(omitted):
+        refs = [dict(rows[0]), dict(rows[2])]
+        if '2' in omitted:
+            refs[1].pop('_paired_input')
+        bank.modes['a'] = [refs]
+        proof = rank(rows[1], bank, {})
+        return {'2': dict(paired_use='reference'), '1': dict(paired_banks=proof,
+                status='accepted' if proof['complete'] else 'withheld')}
+
+    result = compare(compute, reference=obs('2'))
+    assert result['backfilled'] == result['changes_before'] == result['restored_rankings'] == 1
+    assert result['changes_after'] == 0
+    with pytest.raises(ValueError):
+        compare(compute, reference=obs('1'))
+
+
+def test_audit_deferral_replays_a_read_only_database(tmp_path):
+    from benchmarks.vtt_bank_replay import trial
+    from stash_ai.recognition.paired_vtt import save
+    from tests.test_recognition_body_identity import configuration, scene, FaceDatabase
+    cfg = configuration(tmp_path)
+    cfg.data['sapiensid']['collection']['foreground_probe'] = 'audit'
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        item, ids = scene(db, cfg)
+        for oid, vec in db.execute('SELECT id,embedding FROM body_observations').fetchall():
+            save(db, oid, vec, vec)
+        db.commit()
+    before = cfg.database.read_bytes()
+    result = trial(cfg, item['scan'])
+    assert result['observations'] == len(ids)
+    assert result['changes_after'] == 0 and result['backfilled'] == 0
+    assert cfg.database.read_bytes() == before
+
+
+def test_anchor_influence_queries_are_not_deferred():
+    from stash_ai.recognition.paired_consumers import observe, report
+    from stash_ai.recognition.anchor_influence import quarantine
+    from tests.test_anchor_quarantine import example
+    rows, d, bank = example()
+    with observe() as usage:
+        assert quarantine(rows, d, bank, {})
+    report(rows, d, usage)
+    assert {oid for oid, v in d.items() if v['paired_use'] == 'query'} == {'0', '3', '4'}

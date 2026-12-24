@@ -65,6 +65,8 @@ def local_policy(config):
     inputs.append('two-anchor-attachment-review-v3-contiguous')
     inputs.append('sparse-vtt-diagnostics-v1')
     inputs.append('paired-bank-review-v2-high-support')
+    if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'audit':
+        inputs.append('vtt-paired-consumers-v1')
     inputs.append('unstable-single-witness-v1')
     return digest(inputs)
 
@@ -457,20 +459,23 @@ def scene_plan(db,scan,config):
 
 
 def _plan(db,config,record,rows,roots,origins_by_key,owners,frozen_faces=None, *, capture_hints=None):
-    exclusions = {}
-    while True:
-        retry = _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,capture_hints,exclusions)
-        if isinstance(retry,tuple):
-            return retry
-        exclusions.update(retry)
-        updated = []
-        for row in rows:
-            if row['id'] in retry:
-                meta = json.loads(row['quality'])
-                meta['quality'].update(query_only=True,query_only_reason='held_out_rival')
-                row = dict(row,quality=encoded(meta))
-            updated.append(row)
-        rows = updated
+    from .paired_consumers import observe, report
+    with observe() as usage:
+        exclusions = {}
+        while True:
+            retry = _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,capture_hints,exclusions)
+            if isinstance(retry,tuple):
+                report(retry[1], retry[2], usage)
+                return retry
+            exclusions.update(retry)
+            updated = []
+            for row in rows:
+                if row['id'] in retry:
+                    meta = json.loads(row['quality'])
+                    meta['quality'].update(query_only=True,query_only_reason='held_out_rival')
+                    row = dict(row,quality=encoded(meta))
+                updated.append(row)
+            rows = updated
 
 
 def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,capture_hints,exclusions):
@@ -781,27 +786,25 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             d.pop('retry_when', None)
             transition(d, person=None, status='withheld', role='auxiliary', reason=REASON)
             d['view_exclusion'] = proof
-    from .paired_consumers import observe
-    with observe(rows,decisions):
-        if config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe'):
-            from .separated_probe import verify
-            verify(rows,decisions,frozen,settings,graph,starts,scores=scores)
-        from .small_core_review import review as review_small
-        review_small(rows, decisions, banks, scores, settings, graph, starts)
-        from .sparse_vtt_review import review as sparse_diagnostics
-        sparse_diagnostics(rows, decisions, contact_checks, roots, settings, starts)
-        for oid, evaluation in core_checks.items():
-            decisions[oid]['core_review'] = evaluation
-        for oid, evaluation in track_splits.items():
-            decisions[oid]['track_split'] = evaluation
-        for oid, proof in contact_checks.items():
-            decisions[oid]['contact_confirmation'] = proof
-        from .owner_probe import review as audit_owners
-        audited = audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
-        from .vtt_bank_guard import review as guard_bank
-        guard_bank(rows, decisions, frozen, graph=graph, starts=starts, audited=audited)
-        episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))
-        episode_claims.large_cores(rows,decisions,banks,scores,settings,graph,set(starts))
+    if config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe'):
+        from .separated_probe import verify
+        verify(rows,decisions,frozen,settings,graph,starts,scores=scores)
+    from .small_core_review import review as review_small
+    review_small(rows, decisions, banks, scores, settings, graph, starts)
+    from .sparse_vtt_review import review as sparse_diagnostics
+    sparse_diagnostics(rows, decisions, contact_checks, roots, settings, starts)
+    for oid, evaluation in core_checks.items():
+        decisions[oid]['core_review'] = evaluation
+    for oid, evaluation in track_splits.items():
+        decisions[oid]['track_split'] = evaluation
+    for oid, proof in contact_checks.items():
+        decisions[oid]['contact_confirmation'] = proof
+    from .owner_probe import review as audit_owners
+    audited = audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
+    from .vtt_bank_guard import review as guard_bank
+    guard_bank(rows, decisions, frozen, graph=graph, starts=starts, audited=audited)
+    episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))
+    episode_claims.large_cores(rows,decisions,banks,scores,settings,graph,set(starts))
     return record,rows,decisions
 
 

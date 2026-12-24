@@ -12,14 +12,19 @@ def compared(query, refs=()):
 
 
 @contextmanager
-def observe(rows, decisions):
-    from .profiling import pipeline_count
-    queries, witnesses = set(), set()
-    token = _usage.set((queries, witnesses))
+def observe():
+    # Keep earlier comparisons when quarantine requests a new plan for the scene.
+    usage = (set(), set())
+    token = _usage.set(usage)
     try:
-        yield
+        yield usage
     finally:
         _usage.reset(token)
+
+
+def report(rows, decisions, usage):
+    from .profiling import pipeline_count
+    queries, witnesses = usage
     for row in rows:
         if not row.get('_paired_input'):
             continue

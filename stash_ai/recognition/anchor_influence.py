@@ -36,7 +36,9 @@ def quarantine(rows, decisions, frozen, previous):
     bank = _prepared_bank(frozen)
     floor = max(bank.settings['match_threshold'], bank.settings['cohesion_threshold'])
     gap = max(.05, bank.settings['ambiguity_margin'])
+    from .paired_consumers import compared
     def votes(row):
+        compared(row)
         return _both(challenge(_prepared_row(row), row['_paired_input'], bank))
 
     suspect = {}
