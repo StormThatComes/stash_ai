@@ -88,3 +88,47 @@ def test_reassign_needs_two_hard_failures_and_unique_new_assignment():
     b.mask[20,30]=True
     repair.reassign(state)
     assert state.matches[0] is b and state.matches[1] is a
+
+
+@pytest.mark.parametrize('quota', [1, 2, 3, 4, 5])
+def test_local_pair_replays_next_to_a_larger_unrelated_person(monkeypatch, quota):
+    from stash_ai.recognition import rf_contact_roi
+    from stash_ai.recognition.rf_workflow import Frame
+    from tests.test_rf_pair_recovery import frame, SPLIT
+    from tests.test_recognition_pose_refinement import pose_points, prediction
+
+    model = pipeline(rf_contact_recovery=True, rf_contact_roi_retry=True, rf_rotation='off',
+                     rf_local_retry=True, max_retry_jobs_per_cue=quota)
+    with frame() as image:
+        boxes = [[20, 10, 60, 90], [60, 10, 100, 90], [105, 0, 160, 100]]
+        state = image._rf_state = Frame(model, image, boxes)
+        merged = mask(20, 100)
+        merged[12:88, 52:68] = False
+        large = np.zeros_like(merged)
+        large[:, 105:] = True
+        state.pool = [rf.Proposal(4, large, .99), rf.Proposal(3, merged, .8)]
+        pts = [pose_points() + [a-20, 0] for a, *_ in boxes]
+        rows = [dict(mask_instance=3 if i < 2 else 4, mask_valid=i == 2, first_pass_pixels=p,
+                     support_indices=[5, 6, 11, 12], detector_bounds=b, bounds=b)
+                for i, (p, b) in enumerate(zip(pts, boxes))]
+        original = (*prediction(pts), rows)
+
+        def extract(workflow, source, roi, angle):
+            assert roi == rf.roi_for([state.pool[1].extent()], image.size, .08)
+            return [rf.Proposal(*t) for t in SPLIT] if angle == 90 else []
+
+        monkeypatch.setattr(rf_contact_roi, 'extract_view', extract)
+        rows[2]['mask_instance'] = 3
+        assert repair.recover(state, original, 3) is None
+        assert not budget(image, model.settings).used
+        rows[2]['mask_instance'] = 4
+        got = repair.recover(state, original, 3)
+        if quota < 4:
+            assert got is None
+            return
+        assert len(got[3]) == 3 and got[3][2]['rf_original_index'] == 2
+        np.testing.assert_array_equal(got[0][2], original[0][2])
+        with model.mask_frame(image) as replay:
+            for i, record in enumerate(got[3][:2]):
+                assert record['mask_valid']
+                np.testing.assert_array_equal(replay.predict_record(record, [], [])[0], SPLIT[i][1])

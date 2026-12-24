@@ -64,10 +64,18 @@ def recover(state, original, limit):
     if any(not (set(r.get('support_indices',())) & {5,6} and set(r.get('support_indices',())) & {11,12})
            for r in selected):
         return
-    ref = rotation.reference(state.pool, settings)
+    retained = [i for i in range(len(rows)) if i not in indices]
+    # The largest mask can belong to an unrelated person. Scope the union and
+    # its minimum-area test to the exact failed query, even for cached splits.
+    source = state.pool
+    if shared:
+        query = selected[0]['mask_instance']
+        source = [p for p in state.pool if p.query == query]
+        if len(source) != 1 or any(rows[i].get('mask_instance') == query for i in retained):
+            return
+    ref = rotation.reference(source, settings)
     if not ref:
         return
-    retained = [i for i in range(len(rows)) if i not in indices]
     allowance = budget(state.image,settings)
     if allowance.remaining<2:
         return
@@ -86,8 +94,7 @@ def recover(state, original, limit):
     # Try saved proposals before spending a job. Query IDs are local to their view.
     best = choose(state.pool, 0)
     if best is None and shared:
-        target = max(state.pool,key=lambda p:p.area())
-        roi = rf.roi_for([target.extent()],state.size,.08)
+        roi = rf.roi_for([source[0].extent()], state.size, .08)
         for angle in (0,90):
             if not angle and (roi==[0,0,*state.size] or tuple(roi) in getattr(state,'tried_rois',())):
                 continue
@@ -105,8 +112,10 @@ def recover(state, original, limit):
     revised = _attempt(state.workflow,state.image,best,boxes,allowance)
     report['result'] = _verify(state.workflow,original,revised,indices,report)
     if report['result']=='recovered':
-        pipeline_count('rf_rejected_pair_recovered')
-        return _merge(state.workflow,original,revised,retained,best,report)
+        merged = _merge(state.workflow, original, revised, retained, best, report)
+        if merged is not original:
+            pipeline_count('rf_rejected_pair_recovered')
+        return merged
 
 
 def reassign(state):
