@@ -61,3 +61,28 @@ def test_shifted_source_is_unique_and_kim_transfer_is_symmetric(tmp_path):
     assert controls.evaluate_builder(controls.freeze_builder(c),b)['measurement_availability']=={'lost':1}
     assert fixed.evaluate(fixed.freeze(a),b)['counts']=={'collision':1}
     assert fixed.evaluate(fixed.freeze(a),d)['counts']=={'unscored':1}
+
+
+def test_retry_budget_pays_for_missing_sources_only_once():
+    from benchmarks.stable_face_review import retry_plan
+    rows = [dict(people=[a,b],retry_directions=d) for a,b,d in [
+        ('a','b',[0]),('a','c',[0]),('b','d',[0,1]),('e','f',[])]]
+    assert retry_plan(rows,1) == dict(budget=1,used=1,deferred_pairs=1,
+        passes=[dict(source='a',targets=['b','c'])])
+
+
+def test_sanitized_sheet_collisions_require_per_cue_proof():
+    import sqlite3
+    from stash_ai.recognition.frame_controls import source_frames
+    scan = dict(id='scan',scene='scene')
+    with sqlite3.connect(':memory:') as db:
+        db.execute('CREATE TABLE scans(id,manifest)')
+        def read(sheets, by_cue):
+            manifest = dict(cues=[[1,2,'sheet',[0,0,50,50]]],sheets=sheets,cue_sheets=by_cue)
+            db.execute('DELETE FROM scans')
+            db.execute('INSERT INTO scans VALUES (?,?)',('scan',json.dumps(manifest)))
+            return source_frames(db,scan)
+        assert not read([['sheet','a'],['sheet','b']],[])
+        assert read([['sheet','a']],[]) == read([['sheet','a'],['sheet','b']],['a'])
+        assert read([['sheet','b']],[]) != read([['sheet','a']],[])
+        assert not read([['malformed']],[])

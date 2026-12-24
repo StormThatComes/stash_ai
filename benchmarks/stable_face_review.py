@@ -27,7 +27,27 @@ def competition(trial):
     return dict(state=state, missing_directions=missing, failed_directions=failed)
 
 
-def queue(pairs, focus=(), observations=(), searches=()):
+def retry_plan(waiting, budget):
+    """One full catalogue pass per missing source. Pay once across shared pairs."""
+    if budget < 0:
+        raise ValueError('The direction budget cannot be negative.')
+    selected, deferred = {}, 0
+    for row in waiting:
+        directions = row['retry_directions']
+        if not directions:
+            continue
+        endpoints = row['people']
+        sources = {endpoints[i] for i in directions}
+        if len(selected) + len(sources - selected.keys()) > budget:
+            deferred += 1
+            continue
+        for i in directions:
+            selected.setdefault(endpoints[i],set()).add(endpoints[1-i])
+    return dict(budget=budget, used=len(selected), deferred_pairs=deferred,
+                passes=[dict(source=p,targets=sorted(targets)) for p,targets in selected.items()])
+
+
+def queue(pairs, focus=(), observations=(), searches=(), *, retry_budget=None):
     from benchmarks.vtt_face_groups import Groups
     review = Groups()
     coverage = defaultdict(Counter)
@@ -82,18 +102,24 @@ def queue(pairs, focus=(), observations=(), searches=()):
             minimum_shots=shots, p05=tail.get('p05'), supported_profiles=support, physical_veto=physical, blocking=sorted(locks),
             competition=trial.get('competition'), competition_review=rivals,
             retry_directions=rivals['missing_directions'] if replay else [], conflicts=evidence(item))))
-    return dict(mode='review_only', totals=totals, coverage=coverage, stable_competition=dict(competition_counts),
-                group_review=review.report(observations, searches), queue=[r for _,r in sorted(waiting,key=lambda x:x[0])])
+    ordered = [r for _,r in sorted(waiting,key=lambda x:x[0])]
+    report = dict(mode='review_only', totals=totals, coverage=coverage, stable_competition=dict(competition_counts),
+                  group_review=review.report(observations, searches), queue=ordered)
+    if retry_budget is not None:
+        report['retry_plan'] = retry_plan(ordered,retry_budget)
+    return report
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive')
     parser.add_argument('--focus', type=int, nargs='+', default=[])
+    parser.add_argument('--retry-directions', type=int,
+                        help='Plan at most this many complete missing catalogue passes.')
     args = parser.parse_args()
     with ZipFile(args.archive) as source, source.open('pairs.jsonl') as stream:
         from benchmarks.fixed_controls import samples
         rows = samples(source) if 'observations.jsonl' in source.namelist() else ()
         searches = (json.loads(source.read('catalogue.json')).get('subgroup_search',())
                     if 'catalogue.json' in source.namelist() else ())
-        print(json.dumps(queue(map(json.loads, stream), args.focus, rows, searches), indent=2, sort_keys=True))
+        print(json.dumps(queue(map(json.loads, stream), args.focus, rows, searches, retry_budget=args.retry_directions), indent=2, sort_keys=True))
