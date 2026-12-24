@@ -63,10 +63,12 @@ def decode(workflow, image, raw, report):
         report['result'] = 'no_island'
         return None
     report['scores'] = []
+    report['decoder_calls'] = 0
     for view in views:
         rival = np.asarray(view['rival'], np.float32)
         keep, a = workflow.prompted(image, own, rival)
         remove, b = workflow.prompted(image, rival, own)
+        report['decoder_calls'] += 2
         report['scores'].extend([float(a), float(b)])
         if not all(workflow.settings['rf_negative_min_mask_score'] <= s <= 1 for s in (a, b)):
             report['result'] = 'low_sam_score'

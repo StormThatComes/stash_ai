@@ -18,6 +18,18 @@ def estimate(db,config,*,scenes=10000,cues=300,positive_fraction=.7,faces=2.,bod
                 faces_per_positive_cue=faces,bodies_per_positive_cue=bodies,sqlite_overhead_factor=overhead),
                 target_frames=target_frames,sampled_scenes=[r[1] for r in selected],
                 current_complete_scans=len(current),components={})
+    if {'body_input_pairs','body_observations'} <= tables:
+        # Count actual durable payload, independently of estimated SQLite page overhead.
+        samples = []
+        for scan,_ in selected:
+            samples.append(tuple(db.execute(
+                'SELECT count(*), coalesce(sum(length(p.alternate)),0) FROM body_observations b '
+                'JOIN body_input_pairs p ON p.observation=b.id WHERE b.scan=?',(scan,)).fetchone()))
+        payload = sum(b for _,b in samples)
+        report['paired_inputs'] = dict(sample_rows=sum(n for n,_ in samples), sample_vector_bytes=payload,
+            largest_scene_vector_bytes=max((b for _,b in samples),default=0),
+            reference_limit_bytes=config.data.get('sapiensid',{}).get('execution',{}).get('reference_bytes'),
+            included_in_body_estimate=True)
     totals=[]
     for table,kind,per_frame in [('observations','faces',faces),('body_observations','bodies',bodies)]:
         if table not in tables and per_frame and positive_fraction:continue

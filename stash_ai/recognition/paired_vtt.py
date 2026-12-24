@@ -16,6 +16,9 @@ def save(db, oid, feature, alternate):
     else:
         db.execute('INSERT OR REPLACE INTO body_input_pairs VALUES (?,?,?)',
                    (oid, sha256(feature).digest(), alternate))
+        from .profiling import pipeline_count
+        pipeline_count('paired_input_writes')
+        pipeline_count('paired_input_vector_bytes',len(alternate))
 
 
 def supply(db, scan, contract, rows, room):
@@ -39,6 +42,10 @@ def supply(db, scan, contract, rows, room):
         vector(dict(embedding=blob))
         row['_paired_input'] = blob
         row['_owner_probe'] = blob
+    if cost:
+        from .profiling import pipeline_count, pipeline_max
+        pipeline_count('paired_input_reference_bytes', cost)
+        pipeline_max('paired_input_scene_peak_bytes', cost)
     return cost
 
 

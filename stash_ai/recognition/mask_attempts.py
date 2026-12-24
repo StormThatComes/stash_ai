@@ -38,9 +38,11 @@ def history(record, check, corrected):
         primary = not matched and row == check
         matched |= primary
         scores = row.get('scores')
-        paired = isinstance(scores, (list, tuple)) and len(scores) == 2
+        recorded_scores = isinstance(scores, (list, tuple)) and len(scores) in (1, 2, 4)
         attempts.append(dict(source=row['source'] if row.get('source') in SOURCES else 'unknown',
             variant=variants(row.get('mesh_variant')), result=code(row.get('result')) or 'unknown',
-            scores=[s if numeric(s) else None for s in scores] if paired else None,
+            scores=[s if numeric(s) else None for s in scores] if recorded_scores else None,
+            decoder_calls=row.get('decoder_calls') if type(row.get('decoder_calls')) is int
+                          and 0<=row['decoder_calls']<=4 else None,
             primary=primary, selected=primary and corrected))
     return result

@@ -546,7 +546,7 @@ def negative_mask(geometry):
     if check and source not in SOURCES:
         source = 'unknown'
     scores = check.get('scores')
-    paired = isinstance(scores, (list, tuple)) and len(scores) == 2
+    recorded_scores = isinstance(scores, (list, tuple)) and len(scores) in (1, 2, 4)
     selected = record.get('rf_negative') or {}
     if record.get('mask_conflict') or record.get('reason') == 'shared_mask_pixels':
         choice = 'ownership_conflict'
@@ -580,6 +580,6 @@ def negative_mask(geometry):
         report['joint_check'] = dict(result='not_recorded')
     report.update(history(record, check, choice == 'corrected'))
     return dict(report, source=source, variant=variants(check.get('mesh_variant')), result=outcome, rf_reason=code(check.get('rf_reason')),
-                scores=[v if numeric(v) else None for v in scores] if paired else None,
+                scores=[v if numeric(v) else None for v in scores] if recorded_scores else None,
                 final=choice, final_reason=code(record.get('reason')),
                 final_pixels=record.get('mask_pixels') if numeric(record.get('mask_pixels')) else None)

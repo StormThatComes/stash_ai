@@ -29,6 +29,7 @@ def decode(workflow, image, raw, report):
     import cv2
     own, rival = [np.asarray(report[k], np.float32) for k in ('own', 'rival')]
     keep, score = workflow.prompted(image, own, rival)
+    report['decoder_calls'] = 1
     report['scores'] = [float(score)]
     if not workflow.settings['rf_negative_min_mask_score'] <= score <= 1:
         report['result'] = 'low_sam_score'

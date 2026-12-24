@@ -73,7 +73,9 @@ def review(path):
             local_support=dict(Counter('unknown' if r['local'] is None else
                                        'linked' if r['local'] else 'absent' for r in attachments)),
             review=[r for r in attachments if r['review']],
-            review_anchors=bool(recurring_group or summary['excluded'] or
+            excluded_anchors=sum(r['excluded'] for r in anchors),
+            excluded_former_anchors=sum(r['excluded'] and r['reason']=='body_scene_core' for r in attachments),
+            review_anchors=bool(any(r['excluded'] for r in anchors) or recurring_group or summary['excluded'] or
                                 summary['repeated_face_without_local_link'])))
     return sorted(results, key=lambda r: (not r['review_anchors'], -len(r['review']), r['scene'], r['owner']))
 

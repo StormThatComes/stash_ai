@@ -17,7 +17,7 @@ def _index(path):
     return rows, counts
 
 
-def freeze_builder(path):
+def freeze_builder(path, *, hold_episodes=False):
     with ZipFile(path) as archive:
         goals = json.loads(archive.read('goals.json'))
     rows, counts = _index(path)
@@ -34,7 +34,16 @@ def freeze_builder(path):
         for item in goals.get(kind, ()):
             ids = item.get('physical_sample') or item['requested']
             held.update(ids)
-            labels.append((kind, item['group'], item['scene'], [address(i) for i in ids]))
+            labels.append((kind, item['group'], item.get('scene'), [address(i) for i in ids]))
+    if hold_episodes and held:
+        # Keep the entire labelled shot and its immediate neighbours out of witness transfer.
+        with ZipFile(path) as archive:
+            blocked = {(r['scene'], r['cue']+d) for r in samples(archive) if r['id'] in held
+                       for d in (-1,0,1)}
+            shots = {(r['scene'],r['view_shot']) for r in samples(archive)
+                     if (r['scene'],r['cue']) in blocked and r.get('view_shot') is not None}
+            held.update(r['id'] for r in samples(archive) if (r['scene'],r['cue']) in blocked
+                        or (r['scene'],r.get('view_shot')) in shots)
     for group, scene in sorted(scenes):
         # Also keep the offending samples: losing them is not proof of correction.
         previous = [address(i) for i, (loc, _, owner) in rows.items()

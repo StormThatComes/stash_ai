@@ -93,7 +93,9 @@ class ResourceProbe:
             gauges.update(rss_bytes=rss, processes=resident_count)
         delta = self.counter_delta(current)
         try:
-            gauges['database_file_bytes'] = sum(file_size(path) for path in self.database_files)
+            sizes = [file_size(path) for path in self.database_files]
+            gauges['database_file_bytes'] = sum(sizes)
+            gauges['sqlite_main_bytes'], gauges['sqlite_wal_bytes'] = sizes[:2]
         except OSError:
             pass
         try:
