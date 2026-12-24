@@ -5,6 +5,7 @@ from itertools import groupby
 from operator import itemgetter
 
 from .body_identity import available as bodies_available
+from . import body_diagnostics
 from .identity_inspection import PAGE_SIZE, TABLES
 from .inspection_runtime import open_readonly, stamp
 from .models import namespace
@@ -12,12 +13,15 @@ from .scene_inspection import UnassignedReader, _unassigned_query
 
 
 class ScopeUnassignedReader:
-    def __init__(self, config, scope=None, *, scene='', minimum=None, metric='', max_gap=None):
+    def __init__(self, config, scope=None, *, scene='', minimum=None, metric='', max_gap=None, evidence=''):
         import math
         if scene and (not scene.isascii() or not scene.isdecimal()):
             raise ValueError('Enter one numeric scene ID.')
         if metric not in ('', 'motion', 'defocus', 'blur', 'missing'):
             raise ValueError('Unknown Kim metric.')
+        if evidence and evidence not in body_diagnostics.FILTERS:
+            raise ValueError('Unknown body evidence filter.')
+        self.evidence = evidence
         for limit in (minimum, max_gap):
             if limit is not None and (not math.isfinite(limit) or limit < 0):
                 raise ValueError('Limits must be finite and nonnegative.')
@@ -41,6 +45,13 @@ class ScopeUnassignedReader:
         queries, args = [], []
         for kind in kinds:
             query, params = _unassigned_query(kind, self.config, scope=scope)
+            if self.evidence:
+                if kind == 'body':
+                    query = ('SELECT base.* FROM (' + query + ') base JOIN body_observations o ON o.id=base.id '
+                             'WHERE ' + body_diagnostics.filter_sql(self.evidence))
+                    params.append(self.evidence)
+                else:
+                    query = 'SELECT * FROM (' + query + ') WHERE 0'
             if self.minimum is not None or self.metric:
                 query, params = self._quality(kind, query, params)
             if self.scene:
@@ -49,7 +60,7 @@ class ScopeUnassignedReader:
             queries.append(query)
             args.extend(params)
         observations = ' UNION ALL '.join(queries)
-        return ("SELECT u.*, CASE WHEN state='withheld' THEN reason END AS withheld_reason "
+        return (f"SELECT u.*, CASE WHEN state IN ('withheld','{body_diagnostics.INSUFFICIENT}') THEN reason END AS group_reason "
                 'FROM (' + observations + ') u'), args
 
     def _quality(self, kind, query, params):
@@ -103,15 +114,15 @@ class ScopeUnassignedReader:
         scope = self._scope(db)
         kinds = tuple(TABLES) if bodies_available(db) else ('face',)
         query, args = self._query(scope, kinds)
-        rows = db.execute('SELECT scene,kind,state,withheld_reason,COUNT(*) FROM (' + query +
-                          ') GROUP BY scene,kind,state,withheld_reason ORDER BY length(scene),scene', args)
+        rows = db.execute('SELECT scene,kind,state,group_reason,COUNT(*) FROM (' + query +
+                          ') GROUP BY scene,kind,state,group_reason ORDER BY length(scene),scene', args)
         result = scope, kinds, [tuple(row) for row in rows]
         if stamp(self.config.database) == revision:
             self._scene_counts = revision, result
         return result
 
     def groups(self):
-        """Return the same kind, state and withheld reason groups as the scene tree."""
+        """Return the same kind, state and reason groups as the scene tree."""
         revision = stamp(self.config.database)
         with closing(open_readonly(self.config.database)) as db:
             scope, _, counts = self._counts(db, revision)
@@ -121,7 +132,7 @@ class ScopeUnassignedReader:
         groups = []
         for (kind, state), reasons in sorted(totals.items()):
             group = dict(kind=kind, state=state, count=sum(reasons.values()))
-            if state == 'withheld':
+            if state in ('withheld', body_diagnostics.INSUFFICIENT):
                 group['reasons'] = [dict(reason=reason, count=count) for reason, count in
                                     sorted(reasons.items(), key=lambda item: (-item[1], item[0]))]
             groups.append(group)
@@ -136,7 +147,7 @@ class ScopeUnassignedReader:
             if self.metric or self.minimum is not None:
                 query, args = self._query(scope, (kind,) if kind in kinds else kinds)
                 query = 'SELECT * FROM (' + query + ') WHERE 1'
-                for column, value in (('kind', kind), ('state', state), ('withheld_reason', reason)):
+                for column, value in (('kind', kind), ('state', state), ('group_reason', reason)):
                     if value is not None:
                         query += ' AND ' + column + '=?'
                         args.append(value)
@@ -169,7 +180,7 @@ class ScopeUnassignedReader:
                 query += ' AND state=?'
                 args.append(state)
             if reason is not None:
-                query += ' AND withheld_reason=?'
+                query += ' AND group_reason=?'
                 args.append(reason)
             rows = db.execute(query + ' ORDER BY length(scene),scene,cue,kind,id LIMIT ? OFFSET ?',
                               (*args, PAGE_SIZE + 1, offset)).fetchall()

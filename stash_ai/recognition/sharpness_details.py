@@ -259,6 +259,8 @@ def comparison(row):
         return 'Complete Kim measurement' if score else 'Required Kim measurement unavailable or incomplete'
     metric = METRICS[row['sharpness_metric']]
     if row.get('sharpness_source') == 'kim':
+        if row['status'] == 'not_evaluated':
+            return f'{metric} unavailable (maximum {floor:g}, comparison skipped)'
         measured = 'unavailable' if score is None else f'{score:.6f}'
         if not floor:
             return f'{metric} {measured} (maximum off)'

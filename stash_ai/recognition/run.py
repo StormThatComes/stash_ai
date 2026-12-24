@@ -1,5 +1,6 @@
 """Finite recognition and retained-portrait orchestration; no tag runtime or hook."""
 from contextlib import ExitStack
+from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from itertools import chain
 import os
@@ -399,6 +400,8 @@ def _execute(args, config, *, services, display):
                         counts['publication_not_attempted'] = counts['publication_selected'] - counts['publication_attempted']
                     summary.update(counts=dict(counts), mutations=dict(report.counts),
                                    rejections={kind:dict(reasons) for kind,reasons in rejection_totals.items()})
+                    if display.body_rejection_details:
+                        summary['body_rejection_details'] = dict(display.body_rejection_details)
                     if publication_debt is not None:summary['publication_debt'] = publication_debt
                     from .profiling import pipeline_snapshot
                     timings = pipeline_snapshot()
@@ -576,14 +579,16 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
                     retain(database.connection, scan)
                     counts['scenes_reused' if reused else 'scenes_scanned'] += 1
                     from .rejection_summary import summary as rejection_summary
-                    rejected=rejection_summary(database.connection,scan,config)
+                    details = Counter()
+                    rejected=rejection_summary(database.connection,scan,config,body_details=details)
+                    display.body_rejection_details.update(details)
                     counts['observations_rejected']+=sum(rejected['face'].values())
                     counts['face_observations_rejected']+=sum(rejected['face'].values())
                     counts['body_observations_rejected']+=sum(rejected['body'].values())
                     counts['person_evidence_unavailable']+=sum(rejected['person_evidence_unavailable'].values())
                     for kind,reasons in rejected.items():rejection_totals[kind].update(reasons)
                     database.progress(run,'detection',dict(scene=identifier,scan=scan,
-                        rejected=rejected['face'],body_rejected=rejected['body'],
+                        rejected=rejected['face'],body_rejected=rejected['body'],body_rejection_details=dict(details),
                         person_evidence_unavailable=rejected['person_evidence_unavailable'],reused=reused))
                     for kind,reasons in rejected.items():
                         if reasons:

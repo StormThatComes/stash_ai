@@ -11,6 +11,37 @@ come first, followed by increasing excess, decreasing sharpness and stable
 scene, cue, kind and observation identifiers. Other quality rules can also
 block admission.
 
+### Body evidence in VTT
+
+Expand **Body → person_insufficient_evidence** in Inspect Scene or choose
+that state in Inspect Unassigned. The first recorded size or pose issue
+in the following order determines the subgroup.
+
+| Subgroup | Retained evidence |
+| --- | --- |
+| `no_pose_evidence` | The keypoint check failed and the usable count was zero. |
+| `insufficient_keypoints` | The keypoint check failed with a positive or unknown count. |
+| `insufficient_pixels` | The crop failed the size check. |
+
+When Kim reports a missing mask, Inspect checks the recorded collection
+failures. Size or pose issues take priority, followed by overlap and
+ambiguous face association. A missing mask alone appears as
+`person_mask_unavailable`. Older records without enough information,
+unrecognized conflicts and model errors keep their original reason.
+Details retain the original rejection and individual checks. When a
+required Kim measurement is missing, it fails once and the enabled
+numeric limits show `not_evaluated`. Disabled limits stay disabled.
+
+Use **Body evidence** in either search to include secondary issues. For
+example, a small crop with zero usable joints appears in one subgroup and
+matches both filters. Inspect Scene also searches assigned observations.
+For unlinked bodies with at least two in-crop COCO17 points, a single arm
+or leg yields `single_limb_only`. Head-only points or points entirely
+outside the head and torso across multiple limbs yield
+`insufficient_anatomical_coverage`. These flags describe detected points.
+They cannot establish what else was visible in the frame. They leave all
+collection decisions and memberships unchanged.
+
 For new final recovery decisions with insufficient evidence, Details shows
 independent query votes against the required minimum and up to eight duplicate
 examples. Check the timestamp and retained pixel reasons on the linked

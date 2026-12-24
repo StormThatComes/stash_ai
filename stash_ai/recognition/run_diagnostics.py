@@ -15,6 +15,7 @@ REASONS = frozenset("""
     face_detection_score face_visibility_unmeasurable face_visibility_unavailable
     face_landmarks_mixed_people face_between_confirmed_heads contact_head_owner_conflict
     person_pixels person_keypoints person_overlap person_sharpness_mask_unavailable
+    person_insufficient_evidence person_mask_unavailable
     person_face_association_unavailable person_face_association_ambiguous
     person_mask_conflict person_too_small person_sharpness person_blur
     body_owner_unconfirmed unconfirmed_contact_face insufficient_head_points insufficient_torso_points
@@ -32,6 +33,14 @@ def _reasons(values):
     for reason, count in values.items():
         result[reason if reason in REASONS else 'other'] += count
     return dict(result)
+
+
+def body_details(summary):
+    from .body_diagnostics import DETAIL_KEYS
+    details = summary.get('body_rejection_details')
+    if not isinstance(details, dict):
+        return {}
+    return {key: details[key] for key in DETAIL_KEYS if type(details.get(key)) is int and details[key] >= 0}
 
 
 def _source_digest():
@@ -56,6 +65,8 @@ def record(config, database, summary, run=None):
                               for k in ('face', 'body', 'person_evidence_unavailable')},
                   rebuild_modes={k: getattr(database, k + '_rebuild_mode', None)
                                  for k in ('face', 'body', 'hybrid')})
+    if details := body_details(summary):
+        result['body_rejection_details'] = details
     if run is not None:
         # Same opaque run key as the fragmentation export. Never include a path or raw ID.
         from .fragmentation_records import key

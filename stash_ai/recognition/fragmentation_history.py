@@ -65,7 +65,9 @@ def history(db, config, scope, scans, *, latest_scans=None):
         saved = db.execute('SELECT config,summary FROM runs WHERE id=?', (row['id'],)).fetchone()
         effective = json.loads(saved['config']).get('effective')
         from .contact_profile import summary as contact_summary
+        from .run_diagnostics import body_details
         summary = json.loads(saved['summary'])
+        details = body_details(summary)
         counters = summary.get('counts') or {}
         decisions = db.execute("SELECT data FROM progress WHERE run=? AND phase='identity_decisions'",
                                (row['id'],)).fetchone()
@@ -82,6 +84,7 @@ def history(db, config, scope, scans, *, latest_scans=None):
         result.append(dict(run=run, recorded_source_sha256=source, status=code(row['status']), matched_scenes=sorted((addresses[i] for i in hits), key=int),
                            selected_count=len(requested), rebuilt_count=len(addresses),
                            contact_profile=contact_summary(summary.get('pipeline_profile')),
+                           **({'body_rejection_details': details} if details else {}),
                            modes={k: code(data.get(k)) for k in ('face_mode', 'body_mode', 'hybrid_mode')},
                            policy=key('m', recorded), policy_matches_current=recorded == policy if recorded else None,
                            settings=settings(effective) if effective else None,

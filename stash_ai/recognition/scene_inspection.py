@@ -5,6 +5,7 @@ import json
 from . import admission_report, assignment_explanation as explain
 from .body_identity import available as bodies_available, policy as body_policy
 from .body_observations import contract
+from . import body_diagnostics
 from .clustering import matching_policy
 from .decision_contexts import unpack
 from .decision_evidence import recorded
@@ -51,6 +52,8 @@ def _unassigned_query(kind, config, scan=None, *, scope=None):
                     'ORDER BY fc.rowid DESC LIMIT 1) ')
         decision_args = [matching_policy(config)]
     reason = _reason('m.proof' if kind == 'body' else 'c.payload')
+    if kind == 'body':
+        rejection, reason = body_diagnostics.display_sql(rejection, reason)
     if scan is None:
         location, location_args = 's.scope=? AND s.namespace=?', [scope, namespace(config)]
         scan_fields = 'o.scan,s.scope,s.namespace,s.policy_sha,s.status AS scan_status,'
@@ -59,7 +62,8 @@ def _unassigned_query(kind, config, scan=None, *, scope=None):
         scan_fields = ''
     return (f"SELECT u.*,{state} AS state FROM ("
             f"SELECT '{kind}' AS kind,o.id,s.scene,o.cue,o.seconds,{scan_fields}"
-            f'{status} AS status,{role} AS role,{rejection} AS rejected,{reason} AS reason FROM {observations} o '
+            f'{status} AS status,{role} AS role,o.rejected AS retained_rejection,'
+            f'{rejection} AS rejected,{reason} AS reason FROM {observations} o '
             f'JOIN scans s ON s.id=o.scan LEFT JOIN {members} m ON m.observation=o.id '
             + evidence + f'WHERE {location} AND NOT ({_accepted(kind)}) AND ' + current + ') u',
             [*rejection_args, *decision_args, *location_args, *args])
@@ -100,7 +104,7 @@ class SceneReader:
                                       ') GROUP BY state,reason ORDER BY state,COUNT(*) DESC,reason', args):
                     group = states.setdefault(row['state'], dict(kind=kind, state=row['state'], count=0))
                     group['count'] += row['count']
-                    if row['state'] == 'withheld':
+                    if row['state'] in ('withheld', body_diagnostics.INSUFFICIENT):
                         group.setdefault('reasons', []).append(dict(reason=row['reason'], count=row['count']))
                 unassigned_groups.extend(states.values())
             # Count only scene-local metadata. All-scene member pages are loaded on expansion.
@@ -163,7 +167,7 @@ class UnassignedReader:
             observations, _ = TABLES[kind]
             query, args = _unassigned_query(kind, self.config, self.scan)
             body_fields = ',o.face,o.contract' if kind == 'body' else ''
-            row = db.execute(f'SELECT u.state,o.scan,o.cue,o.seconds,o.quality,o.geometry,u.rejected{body_fields} '
+            row = db.execute(f'SELECT u.state,o.scan,o.cue,o.seconds,o.quality,o.geometry,u.rejected,u.retained_rejection{body_fields} '
                              f'FROM ({query}) u JOIN {observations} o ON o.id=u.id WHERE u.id=?',
                              (*args, address)).fetchone()
             if row is None:
@@ -199,6 +203,7 @@ class UnassignedReader:
             else:
                 from .face_landmark_fallback import retained_body_face
                 admission = admission_report.person(quality, self.config, policies, row['contract'], independent=True,
+                    observation=dict(row, rejected=row['retained_rejection']),
                     face_evidence=retained_body_face(db, address, self.config.data['sapiensid']['identities']))
                 member = db.execute('SELECT * FROM body_members WHERE observation=?', (address,)).fetchone()
                 if member:
@@ -214,8 +219,9 @@ class UnassignedReader:
             trace = dict(status='unassigned', role='no accepted membership', decisions=variants,
                          evidence_status='retained_decisions' if decisions else 'no_matching_decision')
             return dict(trace=trace, recorded_decisions=decisions, admission=admission, rejection=row['rejected'],
+                        retained_rejection=row['retained_rejection'],
                         geometry=overlay_geometry(db, self.config, self.scan, kind, address),
-                        suggestions=suggest(self.config, kind, admission, decisions, row['rejected']),
+                        suggestions=suggest(self.config, kind, admission, decisions, row['retained_rejection']),
                         associations=associations, image=_image(db, self.scan, kind, address) if pixels else (None, 'Loading crop…'), scene=self.scan['scene'],
                         cue=row['cue'], seconds=row['seconds'], scan_status=self.scan['status'],
                         contract_current=kind=='face' or row['contract']==contract(self.config), scope=self.scan['scope'])

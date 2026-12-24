@@ -63,7 +63,8 @@ class DiagnosticWindow:
         scroll=ttk.Scrollbar(frame,command=tree.yview);scroll.grid(row=0,column=1,sticky='ns');tree.configure(yscrollcommand=scroll.set)
         horizontal=ttk.Scrollbar(frame,orient='horizontal',command=tree.xview);horizontal.grid(row=1,column=0,sticky='ew');tree.configure(xscrollcommand=horizontal.set)
         tree.bind('<Double-Button-1>',lambda _e:self.activate(tree))
-        for tag,color in [('fail','#b42318'),('unknown','#975b00'),('pass','#167044')]:tree.tag_configure(tag,foreground=color)
+        for tag,color in [('fail','#b42318'),('unknown','#975b00'),('pass','#167044'),
+                          ('not_evaluated','#667085')]:tree.tag_configure(tag,foreground=color)
         return tree
 
     def action(self,tree,item,callback):self.actions[tree,item]=callback
@@ -304,23 +305,31 @@ class DiagnosticWindow:
 
     def show_summary(self,result):
         self.clear_tabs()
-        tree=self.tree('Retained states',('kind','count'))
+        tree=self.tree('Observation states',('kind','count'))
         for row in result['states']:
             item=tree.insert('','end',text=row['state'],values=(row['kind'],row['count']))
             self.action(tree,item,partial(self.filter_state,row))
-        gates=self.tree('Quality gates',('kind','stage','failed','unknown','passed','threshold','measured_range','nearest_failure','source'))
+        if result.get('body_evidence'):
+            flags = self.tree('Body evidence', ('count',))
+            for flag, count in result['body_evidence'].items():
+                item = flags.insert('', 'end', text=flag, values=(count,))
+                self.action(flags, item, partial(self.filter_state, dict(kind='body', evidence=flag)))
+        gates=self.tree('Quality gates',('kind','stage','failed','not_evaluated','unknown','passed','threshold','measured_range','nearest_failure','source'))
         for row in result['gates']:
             known=row['minimum'] is not None
-            gates.insert('','end',text=row['parameter'],values=(row['kind'],row['stage'],row['counts']['fail'],row['counts']['unknown'],row['counts']['pass'],
+            gates.insert('','end',text=row['parameter'],values=(row['kind'],row['stage'],row['counts']['fail'],
+                row['counts']['not_evaluated'],row['counts']['unknown'],row['counts']['pass'],
                 f"{row['operator']} {row['threshold']}",f"{row['minimum']:g}…{row['maximum']:g}" if known else 'Unknown',
                 f"{row['closest_failure']:g}" if row['closest_failure'] is not None else 'Unknown',row['source']))
-        self.note('Counts cover unassigned observations from the entry scene. Gate failures can overlap; anchor and auxiliary gates are separate routes. '
-                  'Measured ranges and nearest failed boundary use retained measurements, not a rerun. The source column distinguishes historical and current settings. '
-                  'Double-click a state to filter the main view.')
+        self.note('Counts cover unassigned observations from the entry scene. Evidence flags and gate failures can overlap. '
+                  'Measured ranges use retained measurements. The source column distinguishes historical and current settings. '
+                  'Double-click a state or body evidence flag to filter the main view.')
         self.finished(f"{result['total']} unassigned observations examined",result['changed'])
 
     def filter_state(self,row):
-        host=self.host;host.view_filters=dict(scene=self.reader.scene,kind=row['kind'],state=row['state'],assignment='unassigned')
+        host=self.host;host.view_filters=dict(scene=self.reader.scene,kind=row['kind'],assignment='unassigned')
+        key = 'evidence' if 'evidence' in row else 'state'
+        host.view_filters[key] = row[key]
         host.scene_entry.delete(0,'end');host.scene_entry.insert(0,self.reader.scene)
         host.restore_state=None;host.restoring=True;host.search();host.restoring=False
 

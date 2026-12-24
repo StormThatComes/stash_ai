@@ -488,11 +488,12 @@ class Records:
         for row in rows:
             check_cancelled()
             metadata = json.loads(row['quality'])
+            geometry = json.loads(row['geometry'] or '{}')
             admission = admission_report.person(metadata, self.config, self.policies, row['contract'],
-                                                 independent=True, face_evidence=row['anchor_face'])
+                                                 independent=True, face_evidence=row['anchor_face'],
+                                                 observation=dict(row, geometry=geometry))
             recorded = decision(row, json.loads(row['proof'] or '{}'), self.body_policy, body=True)
             from .bank_evidence import mask_stats
-            geometry = json.loads(row['geometry'] or '{}')
             from .mask_attempts import contact_review
             trials = contact_review(geometry.get('pose_refinement') or {})
             if row['person'] and recorded and recorded.get('route') in final.ROUTES:
@@ -505,7 +506,11 @@ class Records:
             if row['cue'] in frames:
                 locator['source_frame'] = frames[row['cue']]
             check = negative_mask(geometry)
+            diagnosis = admission['diagnosis']
+            projected = dict(primary=code(diagnosis['primary']), subreason=diagnosis['subreason'],
+                             flags=diagnosis['flags'])
             yield self.record(row, metadata.get('quality', {}), admission, recorded, 'body',
+                              diagnosis=projected,
                               control=locator, mask_stats=mask_stats(geometry), **({'negative_mask': check} if check else {}),
                               **({'contact_trials': trials} if trials else {}),
                               face=obs(row['face']), contract_matches_current=row['contract'] == self.contract,
@@ -531,6 +536,12 @@ def tally(counts, record):
     decision = record['decision'] or {}
     kind = counts.setdefault(record['kind'], Counter())
     if record['kind']=='body':
+        diagnosis = record.get('diagnosis') or {}
+        if primary := diagnosis.get('primary'):
+            kind['diagnosis.'+primary] += 1
+        kind.update('evidence.'+flag for flag in diagnosis.get('flags', ()))
+        if (record.get('quality') or {}).get('kim', {}).get('status') == 'mask_unavailable':
+            kind['kim.mask_unavailable'] += 1
         if record.get('unsupported_area_trial'):
             kind['unsupported_area_trial.'+record['unsupported_area_trial']] += 1
         from .kim_retry_outcomes import stages

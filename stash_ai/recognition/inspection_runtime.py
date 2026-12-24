@@ -19,7 +19,9 @@ def check_cancelled():
 
 def open_readonly(path):
     from .fragmentation_report import _open_readonly
+    from .body_diagnostics import register
     db = _open_readonly(path)
+    register(db)
     event = getattr(local, 'cancel', None)
     if event is not None:
         db.set_progress_handler(lambda: int(event.is_set()), 2000)

@@ -111,9 +111,9 @@ class Policies:
 def kim_checks(quality, settings, path, *, current=None):
     from .kim_policy import CAPS, measured as kim_measured, score
     rows = []
+    available = kim_measured(quality.get('kim_blur'))
     if settings.get('measure_kim_blur') or current and current.get('measure_kim_blur'):
         required = settings.get('measure_kim_blur', False)
-        available = kim_measured(quality.get('kim_blur'))
         row = check(path + 'measure_kim_blur', available, required, '==', enabled=required,
                     note='Kim requires complete scores even when all three maxima are zero.')
         row.update(sharpness_metric='kim_measurement', sharpness_source='kim')
@@ -125,14 +125,16 @@ def kim_checks(quality, settings, path, *, current=None):
         if key not in settings:
             continue
         maximum = settings[key]
-        measured = score(quality.get('kim_blur'), channel)
+        measured = score(quality.get('kim_blur'), channel) if available else None
         row = check(path + key, measured, maximum, '<=', enabled=bool(maximum))
         if maximum and measured is None:
-            row.update(status='fail', note='An enabled Kim maximum requires a recorded score.')
+            # A required measurement can fail once. No numeric maximum was exceeded.
+            row.update(status='not_evaluated' if settings.get('measure_kim_blur') else 'fail',
+                       note='No complete Kim measurement to compare with this maximum.')
         row.update(sharpness_metric='kim_' + channel, sharpness_source='kim')
         if current is not None and key in current and current[key] != maximum:
             now = check(path + key, measured, current[key], '<=', enabled=bool(current[key]))
-            row.update(current_threshold=current[key], current_status='fail' if now['status'] == 'unknown' else now['status'])
+            row.update(current_threshold=current[key], current_status='not_evaluated' if now['status'] == 'unknown' else now['status'])
         rows.append(row)
     return rows
 
@@ -265,7 +267,7 @@ def face(quality, geometry, config, policies, fingerprint):
     return report(config, evidence_kind='face', groups=groups, sharpness=sharpness_summary(quality))
 
 
-def person(metadata, config, policies, fingerprint, *, independent=False, face_evidence=None):
+def person(metadata, config, policies, fingerprint, *, independent=False, face_evidence=None, observation=None):
     collected, source = policies.resolve('body' if independent else 'person', fingerprint)
     settings = collected.data['sapiensid']
     person = metadata.get('person') or {}
@@ -370,5 +372,20 @@ def person(metadata, config, policies, fingerprint, *, independent=False, face_e
         elif mode == 'any':
             summary['status'] = 'unknown' if any(row['measured'] is None for row in rows) else 'fail'
         groups.append(summary)
-    return report(config, evidence_kind='person', route='independent' if independent else 'face_associated',
-                groups=groups, anchor_gate=gate, sharpness=sharpness_summary(quality))
+    result = report(config, evidence_kind='person', route='independent' if independent else 'face_associated',
+                    groups=groups, anchor_gate=gate, sharpness=sharpness_summary(quality))
+    if independent and observation is not None:
+        from .body_diagnostics import diagnosis
+        geometry = observation['geometry']
+        if isinstance(geometry, str):
+            try:
+                geometry = json.loads(geometry)
+            except (ValueError, RecursionError):
+                geometry = None
+        verified = collection if source.endswith('_hash_verified') else None
+        result['diagnosis'] = diagnosis(observation['rejected'], quality, geometry,
+                                         linked=observation['face'] is not None, collection=verified)
+        mask = quality.get('rf_quality') or {}
+        if isinstance(mask, dict) and mask.get('reason'):
+            result['diagnosis']['mask_reason'] = mask['reason']
+    return result

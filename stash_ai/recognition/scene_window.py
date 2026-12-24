@@ -5,6 +5,7 @@ from tkinter import ttk
 import tkinter as tk
 
 from .identity_window import Inspector
+from .body_diagnostics import FILTERS, INSUFFICIENT, MASK
 from .scene_inspection import SceneReader, UnassignedReader
 from .inspection_runtime import Worker
 from .inspection_navigation import History
@@ -43,7 +44,7 @@ class SceneInspector(Inspector):
         self.listing = ttk.Treeview(left, show='tree headings', columns=('scene','cue','kind','state'), height=18)
         self.listing.heading('#0', text='Performer / observation')
         self.listing.column('#0', width=240, minwidth=120)
-        for name, width in (('scene',55), ('cue',40), ('kind',45), ('state',100)):
+        for name, width in (('scene',55), ('cue',40), ('kind',45), ('state',215)):
             self.listing.heading(name, text=name.capitalize())
             self.listing.column(name, width=width, minwidth=35, stretch=False)
         self.listing.grid(row=0, column=0, sticky='nsew')
@@ -62,9 +63,12 @@ class SceneInspector(Inspector):
                 menu.tk_popup(event.x_root, event.y_root)
         self.listing.bind('<Button-3>', context)
         self.listing.tag_configure('entry_scene', foreground='#2466a0')
-        ttk.Label(left, text='Expand a group. Blue rows belong to the entry scene.\nSelect “Load more…” to read the next page.').grid(row=1, column=0, sticky='w')
+        horizontal = ttk.Scrollbar(left, orient='horizontal', command=self.listing.xview)
+        horizontal.grid(row=1, column=0, sticky='ew')
+        self.listing.configure(xscrollcommand=horizontal.set)
+        ttk.Label(left, text='Expand a group. Blue rows belong to the entry scene.\nSelect “Load more…” to read the next page.').grid(row=2, column=0, sticky='w')
         self.unassigned_button = ttk.Button(left, text='Unassigned across all scenes…', command=self.open_unassigned)
-        self.unassigned_button.grid(row=2, column=0, sticky='w')
+        self.unassigned_button.grid(row=3, column=0, sticky='w')
 
     def open_unassigned(self):
         from .performer_window import open_window
@@ -142,14 +146,15 @@ class SceneInspector(Inspector):
             self.groups[kind_item] = f'{kind.capitalize()} observations\n{description}'
             states = [g for g in result['unassigned_groups'] if g['kind']==kind]
             for group in states:
-                if group['state'] == 'withheld':
-                    state_item = self.listing.insert(kind_item, 'end', text=f"withheld · {group['count']}")
-                    self.groups[state_item] = (f'{kind.capitalize()} withheld observations\n'
-                        'Expand a recorded decision reason. Details show whether the decision policy is current.')
+                if group.get('reasons'):
+                    state = group['state']
+                    state_item = self.listing.insert(kind_item, 'end', text=f"{state} · {group['count']}")
+                    self.groups[state_item] = (f'{kind.capitalize()} observations · {state}\n'
+                        'Expand a reason to see observations. Details include the retained evidence.')
                     for reason in group['reasons']:
                         self.add_branch(f"{reason['reason']} · {reason['count']}", reader, True,
-                            f"{kind.capitalize()} observations · State: withheld · Reason: {reason['reason']}\n{description}",
-                            parent=state_item, kind=kind, state='withheld', reason=reason['reason'])
+                            f"{kind.capitalize()} observations · State: {state} · Reason: {reason['reason']}\n{description}",
+                            parent=state_item, kind=kind, state=state, reason=reason['reason'])
                     continue
                 self.add_branch(f"{group['state']} · {group['count']}", reader, True,
                                 f"{kind.capitalize()} observations · State: {group['state']}\n{description}",
@@ -333,21 +338,22 @@ class SceneInspector(Inspector):
         from .inspection_search import SORTS
         window=tk.Toplevel(self.root);window.title('Search this view')
         entries={}
-        choices={'kind':['All','face','body'],'state':['All','anchor','auxiliary','attachment','unknown','unassigned','provisional','withheld'],
+        choices={'kind':['All','face','body'],'state':['All','anchor','auxiliary','attachment','unknown','unassigned','provisional','withheld',INSUFFICIENT,MASK],
+                 'evidence':['All',*FILTERS],
                  'policy':['All','current','historical','missing'],'assignment':['All','assigned','unassigned'],'sort':list(SORTS)}
-        for i,(key,label) in enumerate((('text','Observation ID contains'),('performer','Performer ID'),('scene','Scene ID'),('kind','Kind'),('state','State / rejection'),('reason','Reason contains'),('policy','Policy'),('max_margin','Maximum recorded lead'),('sort','Sort'),('assignment','Membership'))):
+        for i,(key,label) in enumerate((('text','Observation ID contains'),('performer','Performer ID'),('scene','Scene ID'),('kind','Kind'),('state','State / rejection'),('reason','Reason contains'),('policy','Policy'),('max_margin','Maximum recorded lead'),('sort','Sort'),('assignment','Membership'),('evidence','Body evidence'))):
             ttk.Label(window,text=label).grid(row=i,column=0,sticky='w',padx=6,pady=3)
-            widget=ttk.Combobox(window,values=choices[key]) if key in choices else ttk.Entry(window)
+            widget=ttk.Combobox(window,values=choices[key],width=34) if key in choices else ttk.Entry(window)
             widget.insert(0,str(self.view_filters.get(key,'')))
             widget.grid(row=i,column=1,padx=6,pady=3);entries[key]=widget
         missing=tk.BooleanVar(master=window,value=self.view_filters.get('missing_crop',False))
-        ttk.Checkbutton(window,text='Missing retained crop',variable=missing).grid(row=10,column=0,columnspan=2)
+        ttk.Checkbutton(window,text='Missing retained crop',variable=missing).grid(row=11,column=0,columnspan=2)
         def apply(clear=False):
             self.view_filters={} if clear else {k:w.get().strip() for k,w in entries.items() if w.get().strip() and w.get().strip()!='All'}
             if not clear and missing.get():self.view_filters['missing_crop']=True
             self.restore_state=None;self.restoring=True;self.search();self.restoring=False;window.destroy()
-        ttk.Button(window,text='Apply',command=apply).grid(row=11,column=0)
-        ttk.Button(window,text='Clear filters',command=lambda:apply(True)).grid(row=11,column=1)
+        ttk.Button(window,text='Apply',command=apply).grid(row=12,column=0)
+        ttk.Button(window,text='Clear filters',command=lambda:apply(True)).grid(row=12,column=1)
 
     def branch_key(self,branch):
         reader=branch['reader']
