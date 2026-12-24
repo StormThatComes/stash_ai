@@ -118,3 +118,32 @@ def test_budget_isolated_from_admission_and_no_truncated_winner():
         assert counts=={'audit':8, 'decision':8}
         with pytest.raises(ResourceLimit):
             owner_probe.challenge(q,q['_paired_input'],bank)
+
+
+def test_conflicting_domain_copies_take_one_conservative_vote():
+    from stash_ai.recognition.paired_consumers import comparisons
+    q = ref(0)
+    copies = [ref(1,.98),ref(2,.6,digest='1'),ref(3,.96,digest='1',mode='masked')]
+    for group in permutations(copies):
+        bank = SimpleNamespace(modes={'a':[group],'b':[[ref(4,.85)]]},settings=settings)
+        with comparisons(5) as counts:
+            vote = owner_probe.challenge(q,q['_paired_input'],bank)
+        assert counts['decision'] == 5
+        assert vote['full']['owner']=='b' and vote['masked']['owner']=='a'
+        assert vote['full']['without_anchor']['support']==1
+        public = owner_probe.export(vote)
+        assert public['mixed_groups']==public['conflict_groups']==1
+
+
+def test_charged_modes_match_both_paired_paths():
+    from stash_ai.recognition.paired_consumers import comparisons, diagnostics
+    refs = [ref(i) for i in range(1,21)]
+    bank = SimpleNamespace(modes={'a':[refs]},settings=settings)
+    prepared, cache = {}, {}
+    with comparisons(12000) as counts:
+        for i in range(300):
+            q = ref(i+21)
+            with diagnostics():
+                owner_probe.challenge(q,q['_paired_input'],bank)
+            paired_body_banks.rank(q,bank,prepared,mode_cache=cache)
+    assert counts=={'decision':12000, 'audit':12000}

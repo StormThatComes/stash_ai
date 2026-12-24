@@ -49,6 +49,7 @@ def challenge(row, alternate, frozen):
     # that pixel from every one of its modes without repeating a dot product.
     leaders = [None, None]
     query_pixel = pixel(row)
+    mixed_groups = conflict_groups = 0
     for owner, modes in frozen.modes.items():
         tables = [[], []]
         for mode in modes:
@@ -61,17 +62,37 @@ def challenge(row, alternate, frozen):
             if not by_crop:
                 continue
             from .paired_consumers import reserve
-            if not reserve(2*len(by_crop)):
+            # One physical vote. Prefer the matching foreground domain.
+            # Conflicting duplicates within that domain use the lower score,
+            # including any unknown-domain duplicates. Charge every dot product.
+            conflicts = {}
+            work = 2 * len(by_crop)
+            for digest, copies in by_crop.items():
+                if len(copies) < 2:
+                    continue
+                kinds = {domain(ref) for ref in copies}
+                mixed_groups += int({'full','masked'} <= kinds)
+                selected = []
+                for target in domains:
+                    group = [ref for ref in copies if domain(ref) == target]
+                    if not group or kinds - {'full','masked'}:
+                        group = copies
+                    selected.append(group)
+                    work += len(group)-1
+                conflict_groups += int(any(len(group)>1 for group in selected))
+                conflicts[digest] = selected
+            if not reserve(work):
                 return dict(status='comparison_budget')
             for i, vector in enumerate(vectors):
                 values = {}
                 for digest, copies in by_crop.items():
-                    # Same-input representation first, stable tie break. One
-                    # physical crop contributes at most once to each side.
-                    ref = copies[0] if len(copies)==1 else min(copies, key=lambda r:
-                            (domain(r)!=domains[i], str(r['id'])))
-                    score = domain_adjusted_score(float(vector @ ref['_vector']), domains[i], domain(ref), penalty)
-                    values[digest] = score, ref['id']
+                    if digest not in conflicts:
+                        ref = copies[0]
+                        score = domain_adjusted_score(float(vector @ ref['_vector']), domains[i], domain(ref), penalty)
+                        values[digest] = score, ref['id']
+                    else:
+                        values[digest] = min((domain_adjusted_score(float(vector @ ref['_vector']),
+                            domains[i],domain(ref),penalty),ref['id']) for ref in conflicts[digest][i])
                 total = sum(v[0] for v in values.values())
                 mean = total / len(values)
                 tables[i].append((total, values))
@@ -81,6 +102,8 @@ def challenge(row, alternate, frozen):
             if table and (leaders[i] is None or (-ranks[i][owner],owner) < leaders[i][:2]):
                 leaders[i] = -ranks[i][owner], owner, table
     result = dict(penalty=penalty)
+    if mixed_groups or conflict_groups:
+        result.update(mixed_groups=mixed_groups,conflict_groups=conflict_groups)
     for i, (name, votes) in enumerate(zip(domains, ranks)):
         if not votes:
             return dict(status='no_references')
@@ -165,7 +188,7 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
 
 def export(proof):
     from .fragmentation_records import code, numbers, person, obs
-    result = dict(status=code(proof.get('status')), **numbers(proof, ('penalty',)))
+    result = dict(status=code(proof.get('status')), **numbers(proof, ('penalty','mixed_groups','conflict_groups')))
     for k in ('full','masked'):
         if isinstance(v := proof.get(k), dict):
             result[k] = dict(owner=person(v.get('owner')), rival=person(v.get('rival')),
