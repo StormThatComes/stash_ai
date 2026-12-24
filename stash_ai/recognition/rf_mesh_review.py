@@ -43,6 +43,14 @@ def score(rows):
     return .5 * (min(c.score for c in rows) + sum(c.score for c in rows) / len(rows))
 
 
+def full_support(rows):
+    if len(rows)!=1 or rows[0].score is None:
+        return False
+    metrics = rows[0].metrics
+    return (metrics.get('joints',0)>=.98 and metrics.get('limbs',0)>=.98 and metrics.get('rf',0)>=.95
+            and min(metrics.values(),default=0)>=.95)
+
+
 def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
     from . import sam_3d_body_passes
     from .refinement_budget import budget
@@ -59,6 +67,8 @@ def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
     refs = references(state, boxes, poses, allowance, reserve, report)
     confidence = checked_confidence(confidence, poses, refs, boxes)
     groups = []
+    comparison = report['mesh_comparison'] = dict(policy=policy, people=len(boxes),
+        suspect=bool(suspect), second_jobs=0)
 
     def build(results, source):
         rows = evaluate(state, boxes, poses, confidence, masks, faces, results, source, refs, temporal)
@@ -78,10 +88,22 @@ def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
             groups.append(build(sam_3d_body_passes.unpack(outputs[0]), source))
             first = combinations(groups, poses, state.image.size, False, {})
             retry = policy == 'dual' or suspect or not first or min(c.score for c in groups[0]) < .78
+            if policy=='adaptive' and first and full_support(groups[0]):
+                retry = False
+                report['mesh_compare_skip'] = 'full_support'
             if policy != 'single' and retry:
                 if allowance.remaining >= reserve + len(boxes) and allowance.admit('rf_mesh_compare', len(boxes)):
+                    comparison['second_jobs'] = len(boxes)
                     outputs.append(session.run(False))
                     groups.append(build(sam_3d_body_passes.unpack(outputs[-1]), 'boxes'))
+                    import numpy as np
+                    differences = []
+                    for left, right in zip(*groups,strict=True):
+                        if left.plane is not None and right.plane is not None:
+                            differences.append(float(np.count_nonzero(left.plane ^ right.plane) /
+                                max(1,np.count_nonzero(left.plane | right.plane))))
+                    if differences:
+                        comparison['max_disagreement'] = round(max(differences),5)
                 else:
                     report['mesh_compare_skip'] = 'budget'
             if prompt:
@@ -94,6 +116,8 @@ def review(state, boxes, poses, confidence, masks, report, *, reserve, suspect):
         return None
     _, chosen, planes = ranked[0]
     report['mesh_selected'] = [c.source for c in chosen]
+    comparison['second_selected'] = bool(comparison['second_jobs'] and
+                                         any(c.source.startswith('boxes') for c in chosen))
     if state.settings.get('rf_contact_mesh_multi_candidates'):
         # Keep CPU silhouettes only. All variants expire with this one cached pair.
         state.mesh_alternatives = [(tuple(c.source for c in row), planes)

@@ -16,6 +16,9 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
     retry(state,prediction)
     plan = owner._plan(bounds, prediction, image)
     _, records, cores, jobs = plan
+    if len(jobs)>1 and hasattr(state,'contact_points'):
+        from .rf_contact_priority import priority
+        jobs.sort(key=lambda job: -priority(state.trace[state.indices[job[0]]]))
     planned = {i for i, *_ in jobs}
     from .rf_workflow import isolated_mask_policy
     if (len(bounds) == len(state.bounds) == 2 and set(state.indices) == {0, 1}

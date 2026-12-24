@@ -46,7 +46,7 @@ def profile(mask, points, valid):
             other[[a, b]] = False
             if (np.linalg.norm(points[other]-tip, axis=1) < .6 * reach).any():
                 continue
-            flagged.append(dict(segment=[a, b], width=round(float(np.median(width[wide])), 1),
+            flagged.append(dict(segment=[a, b], tip=tip.tolist(), width=round(float(np.median(width[wide])), 1),
                                 offset=round(float(np.median(abs(shift[wide]))), 3),
                                 samples=int(wide.sum())))
     return flagged

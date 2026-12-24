@@ -56,11 +56,19 @@ def search(state, owner, pool, report):
     ref = rotation.reference([target], state.settings)
     allowance = budget(state.image, state.settings)
     report.update(roi=roi, views=[])
-    alternate, hint = nearby(state, target)
+    local = pose.get('contact_priority')=='local'
+    alternate, hint = (None,None) if local else nearby(state, target)
     views = [(roi, angle) for angle in (0, *rotation.ANGLES)]
     if alternate and alternate != roi and alternate != [0, 0, *state.size]:
         views.append((alternate, 0))
         report['expanded_crop'] = hint
+    if local:
+        # One distinct view of a corroborated protrusion. No extra RTMO search.
+        if getattr(state,'local_overhang_attempted',False):
+            return
+        state.local_overhang_attempted = True
+        repeated = roi==[0,0,*state.size] or tuple(roi) in getattr(state,'tried_rois',())
+        views = [(roi,90 if repeated else 0)]
     for roi, angle in views:
         if not angle and roi == [0, 0, *state.size]:
             continue  # The initial pool already covers this view.

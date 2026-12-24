@@ -123,6 +123,20 @@ def compatible_contracts(config):
     body = config.data['sapiensid']
     pose = body['pose']
     mask = pose.get('refinement', {})
+    from . import rf_contact_priority
+    if rf_contact_priority.enabled(mask):
+        from .pose_refinement_config import _rf_pipeline
+        token = rf_contact_priority.current.set(False)
+        try:
+            current.append(contract(config))
+            if _rf_pipeline.get()==4:
+                previous = _rf_pipeline.set(3)
+                try:
+                    current.append(contract(config))
+                finally:
+                    _rf_pipeline.reset(previous)
+        finally:
+            rf_contact_priority.current.reset(token)
     if mask.get('rf_mask_first') and mask.get('rf_negative_enabled'):
         from .pose_refinement_config import previous_negative_ownership
         # Older prompt selection and peer arbitration remain veto evidence only.

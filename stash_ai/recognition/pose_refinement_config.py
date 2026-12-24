@@ -192,6 +192,9 @@ def contract(settings, *, generic=False):
         for key in RF_DEFAULTS:
             if key.startswith('rf_contact_') and not active.get(key):
                 active.pop(key, None)
+        from . import rf_contact_priority
+        if rf_contact_priority.enabled(active) and rf_contact_priority.current.get():
+            active['contact_priority_version'] = 1
         if not active.get('rf_limb_guard'):
             active.pop('rf_limb_guard', None)
         if not active.get('rf_contact_mesh') or active.get('rf_contact_mesh_anny'):
