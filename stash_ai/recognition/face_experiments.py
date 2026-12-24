@@ -128,7 +128,21 @@ class Experiments:
         self.remaining = min(8192,self.grouping['max_reference_bytes']//16384)
 
     def prepare(self, bank):
+        # Work through related endpoints together. Catalogue order must not
+        # decide which pairs can get two complete competition measurements.
+        bank = list(bank)
+        members = defaultdict(list)
         for v in bank:
+            key = v.group.identifier
+            if key in self.focus:
+                members[self.focus[key]].append(v)
+        groups = [sorted(group, key=lambda v: (len(v.support), v.group.identifier))
+                  for group in members.values()]
+        groups.sort(key=lambda group: (-len(group), group[0].group.identifier))
+        priority = [v for group in groups if len(group)>1 for v in group[:2]]
+        priority.extend(v for group in groups for v in (group[2:] if len(group)>1 else group))
+        total = sum(len(t.examples) for t in bank)
+        for v in priority:
             p = v.group.identifier
             if p not in self.focus:
                 continue
@@ -156,7 +170,7 @@ class Experiments:
                          'pose_or_cohesion' if not self.variants[p]['standard'] else 'none',variants=stages)
             # Store only top two owner scores after reviewing the entire catalogue.
             # No filtered shortlist can manufacture a missing rival.
-            cost = len(rows)*sum(len(t.examples) for t in bank if t.group.identifier!=p)
+            cost = len(rows)*(total-len(v.examples))
             if cost>self.budget:
                 self.stages[p]['competition']='budget'
                 continue

@@ -3,7 +3,7 @@ import json
 import numpy as np
 
 from .independent_evidence import unit
-from .isolated_face_veto import Support
+from collections import defaultdict
 from .reference_roles import latest_candidate_rowid
 from .inspection_runtime import check_cancelled
 
@@ -63,31 +63,74 @@ def adjudicate(pair, bank, cfg, evidence):
     threshold = cfg.data['recognition']['match_threshold']
     weak = None
     violations = 0
-    strong = []
-    for left, x in sides[0]:
+    # At most 100,000 bits plus one short integer per left witness.
+    # Do not let same-shot hits consume slots before the weak view is known.
+    strong = [0] * len(sides[0])
+    for i, (left, x) in enumerate(sides[0]):
         check_cancelled()
         v = evidence.feature(left, 'face')
-        for right, y in sides[1]:
+        for j, (right, y) in enumerate(sides[1]):
             score = float(np.dot(v, evidence.feature(right,'face')))
+            if not np.isfinite(score):
+                return
             if score < floor:
                 violations += 1
                 endpoints = [(r['id'],m) for r,m in ((left,x),(right,y)) if m[0]=='unsupported_track_link']
                 if len(endpoints)!=1 or (weak and endpoints[0]!=weak):
                     return
                 weak = endpoints[0]
-            elif score >= threshold and x[0]==y[0]=='strict' and len(strong)<256:
-                strong.append((score, left['id'], x, right['id'], y))
+            elif score >= threshold and x[0]==y[0]=='strict':
+                strong[i] |= 1 << j
     if not weak:
         return
     _, (_, scan, shot, _) = weak
     def other_view(meta):
         return meta[1]!=scan or (shot is not None and meta[2] is not None and meta[2]!=shot)
-    support = Support(threshold)
-    for score, first, x, second, y in strong:
-        if other_view(x) and other_view(y):
-            support.add(score, (dict(id=first,origin='strict'),x[3]),(dict(id=second,origin='strict'),y[3]))
+    tags = [[m[3] if other_view(m) else () for _,m in side] for side in sides]
+    count = independent_pair_count(strong, *tags)
     pair['link_review'] = dict(origin='unsupported_track_link', violations=violations,
-                               independent_matches=len(support.pairs), confirmed=len(support.pairs)>=2)
-    if len(support.pairs)>=2:
+                               independent_matches=count, confirmed=count>=2)
+    if count>=2:
         pair['face_evidence'] = 'corroborated_without_weak_link'
         pair['blockers'].remove('face_contradiction')
+
+
+def independent_pair_count(edges, left, right):
+    """Exact certificate up to two, including shared crops across different owners."""
+    indices = defaultdict(int)
+    valid = 0
+    for j, stamps in enumerate(right):
+        if stamps and len(set(stamps)) == len(stamps):
+            valid |= 1 << j
+            for key in stamps:
+                indices[key] |= 1 << j
+
+    def conflicts(keys):
+        bits = 0
+        for key in keys:
+            bits |= indices.get(key, 0)
+        return bits
+
+    blocked = [conflicts(keys) for keys in right]
+    previous = []
+    for hits, stamps in zip(edges, left):
+        keys = frozenset(stamps)
+        if not keys or len(keys) != len(stamps):
+            continue
+        overlap = conflicts(keys)
+        available = hits & valid & ~overlap
+        if not available:
+            continue
+        for other, excluded, choices in previous:
+            if not keys.isdisjoint(other):
+                continue
+            first, second = available & ~excluded, choices & ~overlap
+            if first.bit_count() > second.bit_count():
+                first, second = second, first
+            while first and second:
+                bit = first & -first
+                if second & ~blocked[bit.bit_length()-1]:
+                    return 2
+                first ^= bit
+        previous.append((keys, overlap, available))
+    return int(bool(previous))

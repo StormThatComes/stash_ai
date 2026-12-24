@@ -87,7 +87,9 @@ class Comparisons:
         self.subgroups, self.scenarios = [], {}
         self.veto_remaining = config.data['sapiensid']['execution']['plan_bytes'] // 32
         from .face_experiments import Experiments
-        self.experiments = Experiments(db,config,focus)
+        inactive = {m['identity'] for g in (labels or {}).get('groups', ())
+                    for m in g.get('members', ()) if m.get('current_samples') == 0}
+        self.experiments = Experiments(db,config,{p:g for p,g in focus.items() if person(p) not in inactive})
         self.policy = matching_policy(config)
         self.cores, self.views, self.hybrid, self.body = {}, {}, {}, {}
         if not focus:
