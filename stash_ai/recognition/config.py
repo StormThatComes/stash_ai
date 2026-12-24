@@ -76,6 +76,7 @@ def defaults():
                       'inference_cache_bytes': 0, 'sprite_cache_bytes': 1073741824, 'media_cache_bytes': 1073741824, 'portrait_ranking_cache_bytes': 16777216, 'prefetch_scene_depth': 3,
                       'derived_cache_bytes': 4294967296, 'pixel_index_bytes': 4294967296, 'rebuild_cache_bytes': 1073741824, 'rebuild_matrix_cache_bytes': 536870912,
                       'max_cues': 0, 'checkpoint_cues': 32, 'timeout_seconds': 120.,
+                      'rf_detector_prepass': False,
                       'prefetch_frames': 4, 'prefetch_scenes': True, 'profile_rebuild': False, 'rebuild_prefetch_scenes': False, 'rebuild_checkpoint_mode': 'snapshot', 'rebuild_checkpoint_scenes': 0, 'rebuild_checkpoint_bytes': 536870912, 'prefetch_portraits': True, 'portrait_cpu_threads': 0, 'portrait_faceocc_batch_size': 4, 'rebuild_memory_bytes': 8589934592, 'replay_snapshot_bytes': 68719476736},
         'storage': {'output_directory': None, 'crop_policy': 'all', 'database': 'faces_state.sqlite3', 'max_crop_bytes': 1048576,
                     'retention': {'auto_prune': False, 'keep_previous_scans': 1,
@@ -378,6 +379,8 @@ def validate(data, *, detection_preview=False):
         raise ValueError('execution.prefetch_portraits must be boolean.')
     if type(data['execution']['rebuild_prefetch_scenes']) is not bool:
         raise ValueError('execution.rebuild_prefetch_scenes must be boolean.')
+    if type(data['execution']['rf_detector_prepass']) is not bool:
+        raise ValueError('execution.rf_detector_prepass must be boolean.')
     if type(data['execution']['prefetch_scenes']) is not bool:
         raise ValueError('execution.prefetch_scenes must be boolean.')
     portrait = data['portraits']

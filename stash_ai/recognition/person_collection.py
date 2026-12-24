@@ -78,6 +78,9 @@ class PersonCollector:
             self._finish_enrichment(db, scan, source)
             return 0
         self._load()
+        if self.config.data['execution'].get('rf_detector_prepass'):
+            from .rf_detector_pass import prime
+            prime(self.model, self.config, source, missing)
         from bisect import bisect_right
         from .body_perspectives import frame_signature
         saved_shots = next(iter(db.execute('SELECT value FROM metadata WHERE key=?', ('cue-view-shots:'+scan,))),None)

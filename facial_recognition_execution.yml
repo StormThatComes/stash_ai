@@ -107,6 +107,9 @@ execution:
     inference_cache_mb: 65536
     # Disk cap for reusable detection/pose/embedding/quality stages keyed by exact pixels; 0 disables. Range:
     # 0..65536 MB; fractions allowed.
+    rf_detector_prepass: false
+    # Cache RF-DETR XL boxes before pose in sequential body collection. Requires inference cache and reads
+    # missing frames twice.
   rebuild:
     # Identity rebuild workers, checkpoints and working memory.
     disk_total_mb: 10485760
