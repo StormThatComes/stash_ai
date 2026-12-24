@@ -63,15 +63,26 @@ def labels(state):
         state.part_labels = None
         if budget(state.image, state.settings).admit('rf_contact_parts'):
             w = state.workflow
-            if w.contact_parts is None:
-                config, device = w.config, w.device
-                def load():
-                    return Parts(config, device)
-                key = ('rf_contact_parts', str(config.model_dir), REVISION, str(device))
-                w.contact_parts = Stage(key, load, device) if current() is not None else load()
-            from .contact_profile import forward
-            with forward('parts', getattr(w, 'device', None)):
-                state.part_labels = w.contact_parts.predict(state.image)
+            from . import contact_cache
+            from .profiling import pipeline_timing
+
+            def compute():
+                if w.contact_parts is None:
+                    config, device = w.config, w.device
+                    def load():
+                        with pipeline_timing('contact_parts_load'):
+                            return Parts(config, device)
+                    key = ('rf_contact_parts', str(config.model_dir), REVISION, str(device))
+                    w.contact_parts = Stage(key, load, device) if current() is not None else load()
+                from .contact_profile import forward
+                with forward('parts', getattr(w, 'device', None)):
+                    return w.contact_parts.predict(state.image)
+
+            if contact_cache.cacheable(state.image):
+                contract = ('parts-v1', REVISION, str(w.device), 512, 384, 768)
+                state.part_labels = contact_cache.one('parts', contract, state.image, compute)
+            else:
+                state.part_labels = compute()
     return state.part_labels
 
 

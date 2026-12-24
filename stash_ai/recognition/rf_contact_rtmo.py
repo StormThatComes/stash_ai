@@ -9,15 +9,27 @@ CHAINS = ((5, 7, 9), (6, 8, 10), (11, 13, 15), (12, 14, 16))
 
 
 def _predict(state, image, angle, offset):
-    from . import rtmo_detector
+    from . import rtmo_detector, rtmo_registry, contact_cache
+    from .profiling import pipeline_timing
     w = state.workflow
-    if w.contact_rtmo is None:
-        w.contact_rtmo = rtmo_detector.load(w.config)
-    with (image.transpose(getattr(Image.Transpose, f'ROTATE_{angle}')) if angle else image.copy()) as view:
-        from .contact_profile import forward
-        with forward('rtmo', getattr(w.contact_rtmo, 'device', None)):
-            prediction = w.contact_rtmo.predict(view, conf=.32, iou=.6, max_det=12)[0]
-    xy = prediction.keypoints.xy.numpy()
+
+    def compute():
+        if w.contact_rtmo is None:
+            with pipeline_timing('contact_rtmo_load'):
+                w.contact_rtmo = rtmo_detector.load(w.config)
+        with (image.transpose(getattr(Image.Transpose, f'ROTATE_{angle}')) if angle else image.copy()) as view:
+            from .contact_profile import forward
+            with forward('rtmo', getattr(w.contact_rtmo, 'device', None)):
+                prediction = w.contact_rtmo.predict(view, conf=.32, iou=.6, max_det=12)[0]
+        return prediction.keypoints.xy.numpy(), prediction.keypoints.conf.numpy(), prediction.boxes.conf.numpy()
+
+    if contact_cache.cacheable(state.image):
+        config = getattr(w.config, 'data', {})
+        pose = config.get('sapiensid', {}).get('pose')
+        contract = ('views-v1', rtmo_registry.contract(pose), str(w.device), .32, .6, 12)
+        xy, confidence, scores = contact_cache.one('rtmo', contract, (image, angle), compute)
+    else:
+        xy, confidence, scores = compute()
     x, y = xy.transpose(2, 0, 1)
     if angle == 90:
         xy = np.stack((image.width-1-y, x), axis=-1)
@@ -25,7 +37,7 @@ def _predict(state, image, angle, offset):
         xy = np.stack((image.width-1-x, image.height-1-y), axis=-1)
     elif angle == 270:
         xy = np.stack((y, image.height-1-x), axis=-1)
-    return angle, xy + np.asarray(offset, dtype=xy.dtype), prediction.keypoints.conf.numpy(), prediction.boxes.conf.numpy()
+    return angle, xy + np.asarray(offset, dtype=xy.dtype), confidence, scores
 
 
 def views(state, *, reserve=2, limit=4):
