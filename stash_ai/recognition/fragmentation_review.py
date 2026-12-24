@@ -127,6 +127,8 @@ def write_report(archive, db, config, context, plan):
                        'Projected cast counts use observed current members only. Flags indicate review, never automatic approval.',
                        'Group indices start at zero. Group members indicate a requested merge. Individual memberships can be noisy.',
                        'Observation rows include context from other people and rejections. Linked face and body can be one sample.',
+                       'Body diagnosis.* counts group retained rejected.* rows by display cause. Do not add these totals together.',
+                       'Body evidence.* flags can overlap and include accepted samples. They never change admission or membership.',
                        'A boundary marks a change of assigned fragment among observed goal samples. Gaps do not identify their owner.',
                        'Unlabelled scene hints include up to 20 candidates and 20 rivals. These are inspection leads only.',
                        'Run counts refer to the original selection. Each scan points to its latest retained rebuild, when available.',

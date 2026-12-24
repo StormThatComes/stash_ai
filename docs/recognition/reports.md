@@ -232,6 +232,20 @@ can describe one physical sample. Counts of observations and independent
 support therefore have different meanings. A group expresses a desired
 identity. Individual historical memberships can contain mistakes.
 
+For independent bodies, `diagnosis.primary` and `diagnosis.subreason` match
+the [Inspect groups](review-tools.md#body-evidence-in-vtt). `rejection` and
+`quality.collection_failures` retain the collection result. Count either
+`diagnosis.*` or `rejected.*` to get the number of rejected observations.
+Adding both would count each rejection twice. `diagnosis.flags` and
+`evidence.*` may overlap and include accepted samples. Use
+`kim.mask_unavailable` to count missing masks across those groups.
+
+The scene report exposes `independent_person.rejection_diagnoses`.
+Recognition run summaries use `rejections.body` for the same grouping.
+Both expose `body_rejection_details` for overlapping flags among rejected
+bodies only. Newly recorded runs also carry these details into `runs.json`.
+Inspect and fresh exports work with existing observations without rescanning.
+
 The report links each scene to the latest retained rebuild containing that
 exact scan. A missing link stays unknown. The unlabelled mode uses the latest
 rebuild with retained scans for this recognizer and scope, skipping portrait

@@ -14,6 +14,7 @@ class RunDisplay:
         self.counts = Counter()
         self.scans = Counter()
         self.rejections = {key: Counter() for key in ('face', 'body', 'person_evidence_unavailable')}
+        self.body_rejection_details = Counter()
         self.references = {}
         self.rebuild = {}
         self.gpu = self.prefetch = None

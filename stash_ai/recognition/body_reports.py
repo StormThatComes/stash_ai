@@ -57,6 +57,14 @@ def goal_rows(db,config,person):
 def report(db,config,scans,*,input_counts=None):
     result=input_counts if input_counts is not None else coverage(db,config,scans);counts=Counter();reasons=Counter();identities=[]
     if available(db):
+        # Scene reports read the retained data. Solver trials supply their own
+        # input counts and must not rescan all body geometry on each trial.
+        if input_counts is None:
+            from .rejection_summary import counts as rejection_counts
+            diagnoses, details = Counter(), Counter()
+            for scan in set(scans):
+                diagnoses.update(rejection_counts(db, scan, 'body', result['contract'], config, details))
+            result.update(rejection_diagnoses=dict(diagnoses), body_rejection_details=dict(details))
         for status, role, reason, amount in db.execute(
                 "SELECT m.status,m.role,CASE WHEN json_type(m.proof,'$.reason') IS NULL THEN 'unknown' "
                 "ELSE json_extract(m.proof,'$.reason') END,COUNT(*) FROM body_members m "
@@ -109,7 +117,8 @@ def iter_export_members(db,config,person,directory,*,policies=None,crops=None,me
                 drawn=_draw(copy,(0,0,rgb.width,rgb.height),shifted);_png(copy,target)
             return dict(status='exported',file=target.name,drawn_indices=drawn)
         image=_image(crops.body(row['id']) if row['crop'] is None and crops is not None and crops.client is not None else cold_crop(db,row['crop']),directory/name,annotate=annotate)
-        admission=admission_report.person(quality,config,policies,row['contract'],independent=True,face_evidence=row['anchor_face'])
+        admission=admission_report.person(quality,config,policies,row['contract'],independent=True,
+                                          face_evidence=row['anchor_face'],observation=dict(row, geometry=geometry))
         image['thresholds']=admission_panel.export(image,admission,directory,name,
             observation=row['id'],role=row['role'],rejection=row['rejected'])
         proof = json.loads(row['proof'])

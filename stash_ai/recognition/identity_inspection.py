@@ -100,6 +100,7 @@ class IdentityReader:
                 body = db.execute('SELECT face,contract FROM body_observations WHERE id=?', (address,)).fetchone()
                 from .face_landmark_fallback import retained_body_face
                 admission = admission_report.person(quality, self.config, policies, body['contract'], independent=True,
+                    observation=dict(row, face=body['face']),
                     face_evidence=retained_body_face(db, address, self.config.data['sapiensid']['identities']))
                 contract_current = body['contract'] == contract(self.config)
                 trace = explain.body(json.loads(row['proof']), linked_face=body['face'], role=row['role'],

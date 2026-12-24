@@ -16,6 +16,15 @@ def number(value):
 def stages(detail):
     """Provenance belongs to every stage: current gates are not historic decisions."""
     result=[]
+    diagnosis = detail.get('admission', {}).get('diagnosis') or {}
+    if diagnosis.get('primary') or diagnosis.get('flags') or diagnosis.get('kim_status'):
+        children = [dict(label=flag, status='review', value='', note='Diagnostic only') for flag in diagnosis.get('flags', ())]
+        if diagnosis.get('kim_status'):
+            children.append(dict(label='Kim measurement', status='recorded', value=diagnosis['kim_status'], note=''))
+        if diagnosis.get('mask_reason'):
+            children.append(dict(label='Mask', status='recorded', value=diagnosis['mask_reason'], note=''))
+        result.append(dict(label='Body diagnosis', status='review', source='Retained evidence',
+                           note=diagnosis.get('primary') or 'No collection rejection', children=children))
     for group in detail.get('admission',{}).get('groups',[]):
         checks=[dict(label=c.get('yaml_parameter',c['parameter']),status=c['status'],value=boundary(c),
                      note=c.get('note','')) for c in group['checks']]
@@ -151,17 +160,23 @@ def unassigned_summary(scene_reader):
     from .face_landmark_fallback import body_face_sql
     config=scene_reader.config;revision=stamp(config.database)
     scan=scene_reader.catalogue()['scan'];counts=Counter();gates={};total=0
+    evidence = Counter()
     with closing(open_readonly(config.database)) as db:
         policies=Policies(db,config,scan['scope'],scan['namespace'])
         for kind,(observations,_) in TABLES.items():
             if kind=='body' and not available(db):continue
             base,args=_unassigned_query(kind,config,scan)
-            query='SELECT r.*,o.quality,o.geometry'+(',o.contract,'+body_face_sql('o',settings=config.data['sapiensid']['identities']) if kind=='body' else '')+' FROM ('+base+') r JOIN '+observations+' o ON o.id=r.id'
+            query='SELECT r.*,o.quality,o.geometry'+(',o.contract,o.face,'+body_face_sql('o',settings=config.data['sapiensid']['identities']) if kind=='body' else '')+' FROM ('+base+') r JOIN '+observations+' o ON o.id=r.id'
             for row in db.execute(query,args):
                 check_cancelled();total+=1;counts[kind,row['state']]+=1
                 quality=json.loads(row['quality'])
-                admission=(face(quality,json.loads(row['geometry']),config,policies,scan['policy_sha']) if kind=='face'
-                           else person(quality,config,policies,row['contract'],independent=True,face_evidence=row['anchor_face']))
+                if kind == 'face':
+                    admission = face(quality,json.loads(row['geometry']),config,policies,scan['policy_sha'])
+                else:
+                    admission = person(quality, config, policies, row['contract'], independent=True,
+                                       observation=dict(row, rejected=row['retained_rejection']),
+                                       face_evidence=row['anchor_face'])
+                    evidence.update(admission['diagnosis']['flags'])
                 for group in admission['groups']:
                     for check in group['checks']:
                         key=kind,group['stage'],check['parameter'],group['configuration_source'],str(check['threshold']),check['operator']
@@ -176,5 +191,6 @@ def unassigned_summary(scene_reader):
                             distance=abs(check['margin'])
                             item['closest_failure']=distance if item['closest_failure'] is None else min(distance,item['closest_failure'])
     states=[dict(kind=k,state=s,count=n) for (k,s),n in sorted(counts.items(),key=lambda p:(-p[1],p[0]))]
-    return dict(total=total,states=states,gates=sorted(gates.values(),key=lambda g:(-g['counts']['fail'],g['kind'],g['stage'],g['parameter'])),
+    return dict(total=total,states=states,body_evidence=dict(evidence.most_common()),
+                gates=sorted(gates.values(),key=lambda g:(-g['counts']['fail'],g['kind'],g['stage'],g['parameter'])),
                 changed=revision!=stamp(config.database))

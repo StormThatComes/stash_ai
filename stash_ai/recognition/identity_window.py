@@ -61,8 +61,9 @@ def describe(trace):
 def describe_diagnostics(result):
     if 'admission' not in result:
         return ''
-    from .admission_panel import SOURCES, boundary
-    lines = ['', 'Retained rejection: ' + (result['rejection'] or 'none'),
+    from .admission_panel import SOURCES, boundary, diagnostic_lines
+    lines = ['', *diagnostic_lines(result['admission']),
+             'Retained rejection: ' + (result.get('retained_rejection',result['rejection']) or 'none'),
              'Scan status: ' + result['scan_status'],
              'Individual quality gates do not establish identity membership.']
     if result.get('contract_current') is False:

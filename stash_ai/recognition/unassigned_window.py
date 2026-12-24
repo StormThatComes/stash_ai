@@ -2,6 +2,7 @@
 from tkinter import ttk
 
 from .identity_window import Inspector
+from .body_diagnostics import FILTERS
 from .unassigned_inspection import ScopeUnassignedReader
 
 
@@ -15,7 +16,7 @@ class UnassignedInspector(Inspector):
         bar = ttk.Frame(toolbar)
         bar.pack(fill='x')
         ttk.Label(bar, text='Kind / state / reason').pack(side='left')
-        self.group = ttk.Combobox(bar, width=52, state='disabled')
+        self.group = ttk.Combobox(bar, width=64, state='disabled')
         self.group.pack(side='left', padx=6)
         self.group.bind('<<ComboboxSelected>>', self.select_group)
         ttk.Button(bar, text='Refresh', command=self.search).pack(side='left')
@@ -34,7 +35,11 @@ class UnassignedInspector(Inspector):
             setattr(self, field, widget)
             widget.pack(side='left', padx=3)
             widget.bind('<Return>', lambda _: self.search())
-        self.build_list(panel, extra_columns=(('state', 'State', 135), ('reason', 'Decision reason', 235),
+        ttk.Label(filters, text='Body evidence').pack(side='left')
+        self.evidence = ttk.Combobox(filters, values=('', *FILTERS), state='readonly', width=34)
+        self.evidence.pack(side='left', padx=3)
+        self.evidence.bind('<<ComboboxSelected>>', lambda _: self.search())
+        self.build_list(panel, extra_columns=(('state', 'State', 205), ('reason', 'Reason', 200),
                                               ('gap', 'Kim excess', 85), ('id', 'Observation ID', 255)))
 
     def search(self):
@@ -43,7 +48,8 @@ class UnassignedInspector(Inspector):
             def optional(widget):
                 return float(widget.get()) if widget.get().strip() else None
             self.reader = ScopeUnassignedReader(config, scope=self.reader.scope, scene=self.scene_id.get().strip(),
-                minimum=optional(self.minimum), metric=self.metric.get(), max_gap=optional(self.max_gap))
+                minimum=optional(self.minimum), metric=self.metric.get(), max_gap=optional(self.max_gap),
+                evidence=self.evidence.get())
         except (ValueError, OSError) as error:
             self.error(error)
             return

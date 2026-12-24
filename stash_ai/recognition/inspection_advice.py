@@ -49,6 +49,8 @@ def _quality(config, title, groups, *, next_action=REBUILD):
                 notes.append('Body anchor keypoint rules do not pass. Keep the configured all/any rules; inspect pose geometry or use the auxiliary route.')
             continue  # A failed ANY alternative is not a failed gate if another alternative passed.
         for row in group['checks']:
+            if row.get('current_status', row['status']) == 'not_evaluated':
+                continue
             if row.get('sharpness_metric') == 'detail_evidence':
                 if row['status'] == 'fail':
                     failures += 1
@@ -233,6 +235,9 @@ def suggest(config, kind, admission, decisions, rejection):
         return dict(notes=[explanation], paths=[_path(config, 'Inspect the two conflicting pose heads',
                     next_action='Open the linked body observations and compare the measured eyes and nose.')])
     if kind == 'body':
+        from .body_diagnostics import INSUFFICIENT
+        if admission.get('diagnosis', {}).get('primary') == INSUFFICIENT:
+            notes.append('The crop already failed size or pose checks. Recovering a mask alone cannot make it eligible.')
         switches = ('sapiensid.enabled', 'sapiensid.collection.enabled', 'sapiensid.identities.enabled')
         changes = {path:True for path in switches if not parameter(config.data,path)}
         if changes:

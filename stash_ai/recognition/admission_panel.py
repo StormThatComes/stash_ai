@@ -5,7 +5,8 @@ from textwrap import wrap
 from .alignment_audit import _png, _write_json
 
 
-COLORS = {'pass': '#167044', 'fail': '#b42318', 'unknown': '#975b00', 'disabled': '#667085'}
+COLORS = {'pass': '#167044', 'fail': '#b42318', 'unknown': '#975b00', 'disabled': '#667085',
+          'not_evaluated': '#667085'}
 SOURCES = {
     'current_configuration': 'Current YAML quality gates',
     'current_configuration_hash_verified': 'Settings verified against retained policy',
@@ -30,6 +31,18 @@ def boundary(row):
     return f"{measured} {row['operator']} {row['threshold']}"
 
 
+def diagnostic_lines(admission):
+    item = admission.get('diagnosis') or {}
+    if item.get('primary'):
+        yield 'Body diagnosis · ' + item['primary']
+    if item.get('flags'):
+        yield 'Body evidence (review only) · ' + ', '.join(item['flags'])
+    if item.get('kim_status'):
+        yield 'Kim measurement · ' + item['kim_status']
+    if item.get('mask_reason'):
+        yield 'Mask diagnostic · ' + str(item['mask_reason'])
+
+
 def export(image, admission, directory, name, *, observation, role, rejection):
     base = directory / name
     png = base.with_name(base.stem+'-thresholds.png')
@@ -44,6 +57,7 @@ def export(image, admission, directory, name, *, observation, role, rejection):
              (base.name, '#475467'),
              ('PASS/FAIL describe individual gates, not proof of identity or a complete rescan.', '#475467'),
              (f'Retained rejection: {rejection or "none"}. Exact values and gate boundaries: companion JSON.', '#475467')]
+    lines.extend((line, '#475467') for line in diagnostic_lines(admission))
     if admission.get('sharpness'):
         from .sharpness_details import describe
         lines.extend((line, '#475467') for text in ('', *describe(admission['sharpness'], kind=admission.get('evidence_kind')))
@@ -59,6 +73,8 @@ def export(image, admission, directory, name, *, observation, role, rejection):
             if state == 'disabled':
                 configured = 'null' if row['threshold'] is None else _value(row['threshold'])
                 text = f'[DISABLED] {row.get("yaml_parameter", row["parameter"])} = {configured} (sample: {_value(row["measured"])})'
+            elif state == 'not_evaluated':
+                text = f'[NOT EVALUATED] {row.get("yaml_parameter", row["parameter"])} · {boundary(row)}'
             if row.get('label'):
                 text = f'{row["label"]} | '+text
             lines.append((text, COLORS[state]))
