@@ -86,9 +86,18 @@ def anchors(mask, xy, confidence, scores, own, distance):
     valid = (confidence >= .45) & (xy >= 0).all(axis=2)
     if len(xy) < 2 or len(own) < 2:
         return
+    own = np.unique(own, axis=0)
+    if len(own) < 2:
+        return
     nearest = np.linalg.norm(xy[:, :, None] - own[None], axis=-1)
     edges = valid[:, :, None] & (nearest < 2*distance)
-    agreement = np.asarray([_matching(row) for row in edges])
+    # Duplicated coordinates under different landmark indices are one point.
+    agreement = np.zeros(len(xy),dtype=int)
+    for i, row in enumerate(edges):
+        relevant = np.flatnonzero(row.any(axis=1))
+        if len(relevant) >= 2:
+            _, unique = np.unique(xy[i,relevant], axis=0, return_index=True)
+            agreement[i] = _matching(row[relevant[unique]])
     first, second = np.argsort(-agreement, kind='stable')[:2]
     if agreement[first] < 2 or agreement[first] <= agreement[second] or scores[first] < .55:
         return

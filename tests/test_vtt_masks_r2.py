@@ -84,6 +84,9 @@ def test_landmarks_require_a_distinct_match_and_unique_winner():
         return rtmo.anchors(m,xy,scores,[.9,.9],np.array([[10.,9],[12,11]]),3)
     assert check() is None
     scores[0,1] = 1
+    xy[0,1] = xy[0,0]
+    assert check() is None
+    xy[0,1] = [14,12]
     assert check()
     scores[1,:2] = 1
     xy[1,:2] = xy[0,:2]
@@ -237,3 +240,45 @@ def test_confirmed_width_trials_existing_pool_once_without_charging_a_forward():
             state.trace = [dict(contact_signals=['wide_limb'],contact_priority='observe')]
             single.retry(state,prediction([pose_points()]))
             assert check.call_count == 1
+
+
+def test_control_slot_is_part_of_the_final_pose_cache_key(tmp_path):
+    from contextlib import closing
+    from stash_ai.recognition.cached_pose import Pose
+    from stash_ai.recognition.inference_cache import Store, using
+    from tests.test_recognition_rf_batching import cache_settings, PixelPose, PROPOSALS
+    cfg = cache_settings(rf_local_retry=True,rf_unsupported_area=True)
+    model = pipeline(PROPOSALS, pose=PixelPose(), **cfg.data['sapiensid']['pose']['refinement'])
+    with Image.new('RGB',(160,100)) as im, closing(Store(tmp_path/'cache.sqlite',2**22)) as store, using(store):
+        cached = Pose(model,cfg,'cpu')
+        im._recognition_scan = 's'
+        i = next(i for i in range(16) if single.control_slot('s',i))
+        for cue in [i,(i+1)%16,(i+2)%16,i]:
+            im._recognition_cue_signature = (cue,0,'')
+            cached.predict(im,[BOX])
+        assert model.refined.segmenter.frames == 2
+
+
+def test_trial_report_excludes_prompt_data():
+    from stash_ai.recognition.mask_attempts import contact_review, history
+    record = dict(rf_pose=dict(local_retry=dict(control=True,budget_before=4,confirmed_trial=[12,15]),
+                               rtmo_consensus_trial=dict(status='alternative',angles=[0,180])),
+                  rf_mesh_generation=dict(mesh_temporal_support=[{'9':dict(status='single',sources=1)}]))
+    assert contact_review(record) == dict(control=True,budget_before=4,rotations='alternative')
+    projected = history(record,dict(torso_coverage='hips'),False)
+    assert projected['torso_coverage'] == 'hips'
+    assert projected['mesh_generation']['temporal_support'] == dict(single=1)
+
+
+def test_control_report_stratifies_budget_without_counting_missing_rows(tmp_path):
+    from zipfile import ZipFile
+    import json
+    from benchmarks.vtt_mesh_cost import controls
+    path = tmp_path/'masks.zip'
+    with ZipFile(path,'w') as archive:
+        rows = [dict(kind='body',contact_trials=dict(budget_before=n,control=c))
+                for n,c in [(2,True),(2,False),(1,False)]]
+        archive.writestr('observations.jsonl','\n'.join(map(json.dumps,[*rows,{}])))
+    result = controls(path)['by_initial_budget']
+    assert result['2']['control']==result['2']['other']==result['1']['other']==1
+    assert not result['1']['control']

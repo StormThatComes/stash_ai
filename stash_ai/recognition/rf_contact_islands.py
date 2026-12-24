@@ -36,16 +36,19 @@ def alternatives(state, mask, own, distance):
     l, t, r, b = roi
     window = np.zeros_like(mask)
     window[t:b, l:r] = True
-    options = []
-    for angle, xy, conf, scores in views(state, reserve=4, limit=2):
-        hit = anchors(window, xy, conf, scores, own, distance)
-        if hit:
-            options.append((hit[0], angle, hit[1]))
-    options.sort(key=lambda hit: -hit[0])
-    if len(options) < 2:
-        return []
     from .rf_contact_consensus import views as consensus
-    return consensus(options, distance) or []
+    options, start = [], 0
+    for limit in (2, 4):
+        ready = views(state, reserve=4, limit=limit)
+        for angle, xy, conf, scores in ready[start:]:
+            hit = anchors(window, xy, conf, scores, own, distance)
+            if hit:
+                options.append((hit[0], angle, hit[1]))
+        start = len(ready)
+        options.sort(key=lambda hit: -hit[0])
+        if pair := consensus(options, distance):
+            return pair
+    return []
 
 
 def decode(workflow, image, raw, report):

@@ -22,6 +22,8 @@ def review(path):
             group = groups.get(row.get('member'))
             bucket = totals[str(group) if group is not None else 'unmapped']
             bucket['reports'] += 1
+            for status, n in mesh.get('temporal_support',{}).items():
+                bucket['temporal_'+status] += n
             if 'comparison' not in mesh:
                 bucket['unmeasured'] += 1
                 continue
@@ -38,7 +40,30 @@ def review(path):
     return dict(totals)
 
 
+def controls(path):
+    """Compare sampled and unsampled VTT attempts within equal pre-retry budgets."""
+    histogram = defaultdict(Counter)
+    trials = Counter()
+    with ZipFile(path) as archive:
+        for row in samples(archive):
+            info = row.get('contact_trials') or {}
+            for name in ('confirmed_trial_status','torso_trial','rotations'):
+                if name in info:
+                    trials[name+'.'+info[name]] += 1
+            if 'overhang' in info:
+                trials['overhang_checked'] += 1
+                trials['overhang_flagged'] += bool(info['overhang'].get('flagged'))
+            if 'budget_before' in info and 'control' in info:
+                bucket = histogram[str(info['budget_before'])]
+                group = 'control' if info['control'] else 'other'
+                bucket[group] += 1
+                bucket[group+'_assigned'] += bool(row.get('member'))
+    return dict(by_initial_budget=dict(histogram), trials=trials)
+
+
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive')
-    print(json.dumps(review(parser.parse_args().archive),indent=2,sort_keys=True))
+    parser.add_argument('--controls',action='store_true')
+    args = parser.parse_args()
+    print(json.dumps((controls if args.controls else review)(args.archive),indent=2,sort_keys=True))

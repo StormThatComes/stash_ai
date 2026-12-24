@@ -19,16 +19,44 @@ def variants(values):
         return [v if v in VARIANTS else 'unknown' for v in values]
 
 
+def contact_review(record):
+    """Project small bounded summaries. Never export queries, seeds or coordinates."""
+    from .fragmentation_records import numbers
+    trace = record.get('rf_pose') or {}
+    retry = trace.get('local_retry') or {}
+    summary = numbers(retry, ('control','budget_before'))
+    for field, choices in (
+        ('confirmed_trial_status', ('unique','ambiguous','already_checked','no_separation')),
+        ('torso_trial', ('unique','ambiguous','unverified','no_tie')),
+    ):
+        if retry.get(field) in choices:
+            summary[field] = retry[field]
+    view = (trace.get('rtmo_consensus_trial') or {}).get('status')
+    if view in ('leader','alternative','conflicting_clusters'):
+        summary['rotations'] = view
+    if isinstance(item := trace.get('confirmed_overhang_trial'), dict):
+        summary['overhang'] = numbers(item,('fraction','flagged'))
+    return summary
+
+
 def history(record, check, corrected):
     from .fragmentation_records import code, numeric
     result = {}
     if isinstance(skip := record.get('rf_negative_skip'), str):
         result['skip'] = ('ineligible_rf_rejection' if skip.startswith('ineligible RF rejection (')
                           else SKIPS.get(skip, 'unknown'))
+    if check.get('torso_coverage') in ('both','hips','shoulders'):
+        result['torso_coverage'] = check['torso_coverage']
     mesh = record.get('rf_mesh_generation') or {}
     if mesh:
         result['mesh_generation'] = dict(status=code(mesh.get('mesh')),
             selected=variants(mesh.get('mesh_selected')), compare_skip=code(mesh.get('mesh_compare_skip')))
+        if isinstance(people := mesh.get('mesh_temporal_support'),list):
+            from collections import Counter
+            counts = Counter(j.get('status') for person in people[:2] if isinstance(person,dict)
+                             for j in person.values() if isinstance(j,dict)
+                             and j.get('status') in ('single','agreed','conflict'))
+            result['mesh_generation']['temporal_support'] = dict(counts)
         if isinstance(compare := mesh.get('mesh_comparison'),dict):
             from .fragmentation_records import numbers
             result['mesh_generation']['comparison'] = dict(policy=code(compare.get('policy')),
