@@ -401,6 +401,8 @@ def decision(row, payload, expected, *, body):
         if isinstance(link := proof.get('endpoint_review'), dict):
             result['endpoint_review'] = dict(endpoints=[obs(i) for i in link['endpoints'][:2]],
                                              scores=[v for v in link['scores'][:2] if numeric(v)])
+        from .claim_trials import export as export_trials
+        export_trials(proof, result)
         if proof.get('claim_review'):
             result['claim_review'] = code(proof['claim_review'])
         result['role'] = code(row['role'])
@@ -540,6 +542,11 @@ def tally(counts, record):
         if (record.get('quality') or {}).get('single_box_review', {}).get('alternate_requested'):
             from .separated_probe import stages as probe_stages
             kind.update('separated_probe.'+s for s in probe_stages(record))
+        for name in ('joint_trial','input_dispute','rival_review'):
+            if item := decision.get(name):
+                kind[name+'.'+(item.get('cause') or item.get('status') or 'unknown')] += 1
+                if item.get('outside'):
+                    kind[name+'.outside.'+item['outside']] += 1
         if decision.get('claim_review')=='supported_separated_pair':
             kind['supported_separated_pair'] += 1
     kind['observations'] += 1

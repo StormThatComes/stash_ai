@@ -44,7 +44,13 @@ def review(rows, decisions, frozen, *, graph=None, starts=(), audited=None):
                 proof['bank_stability'] = dict(side=side, neighbors=status, durable=True)
                 proof['owner_probe'] = vote
             if strong:
-                reason = 'conflicting_body_inputs'
+                threshold = frozen.settings.get('match_threshold', proof.get('threshold', 0.))
+                side = min(('full','masked'), key=lambda name: vote[name]['score'])
+                weak = vote[side]['score'] < threshold
+                proof['input_dispute'] = dict(owner=proof.get('person'), side=side,
+                    score=vote[side]['score'], threshold=threshold,
+                    status='weak_alternative' if weak else 'conflict')
+                reason = 'weak_body_alternative' if weak else 'conflicting_body_inputs'
             elif side and status != 'confirmed':
                 reason = 'unstable_bank_winner'
             else:

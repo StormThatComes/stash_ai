@@ -93,8 +93,10 @@ def conflicts(rows, labels, scenes):
 
 
 def body_origin(db, record, owner, grouping):
+    if record.get('inherited'):
+        return 'historical'
     if record.get('body_links'):
-        return 'body_link'
+        return 'scene_anchor_link' if record.get('scene_anchor_link') else 'body_link'
     from .reference_roles import strict_sql
     from .pose_policy import anchor_sql
     direct = db.execute("SELECT 1 FROM observations o JOIN members m ON m.observation=o.id "
@@ -114,6 +116,9 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
     from .isolated_face_veto import Support
     from .independent_evidence import unit
     support = Support(match_threshold)
+    # Bounded audit on the same stream of comparisons. No new vector reads.
+    scene_links = any('scene_anchor_link' in side.values() for side in sides)
+    corroboration = [[], []]
     from .scan_heads import predicate
     def rows(index):
         for i, origin in sides[index].items():
@@ -127,7 +132,7 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
                 witness = dict(id=obs(i), origin=origin, scene=r['scene'], cue=r['cue'])
                 q = json.loads(r['quality'] or '{}')
                 angle = q.get('pose_deviation')
-                witness.update(shot=q.get('view_shot'), pose=int(angle//15) if isinstance(angle,(float,int)) else None)
+                witness.update(shot=q.get('view_shot', (q.get('quality') or {}).get('view_shot')), pose=int(angle//15) if isinstance(angle,(float,int)) else None)
                 if owners is not None:
                     witness['previous_owner'] = person(owners[index])
                     witness['source_state'] = ('inactive_scan' if not r['active'] or r['status']!='complete'
@@ -187,6 +192,14 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
             if keep and b['id'] in allowed:
                 if value >= floor:
                     support.add(value, (b,by) if flip else (a,ax), (a,ax) if flip else (b,by))
+                    if (scene_links and match_threshold is not None and value >= match_threshold
+                            and a['origin'] in ('strict','body_link') and b['origin'] in ('strict','body_link')
+                            and set(ax).isdisjoint(by)):
+                        for index, end, keys in ((int(flip),a,ax),(1-int(flip),b,by)):
+                            saved = corroboration[index]
+                            if len(saved) < 16 and end['shot'] is not None and all(
+                                    set(keys).isdisjoint(prior) for _,prior in saved):
+                                saved.append((end,keys))
                 remaining['comparisons'] += 1
                 remaining['violations'] += int(value < floor)
                 if remaining['weakest'] is None or value < remaining['weakest']['score']:
@@ -199,6 +212,15 @@ def veto(db, sides, floor, budget, *, restrictions_by_side=None, match_threshold
                               violations=count-by_source[i][w['id']]))
             if match_threshold is not None:
                 drops[-1]['retained_matches'] = support.retained(w['id'])
+            if w['origin'] == 'scene_anchor_link' and not drops[-1]['violations']:
+                # No vote from the veto shot itself, repeated cue or identical crop.
+                # This certificate is diagnostic. Never lift a scene-only veto.
+                key = (w['scene'],w['shot'])
+                hits = sum((end['scene'],end['shot']) != key and
+                           (end['scene'] != w['scene'] or w['shot'] is not None) and
+                           stamps[-1] not in distinct[i] for end,stamps in corroboration[i])
+                drops[-1]['scene_anchor_review'] = dict(independent_links=hits, retained=True,
+                    status='corroborated' if hits else 'unconfirmed', capped=len(corroboration[i])==16)
     omitted = []
     if complete and count:
         for (scene, shot), failed in shot_failures.most_common(6):
