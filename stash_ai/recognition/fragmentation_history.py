@@ -64,7 +64,9 @@ def history(db, config, scope, scans, *, latest_scans=None):
             scan.update(rebuild=run, explicitly_selected=i in requested)
         saved = db.execute('SELECT config,summary FROM runs WHERE id=?', (row['id'],)).fetchone()
         effective = json.loads(saved['config']).get('effective')
-        counters = json.loads(saved['summary']).get('counts') or {}
+        from .contact_profile import summary as contact_summary
+        summary = json.loads(saved['summary'])
+        counters = summary.get('counts') or {}
         decisions = db.execute("SELECT data FROM progress WHERE run=? AND phase='identity_decisions'",
                                (row['id'],)).fetchone()
         totals = Counter()
@@ -75,10 +77,11 @@ def history(db, config, scope, scans, *, latest_scans=None):
                     totals[name] += group['count']
         recorded = data.get('matching_policy')
         import re
-        source = json.loads(saved['summary']).get('recognition_source_sha256')
+        source = summary.get('recognition_source_sha256')
         source = source if isinstance(source, str) and re.fullmatch('[a-f0-9]{64}', source) else None
         result.append(dict(run=run, recorded_source_sha256=source, status=code(row['status']), matched_scenes=sorted((addresses[i] for i in hits), key=int),
                            selected_count=len(requested), rebuilt_count=len(addresses),
+                           contact_profile=contact_summary(summary.get('pipeline_profile')),
                            modes={k: code(data.get(k)) for k in ('face_mode', 'body_mode', 'hybrid_mode')},
                            policy=key('m', recorded), policy_matches_current=recorded == policy if recorded else None,
                            settings=settings(effective) if effective else None,

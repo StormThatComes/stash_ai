@@ -28,7 +28,9 @@ class Passes:
         # A zero confidence selects Meta's learned no-mask embedding. An
         # all-zero pixel mask at confidence one is a different instruction.
         self.batch['mask_score'] = self.scores if conditioned else torch.zeros_like(self.scores)
-        return self.model.forward_step(self.batch, decoder_type='body')
+        from .contact_profile import forward
+        with forward('sam3d', getattr(self.scores, 'device', None)):
+            return self.model.forward_step(self.batch, decoder_type='body')
 
 
 @contextmanager

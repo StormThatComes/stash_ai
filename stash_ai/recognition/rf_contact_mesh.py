@@ -36,8 +36,10 @@ class Mesh:
         import torch
         from .sam_3d_body_notices import torchscript_notices
         with image.convert('RGB') as frame, torch.cuda.device(self.device), torch.inference_mode(), torchscript_notices():
-            return self.estimator.process_one_image(
-                np.array(frame), bboxes=np.asarray(boxes, dtype=np.float32), inference_type='body', **options)
+            from .contact_profile import forward
+            with forward('sam3d', self.device):
+                return self.estimator.process_one_image(
+                    np.array(frame), bboxes=np.asarray(boxes, dtype=np.float32), inference_type='body', **options)
 
     def predict(self, image, boxes, *, masks=None):
         results = self.infer(image, boxes, masks=masks)
@@ -111,7 +113,9 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confide
             return (key[i], valid.tobytes(), xy[valid].tobytes(),
                     None if confidence is None or confidence[i] is None else confidence[i][valid].tobytes())
         key = tuple(identity(i) for i in range(len(boxes)))
+    report['mesh_backend'] = 'anny' if state.settings.get('rf_contact_mesh_anny') else 'sam3d'
     if hasattr(state, 'mesh_fit'):
+        report['fov_used'] = getattr(state, 'mesh_fov_used', False)
         previous, fit = state.mesh_fit
         if key == previous[::-1] and key != previous:
             return fit[::-1] if fit is not None else None
@@ -131,6 +135,9 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confide
     if allowance.remaining < reserve + len(boxes) + int(fov) or not allowance.admit('rf_contact_mesh', len(boxes)):
         report['mesh'] = 'budget'
         return None
+    if rig:
+        from .profiling import pipeline_count
+        pipeline_count('contact_anny_units', len(boxes))
     if fov:
         allowance.admit('rf_contact_mesh_fov', 1)
     w = state.workflow
@@ -143,6 +150,9 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confide
         shapes = (w.contact_mesh.predict(state.image, boxes, poses=poses) if rig
                   else w.contact_mesh.predict(state.image, boxes, **inputs))
         result = exclusive(shapes, len(boxes))
+    if fov:
+        camera = getattr(getattr(w.contact_mesh, 'estimator', None), 'fov_estimator', None)
+        report['fov_used'] = state.mesh_fov_used = bool(getattr(camera, 'calibrated', False))
     state.mesh_fit = key, result
     report['mesh'] = 'ambiguous' if result is None else 'single' if len(result) == 1 else 'distinct'
     return result

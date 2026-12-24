@@ -75,11 +75,13 @@ class MoGeFov:
     def get_cam_intrinsics(self, image):
         import torch
         height, width = image.shape[:2]
-        with torch.inference_mode():
+        from .contact_profile import forward
+        with torch.inference_mode(), forward('fov', self.device):
             rgb = torch.as_tensor(image, device=self.device, dtype=torch.float32).permute(2, 0, 1)
             with torch.autocast(device_type=torch.device(self.device).type, enabled=False):
                 output = self.model(rgb.unsqueeze(0) / 255, num_tokens=self.model.num_tokens_range[0])
             relative = self._focal(output)
+            self.calibrated = relative is not None
         # MoGe measures focal length in half-diagonals. Meta defaults to one diagonal.
         focal = math.hypot(width, height) * (relative / 2 if relative is not None else 1.)
         degrees = math.degrees(2 * math.atan(width / (2 * focal)))
