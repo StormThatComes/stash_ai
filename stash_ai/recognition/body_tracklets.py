@@ -63,6 +63,9 @@ def paths(rows, settings, scores, occupied=(), *, extended=False, gap_boxes=None
             continue
         qa,_,_,sa = geometry[left_valid[0]['id']]
         qb,_,_,sb = geometry[right_valid[0]['id']]
+        from .cue_origin import consecutive
+        if not consecutive(qa,qb,gap):
+            continue
         offset = translation(qa,qb,sa,sb)
         continuous = (np.abs(sa-sb).mean()<=8 or offset is not None) if skipped else cue_continuous(qa['frame_signature'],qb['frame_signature'],verified=qb.get('transition_verified',False))
         if qa['view_shot']!=qb['view_shot'] or not (continuous or verified):

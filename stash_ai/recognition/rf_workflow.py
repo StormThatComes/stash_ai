@@ -70,11 +70,13 @@ def _prepare_neighbours(pose, states):
         image = state.image
         signature = getattr(image, '_recognition_cue_signature', None)
         source = getattr(image, '_recognition_pose_source', None)
-        if signature and source:
+        if signature and source and signature[1] is not None:
             key = id(source[0]), id(source[1]), image._recognition_scan, signature[0]
             available[key] = state
             cue = signature[0]
-            count = int(cue>0) + int(cue+1<len(source[0].cues))
+            origins = getattr(source[0], 'origins', None)
+            count = sum(1 for i in (cue-1, cue+1) if 0<=i<len(source[0].cues)
+                        and (origins is None or not origins[max(cue,i)][2]))
             if count and budget(image, state.settings).admit('rf_neighbours', count):
                 pipeline_count('rf_neighbour_reservations', count)
                 state.neighbours = {}
@@ -85,6 +87,9 @@ def _prepare_neighbours(pose, states):
             continue
         current = state.image._recognition_cue_signature
         for index in (cue - 1, cue + 1):
+            origins = getattr(state.image._recognition_pose_source[0], 'origins', None)
+            if origins and 0<=index<len(origins) and origins[max(index,cue)][2]:
+                continue
             other = available.get((source, model, scan, index))
             if other is None:
                 continue
