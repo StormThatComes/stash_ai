@@ -17,6 +17,16 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
     plan = owner._plan(bounds, prediction, image)
     _, records, cores, jobs = plan
     planned = {i for i, *_ in jobs}
+    from .rf_workflow import isolated_mask_policy
+    if (len(bounds) == len(state.bounds) == 2 and set(state.indices) == {0, 1}
+            and isolated_mask_policy(getattr(state.workflow, 'config', None))):
+        # Keep original reliable measurements. Recovered prompts cannot
+        # independently certify a person or relax the other person's veto.
+        from .prompt_recovery import eligible
+        valid = eligible(*prediction, bounds, state.settings)[0]
+        state.weak_support = {
+            index: (prediction[0][i, list(cores[i])], prediction[0][i, valid[i]])
+            for i, index in enumerate(state.indices)}
     if state.settings.get('rf_negative_enabled'):
         from .rf_negative_mask import NegativeMask
         state.negative_mask = NegativeMask(state, bounds, prediction, cores)
@@ -153,11 +163,14 @@ class Decoder:
                 local_result = retry_weak(state, index, positive, record, weak)
                 if local_result:
                     proposal, roi, retry = local_result
+                    # A local instance has no query IDs in common with the
+                    # original RF pool. Peer protection happened in frame space.
+                    self.others = []
                     self.pool = [proposal]
                     candidates, checks, extra = select_instances(self, assess, positive, negative)
                     count += extra
                     if checks[0][3] is None:
-                        record['rf_roi'] = roi
+                        record.update(rf_roi=roi, rf_peers=[])
                         retry['result'] = 'matched'
                         from .profiling import pipeline_count
                         pipeline_count('rf_retry_weak_mask_matched')
