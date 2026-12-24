@@ -19,7 +19,12 @@ def unsupported(mask, points, valid):
         return None
     # Stay invariant to roll. Cover thick limbs and the torso, not the
     # entire bounding rectangle between a raised hand and an ankle.
-    distance = np.ones(mask.shape, np.uint8)
+    x,y,w,h = cv2.boundingRect(mask.view(np.uint8) if mask.dtype==np.bool_ else (mask!=0).astype(np.uint8))
+    if not w or not h:
+        return None
+    mask = mask[y:y+h, x:x+w]
+    xy -= (x,y)
+    distance = np.ones((h,w), np.uint8)
     distance[tuple(xy[trusted, ::-1].T)] = 0
     for a, b in BONES:
         if trusted[a] and trusted[b]:

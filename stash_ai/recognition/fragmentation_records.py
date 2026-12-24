@@ -98,6 +98,8 @@ def quality_record(quality):
     for field in ('embedding_foreground', 'embedding_mask_reason', 'merged_pose_risk','query_only_reason'):
         if value := code(quality.get(field)):
             result[field] = value
+    if quality.get('kim_recovery') in ('mask_only','pose_required','other_gates'):
+        result['kim_recovery'] = quality['kim_recovery']
     if isinstance(quality.get('collection_failures'), list):
         result['collection_failures'] = [code(c) for c in quality['collection_failures'][:16]
                                          if code(c) and c.startswith('person_')]
@@ -106,6 +108,9 @@ def quality_record(quality):
             first_rejection=code(rf.get('first_rejection')), kim_retry_skip=code(rf.get('kim_retry_skip')),
             **numbers(rf, ('matched','fallback','replacement','mask_valid','foreground','attempts','mask_score')))
         projection = result['rf_quality']
+        if isinstance(review := rf.get('torso_review'),dict):
+            projection['torso_review'] = dict(reason=code(review.get('reason')),
+                **numbers(review,('outside','missed','retained','available')))
         if isinstance(ranking := rf.get('ranking'), dict) and ranking:
             projection['ranking'] = numbers(ranking, ('considered', 'changed', 'peer_signal',
                 'face_signal', 'split_signal', 'core_points', 'core_hits', 'spill'))

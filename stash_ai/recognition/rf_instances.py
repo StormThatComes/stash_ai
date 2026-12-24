@@ -15,8 +15,22 @@ class Proposal:
     probability: np.ndarray | None = None
 
     def extent(self):
-        y, x = np.where(self.mask)
-        return (int(x.min()), int(y.min()), int(x.max() + 1), int(y.max() + 1))
+        import cv2
+        if not self.mask.flags.writeable and getattr(self, '_source', None) is self.mask:
+            return self._extent
+        plane = self.mask.view(np.uint8) if self.mask.dtype == np.bool_ else (self.mask != 0).astype(np.uint8)
+        x, y, w, h = cv2.boundingRect(plane)
+        result = (x, y, x+w, y+h)
+        if not self.mask.flags.writeable:
+            self._source, self._extent = self.mask, result
+        return result
+
+    def area(self):
+        if self.mask.flags.writeable:
+            return int(np.count_nonzero(self.mask))
+        if getattr(self, '_area_source', None) is not self.mask:
+            self._area_source, self._area = self.mask, int(np.count_nonzero(self.mask))
+        return self._area
 
 
 def proposals(source, size, roi, limit):
@@ -44,6 +58,8 @@ def proposals(source, size, roi, limit):
             )
             if len(result) >= limit:
                 break
+    for item in result:
+        item.mask.flags.writeable = False
     return result
 
 
@@ -82,7 +98,7 @@ def match(bounds, pool, settings, faces=(), evidence=None):
     for j, candidate in enumerate(pool):
         extent = candidate.extent()
         mask = candidate.mask
-        pixels = mask.sum()
+        pixels = candidate.area()
         if pixels < settings['min_island_pixels']:
             continue
         for i, box in enumerate(bounds):
@@ -116,7 +132,7 @@ def match(bounds, pool, settings, faces=(), evidence=None):
 
 
 def shared(one, two):
-    return np.count_nonzero(one.mask & two.mask) / max(1, min(one.mask.sum(), two.mask.sum()))
+    return np.count_nonzero(one.mask & two.mask) / max(1, min(one.area(), two.area()))
 
 
 def separate(matches):

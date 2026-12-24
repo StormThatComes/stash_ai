@@ -85,14 +85,25 @@ def retry(state, prediction):
     if roi==[0,0,*state.size]:
         report['result'] = 'full_frame'
         return
+    if (not any(k<5 for k in core) or not any(k in core for k in (5,6))
+            or not any(k in core for k in (11,12))):
+        report['result'] = 'incomplete_core'
+        pipeline_count('rf_single_box_incomplete_core')
+        return
+    signature = getattr(state.image, '_recognition_cue_signature', None)
+    if signature and kind in ('unsupported_area','wide_limb') and not getattr(state,'converging',False):
+        # Keep one deterministic control in 16. The merged-signal veto still applies.
+        if signature[0] % 16:
+            report['result'] = 'no_second_signal'
+            pipeline_count('rf_single_box_no_second_signal')
+            return
+        report['control'] = True
+        pipeline_count('rf_single_box_control')
     if not budget(state.image,state.settings).admit('rf_local'):
         return
     pipeline_count('rf_single_box_jobs')
     pool = extract(state.workflow,state.image,roi)
     report['result'] = 'unresolved'
-    if (not any(k<5 for k in core) or not any(k in core for k in (5,6))
-            or not any(k in core for k in (11,12))):
-        return
     strong = [p for p in pool if p.score>=state.settings['min_mask_score']
               and p.mask.sum()>=state.settings['min_island_pixels']]
     # A merged proposal may have the highest box IoU. Filter before assignment

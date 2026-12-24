@@ -14,7 +14,7 @@ def splits(pool, box, settings, xy, core, heads):
     l, t, r, b = box
     minimum = max(1, settings['min_island_pixels'], .1 * (r-l) * (b-t))
     strong = [p for p in pool if p.score >= settings['min_mask_score']
-              and p.mask[t:b, l:r].sum() >= max(minimum, settings['rf_min_coverage'] * p.mask.sum())]
+              and p.mask[t:b, l:r].sum() >= max(minimum, settings['rf_min_coverage'] * p.area())]
     own = xy[list(core)]
     others = [p for p in strong if not inside(p.mask, own).any()]
     result = []

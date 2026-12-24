@@ -1,11 +1,12 @@
 """Bounded raw neighbour evidence, independent of inference/checkpoint windows."""
 from contextlib import closing
-from .profiling import pipeline_stage
+from .profiling import pipeline_stage, pipeline_count
 from .temporal_prompts import capture
 from .prompt_recovery import eligible
 
 
 def raw_neighbour(owner, model, image, boxes, raw):
+    pipeline_count('rf_neighbour_predictions')
     settings = model.config.data['sapiensid']['pose']['deduplication']
     if settings['enabled']:
         from .pose_deduplication import select, surviving_poses
@@ -40,6 +41,7 @@ def contexts(owner, frames, predictions, *, neighbours=None):
                 with neighbour:
                     if cue not in wanted:
                         continue
+                    pipeline_count('rf_neighbour_source_reads')
                     from .perspective_shots import advance
                     if cue > signature[0]:
                         current = advance(image, signature[0], None, evidence=True)

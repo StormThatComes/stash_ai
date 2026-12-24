@@ -27,6 +27,8 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
         state.weak_support = {
             index: (prediction[0][i, list(cores[i])], prediction[0][i, valid[i]])
             for i, index in enumerate(state.indices)}
+        from .rf_rejected_pair import reassign
+        reassign(state)
     if state.settings.get('rf_negative_enabled'):
         from .rf_negative_mask import NegativeMask
         state.negative_mask = NegativeMask(state, bounds, prediction, cores)

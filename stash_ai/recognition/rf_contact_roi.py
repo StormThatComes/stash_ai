@@ -46,6 +46,8 @@ def nearby(state, target):
 
 def search(state, owner, pool, report):
     from . import detection_phases as phases
+    if owner.get('rf_rejected_pair'):
+        return  # The same merged instance already had its bounded view search.
     pose = owner.get('rf_pose', {})
     if not (pose.get('contact_signals') or pose.get('merged_signal') or pose.get('copied_core')):
         return

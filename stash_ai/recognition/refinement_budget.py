@@ -12,7 +12,11 @@ class Budget:
         if source and signature:
             total=max(1,len(source[0].cues));cue=signature[0]
             quota,remainder=divmod(settings.get('max_retry_jobs_per_scene',4096),total)
-            self.remaining=min(self.remaining,quota+int(cue<remainder))
+            # Integer ceiling differences sum to exactly the remainder for any resume order.
+            def prefix(i):
+                return (i*remainder+total-1)//total
+            self.remaining=min(self.remaining,quota+prefix(cue+1)-prefix(cue))
+            self.quartile = min(3,4*cue//total)
         self.used={};self.skipped={}
 
     def admit(self,stage,amount=1,record=None):
@@ -20,6 +24,8 @@ class Budget:
         if amount>self.remaining:
             self.skipped[stage]=self.skipped.get(stage,0)+amount
             pipeline_count('refinement_budget_skipped_'+stage,amount)
+            if hasattr(self, 'quartile'):
+                pipeline_count('refinement_skipped_quartile_'+str(self.quartile+1), amount)
             if record is not None:record['retry_skip_reason']='shared_retry_budget'
             return False
         self.remaining-=amount;self.used[stage]=self.used.get(stage,0)+amount

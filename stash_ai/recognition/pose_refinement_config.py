@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from .pose_crop_policy import TOP_DOWN
 
 
-_rf_pipeline = ContextVar('rf_pipeline', default=3)
+_rf_pipeline = ContextVar('rf_pipeline', default=4)
 _ownership = ContextVar('rf_negative_ownership', default='connected-limbs-v3')
 
 
@@ -19,8 +19,8 @@ def previous_negative_ownership(version='joint-withdrawal-v2'):
 
 
 @contextmanager
-def previous_rf_pipeline():
-    token = _rf_pipeline.set(1)
+def previous_rf_pipeline(version=1):
+    token = _rf_pipeline.set(version)
     try:
         yield
     finally:

@@ -300,6 +300,9 @@ def _assessment(raw, score, i, indices, positive, foreign, bounds, peers, points
                     bilateral=bilateral_core, regions=int(regions), foreign_clear=foreign_clear)
             if not supported:
                 reason = 'weak_recovery_mask'
+    if 'rf_pose' in record and reason in TORSO_REGIONS:
+        from .rf_mask_lifecycle import torso_review
+        edits['torso_review'] = torso_review(points[i], reliable, target, TORSO_REGIONS[reason])
     edits.update(foreign_core_points=len(foreign), foreign_prompt_hits=int(inside(target, foreign).sum()))
     rank = (reason is None, -edits['foreign_prompt_hits'],
             int(inside(target, evidence[i]).sum()), float(score))
@@ -512,6 +515,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 record.pop('rf_core_hits', None)
                 record.pop('rf_spill', None)
                 record.pop('recovery_check', None)
+                record.pop('torso_review', None)
                 record.update(edits)
                 if peers:
                     record['negative_points'] = np.asarray(negative).tolist()
