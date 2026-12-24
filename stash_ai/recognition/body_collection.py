@@ -190,7 +190,7 @@ def isolated_torso(person, people):
     return True
 
 
-def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expected=None, captured=None):
+def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expected=None, captured=None, kim_records=None):
     expected=expected or contract(config)
     if captured is None:
         people, matches = model.frame_people, model.face_matches
@@ -257,8 +257,12 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
     records = None
     if settings.get('measure_kim_blur'):
         from . import kim_blur, kim_policy
-        records = kim_blur.grouped(getattr(model, 'kim_blur', None), people,
-            lambda estimator, person: _kim_input(estimator, image, person, config, masks))
+        records = kim_records
+        if records is None:
+            records = kim_blur.grouped(getattr(model, 'kim_blur', None), people,
+                lambda estimator, person: _kim_input(estimator, image, person, config, masks))
+        if len(records) != len(people):
+            raise ValueError('Body Kim records do not match the detected people.')
     for index,person in enumerate(people):
         merged_pair = index in merged
         associated=next((i for i,m in enumerate(matches) if m==index),None)

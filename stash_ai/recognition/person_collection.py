@@ -269,9 +269,9 @@ class PersonCollector:
             self.model.detect_many(frames)
             # Only the owner runs models and records cues. Consume all CPU
             # results for the previous window before activating these frames.
-            self._finish_quality()
-            from .body_observations import enabled
-            if enabled(self.config) and all(frame[6] for frame in self.pose_frames):
+            ready = enabled(self.config) and all(frame[6] for frame in self.pose_frames)
+            self._finish_quality(gather=ready)
+            if ready:
                 self._collect_body_batch()
                 return
             for db, scan, index, image, rows, seconds, fresh, _ in self.pose_frames:
@@ -292,11 +292,14 @@ class PersonCollector:
         masks = [cue_masks(frame[7]) for frame in frames]
         jobs = ((frame[3], (index, person, frame[7])) for index, frame in enumerate(frames)
                 for person in frame[7])
+        offset = len(self.quality_batch[1]) if self.quality_batch else 0
         def measure(image, task):
             index, person, people = task
-            return index, quality(image, person, people, settings, resize, masks=masks[index])
+            return offset + index, quality(image, person, people, settings, resize, masks=masks[index])
         from collections import deque
-        measured, pending = [[] for _ in frames], deque()
+        measured = list(self.quality_batch[3]) if self.quality_batch else []
+        measured.extend([] for _ in frames)
+        pending = deque()
         stage = self.pipeline.stage
         for image, task in jobs:
             while pending and (len(pending) >= 2 * stage.workers or not stage.can_submit(image, extra=16384)):
@@ -309,12 +312,17 @@ class PersonCollector:
                 measured[index].append(value)
         # Transfer frame leases to a single bounded window. CpuStage owns
         # independent worker copies and handles cancellation on failure.
-        self.quality_batch = (self.pose_frames, frames, masks, measured, pending)
-        self.quality_bytes = self.pose_bytes + sum(
+        previous = self.quality_batch
+        if previous is None:
+            self.quality_batch = (self.pose_frames, frames, masks, measured, pending)
+        else:
+            self.quality_batch = (previous[0] + self.pose_frames, previous[1] + frames,
+                                  previous[2] + masks, measured, pending)
+        self.quality_bytes += self.pose_bytes + sum(
             item[0].nbytes for group in masks for item in group.values() if item is not None)
         self.pose_frames, self.pose_bytes = [], 0
         if not pending or stage.workers <= 1 or self.quality_bytes >= self.config.data['execution']['scan_queue_bytes']//4:
-            self._finish_quality()
+            self._finish_quality(gather=True)
 
     def _release_quality(self):
         batch, self.quality_batch = self.quality_batch, None
@@ -322,21 +330,35 @@ class PersonCollector:
         if batch is not None:
             cleanup([lease.close for *_, lease in batch[0]])
 
-    def _finish_quality(self):
+    def _finish_quality(self, *, gather=False):
         if self.quality_batch is None:
             return
         from .body_collection import collect
+        from . import kim_window
         _, frames, masks, measured, pending = self.quality_batch
+        retain = False
         try:
             while pending:
                 index, value = pending.popleft().result()
                 measured[index].append(value)
-            for frame, values, frame_masks in zip(frames, measured, masks):
+            if gather:
+                target = kim_window.window(self.config, self.model)
+                # Retain only complete same-scan CPU windows. Pressure, checkpoints
+                # and the end of a scene always drain a partial group.
+                if (len(frames) < target and len(frames) + len(self.pose_frames) <= target
+                        and self.quality_bytes + self.pose_bytes < self.config.data['execution']['scan_queue_bytes']//4
+                        and all(frame[1] == frames[0][1] for frame in self.pose_frames)):
+                    retain = True
+                    return
+            scores = kim_window.measurements(self.config, self.model, self.pipeline.stage, frames, masks)
+            for frame, values, frame_masks, records in zip(frames, measured, masks, scores, strict=True):
                 db, scan, cue, image, rows, seconds, faces, people, matches = frame
                 collect(self.pipeline, db, self.model, self.config, scan, cue, seconds, image, rows, faces,
-                        expected=self.body_contract, captured=(people, matches, values, frame_masks))
+                        expected=self.body_contract, captured=(people, matches, values, frame_masks),
+                        kim_records=records)
         finally:
-            self._release_quality()
+            if not retain:
+                self._release_quality()
 
     def pending_bytes(self):
         # Completed inference waits for the same atomic face/body checkpoint.
