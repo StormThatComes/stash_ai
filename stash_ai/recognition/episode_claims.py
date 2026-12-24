@@ -62,7 +62,10 @@ def external(row, frozen, prepared, *, excluded=(), cache=None):
     for owner, groups in frozen.modes.items():
         modes[owner] = [[w for w in group if shot(w) not in (None,here) and
                          w['id'] not in excluded and w.get('face_anchor')] for group in groups]
-    projected = SimpleNamespace(settings=frozen.settings,modes=modes)
+    held = {id(projected) for owner, groups in frozen.modes.items()
+            for group, projected in zip(groups, modes[owner]) if not projected and group
+            and all(shot(w)==here or w['id'] in excluded for w in group)}
+    projected = SimpleNamespace(settings=frozen.settings,modes=modes,held_out=held)
     if cache is None or excluded:
         return rank(row,projected,prepared)
     if len(cache)>=4:
@@ -184,16 +187,33 @@ def large_cores(rows, decisions, banks, scores, settings, graph, cuts):
                     local.add(right['id'])
                 if right['id'] in keys:
                     local.add(left['id'])
+        from .body_numeric import pixel
+        from collections import OrderedDict
+        # Keep the working set bounded even in rapidly alternating shots.
+        projections = OrderedDict()
+        source = [(shot(w), pixel(w), w) for w in bank if shot(w)]
         for r in [*bank,*group]:
             d = decisions[r['id']]
-            refs = independent([w for w in bank if shot(w) and shot(r) and shot(w)!=shot(r)],settings)
+            here, digest = shot(r), pixel(r)
+            if here not in projections:
+                candidates = [(p, w) for s, p, w in source if here and s != here]
+                projections[here] = (candidates, {p for p, _ in candidates},
+                                     independent([w for _, w in candidates], settings))
+                if len(projections) > 4:
+                    projections.popitem(last=False)
+            candidates, pixels, refs = projections[here]
+            # Filter before maximum matching so an alternative cue edge survives.
+            if digest and digest in pixels:
+                refs = independent([w for p, w in candidates if p != digest], settings)
             proof = d['shot_stability'] = dict(anchors=len(bank),attachments=len(group),collisions=len(clashes),
-                    support=len(refs),local=r['id'] in local,stable=False)
+                    support=len(refs),local=r['id'] in local,stable=False, evaluated=False)
             if len(refs)<settings["attach_min_support"] or '_vector' not in r:
                 continue
-            mean,low = scores.compare([r],refs)
+            # Transient projections must not accumulate in Scores.banks.
+            mean,low = (scores.compare_query(r,refs) if hasattr(scores,'compare_query')
+                        else scores.compare([r],refs))
             stable = mean>=settings['match_threshold'] and low>=settings['cohesion_threshold']
-            proof.update(mean=mean,minimum=low,stable=stable)
+            proof.update(mean=mean,minimum=low,stable=stable,evaluated=True)
             if r['id'] not in keys and not stable and not proof['local'] and d['reason']=='body_core_attachment':
                 transition(d,person=None,status='withheld',role='auxiliary',reason='large_core_unconfirmed')
 

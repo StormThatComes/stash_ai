@@ -39,6 +39,8 @@ def masked(query, frozen, settings):
                 return dict(status='incomplete', vector=True, skip='incomplete_banks')
             from .paired_consumers import compared
             compared(query,(r['id'] for r in refs if domain(r)=='full'))
+            from .paired_consumers import reserve
+            reserve(len(refs))
             sims = [float(q@vector(r)) for r in refs]
             score = sum(sims)/len(sims),min(sims),len(refs)
             results[owner] = max(score,results.get(owner,score))

@@ -1,6 +1,14 @@
 """Frozen complete-link body appearances of an already known face identity."""
-from .body_numeric import body_similarity
+from .body_numeric import body_similarity, pixel
 from .body_plan_timing import timed
+
+
+class QueryMode(list):
+    """Short-lived view of one mode. Keep all remaining minimum-score vetoes."""
+    def __init__(self, rows, settings):
+        from .body_identity import independent
+        super().__init__(rows)
+        self.support = len(independent(self,settings))
 
 
 class FrozenSeeds:
@@ -9,6 +17,7 @@ class FrozenSeeds:
         self.seeds,self.scores,self.settings=seeds,scores,settings
         self.modes={}
         self.support={}
+        self.digests={}
         threshold=max(settings['match_threshold'],settings['cohesion_threshold'])
         for person,rows in seeds.items():
             modes=[]
@@ -29,6 +38,7 @@ class FrozenSeeds:
             from .body_identity import independent
             for mode in modes:
                 self.support[id(mode)] = len(independent(mode,settings))
+                self.digests[id(mode)] = {p for ref in mode if (p := pixel(ref))}
 
     def add_scene_anchors(self, additions):
         banks = {owner: [*self.seeds[owner], *extra] for owner, extra in additions.items()}
@@ -41,23 +51,40 @@ class FrozenSeeds:
                     # Also retain the original strict mode as a scoring option.
                     self.modes[owner].append(mode)
                     self.support[id(mode)] = expanded.support[id(mode)]
+                    self.digests[id(mode)] = expanded.digests[id(mode)]
 
     @timed('body_bank_rank')
     def rank(self,row,guard):
         from .body_identity import copresent
+        self.dependent_owners = set()
         self.best_modes = {}
         self.rival_modes = {}
         self.singleton_modes = {}
         settings=self.settings;ranked=[]
+        digest = pixel(row)
+        from .body_identity import independent
+        # A filtered list is specific to this query. It must not be stored in
+        # Scores.banks or self.support, both keyed by the address of a list.
+        def support(mode):
+            return self.support.get(id(mode), getattr(mode, "support", len(mode)))
         for person,modes in self.modes.items():
             allowed=not copresent([row],self.seeds[person]) and guard.allows(row,self.seeds[person],person)
             if not allowed:continue  # Certified contradiction is not an unknown rival.
             choices=[]
             for mode in modes:
-                mean,minimum=self.scores.compare([row],mode)
+                if digest and digest in self.digests[id(mode)]:
+                    mode = QueryMode((ref for ref in mode if pixel(ref) != digest), settings)
+                    if not mode:
+                        continue
+                    mean, minimum = self.scores.compare_query(row, mode)
+                else:
+                    mean,minimum=self.scores.compare([row],mode)
                 good=(allowed and mean>=settings['match_threshold'] and minimum>=settings['cohesion_threshold']
-                      and self.support[id(mode)]>=settings['attach_min_support'])
+                      and support(mode)>=settings['attach_min_support'])
                 choices.append((mean,minimum,person,mode,good))
+            if not choices:
+                self.dependent_owners.add(person)
+                continue
             valid=[c for c in choices if c[4]]
             chosen=max(valid or choices,key=lambda c:(c[0],c[1]))
             if not valid and len(choices)>1:
@@ -76,7 +103,7 @@ class FrozenSeeds:
             best = max(choices, key=lambda c: (c[0], c[1]))
             self.best_modes[person] = best[3]
             self.rival_modes[person] = dict(score=best[0], minimum=best[1],
-                independent_support=self.support[id(best[3])], admissible=bool(best[4]),
+                independent_support=support(best[3]), admissible=bool(best[4]),
                 owner_admissible=bool(chosen[4]), copresent=False)
             if len(best[3]) == 1:
                 self.singleton_modes[person] = (best[3][0], max(

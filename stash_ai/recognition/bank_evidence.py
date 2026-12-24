@@ -78,7 +78,7 @@ def influence(scores, bank, trace, settings, *, minimum=False):
 
 def compare_influence(proof, frozen, bank, trace):
     """Explain a close claim on both measured sides. No reranking or new scores."""
-    own = influence(frozen.scores, bank, trace, frozen.settings, minimum=id(bank) not in frozen.support)
+    own = influence(frozen.scores, bank, trace, frozen.settings, minimum=id(bank) not in frozen.support and not hasattr(bank, "support"))
     rival = influence(frozen.scores, frozen.best_modes[proof['rival']], trace, frozen.settings)
     if 'without_strongest' in own:
         own['margin_without_strongest'] = own['without_strongest'] - proof['runner']

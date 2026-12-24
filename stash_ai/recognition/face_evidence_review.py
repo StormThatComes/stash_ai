@@ -102,6 +102,12 @@ def apply(db, selected, config, *, immutable_input=None):
     cache = current()
     reusable = immutable_input is not None and cache is not None
     policy = review_policy(grouping) if reusable else None
+    # Do not turn a pixel reused across scans into independent local votes.
+    shared = set()
+    if grouping.get('near_duplicate_pixel_rms'):
+        shared = {r[0] for r in db.execute(
+            "SELECT json_extract(quality,'$.evidence_pixel_sha256') AS px FROM observations "
+            "WHERE rejected IS NULL AND px IS NOT NULL GROUP BY px HAVING count(DISTINCT scan)>1")}
     for item in selected:
         key = ('immutable-face-review', immutable_input, item['scan'], policy)
         found = cache.get(key) if reusable else MISSING
@@ -113,7 +119,7 @@ def apply(db, selected, config, *, immutable_input=None):
             continue
         rows=[dict(r) for r in db.execute('SELECT id,scan,cue,seconds,geometry,quality,dimensions,embedding '
             'FROM observations WHERE scan=? AND rejected IS NULL AND embedding IS NOT NULL ORDER BY cue,id',(item['scan'],))]
-        units = collapse(db,rows,grouping) if grouping.get('near_duplicate_pixel_rms') else {}
+        units = collapse(db,rows,grouping,shared=shared) if grouping.get('near_duplicate_pixel_rms') else {}
         proof = {}
         if grouping.get('revalidate_face_anchors'):
             proof = review(rows, grouping) if reusable else cached_review(rows,grouping)
@@ -128,35 +134,54 @@ def write_review(db, decisions):
                     "'$.anchor_review',json(?)) WHERE id=?",(encoded(proof),oid))
 
 
-def collapse(db, rows, grouping):
+def collapse(db, rows, grouping, *, shared=()):
     """Scene-local, non-transitive thumbnail proof; never an identity merge."""
     from .pixel_storage import read
-    representatives=[]
+    from .config import digest
+    from .evidence_pixels import canonical_pixel
+    representatives = {}
+    copies = {}
+    pending = {}
     units = {}
     rms=grouping['near_duplicate_pixel_rms']
     similarity=grouping.get('near_duplicate_similarity',.995)
     for row in rows:
-        q=json.loads(row['quality']); raw=read(db,q)
+        q=json.loads(row['quality'])
+        px=q.get('evidence_pixel_sha256')
+        if px:
+            if px in shared:
+                continue
+            key = canonical_pixel(px)
+            if key in copies:
+                copies[key].append((row,q))
+                continue
+            copies[key] = [(row,q)]
+        raw=read(db,q)
         if raw is None or len(raw)!=3072 or q.get('view_shot') is None:continue
-        pixels=np.frombuffer(raw,np.uint8).astype(float)
+        pixels=np.frombuffer(raw,np.uint8)
         if pixels.std()<12:continue
         geometry=json.loads(row['geometry']); value=vector(row)
-        for representative,other,feature,old,shape in representatives:
+        group = representatives.setdefault(q['view_shot'],[])
+        for representative,other,feature,old,shape in group:
             if (other.get('view_shot')!=q['view_shot'] or representative['cue']==row['cue']
                     or overlap(geometry,shape)<.7 or float(feature@value)<similarity):continue
             aspect=q.get('evidence_aspect'); previous=other.get('evidence_aspect')
             if not aspect or not previous or abs(aspect/previous-1)>.02:continue
-            if np.sqrt(np.mean((pixels-old)**2))>rms:continue
-            from .config import digest
+            if np.sqrt(np.mean((pixels.astype(float)-old)**2))>rms:continue
             unit=digest(['independent-face',row['scan'],representative['id']])
             for target,record in ((row,q),(representative,other)):
-                units[target['id']] = unit
-                record['evidence_independence_unit']=unit
-                target['quality']=encoded(record)
-                db.execute('UPDATE main.observations SET quality=? WHERE id=?',(target['quality'],target['id']))
+                pending[target['id']] = (unit,target,record)
             break
         else:
-            representatives.append((row,q,value,pixels,geometry))
+            group.append((row,q,value,pixels,geometry))
+    for unit,target,record in pending.values():
+        px=record.get('evidence_pixel_sha256')
+        for member,metadata in (copies[canonical_pixel(px)] if px else [(target,record)]):
+            units[member['id']]=unit
+            metadata['evidence_independence_unit']=unit
+            member['quality']=encoded(metadata)
+    db.executemany('UPDATE main.observations SET quality=? WHERE id=?',
+                   ((r['quality'],r['id']) for r in rows if r['id'] in units))
     return units
 
 
