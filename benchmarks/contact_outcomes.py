@@ -49,10 +49,34 @@ def read(path):
 def report(path, baseline=None):
     before = read(baseline)[1] if baseline else {}
     costs, after = read(path)
-    totals = {m: Counter() for m in MODELS}
+    totals = {m: Counter() for m in (*MODELS, 'any')}
+    # Track removals even if the second run applied no correction at all.
+    for key, prior in before.items():
+        current = after.get(key, [])
+        for changes, expected, old in prior:
+            for model in [*changes, *(['any'] if changes else [])]:
+                counts = totals[model]
+                if not current:
+                    counts['missing_after'] += 1
+                    continue
+                if len(prior)!=1 or len(current)!=1:
+                    if not any(model in active or (model=='any' and active) for active,_,_ in current):
+                        counts['ambiguous_removal'] += 1
+                    continue
+                active, target, outcome = current[0]
+                if model in active or (model=='any' and active):
+                    continue
+                counts['removed'] += 1
+                if expected is None or expected!=target or 'unknown' in (old,outcome):
+                    counts['unscored'] += 1
+                    continue
+                counts['paired'] += 1
+                counts['removed_'+outcome] += 1
+                counts['lost_correct'] += int(old=='correct' and outcome!='correct')
+                counts['gained_correct'] += int(old!='correct' and outcome=='correct')
     for key, rows in after.items():
         for changed, expected, outcome in rows:
-            for model in changed:
+            for model in [*changed, *(['any'] if changed else [])]:
                 counts = totals[model]
                 counts['changed_masks'] += 1
                 counts[outcome] += 1

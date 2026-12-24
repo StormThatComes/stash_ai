@@ -13,14 +13,15 @@ def read(path):
     with ZipFile(path) as archive:
         goals = json.loads(archive.read('goals.json'))
         groups = {m['identity']:g['index'] for g in goals['groups'] for m in g['members']}
-        excluded = {x for e in goals['observation_exclusions'] for x in e['physical_sample']}
+        excluded = {(x,e['group']) for e in goals['observation_exclusions']
+                    for x in e.get('physical_sample') or e.get('requested',())}
         rows,counts,occupied = {},Counter(),defaultdict(list)
         for row in samples(archive):
             member = row.get('member')
             group = groups.get(member)
             address = location(row)
             item = dict(group=group,member=member,id=row['id'],kind=row['kind'],scene=row['scene'],
-                        cue=row['cue'],strict=row.get('strict_authority'),excluded=row['id'] in excluded,kim=row['quality'].get('kim'))
+                        cue=row['cue'],strict=row.get('strict_authority'),excluded=(row['id'],group) in excluded,kim=row['quality'].get('kim'))
             if address:
                 counts[address] += 1
                 rows[address] = item
@@ -34,8 +35,17 @@ def compare(before,after,holdout=None):
     _,old,counts,previous=read(before)
     groups,new,totals,occupied=read(after)
     matches=[]
+    detection_changes = Counter()
     for location_key,left in old.items():
         right=new.get(location_key)
+        if location_key[2:4] == ('body','vtt'):
+            if not right or counts[location_key]!=1 or totals[location_key]!=1:
+                detection_changes['missing_or_ambiguous'] += 1
+            else:
+                phase = 'same_measurement' if left['kim']==right['kim'] else 'changed_measurement'
+                state = ('retained' if left['member'] and right['member'] else
+                         'lost' if left['member'] else 'gained' if right['member'] else 'both_missing')
+                detection_changes[phase+'.'+state] += 1
         if not right or counts[location_key]!=1 or totals[location_key]!=1 or left['kim']!=right['kim']:
             continue
         if (left['group'] is not None and left['member'] and right['member']
@@ -76,6 +86,7 @@ def compare(before,after,holdout=None):
                 review.append(dict(scene=row['scene'],cue=row['cue'],observation=row['id'],
                     group=row['group'],excluded=row['excluded'],reasons=sorted(reasons)))
     from .review_holdout import coverage, exclusions, split_gate
+    metrics['vtt_detections'] = dict(detection_changes)
     metrics['coverage'] = dict(before=coverage(old,counts,new,totals), after=coverage(new,totals,old,counts))
     metrics['exclusions'] = exclusions(before,after)
     extra = []
@@ -93,6 +104,16 @@ def compare(before,after,holdout=None):
     from .core_owner_review import review as review_cores
     metrics['final_body_cores'] = review_cores(after)
     metrics['split_gate'] = split_gate(before,after,extra)
+    from .builder_controls import freeze_builder, evaluate_builder
+    frozen = freeze_builder(before, hold_episodes=True)
+    results = [evaluate_builder(frozen, path) for path in (before,after)]
+    metrics['frozen_labels'] = dict(sha256=results[0]['control_sha256'],
+        before=results[0]['counts'], after=results[1]['counts'],
+        has_positives=any(kind=='positive_observations' for kind, *_ in frozen['labels']),
+        verified_gains=sum(a['kind']=='positive_observations' and a['outcome']!='satisfied'
+            and b['outcome']=='satisfied' for a,b in zip(results[0]['controls'],results[1]['controls'])),
+        lost_positives=sum(a['kind']=='positive_observations' and a['outcome']=='satisfied'
+            and b['outcome']!='satisfied' for a,b in zip(results[0]['controls'],results[1]['controls'])))
     return dict(matched=len(matches),before_excess=sum(len(v)-1 for v in old_ids.values()),
                 after_excess=sum(len(v)-1 for v in new_ids.values()),groups=len(old_ids),
                 warnings=review, redirected_probes=dict(translated), **metrics)

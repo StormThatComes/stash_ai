@@ -6,6 +6,10 @@ from zipfile import ZipFile
 
 
 def location(row):
+    control = row.get('control') or {}
+    if row['kind']=='body' and control.get('frame') and control.get('detector'):
+        # Flat tuple survives JSON holdout manifest round trips.
+        return (row['scene'],row['cue'],'body','vtt',control['frame'],*control['detector'])
     q = row.get('quality') or {}
     fields = ('pixels',) if row['kind']=='face' else ('width','height')
     values = (row.get('seconds'), *(q.get(k) for k in fields))

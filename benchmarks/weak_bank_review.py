@@ -12,8 +12,10 @@ def review(path):
     flagged, controls = [], []
     with ZipFile(path) as archive:
         goals = json.loads(archive.read('goals.json'))
+        owners = {m['identity']:g['index'] for g in goals.get('groups', ()) for m in g['members']}
         def labels(field):
-            return {i for entry in goals.get(field, ()) for i in entry.get('physical_sample', ())}
+            return {(i,entry.get('group')) for entry in goals.get(field, ())
+                    for i in entry.get('physical_sample') or entry.get('requested', ())}
         excluded = labels('observation_exclusions')
         positive = labels('positive_observations')
         for row in samples(archive):
@@ -27,10 +29,12 @@ def review(path):
             track = (d.get('track_blocker') or {}).get('reason')
             weak = m.get('score') is not None and m['score'] < WEAK_COSINE
             focus = weak and m.get('rival') and track == 'unresolved_partner'
-            if not focus and row['id'] not in excluded:
+            key = row['id'], owners.get(row.get('member'))
+            if not focus and key not in excluded:
                 continue
-            verdict = ('excluded' if row['id'] in excluded else
-                       'included' if row['id'] in positive else 'unreviewed')
+            verdict = ('conflict' if key in excluded and key in positive else
+                       'excluded' if key in excluded else
+                       'included' if key in positive else 'unreviewed')
             (flagged if focus else controls).append(dict(
                 scene=row['scene'], cue=row['cue'], observation=row['id'], verdict=verdict,
                 track_blocker=track, weak=weak, owner=m.get('query_owner'), rival=m.get('rival'),

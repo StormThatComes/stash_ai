@@ -110,6 +110,7 @@ def _decode(workflow, image, raw, report):
     rival = np.asarray(report['rival'], dtype=np.float32)
     keep, score_a = workflow.prompted(image, own, rival)
     remove, score_b = workflow.prompted(image, rival, own)
+    report['decoder_calls'] = 2
     report['scores'] = [float(score_a), float(score_b)]
     if not all(workflow.settings['rf_negative_min_mask_score'] <= s <= 1 for s in (score_a, score_b)):
         report['result'] = 'low_sam_score'

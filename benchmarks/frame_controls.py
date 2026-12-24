@@ -29,6 +29,8 @@ def compare(before, after):
     left, missing_left = index(before)
     right, missing_right = index(after)
     changes, review, matches = Counter(), [], []
+    availability = defaultdict(Counter)
+    any_change = Counter()
     for loc in sorted(left.keys() | right.keys()):
         old, new = left[loc], right[loc]
         if len(old) != 1 or len(new) != 1:
@@ -36,11 +38,22 @@ def compare(before, after):
                                before=[i for i, _ in old], after=[i for i, _ in new]))
             continue
         (a, x), (b, y) = old[0], new[0]
-        changed = [k for k in x if x[k] != y[k]]
+        changed = []
+        for k, old_value in x.items():
+            value = y[k]
+            if old_value != value:
+                any_change[k] += 1
+            if old_value is None or value is None:
+                state = 'both_missing' if old_value is value else 'gained' if old_value is None else 'lost'
+            else:
+                state = 'same' if old_value == value else 'changed'
+                if state == 'changed':
+                    changed.append(k)
+            availability[k][state] += 1
         changes.update(changed)
         matches.append(dict(before=a, after=b, changed=changed,
                             unavailable=[k for k in x if x[k] is None or y[k] is None]))
-    return dict(matched=len(matches), changes=changes, matches=matches, review=review,
+    return dict(matched=len(matches), changes=changes, availability=dict(availability), record_changes=any_change, matches=matches, review=review,
                 missing_locator=dict(before=missing_left, after=missing_right))
 
 
