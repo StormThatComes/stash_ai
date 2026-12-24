@@ -28,10 +28,14 @@ def contexts(owner, frames, predictions, *, neighbours=None):
         source_model = getattr(image, '_recognition_pose_source', None)
         if not signature or not source_model:
             continue
+        if signature[1] is None:
+            continue
         source, model = source_model
         scan = image._recognition_scan
         wanted = [i for i in (signature[0]-1, signature[0]+1)
                   if 0 <= i < len(source.cues) and (scan, i) not in result]
+        if hasattr(source,'origins'):
+            wanted = [i for i in wanted if not source.origins[max(signature[0],i)][2]]
         if not wanted:
             continue
         stream = (source.frames_indices(wanted) if hasattr(source, 'frames_indices')
@@ -46,13 +50,15 @@ def contexts(owner, frames, predictions, *, neighbours=None):
                     if cue > signature[0]:
                         current = advance(image, signature[0], None, evidence=True)
                         state = advance(neighbour, cue, (signature[0],signature[1],*current[2:]), evidence=True)
+                        verified = state[4]
                     else:
                         before = advance(neighbour, cue, None, evidence=True)
                         after = advance(image, signature[0], (cue,signature[1],*before[2:]), evidence=True)
-                        state = (cue,signature[1] if after[4] else None,*before[2:])
+                        verified = after[4]
+                        state = (cue,signature[1] if verified else None,*before[2:])
                     neighbour._recognition_scan = scan
                     neighbour._recognition_cue_signature = state
-                    if state[1] is None or state[1] != signature[1]:
+                    if not verified or state[1] is None or state[1] != signature[1]:
                         result[scan,cue] = None
                         continue
                     deferred = []

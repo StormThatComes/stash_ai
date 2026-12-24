@@ -157,9 +157,13 @@ class SpriteInput:
                     if single and paths.get('sprite') else urljoin(vtt, c.image), c.rect) for c in cues]
         total = len(cues)
         count = settings['max_cues']
+        from .cue_origin import origins
+        selected = range(total)
         if count and total > count:
             from stash_ai.inference.sprites import evenly_sample
-            cues = evenly_sample(cues, count)
+            selected = evenly_sample(selected, count)
+        self.origins = origins(cues, selected)
+        cues = [cues[i] for i in selected]
         urls = list(dict.fromkeys(c.image for c in cues))
         self.hashes = {}
         for url in urls:
@@ -179,6 +183,8 @@ class SpriteInput:
             # Bind each ambiguous sanitized URL to its actual pixels, without
             # retaining credentials or invalidating ordinary historical scans.
             self.manifest['cue_sheets'] = [self.hashes[cue.image] for cue in cues]
+        if count and total > count:
+            self.manifest['source_cues'] = list(selected)
         self.fingerprint = digest(self.manifest)
 
     def read(self, url):
@@ -206,6 +212,8 @@ class SpriteInput:
         try:
             for index in range(start, len(self.cues)):
                 with closing(self._cue_image(index), name='close recognition source crop') as image:
+                    from .cue_origin import stamp
+                    stamp(self,index,image)
                     yield index, self.cues[index], image
         finally:
             # Shared immutable sprites can serve portraits later in this run.
@@ -215,6 +223,8 @@ class SpriteInput:
         try:
             for index in indices:
                 with closing(self._cue_image(index),name='close selected recognition source crop') as image:
+                    from .cue_origin import stamp
+                    stamp(self,index,image)
                     yield index,self.cues[index],image
         finally:self.cache.clear()
 

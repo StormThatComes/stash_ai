@@ -60,6 +60,10 @@ def witness(ref, step, row, shot, owner, decisions):
         return 'different_scan'
     if ref['cue'] != row['cue'] + step:
         return 'missing_neighbor'
+    from .cue_origin import consecutive
+    before, after = (ref,row) if step<0 else (row,ref)
+    if not consecutive(quality(before),quality(after)):
+        return 'missing_neighbor'
     if quality(ref).get('view_shot') != shot:
         return 'different_shot'
     claim = decisions[ref['id']]

@@ -33,6 +33,18 @@ def change(previous, current, adjacent):
     return 'continuous' if adjacent and difference <= 20 else 'uncertain'
 
 
+def fine_discontinuity(previous, current):
+    """Reject widespread structural inversion hidden by coarse RGB averages."""
+    if not previous or not current:
+        return False
+    a, b = [np.frombuffer(bytes.fromhex(value), np.uint8) for value in (previous, current)]
+    if a.size != 48*48 or a.shape != b.shape:
+        return False
+    residual = b.astype(np.int16)-a
+    # Ignore global exposure changes and local subject motion.
+    return np.count_nonzero(np.abs(residual-residual.mean()) > 80) > .65*a.size
+
+
 def advance(image, cue, previous, *, evidence=False):
     from .body_perspectives import frame_signature
     signature = frame_signature(image)
@@ -46,6 +58,15 @@ def advance(image, cue, previous, *, evidence=False):
         before = np.frombuffer(bytes.fromhex(previous[2]),dtype='uint8').astype(float).reshape(-1,3)
         current = np.frombuffer(bytes.fromhex(signature),dtype='uint8').astype(float).reshape(-1,3)
         kind = change(before,current,True)
+        from .cue_origin import origin
+        data = origin(image)
+        broken = bool(data and data[2])
+        if (not broken and kind=='continuous' and fine and len(previous)>3
+                and fine_discontinuity(previous[3],fine)):
+            # Allow coherent camera movement to retain its existing certificate.
+            broken = camera_shift(before,current) is None
+        if broken:
+            return (cue,cue,signature,fine,False) if evidence else (cue,cue,signature)
         verified = kind=='continuous'
         if not verified and fine and len(previous)>3 and previous[3]:
             from .cue_gaps import camera_continuity
