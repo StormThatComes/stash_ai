@@ -10,6 +10,8 @@ from .scan_pipeline import CpuStage
 
 
 class PreparedCollector:
+    deferred = None
+
     def __init__(self, config, model, writer=None):
         self.config,self.model=config,model
         self.writer=writer
@@ -114,10 +116,14 @@ class PreparedCollector:
         from .models import body_embedding
         from .profiling import pipeline_count
         with pipeline_timing('body_foreground_batch'):
-            vectors = self.model.embed_inputs([p for _,p in self.probes])
-            if len(vectors) != len(self.probes):
-                raise ValueError('SapiensID probe batch returned an invalid feature count.')
-            ready = [body_embedding(v) for v in vectors]
+            inputs = [p for _, p in self.probes]
+            if self.deferred is not None:
+                ready = self.deferred.stage(inputs)
+            else:
+                vectors = self.model.embed_inputs(inputs)
+                if len(vectors) != len(self.probes):
+                    raise ValueError('SapiensID probe batch returned an invalid feature count.')
+                ready = [body_embedding(v) for v in vectors]
         pipeline_count('body_foreground_probe_calls')
         pipeline_count('body_foreground_probe_inputs', len(ready))
         for (ticket,_), vector in zip(self.probes,ready):
@@ -148,11 +154,14 @@ class PreparedCollector:
         jobs=self.jobs[:self.step]
         with pipeline_timing('body_prepare_wait'):
             ready=[future.result() for _,_,future in jobs]
-        vectors=self.model.embed_inputs(ready)
-        if len(vectors)!=len(ready):raise ValueError('SapiensID batch returned an invalid feature count.')
-        # Validate every vector before marking a cue complete.
-        from .models import body_embedding
-        vectors=[body_embedding(v) for v in vectors]
+        if self.deferred is not None:
+            vectors = self.deferred.stage(ready)
+        else:
+            vectors=self.model.embed_inputs(ready)
+            if len(vectors)!=len(ready):raise ValueError('SapiensID batch returned an invalid feature count.')
+            # Validate every vector before marking a cue complete.
+            from .models import body_embedding
+            vectors=[body_embedding(v) for v in vectors]
         for (cue,record,_),vector in zip(jobs,vectors):
             record[2] = vector
             cue['remaining'] -= 1
@@ -181,17 +190,23 @@ class PreparedCollector:
                 [meta['_probe']] = meta.pop('_pending_probe')
                 meta['quality']['foreground_probe']['extra_calls'] = 1
             self._take_crops(cue)
-            # A checkpoint writer can combine multiple cues. Resolve probes
-            # while this cue is isolated and release their temporary vectors.
-            if any('_probe' in record[1] for record in cue['rows']):
-                from .body_probe import resolve
-                resolve(cue['rows'])
-            if self.writer is not None:self.writer(self.db,cue['rows'])
+            if self.deferred is not None:
+                self.deferred.seal(cue['rows'])
             else:
-                with self.db:
-                    for identifier,metadata,vector,crop in cue['rows']:
-                        save(self.db,identifier,self.person_contract,metadata,vector,crop)
+                self.publish(cue['rows'])
             self.cues.popleft()
+
+    def publish(self, rows):
+        # A checkpoint writer can combine multiple cues. Resolve probes
+        # while this cue is isolated and release their temporary vectors.
+        if any('_probe' in record[1] for record in rows):
+            from .body_probe import resolve
+            resolve(rows)
+        if self.writer is not None:self.writer(self.db,rows)
+        else:
+            with self.db:
+                for identifier,metadata,vector,crop in rows:
+                    save(self.db,identifier,self.person_contract,metadata,vector,crop)
 
     def flush(self):
         self._flush_probes()
