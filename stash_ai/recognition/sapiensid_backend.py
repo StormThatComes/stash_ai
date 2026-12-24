@@ -385,6 +385,11 @@ class SapiensIDFaces(YuNetDetector):
                              contact_max_iou=settings['deduplication']['contact_max_iou']) for v in values]
         return values
 
+    @property
+    def pose_window(self):
+        from .pose_window import frames
+        return frames(self.config, self.config.data['sapiensid']['pose']['batch_size'])
+
     def detect_many(self, frames):
         self._owner()
         if self._prepared_frames:
