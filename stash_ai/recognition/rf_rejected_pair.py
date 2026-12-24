@@ -52,6 +52,28 @@ def align(pair, records, settings):
     return True
 
 
+def shared_source(pool, selected, retained):
+    """A rejected rerank can point to a tiny unrelated instance in the same frame."""
+    used = {r.get('mask_instance') for r in retained}
+    query = selected[0]['mask_instance']
+    if query in used:
+        return
+    original = set()
+    points = []
+    for r in selected:
+        pose = r.get('rf_pose') or {}
+        original.update((pose.get('query'), (pose.get('ranking') or {}).get('original')))
+        xy = np.asarray(r['first_pass_pixels'])
+        support = set(r.get('support_indices', ()))
+        for region in ({5, 6}, {11, 12}):
+            points.append(xy[sorted(support & region)])
+    for allowed in ({query}, original - used - {None, query}):
+        matches = [p for p in pool if p.query in allowed
+                   and all(len(part) and inside(p.mask, part).any() for part in points)]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+
+
 def recover(state, original, limit):
     from .rf_contact import _merge, _safe, _verify
     from .rf_contact_roi import extract_view
@@ -65,14 +87,13 @@ def recover(state, original, limit):
            for r in selected):
         return
     retained = [i for i in range(len(rows)) if i not in indices]
-    # The largest mask can belong to an unrelated person. Scope the union and
-    # its minimum-area test to the exact failed query, even for cached splits.
+    # The largest mask can belong to an unrelated person.
     source = state.pool
     if shared:
-        query = selected[0]['mask_instance']
-        source = [p for p in state.pool if p.query == query]
-        if len(source) != 1 or any(rows[i].get('mask_instance') == query for i in retained):
+        target = shared_source(state.pool, selected, [rows[i] for i in retained])
+        if target is None:
             return
+        source = [target]
     ref = rotation.reference(source, settings)
     if not ref:
         return
@@ -80,6 +101,8 @@ def recover(state, original, limit):
     if allowance.remaining<2:
         return
     report = dict(result='no_pair', replaced=indices, views=[], shared_rejection=shared)
+    if shared:
+        report['source_query'] = int(source[0].query)
     for record in selected:
         record['rf_rejected_pair'] = report
 

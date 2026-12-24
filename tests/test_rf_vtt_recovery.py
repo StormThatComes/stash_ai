@@ -122,13 +122,33 @@ def test_local_pair_replays_next_to_a_larger_unrelated_person(monkeypatch, quota
         assert repair.recover(state, original, 3) is None
         assert not budget(image, model.settings).used
         rows[2]['mask_instance'] = 4
+        if quota == 5:
+            # The final rejected query covers neither person. Only its earlier
+            # RF match has measured hip and shoulder support for both.
+            state.pool.append(rf.Proposal(7, mask(1, 8), .7))
+            for record in rows[:2]:
+                record['mask_instance'] = 7
+            assert repair.recover(state, original, 3) is None
+            assert not budget(image, model.settings).used
+            rows[0]['rf_pose'] = dict(query=3, ranking=dict(original=3, selected=7))
         got = repair.recover(state, original, 3)
         if quota < 4:
             assert got is None
             return
+        assert got[3][0]['rf_contact_check']['source_query'] == 3
         assert len(got[3]) == 3 and got[3][2]['rf_original_index'] == 2
         np.testing.assert_array_equal(got[0][2], original[0][2])
         with model.mask_frame(image) as replay:
             for i, record in enumerate(got[3][:2]):
                 assert record['mask_valid']
                 np.testing.assert_array_equal(replay.predict_record(record, [], [])[0], SPLIT[i][1])
+
+
+def test_rejected_rerank_needs_unique_original_support():
+    from tests.test_recognition_pose_refinement import pose_points
+    rows = [dict(mask_instance=7, rf_pose=dict(query=i), support_indices=[5, 6, 11, 12],
+                 first_pass_pixels=pose_points() + [40*i, 0]) for i in range(2)]
+    pool = [rf.Proposal(i, mask(20, 100), .95) for i in range(2)]
+    assert repair.shared_source(pool, rows, []) is None
+    assert repair.shared_source(pool[:1], rows, [dict(mask_instance=0)]) is None
+    assert repair.shared_source(pool[:1], rows, []) is pool[0]
