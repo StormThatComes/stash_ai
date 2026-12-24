@@ -21,7 +21,12 @@ def line(record):
 
 
 def document(archive, name, record):
-    archive.writestr(name+'.json', json.dumps(record, sort_keys=True, allow_nan=False, indent=2)+'\n')
+    # Bound transient JSON memory independently of the size of the catalogue.
+    import io
+    with archive.open(name+'.json', 'w', force_zip64=True) as raw:
+        with io.TextIOWrapper(raw, encoding='utf-8', newline='\n') as stream:
+            json.dump(record, stream, sort_keys=True, allow_nan=False, indent=2)
+            stream.write('\n')
 
 
 def boundaries(timeline):

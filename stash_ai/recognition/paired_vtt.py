@@ -43,8 +43,9 @@ def supply(db, scan, contract, rows, room):
         row['_paired_input'] = blob
         row['_owner_probe'] = blob
     if cost:
-        from .profiling import pipeline_count
+        from .profiling import pipeline_count, pipeline_max
         pipeline_count('paired_input_reference_bytes', cost)
+        pipeline_max('paired_input_scene_peak_bytes', cost)
     return cost
 
 

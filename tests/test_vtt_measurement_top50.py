@@ -47,3 +47,17 @@ def test_removed_corrections_and_group_specific_reviews(tmp_path):
     assert results['any']['removed_unassigned']==1
     assert core_owner_review.review(old)[0]['review_anchors']
     assert weak_bank_review.review(new)['controls']==[]
+
+
+def test_streamed_json_preserves_format_and_vector_cost_round_trip(tmp_path):
+    from stash_ai.recognition.fragmentation_review import document
+    from benchmarks.vtt_pair_storage import trial
+    value={'entries':['żółć']*10000}
+    path=tmp_path/'streamed.zip'
+    with ZipFile(path,'w') as archive:
+        document(archive,'large',value)
+    with ZipFile(path) as archive:
+        assert archive.read('large.json').decode()==json.dumps(value,sort_keys=True,indent=2)+'\n'
+    result=trial(3)
+    assert result['writes']==3 and result['accounted_scene_bytes']==3*(16384+128)
+    assert result['sqlite_growth_bytes']>0 and result['wal_before_checkpoint_bytes']>0
