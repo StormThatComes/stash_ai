@@ -347,8 +347,9 @@ def decision(row, payload, expected, *, body):
             result.update(reference_count=size, examples_shown=len(result['witnesses']),
                           witnesses_truncated=size > len(result['witnesses']) or result['witnesses_truncated'])
         if isinstance(item := proof.get('separated_probe'),dict):
-            result['separated_probe'] = dict(status=code(item.get('status')),
-                **numbers(item,('score','margin','support','minimum','confirmed')))
+            result['separated_probe'] = dict(status=code(item.get('status')), skip=code(item.get('skip')),
+                path=code(item.get('path')), **numbers(item,('score','margin','support','minimum',
+                    'confirmed','vector','complete','left','right')))
         if isinstance(review := proof.get('core_review'), dict):
             result['core_review'] = dict(reason=code(review.get('reason')),
                 **numbers(review, ('reference_count', 'score', 'minimum', 'threshold', 'cohesion_threshold')))
@@ -511,6 +512,9 @@ def tally(counts, record):
             kind['bank_condition.'+decision['bank_condition']['reason']] += 1
         if decision.get('outside_shot'):
             kind['outside_shot.'+decision['outside_shot']['status']] += 1
+        if (record.get('quality') or {}).get('single_box_review', {}).get('alternate_requested'):
+            from .separated_probe import stages as probe_stages
+            kind.update('separated_probe.'+s for s in probe_stages(record))
         if decision.get('claim_review')=='supported_separated_pair':
             kind['supported_separated_pair'] += 1
     kind['observations'] += 1

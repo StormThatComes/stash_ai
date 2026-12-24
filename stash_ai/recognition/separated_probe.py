@@ -25,8 +25,10 @@ def masked(query, frozen, settings):
         if r.get('_paired_input') and (pair:=_pair(r)):
             return pair[1]
     q = vector(query)
-    if q is None or not frozen or not frozen.modes:
-        return dict(status='unavailable')
+    if q is None:
+        return dict(status='unavailable', vector=False, skip='masked_vector_unavailable')
+    if not frozen or not frozen.modes:
+        return dict(status='unavailable', vector=True, skip='no_banks')
     results = {}
     for owner,modes in frozen.modes.items():
         for mode in modes:
@@ -34,12 +36,12 @@ def masked(query, frozen, settings):
                     and (not pixel(query) or pixel(r)!=pixel(query)) and vector(r) is not None]
             refs = independent(rows,settings)
             if len(refs)<max(settings['attach_min_support'],2):
-                return dict(status='incomplete')
+                return dict(status='incomplete', vector=True, skip='incomplete_banks')
             sims = [float(q@vector(r)) for r in refs]
             score = sum(sims)/len(sims),min(sims),len(refs)
             results[owner] = max(score,results.get(owner,score))
     if not results or len(results)!=len(frozen.modes):
-        return dict(status='incomplete')
+        return dict(status='incomplete', vector=True, skip='incomplete_banks')
     order = sorted(results,key=lambda p:(-results[p][0],p))
     owner = order[0]
     score,low,count = results[owner]
@@ -47,42 +49,106 @@ def masked(query, frozen, settings):
     good = (score>=settings['match_threshold'] and low>=settings['cohesion_threshold']
             and (margin is None or margin>=settings['ambiguity_margin']))
     return dict(status='supported' if good else 'disputed',owner=owner,score=score,
-                minimum=low,support=count,margin=margin)
+                minimum=low,support=count,margin=margin,vector=True,complete=True)
+
+
+def witness(ref, step, row, shot, owner, decisions):
+    from .body_identity import quality
+    if ref['cue'] != row['cue'] + step:
+        return 'missing_neighbor'
+    if quality(ref).get('view_shot') != shot:
+        return 'different_shot'
+    claim = decisions[ref['id']]
+    if claim.get('person') and claim['person'] != owner:
+        return 'different_owner'
+    if (not ref.get('face_anchor') or claim.get('person') != owner
+            or claim.get('reason') != 'measured_face_association'
+            or claim.get('status') != 'accepted' or claim.get('role') != 'anchor'):
+        return 'missing_anchor'
+
+
+def refusal(row, q, d, result, occupied):
+    if result.get('skip'):
+        return result['skip']
+    if result['status'] != 'supported':
+        return 'score_rejected'
+    if d.get('status') != 'withheld' or d.get('reason') != 'ambiguous_or_insufficient_face_body_bank':
+        return 'ineligible_decision'
+    if d.get('query_owner') != result['owner'] or d.get('rival') is not None or d.get('contested_by'):
+        return 'owner_conflict'
+    if d.get('track_blocker') or d.get('view_exclusion') or row.get('face_person'):
+        return 'blocked'
+    if (q.get('foreground_probe') or {}).get('status') != 'consistent':
+        return 'inconsistent_inputs'
+    if (row['cue'], result['owner']) in occupied:
+        return 'owner_present'
+    if q.get('view_shot') is None:
+        return 'unknown_shot'
 
 
 def verify(rows, decisions, frozen, settings, graph, starts):
-    from .body_identity import independent,quality
+    from .body_identity import independent, quality
     from .body_attempts import transition
     cuts = set(starts)
-    occupied = {(r['cue'],decisions[r['id']].get('person')) for r in rows}
-    proposed = defaultdict(list)
-    for chain,_ in graph or ():
-        for left,row,right in zip(chain,chain[1:],chain[2:]):
-            q = quality(row)
-            if not q.get('single_box_review',{}).get('alternate_requested'):
+    occupied = {(r['cue'], decisions[r['id']].get('person')) for r in rows}
+    proposed, interiors = defaultdict(list), defaultdict(list)
+    connected = set()
+    for chain, _ in graph or ():
+        connected.update(r['id'] for r in chain)
+        for left, row, right in zip(chain, chain[1:], chain[2:]):
+            interiors[row['id']].append((left, right))
+    for row in rows:
+        q = quality(row)
+        if not q.get('single_box_review', {}).get('alternate_requested'):
+            continue
+        oid = row['id']
+        d = decisions[oid]
+        result = d['separated_probe'] = masked(row, frozen, settings)
+        pairs = interiors.get(oid)
+        result['path'] = 'interior' if pairs else 'endpoint' if oid in connected else 'absent'
+        if skip := refusal(row, q, d, result, occupied):
+            result['skip'] = skip
+            continue
+        if not pairs:
+            result['skip'] = 'missing_neighbor' if oid in connected else 'no_path'
+            continue
+        owner = result['owner']
+        for left, right in pairs:
+            a = witness(left, -1, row, q['view_shot'], owner, decisions)
+            b = witness(right, 1, row, q['view_shot'], owner, decisions)
+            result.update(left=a is None, right=b is None)
+            if a or b:
+                result['skip'] = a or b
+            elif cuts.intersection((row['cue'], right['cue'])):
+                result['skip'] = 'cut'
+            elif len(independent([left, row, right], settings)) != 3:
+                result['skip'] = 'repeated_pixels'
+            else:
+                proposed[row['cue'], owner].append(d)
+    for (_, owner), items in proposed.items():
+        for d in items:
+            result = d['separated_probe']
+            result.update(left=True, right=True)
+            if len(items) != 1:
+                result['skip'] = 'duplicate_claim'
                 continue
-            d = decisions[row['id']]
-            result = d['separated_probe'] = masked(row,frozen,settings)
-            if (result['status']!='supported' or d.get('status')!='withheld'
-                    or d.get('reason')!='ambiguous_or_insufficient_face_body_bank'
-                    or d.get('query_owner')!=result['owner'] or d.get('rival') is not None
-                    or d.get('contested_by') or d.get('track_blocker') or d.get('view_exclusion')
-                    or row.get('face_person') or (q.get('foreground_probe') or {}).get('status')!='consistent'):
-                continue
-            owner = result['owner']
-            if (row['cue'],owner) in occupied or q.get('view_shot') is None:
-                continue
-            if any(w['cue']!=row['cue']+step or quality(w).get('view_shot')!=q['view_shot']
-                    or not w.get('face_anchor') or (a:=decisions[w['id']]).get('person')!=owner
-                    or a.get('reason')!='measured_face_association' or a.get('status')!='accepted'
-                    or a.get('role')!='anchor' for step,w in ((-1,left),(1,right))):
-                continue
-            if cuts.intersection((row['cue'],right['cue'])) or len(independent([left,row,right],settings))!=3:
-                continue
-            proposed[row['cue'],owner].append(d)
-    for (_,owner),items in proposed.items():
-        if len(items)==1:
-            d = items[0]
-            transition(d,status='accepted',person=owner,role='auxiliary',reason='separated_masked_attachment',
-                       reference_scope='none')
-            d['separated_probe']['confirmed'] = True
+            transition(d, status='accepted', person=owner, role='auxiliary',
+                       reason='separated_masked_attachment', reference_scope='none')
+            result.pop('skip', None)
+            result['confirmed'] = True
+
+
+def stages(record):
+    yield 'requested'
+    item = (record.get('decision') or {}).get('separated_probe') or {}
+    for key in ('vector', 'complete', 'left', 'right', 'confirmed'):
+        if item.get(key):
+            yield key
+    if item.get('status') == 'supported':
+        yield 'supported'
+    if item.get('left') and item.get('right'):
+        yield 'both_witnesses'
+    if item.get('path'):
+        yield 'path.' + item['path']
+    if not item.get('confirmed'):
+        yield 'skip.' + (item.get('skip') or ('collection_rejected' if record.get('rejection') else 'not_recorded'))
