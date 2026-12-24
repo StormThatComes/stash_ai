@@ -562,7 +562,10 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
                                 continue
                         def acquire_face_retry():
                             if sequential and person_collector.model is not None:
-                                person_collector.close()
+                                # CUDA blocks reserved by PyTorch cannot serve the face
+                                # backend's ONNX sessions. Reclaim once on actual demand.
+                                gpu.release('body_to_face', [('close person models', person_collector.close)],
+                                            scene=identifier)
                             return backend.borrow()
                         recover_rotated_faces(database.connection,scan,source,config,acquire_face_retry,
                                              visibility,release_faces if sequential and not group_recovery else lambda: None)
