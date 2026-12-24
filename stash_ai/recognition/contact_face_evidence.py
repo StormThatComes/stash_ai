@@ -230,6 +230,8 @@ def measure(face, person, people, *, face_id, faces=(), mask_cache=None, head_er
     from .contact_upper_body import measure as upper_body
     upper = upper_body(face, person, people, faces=faces, mask_cache=cache, head_error=head_error,
                         full_body_reason=result['reason'])
+    from .final_owner_review import contact_geometry
+    result['contact_geometry'] = contact_geometry(face, person)
     result['upper_body'] = upper
     if upper['reason'] == PEER_MASK_CONTACT:
         result['reason'] = PEER_MASK_CONTACT

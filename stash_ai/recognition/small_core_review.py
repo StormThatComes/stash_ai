@@ -16,7 +16,7 @@ def review(rows, decisions, banks, scores, settings, graph, cuts):
         if d.get('reason')=='body_core_attachment' and d['status']=='accepted':
             attachments[d['person']].append(row)
     risky = {owner:independent(bank,settings) for owner,bank in banks
-             if len(attachments[owner])>2 and decisions[bank[0]['id']].get('independent_support')==2}
+             if attachments[owner] and decisions[bank[0]['id']].get('independent_support')==2}
     if not risky:
         return
     # Propagate continuity only through a measured adjacent path, never across a cut.
@@ -47,15 +47,22 @@ def review(rows, decisions, banks, scores, settings, graph, cuts):
         if len(pair)!=2:
             continue
         for row in attachments[owner]:
+            d = decisions[row['id']]
+            values = [float(scores.compare_query(row,[w])[0]) for w in pair]
+            shot = quality(row).get('view_shot')
+            adjacent = {w['id'] for w in pair if shot is not None and w.get('scan')==row.get('scan')
+                        and quality(w).get('view_shot')==shot and abs(w['cue']-row['cue'])==1
+                        and max(w['cue'],row['cue']) not in cuts}
+            d['two_anchor_review'] = dict(scores=values, adjacent=len(adjacent),
+                independent=len(independent([row,*pair],settings))==3,
+                weak=min(values)<max(settings['match_threshold'], settings['cohesion_threshold']))
+            if len(attachments[owner])<=2:
+                continue
             pose = json.loads(row.get('geometry') or '{}')
             if (row.get('face') or not pose.get('bounds') or not pose.get('keypoints')
                     or pose_points(pose,count=3) or not pose_points(pose)):
                 continue
-            d = decisions[row['id']]
-            values = [scores.compare_query(row,[w])[0] for w in pair]
-            shot = quality(row).get('view_shot')
-            same = shot is not None and any(quality(w).get('view_shot')==shot
-                       and abs(w['cue']-row['cue'])==1 and max(w['cue'],row['cue']) not in cuts for w in pair)
+            same = bool(adjacent)
             path = (owner,row['id'])
             conflict = path in contested or bool(d.get('query_owner') and d['query_owner']!=owner)
             stable = path in linked or same

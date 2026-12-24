@@ -46,12 +46,16 @@ def review(catalogue, group, *, previous=None):
         if not members:
             return []
         sql, args = catalogue._members(db,physical=False)
+        from . import final_owner_review as final
+        last, data = None, None
         if observation_contract(db, catalogue.config) is not None:
-            sql = ("SELECT r.*, b.face, json_extract(m.proof,'$.owner_probe') AS probe FROM ("+sql+
+            sql = ("SELECT r.*, b.face, json_extract(m.proof,'$.owner_probe') AS probe, "
+                   "json_extract(m.proof,'$.paired_banks') AS paired, json_extract(m.proof,'$.reason') AS route, "
+                   "json_extract(m.proof,'$.two_anchor_review') AS dual, b.geometry AS pose FROM ("+sql+
                    ") r LEFT JOIN body_observations b ON r.kind='body' AND b.id=r.id "
                    "LEFT JOIN body_members m ON m.observation=b.id")
         else:
-            sql = "SELECT r.*,NULL AS face,NULL AS probe FROM ("+sql+") r"
+            sql = "SELECT r.*,NULL AS face,NULL AS probe,NULL AS route,NULL AS dual FROM ("+sql+") r"
         query = db.execute(sql+' WHERE r.person IN (SELECT value FROM json_each(?)) '
                            'ORDER BY length(r.scene),r.scene,r.scan,r.cue,r.person,r.kind,r.id',
                            (*args,json.dumps(list(members))))
@@ -80,6 +84,17 @@ def review(catalogue, group, *, previous=None):
                 owner = person(r['person']) if aliases else r['person']
                 signal = probe_warning(probe, owner, owners)
                 notes = warnings + ([signal] if signal else [])
+                if r['route'] in final.ROUTES:
+                    if last != r['scan'] or data is None:
+                        last, data = r['scan'], final.index(db, r['scan'])
+                    collision = final.assess(data, r['cue'], r['person'], json.loads(r['pose'] or '{}'))
+                    if collision:
+                        notes.append(f"Recurring face · {collision['cues']} cues · {collision['spatial']}")
+                    paired = normalized(json.loads(r['paired'] or '{}'), aliases, raw=True)
+                    if warning := final.joint_warning(r['route'], probe, paired):
+                        notes.append(warning)
+                    if r['dual'] and json.loads(r['dual']).get('weak'):
+                        notes.append('Two-anchor core · weak witness')
                 if r['id'] in earlier or r['face'] in prior:
                     notes.append('Excluded in prior review')
                 if notes:

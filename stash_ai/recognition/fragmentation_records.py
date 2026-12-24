@@ -384,6 +384,9 @@ def decision(row, payload, expected, *, body):
             result['owner_probe'] = export(proof['owner_probe'])
         if proof.get('contested_by'):
             result['contested_by'] = obs(proof['contested_by'])
+        if isinstance(dual := proof.get('two_anchor_review'), dict):
+            result['two_anchor_review'] = dict(scores=[v for v in dual.get('scores',[])[:2] if numeric(v)],
+                **numbers(dual, ('weak','adjacent','independent')))
         if isinstance(core := proof.get('small_core'),dict):
             result['small_core'] = dict(scores=[v for v in core.get('scores',[])[:2] if numeric(v)],
                 **numbers(core, ('continuous','face_conflict','attachments')))
@@ -465,6 +468,8 @@ class Records:
     def bodies(self, scan):
         if not self.has_body:
             return
+        from . import final_owner_review as final
+        final_index = None
         anchor = body_face_sql(settings=self.config.data['sapiensid']['identities'])
         rows = self.db.execute(
             "SELECT b.id,b.cue,b.seconds,b.quality,b.geometry,b.rejected,b.face,b.contract,m.status,m.role,m.proof,m.policy,"
@@ -479,6 +484,11 @@ class Records:
             recorded = decision(row, json.loads(row['proof'] or '{}'), self.body_policy, body=True)
             from .bank_evidence import mask_stats
             geometry = json.loads(row['geometry'] or '{}')
+            if row['person'] and recorded and recorded.get('route') in final.ROUTES:
+                if final_index is None:
+                    final_index = final.index(self.db, scan['id'])
+                if clash := final.assess(final_index, row['cue'], row['person'], geometry):
+                    recorded['final_owner_review'] = clash
             from .frame_controls import control
             locator = control(scan, row, geometry, metadata.get('quality') or {})
             check = negative_mask(geometry)

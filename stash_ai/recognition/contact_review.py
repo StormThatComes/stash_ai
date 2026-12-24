@@ -9,7 +9,15 @@ def signals(check):
         return max((p[field] for p in peers if p.get(field) is not None), default=None)
     errors = [p['head_error'] for p in peers if p.get('head_error') is not None]
     temporal = check.get('temporal') or {}
-    return dict(face_fraction=peak('face_fraction'), pose_fraction=peak('pose_fraction'),
+    geo = local.get('contact_geometry') or {}
+    edge = [p for p in peers if p.get('reason') == 'peer_mask_contact']
+    return dict(edge_only=bool(edge) and all(p.get('face_edge_only') and not p.get('pose_pixels')
+                and not p.get('landmark_contact') for p in edge),
+                exclusive_path=upper.get('local_path')=='exclusive',
+                missing_shoulders=geo.get('shoulders', 2)<2 if geo else None,
+                missing_head=geo.get('pairs', 2)<2 if geo else None,
+                original_error=geo.get('original'), grid112_error=geo.get('grid112'),
+                face_fraction=peak('face_fraction'), pose_fraction=peak('pose_fraction'),
                 nearest_head_error=min(errors, default=None),
                 competing_head=any(p.get('competing_head') for p in peers)
                 if any('competing_head' in p for p in peers) else None,
