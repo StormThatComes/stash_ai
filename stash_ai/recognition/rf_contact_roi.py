@@ -44,6 +44,34 @@ def nearby(state, target):
     return None, None
 
 
+def _view(state, roi, angle, allowance):
+    """Reuse only unconditioned CPU arrays within this frame and workflow."""
+    from .profiling import pipeline_count
+    frame = getattr(state, 'contact_source', state)
+    key = (id(state.image), id(state.workflow), tuple(roi), angle)
+    cache = getattr(frame,'contact_view_cache',None)
+    if cache is None:
+        cache = frame.contact_view_cache = {}
+    if key in cache:
+        pipeline_count('rf_contact_roi_reused')
+        return cache[key]
+    if allowance.remaining <= 2 or not allowance.admit('rf_contact_roi'):
+        return None
+    pool = tuple(extract_view(state.workflow, state.image, roi, angle))
+    # Limit both sparse negative entries and dense CPU predictions. Do not
+    # retain model sessions, tensors, or writable aliases of the source pool.
+    size = sum(array.nbytes for p in pool for array in (p.mask,p.probability) if array is not None)
+    used = getattr(frame,'contact_view_bytes',0)
+    if len(cache)<8 and used + size <= 8 << 20:
+        for p in pool:
+            p.mask.flags.writeable = False
+            if p.probability is not None:
+                p.probability.flags.writeable = False
+        cache[key] = pool
+        frame.contact_view_bytes = used + size
+    return pool
+
+
 def search(state, owner, pool, report):
     from . import detection_phases as phases
     if owner.get('rf_rejected_pair'):
@@ -72,10 +100,10 @@ def search(state, owner, pool, report):
     for roi, angle in views:
         if not angle and roi == [0, 0, *state.size]:
             continue  # The initial pool already covers this view.
-        if allowance.remaining <= 2 or not allowance.admit('rf_contact_roi'):
+        candidates = _view(state, roi, angle, allowance)
+        if candidates is None:
             report['limited'] = True
             return
-        candidates = extract_view(state.workflow, state.image, roi, angle)
         if phases.active(state.image) is not None:
             phases.rf_pool(state.image, angle, candidates, set(), description='local contact trial')
         report['views'].append(dict(angle=angle, count=len(candidates), roi=roi))

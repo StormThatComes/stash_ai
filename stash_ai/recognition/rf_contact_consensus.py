@@ -39,12 +39,20 @@ def skeleton(raw, xy, valid):
 
 
 def subtract(raw, votes, xy, valid, maximum):
-    guard = skeleton(raw,xy,valid)
+    import cv2
+    x,y,w,h = cv2.boundingRect(raw.view(np.uint8))
+    if not w or not h:
+        return
+    region = np.s_[y:y+h,x:x+w]
+    roi = raw[region]
+    guard = skeleton(roi,xy-(x,y),valid)
     if guard is None:
         return
-    removed = raw & votes[0] & votes[1] & ~guard
-    if 0 < np.count_nonzero(removed) <= min(maximum,.30)*np.count_nonzero(raw):
-        return raw & ~removed
+    removed = roi & votes[0][region] & votes[1][region] & ~guard
+    if 0 < np.count_nonzero(removed) <= min(maximum,.30)*np.count_nonzero(roi):
+        result = raw.copy()
+        result[region] &= ~removed
+        return result
 
 
 def decode(workflow, image, raw, report):
