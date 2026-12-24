@@ -52,7 +52,7 @@ def local_policy(config):
     identities = config.data['sapiensid']['identities']
     inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config), 'three-head-points-v1',
               identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1', 'singleton-rival-proof-v3']
-    inputs.append('independent-body-core-review-v1')
+    inputs.append('independent-body-core-review-v2-query-pixels')
     inputs.append('committed-contact-rival-v1')
     inputs.append('single-anchor-influence-v1')
     if config.data['sapiensid']['pose'].get('refinement', {}).get('rf_separated_probe'):
@@ -332,7 +332,9 @@ class Scores:
                 features[key] = [self.face_similarity(row['_vector'], vector), 0]
             features[key][1] += fresh
         total, count, minimum = 0., 0, float('inf')
-        for score, weight in features.values():
+        for key, (score, weight) in features.items():
+            if self.trace is not None:
+                self.trace[key, None] = score
             total += score * weight
             count += weight
             minimum = min(minimum, score)
@@ -459,8 +461,9 @@ def scene_plan(db,scan,config):
 
 
 def _plan(db,config,record,rows,roots,origins_by_key,owners,frozen_faces=None, *, capture_hints=None):
-    from .paired_consumers import observe, report
-    with observe() as usage:
+    from .paired_consumers import observe, report, comparisons
+    limit = config.data['sapiensid']['execution']['max_witness_comparisons'] if config else float('inf')
+    with comparisons(limit), observe() as usage:
         exclusions = {}
         while True:
             retry = _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,capture_hints,exclusions)
@@ -556,7 +559,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             good=admissible and mean-runner>=settings['ambiguity_margin']
             # Single modes have cached independent votes. Cross-look banks already
             # contain only the independent witnesses selected by FrozenSeeds.rank.
-            support = frozen.support.get(id(bank), len(bank))
+            support = frozen.support.get(id(bank), getattr(bank, 'support', len(bank)))
             decisions[row['id']]=dict(person=person if good else None,status='accepted' if good else 'withheld',
                 role='auxiliary',reason='frozen_face_body_bank' if good else 'ambiguous_or_insufficient_face_body_bank',
                 score=mean,minimum=minimum,runner=runner,rival=rival,query_owner=person,threshold=settings['match_threshold'],
@@ -577,6 +580,10 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
             cue_choices[row['id']] = ranked
             if not good and anchor(row,settings):
                 borderline.append(row)
+        elif frozen.dependent_owners:
+            # Do not let a copy of the sole reference create another identity.
+            decisions[row['id']] = dict(person=None,status='withheld',role='auxiliary',
+                                        reason='repeated_body_input', independent_support=0)
         else:remaining.append(row)
     from .contact_anchors import joint_body_claims
     joint_body_claims(rows,decisions,cue_choices,settings,reflection_threshold=max(
@@ -800,7 +807,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     for oid, proof in contact_checks.items():
         decisions[oid]['contact_confirmation'] = proof
     from .owner_probe import review as audit_owners
-    audited = audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
+    from .paired_consumers import diagnostics
+    with diagnostics():
+        audited = audit_owners(rows, decisions, frozen, seeds=seeds, config=config)
     from .vtt_bank_guard import review as guard_bank
     guard_bank(rows, decisions, frozen, graph=graph, starts=starts, audited=audited)
     episode_claims.review(rows,decisions,frozen,settings,starts,record.get('unlinked_faces',()))

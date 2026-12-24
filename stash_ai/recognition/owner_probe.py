@@ -44,36 +44,42 @@ def challenge(row, alternate, frozen):
     vectors = [row['_vector'], np.frombuffer(alternate, '<f4')]
     penalty = frozen.settings.get('mixed_mask_score_penalty', 0.)
     ranks = [{}, {}]
-    # Two best modes per owner suffice to remove one witness from a winning
-    # mode. FrozenSeeds partitions each owner's references into disjoint modes.
-    leaders = [{}, {}]
-    runners = [{}, {}]
+    # Strict and expanded modes can share the same physical witness.
+    # Retain contributions only for each side's current leader, then subtract
+    # that pixel from every one of its modes without repeating a dot product.
+    leaders = [None, None]
+    query_pixel = pixel(row)
     for owner, modes in frozen.modes.items():
+        tables = [[], []]
         for mode in modes:
-            seen = set()
-            sums = [0., 0.]
-            strongest = [None, None]
+            by_crop = {}
             for ref in mode:
                 digest = pixel(ref) or ref['id']
-                if ref['cue'] == row['cue'] or digest in seen or (pixel(row) and digest == pixel(row)):
+                if ref['cue'] == row['cue'] or digest == query_pixel:
                     continue
-                seen.add(digest)
-                target = domain(ref)
-                for i, vector in enumerate(vectors):
-                    score = domain_adjusted_score(float(vector @ ref['_vector']), domains[i], target, penalty)
-                    sums[i] += score
-                    if strongest[i] is None or score > strongest[i][0]:
-                        strongest[i] = score, ref['id']
-            if seen:
-                for i, (votes, total) in enumerate(zip(ranks, sums)):
-                    mean = total / len(seen)
-                    if owner not in votes or mean > votes[owner]:
-                        if owner in votes:
-                            runners[i][owner] = votes[owner]
-                        votes[owner] = mean
-                        leaders[i][owner] = strongest[i], total, len(seen)
-                    else:
-                        runners[i][owner] = max(runners[i].get(owner, -float('inf')), mean)
+                by_crop.setdefault(digest, []).append(ref)
+            if not by_crop:
+                continue
+            from .paired_consumers import reserve
+            if not reserve(2*len(by_crop)):
+                return dict(status='comparison_budget')
+            for i, vector in enumerate(vectors):
+                values = {}
+                for digest, copies in by_crop.items():
+                    # Same-input representation first, stable tie break. One
+                    # physical crop contributes at most once to each side.
+                    ref = copies[0] if len(copies)==1 else min(copies, key=lambda r:
+                            (domain(r)!=domains[i], str(r['id'])))
+                    score = domain_adjusted_score(float(vector @ ref['_vector']), domains[i], domain(ref), penalty)
+                    values[digest] = score, ref['id']
+                total = sum(v[0] for v in values.values())
+                mean = total / len(values)
+                tables[i].append((total, values))
+                if owner not in ranks[i] or mean > ranks[i][owner]:
+                    ranks[i][owner] = mean
+        for i, table in enumerate(tables):
+            if table and (leaders[i] is None or (-ranks[i][owner],owner) < leaders[i][:2]):
+                leaders[i] = -ranks[i][owner], owner, table
     result = dict(penalty=penalty)
     for i, (name, votes) in enumerate(zip(domains, ranks)):
         if not votes:
@@ -83,10 +89,12 @@ def challenge(row, alternate, frozen):
         rival = order[1] if len(order)>1 else None
         result[name] = dict(owner=winner, rival=rival, score=votes[winner],
                             margin=votes[winner]-votes[rival] if rival is not None else None)
-        (value, witness), total, count = leaders[i][winner]
-        reduced = runners[i].get(winner)
-        if count > 1:
-            reduced = max((total-value)/(count-1), reduced if reduced is not None else -float('inf'))
+        table = leaders[i][2]
+        _, strongest = max(table, key=lambda item:item[0]/len(item[1]))
+        key = max(strongest, key=lambda k:strongest[k][0])
+        witness, count = strongest[key][1], len(strongest)
+        reduced = max(((total - values.get(key,(0.,))[0]) / (len(values)-int(key in values))
+                       for total, values in table if len(values)>int(key in values)), default=None)
         # Preserve the original ordering, all other modes and every competitor.
         after = dict(votes)
         if reduced is None:
@@ -136,7 +144,8 @@ def review(rows, decisions, frozen, *, seeds=None, config=None):
         if value is not None:
             decisions[row['id']]['owner_probe'] = (challenge(_prepared_row(row), value, frozen) if frozen
                 and domain(row) in ('full','masked') else dict(status=unavailable))
-            if (original_bank is not None and value is row.get('_paired_input')
+            if (decisions[row['id']]['owner_probe']['status']!='comparison_budget'
+                    and original_bank is not None and value is row.get('_paired_input')
                     and decisions[row['id']].get('reason')=='frozen_face_body_bank'):
                 reusable[row['id']] = (row, value, row['_vector'], decisions[row['id']]['owner_probe'])
         elif config and config.data['sapiensid']['collection'].get('foreground_probe') == 'audit':

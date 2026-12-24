@@ -27,22 +27,13 @@ class AppearanceIndex:
 
 
 def canonical_buckets(values, distance):
-    """Use farthest-first exemplars on small banks, stable BK lookup on large banks."""
+    """Use the same canonical insertion order at every bank size.
+
+    Distance only filters candidates. Isolated hashes never displace a
+    representative in another neighbourhood. Avoid quadratic distance tables.
+    """
     ordered=sorted(values)
     index=AppearanceIndex()
-    if 1<len(ordered)<=64:
-        first=max(ordered,key=lambda v:((v^ordered[0]).bit_count(),-v))
-        nearest={v:(v^first).bit_count() for v in ordered}
-        order=[first]
-        while nearest:
-            value=max(nearest,key=lambda v:(nearest[v],-v))
-            if nearest[value]<distance:
-                break
-            order.append(value)
-            del nearest[value]
-            for v in nearest:
-                nearest[v]=min(nearest[v],(v^value).bit_count())
-        return {v:min(order,key=lambda ref:((ref^v).bit_count(),ref)) for v in ordered}
     result={}
     for value in ordered:
         representative=index.first(value,distance)

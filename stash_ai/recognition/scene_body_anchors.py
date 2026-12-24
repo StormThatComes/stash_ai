@@ -39,7 +39,10 @@ def _check(row, owner, frozen, guard, occupied, proof):
     # Score the body against every physically possible owner. The contextual
     # face must not eliminate a rival from its own independent confirmation.
     ranking = frozen.rank(dict(row, _face_vector=None), guard)
-    mean, minimum, _, bank, admissible, _ = next(entry for entry in ranking if entry[2] == owner)
+    chosen = next((entry for entry in ranking if entry[2] == owner), None)
+    if chosen is None:
+        return 'insufficient_independent_body_support'
+    mean, minimum, _, bank, admissible, _ = chosen
     runner, rival = max(((entry[5], entry[2]) for entry in ranking if entry[2] != owner), default=(-1., None))
     witnesses = independent(distinct_references(row, bank, settings), settings)
     proof.update(score=mean, minimum=minimum, threshold=settings['match_threshold'],

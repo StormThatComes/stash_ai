@@ -44,10 +44,15 @@ def rank(query, bank, prepared, *, mode_cache=None):
     settings = {'min_appearance_distance': 0, **bank.settings}
     required = max(2,bank.settings.get('attach_min_support',2))
     incomplete = False
+    coverage = dict(owners_total=len(bank.modes), modes_total=0, excluded_modes=0,
+                    complete_modes=0, incomplete_modes=0, owners_without_votes=0)
     missing = dict(no_alternate=0,invalid_input=0,same_cue=0,repeated_crop=0,
                    dependent=0,short_modes=0,missing_votes=0)
     for owner, modes in bank.modes.items():
         for mode in modes:
+            coverage['modes_total'] += 1
+            if not mode and getattr(bank, 'held_out', None) and id(mode) in bank.held_out:
+                coverage['excluded_modes'] += 1
             # Remove the same cue and duplicate crops in both domains together.
             candidates, absent = [], []
             examined += len(mode)
@@ -83,6 +88,7 @@ def rank(query, bank, prepared, *, mode_cache=None):
                 ids,refs = cached
             missing['dependent'] += len(candidates)-len(refs)
             if len(refs)<required:
+                coverage['incomplete_modes'] += 1
                 missing['short_modes'] += 1
                 missing['missing_votes'] += required-len(refs)
                 incomplete = True
@@ -91,6 +97,10 @@ def rank(query, bank, prepared, *, mode_cache=None):
                         len(independent(candidates+absent,settings))>=required):
                     backfill.append(absent[0]['id'])
                 continue
+            coverage['complete_modes'] += 1
+            from .paired_consumers import reserve
+            if not reserve(2*len(refs)):
+                return dict(status='comparison_budget', complete=False)
             compared(query,ids)
             for i, vector in enumerate(pair):
                 scores = [float(vector @ ref[i]) for ref in refs]
@@ -101,9 +111,12 @@ def rank(query, bank, prepared, *, mode_cache=None):
     missing['examined'] = examined
     missing['independent'] = examined-sum(missing[k] for k in (
         'no_alternate','invalid_input','same_cue','repeated_crop','dependent'))
+    coverage['owners_without_votes'] = len(bank.modes) - len(ranks[0])
+    if coverage['owners_without_votes']:
+        incomplete = True
     if not ranks[0]:
-        return dict(status='no_paired_support', deficiencies=missing,missing_references=backfill)
-    result = dict(owners=len(ranks[0]), complete=not incomplete)
+        return dict(status='no_paired_support', coverage=coverage, deficiencies=missing,missing_references=backfill)
+    result = dict(owners=len(ranks[0]), complete=not incomplete, coverage=coverage)
     if incomplete:
         result['deficiencies'] = missing
         result['missing_references'] = backfill
@@ -156,6 +169,9 @@ def disputed(rows, decisions, frozen):
 def export(proof):
     from .fragmentation_records import code, numbers, person
     result = dict(status=code(proof['status']), **numbers(proof,('owners','complete','high_support')))
+    if proof.get('coverage'):
+        result['coverage'] = numbers(proof['coverage'], ('owners_total','modes_total','excluded_modes',
+            'complete_modes','incomplete_modes','owners_without_votes'))
     if proof.get('missing_references'):
         from .fragmentation_records import obs
         result['missing_references'] = [obs(i) for i in proof['missing_references'][:4]]

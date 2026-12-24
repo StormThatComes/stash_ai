@@ -371,7 +371,7 @@ def decision(row, payload, expected, *, body):
             from .paired_body_banks import export as export_paired
             result['outside_shot'] = dict(export_paired(item), **numbers(item,('confirmed','segment_size','other_collision_cues')))
         if isinstance(item := proof.get('shot_stability'),dict):
-            result['shot_stability'] = numbers(item,('anchors','attachments','collisions','support','local','stable','mean','minimum'))
+            result['shot_stability'] = numbers(item,('anchors','attachments','collisions','support','local','stable','evaluated','mean','minimum'))
         if proof.get('contact_endpoint'):
             result['contact_endpoint'] = obs(proof['contact_endpoint'])
         if isinstance(item := proof.get('contact_confirmation'),dict):
