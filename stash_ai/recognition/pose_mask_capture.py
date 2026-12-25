@@ -18,19 +18,20 @@ class FrameMasks:
         import numpy as np
         key = id(record)
         size = (mask.size + 7) // 8
-        if stage == 'raw':
-            previous = self.people.pop(key, None)
-            if previous:
-                self.bytes -= sum(len(data) for _, data in previous[1].values())
-        if self.bytes + size > MAX_BYTES:
+        stages = self.stages(record)
+        released = (sum(len(data) for _, data in stages.values()) if stage == 'raw'
+                    else len(stages.get(stage, (None, b''))[1]))
+        if self.bytes - released + size > MAX_BYTES:
             raise ValueError('Detection audit masks exceed 16 MiB; use --mask-view off.')
         # Pack before retaining: full-frame boolean arrays otherwise multiply
         # peak RAM by the number of people and stages. No GPU tensors survive.
         packed = np.packbits(mask, axis=None).tobytes()
         # A retry can reuse a person index and later be discarded.
+        if stage == 'raw':
+            self.people.pop(key, None)
         _, stages = self.people.setdefault(key, (record, {}))
         stages[stage] = (mask.shape, packed)
-        self.bytes += len(packed)
+        self.bytes += len(packed) - released
 
     def history(self, record):
         return self.attempts.setdefault(id(record), [])
