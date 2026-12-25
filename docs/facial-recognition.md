@@ -40,7 +40,11 @@ are warnings. A margin is a relative score. For at least three usable frames,
 a second assignment can favor more foreground and closer silhouettes if
 both mean contact and mean box overlap increase substantially. The
 `contact_retry` flag identifies that solution. It reuses the same model
-outputs. Check that the selected people are the intended subjects.
+outputs. For low-margin clips, `color_retry` identifies an alternate
+orientation based on contrasting saturated colors on opposite subjects in
+at least half the usable frames. Check the original images for team colors,
+lighting changes and bystanders. The displayed margin is the original
+appearance margin before color correction.
 Add `--review-html review.html` to `contact-recover` for an offline comparison.
 The requested page embeds sensitive cue images and permits keep, swap and
 exclude decisions. Open it in a browser supporting DecompressionStream.

@@ -13,6 +13,7 @@ from .contact_proposals import Pair
 class Frame:
     pairs: tuple[Pair, ...]
     differences: np.ndarray
+    chroma: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class Assignment:
     status: str
     refined: bool = False
     contact_retry: bool = False
+    color_retry: bool = False
 
     @property
     def ordered(self):
@@ -106,7 +108,9 @@ def prepare(image, pairs, features):
     diff = np.concatenate([_unit(v[left] - v[right]) for v in channels], axis=1) / sqrt(
         len(channels)
     )
-    return Frame(tuple(pairs), diff)
+    from .contact_chroma import signals
+
+    return Frame(tuple(pairs), diff, signals(hsv, flat, left, right))
 
 
 def _orient(matrix):
@@ -195,7 +199,9 @@ def assign(frames):
     result = _assign(valid)
     if len(valid) >= 3 and all(p.coverage > 0 for f in valid for p in f.pairs):
         result = _retry_contact(valid, result)
-    it = iter(result)
+    from .contact_chroma import resolve
+
+    it = iter(resolve(valid, result))
     return [next(it) if f is not None else None for f in frames]
 
 
