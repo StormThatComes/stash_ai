@@ -226,9 +226,9 @@ def evaluate(config, labels, *, scenes=None, scope=None, variants=None, batch_si
                             history_mode=history_mode, history=history, run=run,
                             retuned_from_baseline=retuning, elapsed_seconds=elapsed,
                             reason_counts=reasons, decisions=decisions)
-    return dict(**extras, format=2, kind='recognition_evaluation', source_read_only=True, source='retained_vtt_embeddings',
+    return dict(format=2, kind='recognition_evaluation', source_read_only=True, source='retained_vtt_embeddings',
         starting_state='per_trial_history_mode', scope=scope, selection=[s['scene'] for s in scans],
-        labels_sha256=digest(labels), labelled_observations=len(labels),
+        labels_sha256=digest(labels), labelled_observations=len(labels), **extras,
         metrics=compare_identity_runs(list(known.values()), predictions), trials=trials,
         limitations=['Quality metrics describe only the explicitly labelled observations.',
                      'Unlabelled observations compete; retained trials include frozen external historical evidence.',
