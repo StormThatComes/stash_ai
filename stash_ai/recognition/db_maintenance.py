@@ -147,12 +147,18 @@ def crop_health(db, mode, limit):
     if mode == 'off' or not available(db):
         return dict(out, available=available(db))
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    sources = [f"SELECT crop FROM {t} WHERE length(crop)=69 AND substr(crop,1,5)=X'63726f703a'"
-               for t in ('observations','body_observations','person_evidence') if t in tables]
-    if not sources:
-        return out
-    keys = ' UNION '.join(sources)
-    for (key,) in db.execute('SELECT DISTINCT crop FROM ('+keys+') ORDER BY crop LIMIT ?', (limit+1 if limit else -1,)):
+    # Merge ordered index streams. A materialized UNION would visit the
+    # whole library even for the first few addresses of a capped preview.
+    from heapq import merge
+    from itertools import groupby
+    def addresses(table):
+        predicate = 'length(crop)<256 AND ' if table == 'person_evidence' else ''
+        query = (f"SELECT DISTINCT crop FROM {table} WHERE {predicate}length(crop)=69 "
+                 "AND substr(crop,1,5)=X'63726f703a' ORDER BY crop")
+        for (address,) in db.execute(query):
+            yield address
+    streams = [addresses(t) for t in ('observations','body_observations','person_evidence') if t in tables]
+    for key,_ in groupby(merge(*streams)):
         if limit and out['checked'] == limit:
             out['truncated'] = True
             break

@@ -310,7 +310,10 @@ def summarize(db):
         if cold:
             candidates.append(f"SELECT o.crop FROM retention_actions a JOIN {table} o ON {join} "
                               f"WHERE a.table_name='{table}' AND length(o.crop)=69")
-            survivors.append(f"NOT EXISTS (SELECT 1 FROM {table} o WHERE length(o.crop)=69 AND o.crop=p.id "
+            # Match the partial-index predicates exactly. SQLite cannot infer
+            # length(crop)<256 from length(crop)=69 on person_evidence.
+            predicate = 'length(o.crop)<256' if table == 'person_evidence' else 'length(o.crop)=69'
+            survivors.append(f"NOT EXISTS (SELECT 1 FROM {table} o WHERE {predicate} AND o.crop=p.id "
                              f"AND NOT EXISTS (SELECT 1 FROM retention_actions a WHERE a.table_name='{table}' AND {join}))")
         columns = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
         size = '+'.join(f'COALESCE(length(CAST(o.{c} AS BLOB)),0)' for c in columns)
