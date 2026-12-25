@@ -204,6 +204,11 @@ def parser(*, parser_class=RecognitionParser):
     contact.add_argument('--review-html', type=Path, help='Also create a private offline review with original images and switchable masks.')
     contact.add_argument('--single-model', action='store_true', help='Skip the second RF-DETR size.')
     contact.add_argument('--output', type=Path, required=True, help='New private JSON file with clip-local tracks and masks.')
+    review = commands.add_parser('contact-review', allow_abbrev=False,
+        help='Apply an offline review to its original contact tracks without running models.')
+    review.add_argument('--tracks', type=Path, required=True, help='Original private contact tracks JSON.')
+    review.add_argument('--decisions', type=Path, required=True, help='Decisions saved by the matching offline page.')
+    review.add_argument('--output', type=Path, required=True, help='New reviewed contact JSON.')
     capacity=commands.add_parser('estimate-capacity',allow_abbrev=False,
         help='Estimate retained evidence sizes from bounded read-only samples; emits JSON.')
     capacity.add_argument('--face-config',type=Path)
@@ -526,6 +531,9 @@ def parser(*, parser_class=RecognitionParser):
 
 def main(argv=None, *, services=None):
     args = parser().parse_args(argv)
+    if args.command == 'contact-review':
+        from .contact_decisions import execute
+        return execute(args)
     solver_profile = (args.command == 'solver-builder' or
                       args.command == 'report-fragmentation' and args.draft is not None or
                       args.command == 'report-merge' and args.solve)
