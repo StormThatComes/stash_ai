@@ -62,3 +62,17 @@ def joint_links(edges, physical, threshold, margin):
             weights[i,j] = score
             if best-alternative+1e-12>=margin and best>alternative:
                 yield left[i],targets[j],float(score)
+
+
+def compare_links(edges, physical, threshold, margin):
+    """Shadow comparison only. Never let the reduced graph replace a production decision."""
+    from itertools import combinations
+    blocked=set()
+    for side in (0,1):
+        ids={k[side] for k in edges}
+        for a,b in combinations(ids,2):
+            if not separated([a,b],physical):
+                blocked.update((a,b))
+    reduced={k:v for k,v in edges.items() if not blocked.intersection(k)}
+    return dict(blocked=sorted(blocked), baseline=list(joint_links(edges,physical,threshold,margin)),
+                without_disputed=list(joint_links(reduced,physical,threshold,margin)))

@@ -221,6 +221,30 @@ class SapiensIDV1Encoder:
         # namespace implementation; threshold calibration is still required.
         return [body_embedding(row) for row in values]
 
+    def audit_batch(self, prepared, *, gallery=(), threshold=None):
+        """Compare scalar and mixed execution without consulting or filling the feature cache."""
+        import numpy as np
+        samples = list(prepared)
+        if not samples or len(samples) > self.max_batch_size:
+            raise ValueError('Provide a nonempty batch within the configured maximum.')
+        refs = np.asarray(gallery, dtype=np.float64)
+        base = np.asarray([self._embed_prepared([x])[0] for x in samples],dtype=np.float64)
+        result = []
+        for size in sorted({1,min(2,len(samples)),len(samples)}):
+            for reverse in (False,True):
+                inputs = samples[::-1] if reverse else samples
+                vectors = np.asarray([v for i in range(0,len(inputs),size)
+                                      for v in self._embed_prepared(inputs[i:i+size])],dtype=np.float64)
+                if reverse:
+                    vectors = vectors[::-1]
+                cosine = np.einsum('ij,ij->i',base,vectors)
+                report = dict(batch=size, reverse=reverse, changed=int((base!=vectors).any(axis=1).sum()),
+                              minimum_cosine=float(cosine.min()), max_abs_delta=float(abs(vectors-base).max()))
+                if refs.size and threshold is not None:
+                    report['threshold_crossings'] = int(np.count_nonzero((base@refs.T>=threshold)!=(vectors@refs.T>=threshold)))
+                result.append(report)
+        return result
+
     def resident_modules(self):
         return [m for m in (self.model,self.aligner) if m is not None]
 

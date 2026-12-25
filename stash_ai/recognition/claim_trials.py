@@ -3,7 +3,6 @@ from collections import defaultdict
 from contextlib import nullcontext
 from itertools import combinations
 import json
-from math import prod
 
 
 def rival_cause(proof):
@@ -34,7 +33,7 @@ def assignments(members, decisions, rankings, settings, reflection):
     from .body_identity import quality
     from .contact_anchors import _distinct
     from .joint_claims import partial
-    if not 2 <= len(members) <= 4:
+    if not 2 <= len(members) <= 6:
         return {}, 'crowd_limit'
     active, obstacles, locked = [], [], set()
     for r in members:
@@ -66,10 +65,11 @@ def assignments(members, decisions, rankings, settings, reflection):
                       if valid and owner not in locked and mean >= settings['match_threshold']
                       and low >= settings['cohesion_threshold']]
         domains.append(candidates)
-    if prod(len(v)+1 for v in domains) > 4096:
-        return {}, 'combination_limit'
+    trace = {}
     chosen = partial(domains, lambda i,a,j,b: a[0] is None or a[0]!=b[0],
-                     settings['match_threshold'], margin)
+                     settings['match_threshold'], margin, diagnostics=trace)
+    if trace['status']=='budget_exhausted':
+        return {}, 'combination_limit'
     winners = {active[i]['id']:option for i,option in chosen}
     # A rejected winner can no longer explain away a rival of another row.
     while winners:

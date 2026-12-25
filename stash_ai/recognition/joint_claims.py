@@ -35,7 +35,40 @@ def solve(domains, compatible, margin, *, maximum=4096):
     return best[1]
 
 
-def partial(domains, compatible, threshold, margin, maximum=4096):
+def partial(domains, compatible, threshold, margin, maximum=4096, *, diagnostics=None):
+    """Certify alternatives independently on disjoint compatibility components."""
+    from math import prod
+    from .claim_components import partition, assignment
+    info = diagnostics if diagnostics is not None else {}
+    if prod(len(d)+1 for d in domains) <= maximum:
+        selected = _enumerated(domains,compatible,threshold,margin,maximum)
+        info.update(method='enumeration', status='resolved' if selected else 'ambiguous')
+        return selected
+    parts = partition(domains, compatible, threshold-margin, maximum)
+    if parts is None:
+        info.update(status='budget_exhausted', method='compatibility')
+        return []
+    methods = []
+    selected = []
+    for ids, exclusive in parts:
+        local = [domains[i] for i in ids]
+        def rule(i,a,j,b):
+            return compatible(ids[i],a,ids[j],b)
+        if prod(len(d)+1 for d in local) <= maximum:
+            result = _enumerated(local,rule,threshold,margin,maximum)
+            methods.append('enumeration')
+        elif exclusive:
+            result = assignment(local, threshold, margin)
+            methods.append('one_to_one')
+        else:
+            info.update(status='budget_exhausted', method='enumeration', components=len(parts))
+            return []
+        selected.extend((ids[i],choice) for i,choice in result)
+    info.update(method=methods, components=len(parts), status='resolved' if selected else 'ambiguous')
+    return sorted(selected)
+
+
+def _enumerated(domains, compatible, threshold, margin, maximum):
     """Certify each face against the best entire assignment choosing another owner."""
     options = [(*domain,(None,threshold-margin,0.)) for domain in domains]
     # Include abstention in the bound before enumerating. A truncated search
