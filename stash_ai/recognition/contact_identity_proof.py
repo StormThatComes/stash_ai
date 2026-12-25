@@ -50,7 +50,10 @@ def pending_proof(group, settings, independent):
     from .config import digest
     clean = [r for r in group if not crowded_link(json.loads(r['quality']).get('quality',{}), r)
              and not json.loads(r['quality']).get('quality',{}).get('query_only')]
-    witnesses = sorted(r['id'] for r in independent(clean,settings))
-    return dict(required_clean_support=settings.get('contact_birth_support',2),
+    # The production selector deduplicates appearance, pixels and cue.
+    witnesses = sorted({r['id'] for r in independent(clean,settings)})
+    required = settings.get('contact_birth_support',2)
+    return dict(required_clean_support=required, clean_support=len(witnesses),
+                missing_clean_support=max(0,required-len(witnesses)),
                 clean_witness_ids=witnesses, evidence_generation=digest([
                     (r['id'],r['quality'],r.get('face_person')) for r in sorted(group,key=lambda r:r['id'])]))

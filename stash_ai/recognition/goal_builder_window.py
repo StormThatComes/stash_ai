@@ -393,12 +393,12 @@ class GoalBuilder:
                                   lambda error: self.message.set(str(error)))
 
     def local_groups(self, zero=False):
-        from .local_group_review import local_groups, zero_scenes, show
+        from .local_group_review import review_rows, zero_scenes, show
         self.message.set('Reading current scene memberships…')
         def ready(rows):
             self.message.set(f'{len(rows)} rows available for review.')
             show(self, rows, zero)
-        self.group_worker.request(partial(zero_scenes if zero else local_groups, self.catalogue),
+        self.group_worker.request(partial(zero_scenes if zero else review_rows, self.catalogue),
                                   ready, lambda error: self.message.set(str(error)))
 
     def export_review(self):
