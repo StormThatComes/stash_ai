@@ -74,6 +74,7 @@ def _build(config, left_id, right_id, *, scope=None, by_performer=False, simulat
 
 def analyse_pair(db, config, left_id, right_id, *, scope, by_performer=False, simulate=False, view_matrix=None, inspect_catalogue=None):
     """Analyse both labels in the caller's consistent, alias-aware read snapshot."""
+    from .body_report_policy import profile, retained
     model_namespace = namespace(config)
     with alias_scope(db):
         requested_left, left = _select(db, model_namespace,
@@ -99,7 +100,9 @@ def analyse_pair(db, config, left_id, right_id, *, scope, by_performer=False, si
             requested_identity_ids=[requested_left['id'], requested_right['id']], identity_ids=list(identities),
             requested_performer_ids=[requested_left['performer'], requested_right['performer']],
             performer_ids=[left['performer'], right['performer']],
-            current_configuration={key: plain(config.data[key]) for key in ('detection', 'recognition', 'clustering')},
+            current_configuration=dict({key: plain(config.data[key]) for key in ('detection','recognition','clustering')},
+                                       sapiensid=profile(config)),
+            retained_body_configurations=retained(db,config,left['scope'],model_namespace,[left['id'],right['id']]),
             paths=[], recommendations=[], hybrid=hybrid, independent_person=independent_person,
             measurement_coverage=coverage,
             verification_scope='production_replay' if simulate else 'frozen_catalogue_only', replay_trials=0,

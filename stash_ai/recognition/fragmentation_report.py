@@ -493,7 +493,11 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
         from .publication_queue import inventory,plan
         publication_state=dict(inventory(db,scan['scope'],scan['namespace']),
                                queued_scenes=plan(db,scan['scope'],scan['namespace'],config))
+        from .body_report_policy import membership_counts, profile
+        body = body_report(db,config,[scan['id']])
         return {
+            'membership_summary': membership_counts(identities,body),
+            'current_configuration': {'sapiensid': profile(config)},
             'reference_registry':dict(format=1,frozen=True,aliases=registry.aliases,proposed_updates=registry.actions),
             'publication_state':publication_state,
             'reference_context':reference_context(bank),
@@ -501,7 +505,7 @@ def build(config, scene_id, *, limit=20, min_mean=None, scope=None, compare_scen
             'cross_scene_comparisons':comparisons,
             'multi_view_diagnostics':multiview,
             'format': 1, 'kind': 'recognition_fragmentation',
-            'independent_person': body_report(db,config,[scan['id']]),
+            'independent_person': body,
             'scene_fragment_pairs': fragment_pairs,
             'scene_fragment_rivals': fragment_rivals,
             'pending_body_merges': pending(db,scan['scope'],scan['namespace'],scan['scene'],limit),
