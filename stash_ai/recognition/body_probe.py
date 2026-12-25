@@ -43,26 +43,36 @@ def prepare(mode, model, image, value, person, people, masks, metadata, resize, 
                  and masks.get(id(person)) is not None and not q.get('query_only'))
     extra = mode=='audit' and (separated or metadata.get('_separated_probe') or q.get('query_only') or q.get('contact_face_evidence')
             or not any(min(p) >= 0 for p in value[1][:3]))
-    if (not extra and (q.get('query_only') or
+    paired = mode == 'paired_contact'
+    if paired and (len(people) < 2 or masks.get(id(person)) is None):
+        return
+    if (not paired and not extra and (q.get('query_only') or
             not (max(q.get('box_overlap',0),q.get('overlap',0))>=.25
                  or q.get('expected_people',0)>len(people) or q.get('merged_pose_risk')))):
         return
     from .person_geometry import encoder_crop
     from .sapiensid_v1 import prepare_person_input
     bounds, points, *_ = value
-    mask = interior(person,people,masks,points)
+    mask = (person.get('pose_refinement',{}).get('overlap_mask') if paired else
+            interior(person,people,masks,points))
     q['foreground_probe'] = dict(mode=mode, status='unavailable', extra_calls=0)
-    if mode == 'audit' and q.get('embedding_foreground') == 'masked':
+    if (mode == 'audit' or paired) and q.get('embedding_foreground') == 'masked':
         mask = None  # The retained input already supplies the masked side.
-    elif mask is None:
+    elif not mask:
         return
+    if paired:
+        from hashlib import sha256
+        quality_mask = masks[id(person)][0]
+        q['foreground_probe'].update(source=q['embedding_foreground'],
+             alternate='full' if mask is None else 'validated_mask',
+             mask_digest=sha256(np.packbits(quality_mask).tobytes()).hexdigest())
     if mode == 'audit':
         q['foreground_probe'].update(source=q.get('embedding_foreground'),
             alternate='full' if mask is None else 'unshared_interior', separated=bool(separated))
     # Keep ordinary inputs in the original batches, including in audit mode.
     with pipeline_timing('body_foreground_probe'), encoder_crop(image,bounds,mask) as crop:
         prepared = prepare_person_input(crop,points,resize)
-        if queue is not None and (mode == 'audit' or
+        if queue is not None and (paired or mode == 'audit' or
                 getattr(getattr(queue, '__self__', None), 'deferred', None) is not None):
             metadata['_pending_probe'] = queue(prepared)
             return
@@ -83,6 +93,7 @@ def resolve(records):
         if proof['mode']=='audit':
             from .owner_probe import remember
             remember(oid, body_embedding(original), vector)
+        if proof['mode'] in ('audit','paired_contact'):
             meta['_paired_input'] = vector.astype('<f4', copy=False).tobytes()
         score = float(vector @ body_embedding(original))
         rival = max((float(vector @ body_embedding(v)) for _,other,v,_ in records

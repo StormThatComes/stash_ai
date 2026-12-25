@@ -67,6 +67,8 @@ def local_policy(config):
     inputs.append('paired-bank-review-v2-high-support')
     if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'audit':
         inputs.append('vtt-paired-consumers-v1')
+    if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'paired_contact':
+        inputs.append('contact-pair-confirmation-v1')
     inputs.append('unstable-single-witness-v1')
     inputs.append('held-shot-claim-trials-v1')
     return digest(inputs)
@@ -417,7 +419,7 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         from .owner_probe import supply
         supply(row)
         rows.append(row)
-    if (config.data['sapiensid']['collection'].get('foreground_probe') == 'audit'
+    if (config.data['sapiensid']['collection'].get('foreground_probe') in ('audit','paired_contact')
             or config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe')):
         from .paired_vtt import supply as paired_inputs
         cost += paired_inputs(db, scan, expected, rows, config.data['sapiensid']['execution']['reference_bytes']-cost)
@@ -658,6 +660,10 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         groups = verify(groups, mean_only, scores, settings, decisions, core_checks)
     from .body_origins import physical_key, labels_for_groups
     labels=labels_for_groups(record,groups,origins_by_key,settings,owners)
+    pairs = None
+    if config.data['sapiensid'].get('collection',{}).get('foreground_probe') == 'paired_contact':
+        from .contact_pair_confirmation import Confirmation
+        pairs = Confirmation(rows,settings)
     used=set(labels.values())
     for index,group in enumerate(groups):
         # Exact source observation origins, not previous assignments, preserve
@@ -673,6 +679,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         support=len(independent(group,settings));status='accepted' if support>=settings['min_support'] else 'provisional'
         from .contact_identity_proof import birth_ready
         deferred=not birth_ready(group,settings,independent)
+        paired = pairs.check(group, independent, birth_ready) if deferred and pairs else None
+        if paired and paired['confirmed']:
+            deferred=False
         if deferred:
             status='provisional'
             from .contact_corroboration import observe
@@ -682,6 +691,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         for row in group:
             decisions[row['id']]=dict(person=person,status=status,role='auxiliary' if deferred else 'anchor',reason='contact_birth_pending' if deferred else 'body_scene_core',independent_support=support,
                 required_support=settings['min_support'])
+            if paired is not None:
+                decisions[row['id']]['contact_pair_confirmation']=paired
             if proof is not None:
                 decisions[row['id']].update(contact_birth=proof, anonymous_fragment=person)
     # Weak observations may attach to frozen accepted cores but never train them.
