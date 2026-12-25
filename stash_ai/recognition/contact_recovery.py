@@ -62,7 +62,7 @@ class Engine:
         return tracks.prepare(image, proposals.rank(pool), maps[0])
 
 
-def _images(args, config, services):
+def _images(args, config, services, provenance):
     from PIL import Image
 
     if args.frame:
@@ -74,6 +74,8 @@ def _images(args, config, services):
     from .run import Services
 
     with open_scene(services or Services(), config, args.scene_id) as source:
+        if getattr(args, "link_retained", False):
+            provenance["input_sha"] = source.fingerprint
         for index in args.cue_index:
             frame = read_cue(source, args.scene_id, index)
             with frame.image as original, original.convert("RGB") as image:
@@ -142,6 +144,8 @@ def execute(args, config, services=None):
     import json
     from .mask_backends import model_contract
 
+    if getattr(args, "link_retained", False) and args.frame:
+        raise ValueError("--link-retained requires a VTT scene")
     if args.frame and args.cue_index is not None:
         raise ValueError("--cue-index requires --scene-id")
     selected = args.frame or args.cue_index or []
@@ -152,7 +156,8 @@ def execute(args, config, services=None):
     if args.output.exists():
         raise FileExistsError(args.output)
     engine = Engine(config, single=args.single_model)
-    with closing(_images(args, config, services)) as source:
+    provenance = {}
+    with closing(_images(args, config, services, provenance)) as source:
         rows = recover(source, engine)
     models = ["rfdetr_seg_large"]
     if not args.single_model:
@@ -164,6 +169,10 @@ def execute(args, config, services=None):
         models=[model_contract(m) for m in models],
         frames=rows,
     )
+    if "input_sha" in provenance:
+        from .contact_retained import link
+
+        result["retained"] = link(config, args.scene_id, provenance["input_sha"], rows)
     content = json.dumps(result, allow_nan=False, ensure_ascii=True, indent=2)
     with args.output.open("x", encoding="utf-8") as file:
         file.write(content + "\n")
@@ -172,3 +181,26 @@ def execute(args, config, services=None):
         f"Contact recovery proposed two tracks in {candidates}/{len(rows)} frames. Review {args.output}"
     )
     return 0
+
+
+def after_run(args, config, services):
+    """Wait for normal model cleanup before opening the optional secondary pass."""
+    from types import SimpleNamespace
+    import sys
+
+    options = SimpleNamespace(
+        scene_id=args.scene_id[0],
+        frame=None,
+        cue_index=args.contact_cue,
+        output=args.contact_output,
+        single_model=False,
+        link_retained=True,
+    )
+    try:
+        return execute(options, config, services)
+    except Exception:
+        print(
+            "Recognition completed. Retry the separate contact pass with recognition contact-recover --link-retained.",
+            file=sys.stderr,
+        )
+        raise

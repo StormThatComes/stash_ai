@@ -50,6 +50,16 @@ class RecognitionParser(argparse.ArgumentParser):
                 self.error('recognition run requires --scene-id, --scene-range or --all-scenes')
             if result.all_scenes and result.scene_range:
                 self.error('--scene-range cannot be combined with --all-scenes')
+            if result.contact_cue is not None or result.contact_output is not None:
+                if (not result.contact_output or not result.contact_cue or
+                        not 2 <= len(result.contact_cue) <= 12 or min(result.contact_cue)<0 or
+                        len(set(result.contact_cue)) != len(result.contact_cue) or
+                        len(result.scene_id or ())!=1 or result.all_scenes or result.scene_range):
+                    self.error('Contact recovery requires one scene, 2 to 12 distinct --contact-cue indices and --contact-output.')
+                if result.contact_output.exists() or not result.contact_output.parent.is_dir():
+                    self.error('--contact-output must be a new file under an existing directory.')
+                if result.profile_json and result.profile_json.resolve()==result.contact_output.resolve():
+                    self.error('Choose separate profile and contact files.')
         if result.command == 'audit-detection':
             from .detection_masks import MaskOptions
             try:
@@ -189,6 +199,8 @@ def parser(*, parser_class=RecognitionParser):
     contact.add_argument('--cue-index', type=int, action='append', help='Repeat with --scene-id for 2 to 12 original VTT indices.')
     contact.add_argument('--face-config', type=Path)
     contact.add_argument('--device', choices=('cuda', 'cpu', 'auto'))
+    contact.add_argument('--faces-db', type=Path, help='Override the SQLite path for --link-retained.')
+    contact.add_argument('--link-retained', action='store_true', help='Compare tracks with a compatible completed VTT run, read-only.')
     contact.add_argument('--single-model', action='store_true', help='Skip the second RF-DETR size.')
     contact.add_argument('--output', type=Path, required=True, help='New private JSON file with clip-local tracks and masks.')
     capacity=commands.add_parser('estimate-capacity',allow_abbrev=False,
@@ -232,6 +244,8 @@ def parser(*, parser_class=RecognitionParser):
     repair.add_argument('--faces-db', type=Path, help='Existing recognition database; overrides storage.database.')
     run = commands.add_parser('run', allow_abbrev=False, help='Recognize selected scenes and publish eligible people.')
     _arguments(run)
+    run.add_argument('--contact-cue', action='append', type=int, help='After a successful run, recover two local tracks at these original VTT indices (repeat 2 to 12 times).')
+    run.add_argument('--contact-output', type=Path, help='New contact JSON file for the selected cues of one scene.')
     profile_help = 'Write aggregate stage timings and measured resource usage to a new JSON file.'
     run.add_argument('--profile-json', metavar='FILE', type=Path, help=profile_help)
     run.add_argument('--check-config', action='store_true',
@@ -627,4 +641,8 @@ def _execute(args, config, services):
         from .sync_publications import execute
         return execute(args,config,services=services)
     from .run import execute
-    return execute(args, config, services=services)
+    result = execute(args, config, services=services)
+    if result == 0 and args.command == 'run' and getattr(args, 'contact_cue', None):
+        from .contact_recovery import after_run
+        return after_run(args, config, services)
+    return result
