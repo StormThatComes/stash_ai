@@ -84,3 +84,13 @@ def test_partner_torso_only_counts_other_accepted_owners(tmp_path):
         assert partner_measure(db,row,person,(0,0,10,10))['body_isolation']==1
         db.execute("UPDATE body_members SET person='internal', status='accepted' WHERE observation='provisional-body'")
         assert partner_measure(db,row,person,(0,0,10,10))['other_body_fraction']==.5
+
+
+def test_unknown_provisional_reason_is_visible_and_filterable(tmp_path):
+    from stash_ai.recognition.unassigned_window import UnassignedInspector
+    config,_=scene_fixture(tmp_path)
+    with FaceDatabase(config.database) as state, state.connection as db:
+        db.execute("UPDATE body_members SET proof='{}' WHERE status='provisional'")
+    rows,more=ScopeUnassignedReader(config).page(state='provisional',reason='unknown_reason')
+    assert not more and len(rows)==1
+    assert UnassignedInspector.row_values(None,rows[0])[4]=='unknown_reason'

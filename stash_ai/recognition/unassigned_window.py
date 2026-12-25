@@ -98,7 +98,7 @@ class UnassignedInspector(Inspector):
 
     def row_values(self, row):
         reason = row['reason']
-        if reason == 'unknown_reason' and row['state'] != 'withheld':
+        if reason == 'unknown_reason' and row['state'] not in ('withheld', 'provisional'):
             reason = ''
         from .scene_inspection import support_text
         reason += support_text(row)
