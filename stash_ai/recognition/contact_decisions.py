@@ -22,6 +22,28 @@ def _read(path, limit):
 
 
 def _regions(row, decision):
+    if decision["action"] == "outline":
+        from .contact_outlines import outlines
+
+        return outlines(row["size"], decision.get("polygons"))
+    if decision["action"] == "select":
+        options = row.get("options") or {}
+        rank = decision.get("pair")
+        reverse = decision.get("reverse")
+        if (
+            type(rank) is not int
+            or not 1 <= rank <= len(options.get("pairs", ()))
+            or type(reverse) is not bool
+        ):
+            raise ValueError("invalid contact pair selection")
+        ids = options["pairs"][rank - 1]
+        proposals = options["proposals"]
+        if (
+            len(ids) != 2 or ids[0] == ids[1]
+            or any(type(i) is not int or not 0 <= i < len(proposals) for i in ids)
+        ):
+            raise ValueError("invalid contact proposal indices")
+        return [proposals[i] for i in (ids[::-1] if reverse else ids)]
     if row["status"] != "candidate" or decision["action"] not in ("keep", "swap"):
         raise ValueError("cannot keep or swap a missing contact pair")
     regions = row["regions"]
@@ -83,6 +105,8 @@ def apply(tracks, choices):
                 item = {k: region[k] for k in ("bounds", "mask", "view", "instance", "score")}
                 result["regions"].append(dict(item, track=i))
             result["status"] = "reviewed"
+            if edit["action"] == "select":
+                result.update(selected_pair=edit["pair"], reversed=edit["reverse"])
         rows.append(result)
     return dict(
         format="contact-reviewed-v1", scope="reviewed_clip", scene=tracks["scene"],

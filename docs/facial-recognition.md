@@ -49,8 +49,14 @@ In complete clips of four or more views, `endpoint_retry` marks a boundary
 pair recovered from its closest adjacent foreground. It requires a spatial
 anchor and better agreement for the lost mask without sacrificing the other. Check for cuts at the endpoints.
 Add `--review-html review.html` to `contact-recover` for an offline comparison.
-The requested page embeds sensitive cue images and permits keep, swap and
-exclude decisions. Open it in a browser supporting DecompressionStream.
+The requested page embeds sensitive cue images. Open it in a browser
+supporting DecompressionStream. Keep, swap or exclude a pair, or select an
+alternate model proposal. Only review mode includes this larger mask pool
+in the source JSON. If the detector missed a person, choose **Draw both
+silhouettes** and trace the visible parts using the two track buttons.
+Use 3 to 512 vertices per person. Outlines must overlap by less than 35%
+of the smaller silhouette. The importer records manual masks with a null
+confidence. Duplicates can only be excluded.
 The exported decisions file records pixel fingerprints and reviewer choices
 without changing the original results, the database or Stash.
 

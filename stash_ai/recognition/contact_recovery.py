@@ -95,6 +95,22 @@ def _region(r, track):
     )
 
 
+def _options(frame):
+    # Store each native mask once even when many alternate pairs use it.
+    proposals = []
+    pairs = []
+    index = {}
+    for pair in frame.pairs:
+        ids = []
+        for region in pair.regions:
+            if region.key not in index:
+                index[region.key] = len(proposals)
+                proposals.append(_region(region, None))
+            ids.append(index[region.key])
+        pairs.append(ids)
+    return dict(proposals=proposals, pairs=pairs)
+
+
 def pixel_key(image):
     from hashlib import sha256
 
@@ -123,6 +139,8 @@ def recover(images, engine, *, previews=None):
             frames.append(None)
         else:
             frames.append(engine.prepare(image))
+            if previews is not None and frames[-1] is not None:
+                row["options"] = _options(frames[-1])
             seen.add(digest)
         rows.append(row)
     for row, decision in zip(rows, tracks.assign(frames), strict=True):
