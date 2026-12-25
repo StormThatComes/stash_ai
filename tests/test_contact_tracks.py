@@ -55,3 +55,30 @@ def test_other_cues_can_rescue_a_lower_ranked_pair():
     result = assign([common, odd, common])
     assert result[1].rank == 2 and result[1].reverse
     assert result[1].ordered[0] is second.regions[1]
+
+
+def test_refinement_uses_frozen_other_frames_and_respects_orientation():
+    from dataclasses import replace
+
+    left, right = scene().pairs[0].regions
+    base = scene().pairs[0]
+    suspect = replace(base, overlap=0.3, regions=(left, replace(right, score=0.1)))
+    clean = replace(base, score=base.score * 0.9)
+    anchor = Frame((base,), np.array([[1.0, 0.0]]))
+    risk = Frame((suspect, clean), np.array([[1.0, 0.0], [-1.0, 0.0]]))
+    for frames in ([anchor, risk, anchor], [anchor, anchor, risk]):
+        chosen = next(r for r in assign(frames) if r.refined)
+        assert chosen.reverse and chosen.rank == 2
+    assert not assign([anchor, risk])[1].refined
+    tied = Frame((suspect, clean), np.zeros((2, 2)))
+    assert not assign([anchor, anchor, tied])[2].refined
+
+
+def test_border_cost_uses_scale_and_inset():
+    from stash_ai.recognition.contact_tracks import _boundary
+
+    a, b = np.zeros((2, 64, 96), np.uint8)
+    a[:, :32] = 1
+    b[12:52, 30:66] = 1
+    outer, inner = regions("test", [(1, 0.8, a), (2, 0.8, b)])
+    assert _boundary(outer) > 0 and _boundary(inner) == 0
