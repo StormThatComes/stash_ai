@@ -82,3 +82,34 @@ def test_border_cost_uses_scale_and_inset():
     b[12:52, 30:66] = 1
     outer, inner = regions("test", [(1, 0.8, a), (2, 0.8, b)])
     assert _boundary(outer) > 0 and _boundary(inner) == 0
+
+
+def test_joint_retry_can_replace_a_consistent_spectator_but_needs_both_gains():
+    from dataclasses import replace
+
+    a, b = np.zeros((2, 64, 96), np.uint8)
+    a[6:55, 18:48] = 1
+    a[6:14, 48:73] = 1
+    b[14:55, 48:78] = 1
+    b[48:55, 27:48] = 1
+    a[b != 0] = 0
+    close = rank(regions("near", [(1, 0.8, a), (2, 0.8, b)]))[0]
+    assert close.box_iou > 0.1 and close.contact > 0.5
+    left, right = np.zeros_like([a, b])
+    left[8:52, 4:19] = 1
+    right[8:52, 74:89] = 1
+    distant = rank(regions("far", [(1, 0.8, left), (2, 0.8, right)]))[0]
+    distant = replace(distant, score=1.0)
+    close = replace(close, score=0.8)
+
+    def ambiguous(p):
+        return Frame((distant, p), np.array([[1.0, 0.0], [-1.0, 0.0]]))
+
+    f = ambiguous(close)
+    assert not any(d.contact_retry for d in assign([f, f]))
+    chosen = assign([f, None, f, f])
+    assert chosen[1] is None
+    assert all(d.rank == 2 and d.contact_retry for d in chosen if d)
+    for partial in (replace(close, contact=0.1), replace(close, regions=distant.regions)):
+        original = assign([ambiguous(partial)] * 4)
+        assert all(d.rank == 1 and not d.contact_retry for d in original)
