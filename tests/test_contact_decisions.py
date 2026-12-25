@@ -62,3 +62,53 @@ def test_decisions_are_bound_to_actual_mask_order_as_well_as_image(case):
         edits[1]["pixels"] = "f"*64
     with pytest.raises(ValueError):
         apply(tracks, choices)
+
+
+def test_pick_alternative_masks_once_and_reverse():
+    from stash_ai.recognition.contact_recovery import _options
+    from tests.test_contact_tracks import scene
+
+    tracks, choices = inputs()
+    row = tracks["frames"][0]
+    row["options"] = _options(scene())
+    assert len(row["options"]["proposals"]) == 2
+    choices["source"] = fingerprint(tracks)
+    edit = choices["decisions"][0]
+    edit.update(action="select", pair=1, reverse=True)
+    view = apply(tracks, choices)["frames"][0]
+    assert view["selected_pair"] == 1 and view["reversed"]
+    assert view["regions"][0]["bounds"] == row["regions"][1]["bounds"]
+    for invalid in [0, -1, 2, True]:
+        edit["pair"] = invalid
+        with pytest.raises(ValueError):
+            apply(tracks, choices)
+
+
+def test_user_outlines_can_repair_a_missing_pair_with_explicit_provenance():
+    from stash_ai.recognition.contact_retained import _mask
+
+    tracks, choices = inputs()
+    first = [[1, 2], [40, 2], [40, 30], [1, 30]]
+    second = [[51, 2], [92, 3], [60, 53]]
+    edit = choices["decisions"][2]
+    edit.update(action="outline", polygons=[first, second])
+    view = apply(tracks, choices)["frames"][2]
+    assert view["original_status"] == "no_pair" and view["status"] == "reviewed"
+    a, b = view["regions"]
+    assert a["view"] == "manual" and a["score"] is None
+    assert a["bounds"] == (1, 2, 41, 31)
+    assert _mask(a, view["size"])[23, 18]
+    assert not _mask(b, view["size"])[23, 18]
+    for invalid in [first, second[:2], second + [[96, 20]], [[0, 0]] * 3, second * 180]:
+        edit["polygons"] = [first, invalid]
+        with pytest.raises(ValueError):
+            apply(tracks, choices)
+
+
+def test_duplicate_is_never_a_second_witness():
+    tracks, choices = inputs()
+    tracks["frames"][2]["status"] = "duplicate"
+    choices["source"] = fingerprint(tracks)
+    choices["decisions"][2]["action"] = "outline"
+    with pytest.raises(ValueError, match="duplicate"):
+        apply(tracks, choices)

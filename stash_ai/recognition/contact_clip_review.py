@@ -56,11 +56,11 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1
 aside{position:relative;background:#070a10}img,canvas{display:block;width:100%;height:auto}canvas{position:absolute;inset:0}
 button,select{font:inherit;padding:.45rem;color:inherit;background:#253643;border:1px solid #7493a6;border-radius:6px;cursor:pointer;margin:.35rem 0}
 #zero{color:#48ead0}#one{color:#ffc450}#flags{color:#ffc98a}.hide canvas{display:none}
-article p{font-size:.92rem;margin:.5rem 0;overflow-wrap:anywhere}button:disabled{opacity:.5}footer{margin-top:16px}
+button,select{max-width:100%;margin-right:4px}article{min-width:0}article p{font-size:.92rem;margin:.5rem 0;overflow-wrap:anywhere}button:disabled{opacity:.5}footer{margin-top:16px}
 </style>
 <header><h1>Contact track review</h1>
 <p>Check whether <strong id="zero">track 0</strong> and <strong id="one">track 1</strong> stay on the same subjects across the clip.
-Choose an action for each cue. The export contains local decisions and pixel fingerprints only.</p>
+Choose an action for each cue. Review all cues. A manual outline is saved as pixel coordinates. Decisions contain no images.</p>
 <p id="flags"></p><label><input id="show" type="checkbox" checked> Masks</label></header>
 <main></main><footer><button id="save" disabled>Save reviewed decisions</button> <span id="count"></span></footer>
 <script id="data" type="application/json">__CLIP__</script>
@@ -103,24 +103,91 @@ async function show(frame,k){
   const pick=element(card,'select');
   pick.setAttribute('aria-label','Review cue '+frame.cue);
   const entry={cue:frame.cue,pixels:frame.pixels,action:''};decisions.push(entry);
-  const options=frame.status==='candidate'?['','keep','swap','exclude']:['','exclude'];
-  for(const s of options)pick.add(new Option(s||'Choose action',s));
-  pick.disabled=true;
-  const masks=await Promise.all(frame.regions.map(unpack));
-  function draw(){
-    const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(w,h);
-    if(entry.action!=='exclude') masks.forEach((bits,j)=>{
-      const color=palette[entry.action==='swap'?1-j:j];
+  const options=frame.status==='candidate'?['','keep','swap']:[''];
+  const pairs=frame.options?.pairs||[];
+  if(pairs.length)options.push('select');
+  if(frame.status!=='duplicate')options.push('outline');
+  options.push('exclude');
+  const labels={select:'Choose another pair',outline:'Draw both silhouettes'};
+  for(const s of options)pick.add(new Option(labels[s]||s||'Choose action',s));
+  const alternatives=element(card,'div'),editor=element(card,'div');
+  alternatives.hidden=editor.hidden=true;
+  const prev=element(alternatives,'button','Previous'),rank=element(alternatives,'select');
+  rank.setAttribute('aria-label','Alternate pair for cue '+frame.cue);
+  pairs.forEach((_,i)=>rank.add(new Option('Pair '+(i+1),String(i+1))));
+  const next=element(alternatives,'button','Next');
+  const reverse=element(alternatives,'button','Swap tracks');
+  const help=element(editor,'p','Select a track and place vertices around its visible silhouette. Use at least three vertices per track. Avoid overlapping outlines.');
+  const zero=element(editor,'button','Track 0'),one=element(editor,'button','Track 1');
+  const undo=element(editor,'button','Undo vertex'),clear=element(editor,'button','Clear track');
+  const info=element(editor,'p');
+  let active=0,polygons=[[],[]],swapped=false,revision=0;
+  const ctx=canvas.getContext('2d');
+  function drawContours(){
+    ctx.clearRect(0,0,w,h);
+    for(const [j,poly] of polygons.entries()){
+      const color='rgb('+palette[j].join(',')+')';
+      ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=Math.max(2,w/300);
+      ctx.beginPath();poly.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+      ctx.closePath();ctx.globalAlpha=.35;ctx.fill();ctx.globalAlpha=1;ctx.stroke();
+      for(const [x,y] of poly){ctx.beginPath();ctx.arc(x,y,Math.max(3,w/170),0,2*Math.PI);ctx.fill()}
+    }
+    zero.disabled=active===0;one.disabled=active===1;
+    undo.disabled=clear.disabled=!polygons[active].length;
+    info.textContent='Editing track '+active+' · Vertices '+polygons.map(p=>p.length).join(' / ');
+    entry.polygons=polygons;
+    entry.action=polygons.every(p=>p.length>=3)?'outline':'';
+    update();
+  }
+  canvas.onclick=e=>{
+    if(pick.value!=='outline'||polygons[active].length>=512)return;
+    const rect=canvas.getBoundingClientRect();
+    const x=Math.floor(w*(e.clientX-rect.left)/rect.width),y=Math.floor(h*(e.clientY-rect.top)/rect.height);
+    if(x>=0&&x<w&&y>=0&&y<h)polygons[active].push([x,y]);
+    drawContours();
+  };
+  zero.onclick=()=>{active=0;drawContours()};
+  one.onclick=()=>{active=1;drawContours()};
+  clear.onclick=()=>{polygons[active]=[];drawContours()};
+  undo.onclick=()=>{polygons[active].pop();drawContours()};
+  async function draw(){
+    const token=++revision,action=pick.value;
+    delete entry.polygons;delete entry.pair;delete entry.reverse;
+    entry.action='';update();
+    alternatives.hidden=action!=='select';editor.hidden=action!=='outline';
+    canvas.style.cursor=editor.hidden?'default':'crosshair';
+    if(action==='outline'){
+      document.getElementById('show').checked=true;document.body.classList.remove('hide');
+      drawContours();return;
+    }
+    let regions=action==='exclude'?[]:frame.regions;
+    let flip=action==='swap';
+    if(action==='select'){
+      const i=rank.selectedIndex;
+      prev.disabled=i===0;next.disabled=i===pairs.length-1;
+      regions=pairs[i].map(index=>frame.options.proposals[index]);
+      entry.pair=i+1;entry.reverse=swapped;flip=swapped;
+    }
+    const masks=await Promise.all(regions.map(unpack));
+    if(token!==revision)return;
+    const pixels=ctx.createImageData(w,h);
+    masks.forEach((bits,j)=>{
+      const color=palette[flip?1-j:j];
       for(let i=0;i<w*h;i++)if(bits[i>>3]&(128>>(i&7))){
         const a=i*4;
         if(pixels.data[a+3]){pixels.data.set([255,255,255,146],a);continue}
         pixels.data[a]=color[0];pixels.data[a+1]=color[1];pixels.data[a+2]=color[2];pixels.data[a+3]=104;
       }
     });
-    ctx.putImageData(pixels,0,0);
+    ctx.putImageData(pixels,0,0);entry.action=action;update();
   }
-  pick.onchange=()=>{entry.action=pick.value;draw();update()};
-  draw();pick.disabled=false;
+  function refresh(){draw().catch(()=>{flags.textContent='Unable to preview this choice. Try another pair.'})}
+  prev.onclick=()=>{rank.selectedIndex--;refresh()};
+  next.onclick=()=>{rank.selectedIndex++;refresh()};
+  reverse.onclick=()=>{swapped=!swapped;refresh()};
+  rank.onchange=pick.onchange=refresh;
+  pick.disabled=true;await draw();pick.disabled=false;
+
 }
 result.frames.forEach((f,i)=>show(f,i).catch(()=>flags.textContent='Cannot read masks. Open in a browser with DecompressionStream support.'));
 update();
