@@ -98,6 +98,33 @@ def from_segmenter(net, image, name, turns):
             return list(regions(f"{name}/{turns}", unpack(), turns))
 
 
+def _diverse(quality, i, j, common, area, confidence, limit):
+    """Keep distinct explanations when many queries return the same mask.
+
+    Cluster regions against fixed representatives, not connected components.
+    This avoids joining two different people through one intermediate mask.
+    Always preserve the highest score and fill spare slots in score order.
+    """
+    order = np.argsort(-quality, kind="stable")
+    order = order[quality[order] > 0]
+    if len(order) <= limit or limit == 1:
+        return order[:limit]
+    labels = np.full(len(area), -1, dtype=int)
+    for k in np.argsort(-confidence, kind="stable"):
+        if labels[k] == -1:
+            same = common[k] >= 0.6 * (area[k] + area - common[k])
+            labels[same & (labels == -1)] = k
+    first = labels[i[order]]
+    second = labels[j[order]]
+    code = np.minimum(first, second) * len(area) + np.maximum(first, second)
+    # Reserve space for refinement of the leading hypotheses too.
+    unique = np.sort(np.unique(code, return_index=True)[1])
+    keep = np.zeros(len(order), dtype=bool)
+    keep[unique[: (limit + 1) // 2]] = True
+    keep[np.flatnonzero(~keep)[: limit - int(keep.sum())]] = True
+    return order[keep]
+
+
 def rank(pool, *, limit=80):
     """Balance confidence, area, centrality and touching silhouettes.
 
@@ -158,6 +185,5 @@ def rank(pool, *, limit=80):
     quality[overlap >= 0.35] = 0
     return [
         Pair((items[i[t]], items[j[t]]), float(quality[t]), float(overlap[t]))
-        for t in np.argsort(-quality, kind="stable")[:limit]
-        if quality[t] > 0
+        for t in _diverse(quality, i, j, common, area, score, limit)
     ]
