@@ -209,14 +209,15 @@ def evaluate(config, labels, *, scenes=None, scope=None, variants=None, batch_si
                         started = time.perf_counter()
                         replay(trial_config)
                         elapsed = time.perf_counter() - started
-                        predictions[key], decisions, reasons = snapshot(target, trial_config, labels)
+                        events = {}
+                        predictions[key], decisions, reasons = snapshot(target, trial_config, labels, event_counts=events)
                         trials[key] = dict(hybrid=coverage(target,trial_config,loaded),matching_policy=matching_policy(trial_config),
                             config=plain(trial_config.data['recognition']), clustering=plain(trial_config.data['clustering']),
                             batch_size=size, scene_order=order, selection=[s['scene'] for s in trial_scans],
                             shuffle_seed=shuffle_seed if order == 'shuffle' else None,
                             history_mode=history_mode, history=history, run=run,
                             retuned_from_baseline=retuning, elapsed_seconds=elapsed,
-                            reason_counts=reasons, decisions=decisions)
+                            reason_counts=reasons, event_reason_counts=events, decisions=decisions)
     return dict(format=2, kind='recognition_evaluation', source_read_only=True, source='retained_vtt_embeddings',
         starting_state='per_trial_history_mode', scope=scope, selection=[s['scene'] for s in scans],
         labels_sha256=digest(labels), labelled_observations=len(labels),

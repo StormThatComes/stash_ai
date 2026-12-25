@@ -84,7 +84,7 @@ def copy_history(source, target, selected, scope, namespace, *, commit=True, pac
                 people=target.execute('SELECT COUNT(*) FROM people').fetchone()[0])
 
 
-def snapshot(target, config, labels):
+def snapshot(target, config, labels, *, event_counts=None):
     from collections import Counter
     import json
     from .clustering import matching_policy
@@ -122,4 +122,7 @@ def snapshot(target, config, labels):
             explanation='No accepted production decision for this retained observation.')
     for identifier, decision in decisions.items():
         decision['accepted_identity'] = predictions[identifier]
-    return predictions, decisions, dict(sorted(reasons.items()))
+    if event_counts is not None:
+        event_counts.update(sorted(reasons.items()))
+    final = Counter(d['evidence'].get('reason') or 'unknown' for d in decisions.values())
+    return predictions, decisions, dict(sorted(final.items()))
