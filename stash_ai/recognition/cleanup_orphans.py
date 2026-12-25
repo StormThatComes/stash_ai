@@ -1,5 +1,6 @@
 """Explicit, fail-closed deletion of Stash recognition profiles absent from face SQLite."""
 from collections import Counter
+from contextlib import contextmanager
 import os
 import re
 from pathlib import Path
@@ -62,8 +63,22 @@ def _delete_orphan(database, client, report, scope, row, expected):
     return 'deleted'
 
 
+@contextmanager
+def _inventory(path, no_history):
+    if not no_history:
+        with FaceDatabase(path) as database:
+            yield database
+        return
+    from contextlib import closing as close_db
+    from .fragmentation_report import _open_readonly
+    with close_db(_open_readonly(path)) as connection:
+        from .database import read_installation
+        from types import SimpleNamespace
+        yield SimpleNamespace(connection=connection, installation=read_installation(connection))
+
+
 def execute(args, config, *, services=None):
-    """Independent read-only inventory unless --apply is explicitly provided."""
+    """Remote deletion requires apply. Plain preview records a local run."""
     path = Path(config.database)
     if not path.is_file():
         raise FileNotFoundError(
@@ -75,11 +90,14 @@ def execute(args, config, *, services=None):
     client_factory = getattr(services, 'client', RecognitionStash)
     report = RunReport(args.progress_style == 'verbose', tqdm.write)
     counts = Counter()
-    with FaceDatabase(path) as database:
+    no_history = bool(getattr(args, 'no_history', False))
+    if no_history and apply:
+        raise ValueError('--no-history is only available for cleanup preview.')
+    with _inventory(path, no_history) as database:
         client = client_factory(url=url, api_key=key, timeout=config.data['execution']['timeout_seconds'])
         with closing(client, report=report, name='close recognition cleanup HTTP'), present(report, args.progress_style):
             client.report = report
-            run = database.start_run(scope, [], {
+            run = None if no_history else database.start_run(scope, [], {
                 **config.snapshot(), 'invocation': {'command': 'cleanup', 'apply': apply}})
             outcome, failure = 'success', None
             try:
@@ -92,7 +110,9 @@ def execute(args, config, *, services=None):
                 unresolved = database.connection.execute(
                     "SELECT id,target FROM publications WHERE scope=? AND kind='delete' "
                     "AND status IN ('pending','unknown')", (scope,)).fetchall()
-                for previous in unresolved:
+                if no_history:
+                    counts['pending_deletions_not_reconciled'] = len(unresolved)
+                for previous in (() if no_history else unresolved):
                     if client.lookup_performer(previous['target']) is None:
                         with database.connection:
                             database.connection.execute(
@@ -143,10 +163,11 @@ def execute(args, config, *, services=None):
                                                 performer, error, safe_error(error, key))
                 if counts['failed']:
                     outcome = 'partial'
-                database.progress(run, 'cleanup', dict(counts))
+                if not no_history:
+                    database.progress(run, 'cleanup', dict(counts))
                 report.console.finish_rendering()
                 report.optional('recognition_cleanup_summary', report.write,
-                    'Recognition cleanup ' + ('apply' if apply else 'dry-run') + ': ' +
+                    'Recognition cleanup ' + ('apply' if apply else 'dry-run (no local writes)' if no_history else 'dry-run (local history recorded)') + ': ' +
                     ' '.join(f'{name}={value}' for name, value in sorted(counts.items())))
                 return 0 if outcome == 'success' else 1
             except BaseException as error:
@@ -154,4 +175,5 @@ def execute(args, config, *, services=None):
                 failure = safe_error(error, key)[:1000]
                 raise
             finally:
-                database.finish_run(run, outcome, {'counts': dict(counts)}, failure)
+                if not no_history:
+                    database.finish_run(run, outcome, {'counts': dict(counts)}, failure)

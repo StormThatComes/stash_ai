@@ -17,6 +17,23 @@ from stash_ai.runtime.console import present
 from stash_ai.runtime.report import RunReport
 
 
+def selection(db, scope, model_namespace, requested, entries):
+    from .scan_heads import predicate
+    requested = set(requested)
+    states = {e['scene']: e['status'] for e in entries if e['scene'] is not None}
+    known = set()
+    if requested:
+        known = {r[0] for r in db.execute(
+            "SELECT DISTINCT s.scene FROM scans s WHERE s.scope=? AND s.namespace=? AND s.status='complete' AND "
+            + predicate() + " AND s.scene IN (SELECT value FROM json_each(?))",
+            (scope,model_namespace,json.dumps(sorted(requested))))}
+    return dict(requested=sorted(requested, key=int), all_scenes=not requested,
+                ready=sorted((s for s,status in states.items() if status=='ready'),key=int),
+                blocked=sorted((s for s,status in states.items() if status!='ready'),key=int),
+                no_pending_changes=sorted(known-states.keys(),key=int),
+                missing=sorted(requested-known-states.keys(),key=int))
+
+
 def execute(args,config,*,services=None):
     path=Path(config.database)
     if not path.is_file():raise FileNotFoundError('Recognition synchronization requires an existing face database.')
@@ -31,7 +48,11 @@ def execute(args,config,*,services=None):
         entries=plan(db,scope,model_namespace,config,getattr(args,'scene_id',()) or ())
         document=dict(format=1,kind='recognition_publication_sync',scope=scope,namespace=model_namespace,
                       counts=inventory(db,scope,model_namespace,config),scenes=entries)
-        document['counts']['invalid_queue_entries'] = sum(e['scene'] is None for e in entries)
+        document['inventory_scope'] = 'all_scenes_in_namespace'
+        document['unscoped_errors'] = [e for e in entries if e['scene'] is None]
+        document['counts']['invalid_queue_entries'] = len(document['unscoped_errors'])
+        document['selection'] = selection(db, scope, model_namespace, getattr(args,'scene_id',()) or (), entries)
+        document['scenes'] = [e for e in entries if e['scene'] is not None]
     if not args.apply:
         print(json.dumps(document,indent=2,sort_keys=True));return 0
     from tqdm import tqdm
