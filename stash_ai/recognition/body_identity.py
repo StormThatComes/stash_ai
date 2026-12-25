@@ -69,6 +69,7 @@ def local_policy(config):
         inputs.append('vtt-paired-consumers-v1')
     if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'paired_contact':
         inputs.append('contact-pair-confirmation-v1')
+        inputs.append('paired-anonymous-fragments-v1')
     inputs.append('unstable-single-witness-v1')
     inputs.append('held-shot-claim-trials-v1')
     return digest(inputs)
@@ -843,6 +844,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                   reflection=max(config.data['recognition']['match_threshold'],
                                  config.data['recognition']['cooccurrence_merge_threshold']),
                   limit=config.data['sapiensid']['execution']['max_witness_comparisons'])
+    if pairs is not None and settings.get('tracklet_matching'):
+        from .paired_fragments import preserve
+        preserve(pairs, decisions, independent, starts)
     return record,rows,decisions
 
 
