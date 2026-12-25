@@ -84,9 +84,12 @@ def report(config, score_gap=DEFAULT_SCORE_GAP, *, solver_only=False):
     run_rules(checks, solver_only=solver_only)
     counts = {status: sum(r['status'] == status for r in checks.rows)
               for status in ('warning', 'advice', 'ok')}
+    from .config import policy_changes
+    changed = policy_changes(config.data)
     return dict(config=str(config.source_path) if config.source_path else 'built-in defaults',
                 version=config.document_version, minimum_score_gap=score_gap, counts=counts,
-                checks=checks.rows)
+                checks=checks.rows, changed_policy_paths=changed,
+                policy_origin='custom' if changed else 'bundled-default')
 
 
 def display(result, *, show_all=False, as_json=False, stream=None):
@@ -103,6 +106,8 @@ def display(result, *, show_all=False, as_json=False, stream=None):
     counts = result['counts']
     print(f"Recognition config check ({result['config']}, v{result['version']}): "
           f"warnings={counts['warning']}, tuning notes={counts['advice']}, passed={counts['ok']}.", file=stream)
+    if result.get('changed_policy_paths'):
+        print('Changed recognition settings ' + ', '.join(result['changed_policy_paths']), file=stream)
     for row in rows:
         scope = ' [strict solver]' if row['solver_constraint'] else ''
         if row['preserve_input']:

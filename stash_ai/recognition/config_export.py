@@ -8,6 +8,7 @@ from .config_layout import get, put, v2_document
 from .config_render import render_v2
 
 LOCAL_PATHS = (
+    'storage.output_directory',
     'sapiensid.model.source_directory', 'sapiensid.model.checkpoint_directory',
     'sapiensid.pose.path', 'sapiensid.pose.vitpose_directory', 'sapiensid.pose.cigpose_directory',
     'sapiensid.pose.sapiens_directory', 'sapiensid.pose.dfine_directory',

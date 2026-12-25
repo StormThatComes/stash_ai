@@ -61,6 +61,14 @@ class RecognitionParser(argparse.ArgumentParser):
             if result.sweep is not None and result.cue_index is None:
                 self.error('--sweep requires --cue-index.')
         if result.command == 'report-merge':
+            result.explicit_goal_policy = result.goal_policy is not None
+            result.goal_policy = result.goal_policy or 'identity'
+            if not result.solve and (result.feasibility_trials is not None or result.targeted_trials is not None):
+                self.error('--feasibility-trials and --targeted-trials require --solve.')
+            if result.feasibility_trials is None:
+                result.feasibility_trials = 6
+            if result.targeted_trials is None:
+                result.targeted_trials = 8
             if result.solver_goal_first and not result.solve:
                 self.error('--solver-goal-first requires --solve.')
             if result.profile_json and not result.solve:
@@ -420,8 +428,8 @@ def parser(*, parser_class=RecognitionParser):
         metavar='PERFORMER_ID:BODY_ID', help='Freeze all observations of this retained anonymous body track as positive goals.')
     merge_report.add_argument('--physical-pair',action='append',default=[],metavar='FACE:BODY',
         help='Label two retained observations of one physical person in one cue for identity-physical training goals. Repeatable.')
-    merge_report.add_argument('--goal-policy', choices=('identity','identity-physical','strict'), default='identity',
-        help='Goal evaluation: identity (default) tolerates bounded noisy membership losses; identity-physical also accepts a frozen linked body as the same physical vote; strict requires every original observation. Applies to solver and set evaluation.')
+    merge_report.add_argument('--goal-policy', choices=('identity','identity-physical','strict'), default=None,
+        help='Goal evaluation: identity (default) tolerates bounded noisy membership losses; identity-physical also accepts a frozen linked body as the same physical vote; strict requires every original observation. Explicit selection uses goal evaluation, including for two IDs.')
     merge_report.add_argument('--complete-cast-scenes', action='extend', type=scene_intervals, default=[],
         metavar='ID[,ID|START-END...]', help='Freeze the current cast size for each named scene. Repeatable.')
     merge_report.add_argument('--exclude-performer-scene', action='append', type=performer_scene,
@@ -435,10 +443,10 @@ def parser(*, parser_class=RecognitionParser):
     merge_report.add_argument('--max-trials', type=int, default=500, help='Maximum replay budget including baseline (default: 500; may stop when candidates are exhausted).')
     merge_report.add_argument('--stop-on-stagnation', action=argparse.BooleanOptionalAction, default=None,
         help='Stop after bounded plateau refinement instead of continuing exploration (YAML default: disabled).')
-    merge_report.add_argument('--feasibility-trials', type=int, default=6,
+    merge_report.add_argument('--feasibility-trials', type=int, default=None,
         help='Initial permissive production probes within --max-trials (default: 6; 0 disables early probes). '
              'Reports observed reachability separately from goal acceptance.')
-    merge_report.add_argument('--targeted-trials', type=int, default=8,
+    merge_report.add_argument('--targeted-trials', type=int, default=None,
         help='Measured per-set merge trials before permissive probes, within --max-trials '
              '(default: 8; 0 disables the targeted lane).')
     for flag, meaning in (
@@ -584,7 +592,8 @@ def _execute(args, config, services):
         return execute(args, config)
     if args.command == 'report-merge':
         if (args.solve or args.performer_set or args.split_performer or args.complete_cast_scenes or args.exclude_performer_scene or args.exclude_performer_observation
-                or args.include_performer_observation or args.include_performer_track
+                or getattr(args, 'explicit_goal_policy', False) or args.physical_pair
+                or args.goal_policy != 'identity' or args.include_performer_observation or args.include_performer_track
                 or len(args.performer_id or args.identity_id) > 2):
             from .merge_goals import execute
             return execute(args, config)
