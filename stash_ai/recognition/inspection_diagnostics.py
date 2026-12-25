@@ -21,6 +21,13 @@ def stages(detail):
         children = [dict(label=flag, status='review', value='', note='Diagnostic only') for flag in diagnosis.get('flags', ())]
         if diagnosis.get('kim_status'):
             children.append(dict(label='Kim measurement', status='recorded', value=diagnosis['kim_status'], note=''))
+        for reason in diagnosis.get('blockers', ()):
+            children.append(dict(label='Collection gate', status='fail', value=reason, note='Recorded'))
+        if action := diagnosis.get('recovery'):
+            note = {'mask_only':'Recover mask before remeasurement',
+                    'measurement_only':'Check measurement input or estimator',
+                    'not_recorded':'Other blockers unknown'}.get(action, 'Remeasurement alone cannot resolve other gates')
+            children.append(dict(label='Kim recovery', status='review', value=action, note=note))
         if diagnosis.get('mask_reason'):
             children.append(dict(label='Mask', status='recorded', value=diagnosis['mask_reason'], note=''))
         result.append(dict(label='Body diagnosis', status='review', source='Retained evidence',

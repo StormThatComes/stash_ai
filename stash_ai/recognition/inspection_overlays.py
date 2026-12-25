@@ -77,6 +77,9 @@ def read(db, config, selector, kind, address):
         if counts:
             notes.append('SAM core exclusions: ' + ', '.join(f'{key} {value}' for key,value in counts.items()))
         body_shape = dict(kind='body', id=address, selected=True, geometry=body)
+        review = (quality.get('quality') or {}).get('contact_review') or {}
+        if isinstance(review, dict) and isinstance(review.get('peer_only_joints'),list):
+            body_shape['peer_only_joints'] = review['peer_only_joints']
         shapes.append(body_shape)
         face = db.execute('SELECT id,geometry,quality,rejected FROM observations WHERE id=? AND scan=? AND cue=?',
                           (row['face'],row['scan'],row['cue'])).fetchone()
@@ -216,6 +219,15 @@ def render(image, geometry, layers=None, *, database=None):
                 draw.ellipse((x-radius,y-radius,x+radius,y+radius), fill=color)
         borrowed = []
         if kind == 'body' and layers.get('keypoints'):
+            contested = []
+            for index in shape.get('peer_only_joints', ()):
+                if type(index) is int and 0 <= index < min(17,len(mapped)) and mapped[index] is not None:
+                    from .pose_anchor_rules import POINTS
+                    x,y = mapped[index]
+                    draw.ellipse((x-6,y-6,x+6,y+6), outline=(255,48,124), width=2)
+                    contested.append(POINTS[index])
+            if contested:
+                shown.append('Only inside peer mask (pink rings) · ' + ', '.join(contested))
             for item in shape.get('rule_landmarks', ()):
                 p = item['coordinates']
                 if _numbers(p, 2) and left <= p[0] < right and top <= p[1] < bottom:

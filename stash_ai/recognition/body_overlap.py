@@ -29,7 +29,7 @@ def cue_masks(people):
         return {id(person): foreground_mask(person) for person in people}
 
 
-def measure(person, people, *, report_above=None, masks=None):
+def measure(person, people, *, report_above=None, masks=None, audit=False):
     """Use intersection / this person's area, never IoU or summed overlaps.
 
     Masks are crop-local. Align only the shared rectangle in
@@ -45,6 +45,7 @@ def measure(person, people, *, report_above=None, masks=None):
     area = (right-left)*(bottom-top)
     overlap = box_overlap = 0.
     basis = set()
+    mask_peak = unconfirmed_peak = None
     admission_methods = set()
     own = None
     decoded = False
@@ -68,11 +69,13 @@ def measure(person, people, *, report_above=None, masks=None):
         if own is not None and peer_pixels is not None:
             own_pixels = own[0][y0-top:y1-top, x0-left:x1-left]
             fraction = np.count_nonzero(own_pixels & peer_pixels) / own[1]
+            mask_peak = max(mask_peak or 0., float(fraction))
             method = 'mask'
             basis.add('mask')
             overlap = max(overlap, fraction)
         else:
             # Preserve box crowding for ranking and tracking independently of admission.
+            unconfirmed_peak = max(unconfirmed_peak or 0., float(box_fraction))
             basis.add('box')
             overlap = max(overlap, box_fraction)
             if own is not None:
@@ -98,4 +101,7 @@ def measure(person, people, *, report_above=None, masks=None):
                                              else next(iter(admission_methods), 'skipped'))
     if skipped_peers:
         result['overlap_skipped_peer_indices'] = skipped_peers
+    if audit:
+        # None means that no pair supplied that kind of evidence.
+        result.update(mask_overlap_peak=mask_peak, unverified_box_peak=unconfirmed_peak)
     return result

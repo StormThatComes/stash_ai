@@ -55,7 +55,27 @@ def silhouette_signals(person, mask):
     return signals
 
 
-def describe(person, people, masks, quality, settings, linked):
+def _inside(point, bounds, mask):
+    x, y = point
+    left, top, right, bottom = bounds
+    return (left <= x < right and top <= y < bottom
+            and bool(mask[0][int(y)-top, int(x)-left]))
+
+
+def _head_count(faces, bounds, mask):
+    """Deduplicate overlapping detections, keeping centers on the foreground."""
+    from math import dist
+    heads = []
+    for face in faces:
+        x, y, w, h = face.box
+        center = (x+w/2, y+h/2)
+        if _inside(center, bounds, mask) and all(
+                dist(center, p) >= max(4., .7*max(size, min(w,h))) for p, size in heads):
+            heads.append((center, min(w,h)))
+    return len(heads)
+
+
+def describe(person, people, masks, quality, settings, linked, *, faces=()):
     from .kim_policy import CAPS
     from .mask_usage import uses
     refinement = person.get('pose_refinement', {})
@@ -63,13 +83,22 @@ def describe(person, people, masks, quality, settings, linked):
     own = masks.get(id(person))
     x, y, u, v = person['bounds']
     peers = Counter()
+    disputed = set()
+    points = person.get('keypoints', ())
+    outside = {i:p for i,p in enumerate(points[:17]) if own is not None
+               and x <= p[0] < u and y <= p[1] < v and not _inside(p, person['bounds'], own)}
     for other in people:
         if other is person:
             continue
         peers['total'] += 1
         mask = masks.get(id(other))
         peers['masks'] += int(mask is not None)
+        if mask is not None:
+            disputed.update(i for i,p in outside.items() if _inside(p, other['bounds'], mask))
         reliable = pose_points(other)
+        if own is not None:
+            heads = sum(_inside(p, person['bounds'], own) for i,p in reliable.items() if i < 5)
+            peers['head_hits'] = max(peers['head_hits'], heads)
         core = {i:p for i,p in reliable.items() if i in (5,6,11,12)}
         if not (core.keys() & {5,6} and core.keys() & {11,12}):
             continue
@@ -87,20 +116,39 @@ def describe(person, people, masks, quality, settings, linked):
         signals.add('unsupported_area')
     if peers['max_peer_core_hits'] >= 2:
         signals.add('foreign_torso')
+    if peers['head_hits'] >= 2 or (own is not None and _head_count(faces, person['bounds'], own) >= 2):
+        signals.add('extra_head')
+    if disputed:
+        signals.add('joints_in_peer_mask')
+    complete = bool(own is not None and peers['total'] and peers['total']==peers['complete'])
+    frame = quality.get('frame_size')
+    # A single large crop without an independent partner is unresolved, even at zero overlap.
+    close = bool(not complete and frame and (u-x)*(v-y) >= .5*frame[0]*frame[1])
+    if close:
+        signals.add('incomplete_close_view')
+    # Reuse the contact review floor. A box alone cannot prove a second owner.
+    unresolved = bool(own is not None and not peers['torsos'] and
+                      (quality.get('unverified_box_peak') or 0.) >= .25)
     corroboration = signals & {'foreign_torso','extra_head','multiple_face_regions','converging_tracks'}
     weak = signals - corroboration
     risk = ('corroborated' if (corroboration and weak) or len(corroboration)>1 else
-            'review' if signals else 'unknown' if not peers['complete'] or own is None else 'no_signal')
+            'review' if signals else 'unknown' if not complete else 'no_signal')
     record = quality.get('kim_blur') or {}
     return dict(peers={k:peers[k] for k in ('total','masks','torsos','complete','max_peer_core_hits')},
         partner_data='complete' if peers['total'] and peers['complete']==peers['total'] else
                      'partial' if peers['total'] else 'no_partner_data',
-        separation='validated_mask' if refinement.get('mask_valid') and refinement.get('separated') else
+        separation='unconfirmed' if not complete or corroboration or disputed else
+                   'validated_mask' if refinement.get('mask_valid') and refinement.get('separated') else
                    'reported' if refinement.get('separated') else 'unconfirmed',
+        peer_only_joints=sorted(disputed), peer_head_hits=peers['head_hits'],
+        box_peak=quality.get('box_overlap'), mask_peak=quality.get('mask_overlap_peak'),
+        unverified_box_peak=quality.get('unverified_box_peak'),
+        orientation=quality.get('orientation') or 'unknown',
         priority='first' if ('extra_leg_bands' in signals or len(signals)>=2) else
-                 'review' if signals else 'normal',
+                 'review' if signals or unresolved else 'normal',
+        unresolved_peer_overlap=unresolved,
         risk=risk, signals=sorted(signals), linked_face=bool(linked),
-        review_before_promotion=bool(corroboration or weak), role_changed=False,
+        review_before_promotion=bool(corroboration or weak or unresolved), role_changed=False,
         needs_independent_shot_or_face=risk=='corroborated',
         overlap=quality.get('overlap_basis'), uses_mask_for_overlap=bool(own is not None and uses(person,'overlap')),
         encoder=quality.get('embedding_foreground'), kim_region=record.get('region'),

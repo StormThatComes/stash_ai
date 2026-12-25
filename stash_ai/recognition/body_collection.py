@@ -73,7 +73,7 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
         sharp = dict(sharp)  # Keep the cached pixel measurements independent of this detection.
     sharp['sharpness_method']=('sam_mask' if mask is not None else 'unavailable') if masked_sharpness else 'person_crop'
     from .body_overlap import measure
-    overlaps=measure(person,people,report_above=settings['max_overlap'],masks=masks)
+    overlaps=measure(person,people,report_above=settings['max_overlap'],masks=masks,audit=True)
     detected=sum(x>=0 and y>=0 for x,y in person['keypoints'])
     points=sum(x >= 0 and y >= 0 for x, y in joints)
     border=sum((left==0,top==0,right==image.width,bottom==image.height))
@@ -328,6 +328,9 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             failures.append('person_face_association_ambiguous')
         if reason and reason not in failures:
             failures.append(reason)
+        if 'person_kim_blur_unavailable' in failures:
+            from .body_diagnostics import recovery
+            measured['kim_recovery'] = recovery(failures, (measured.get('kim_blur') or {}).get('status'))
         if 'mask_applied' in refinement:
             refinement['mask_applied']['body_admission'] = bool(separated or admission_conflict(person))
         face_accepted=row is not None and row['rejected'] is None
@@ -339,7 +342,7 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             for peer in [*proof['peers'], *proof.get('upper_body', {}).get('peers', ())]:
                 peer['observation'] = identifier(scan, cue, people[peer['person_index']], expected)
         from .contact_measurements import describe
-        measured['contact_review'] = describe(person, people, masks, measured, settings, face_accepted)
+        measured['contact_review'] = describe(person, people, masks, measured, settings, face_accepted, faces=faces)
         # Rejected face geometry must not invent head landmarks for a body query.
         usable_face=face if face_accepted else None
         metadata=dict(person=public_person(person),quality=measured,identity_rejection=reason,

@@ -18,7 +18,7 @@ SUPPORT = ('no_pose_evidence', 'insufficient_keypoints', 'insufficient_pixels')
 ANATOMY = ('single_limb_only', 'insufficient_anatomical_coverage')
 DETAIL_KEYS = (*SUPPORT, *ANATOMY, 'mask_unavailable')
 RAW = (KIM, SHARPNESS, POINTS_FAILURE, SIZE_FAILURE, OVERLAP, AMBIGUOUS)
-FILTERS = (*SUPPORT, *ANATOMY, 'kim_missing_mask', 'kim_unavailable',
+FILTERS = (*SUPPORT, *ANATOMY, 'kim_missing_mask', 'kim_unavailable', 'kim_only', 'kim_with_other_gates',
            *('raw/'+v for v in RAW), *('diagnosis/'+v for v in (MASK, INSUFFICIENT, OVERLAP, AMBIGUOUS)))
 LIMBS = tuple(frozenset(GROUPS[key]) for key in ('left_leg', 'right_leg', 'left_arm', 'right_arm'))
 HEAD, TORSO = frozenset(GROUPS['head']), frozenset(GROUPS['torso'])
@@ -26,6 +26,15 @@ KNOWN = frozenset((POINTS_FAILURE, SIZE_FAILURE, OVERLAP, AMBIGUOUS))
 # With Kim off, a required mask without usable pixels can also trip a
 # sharpness floor. This applies only to the explicit mask rejection.
 MASK_DEPENDENT = frozenset(('person_sharpness', 'person_focus_sharpness', 'person_motion_sharpness'))
+
+
+def recovery(failures, status):
+    if not isinstance(failures, list) or not all(isinstance(v, str) for v in failures) or KIM not in failures:
+        return 'not_recorded'
+    other = set(failures) - {KIM}
+    if not other:
+        return 'mask_only' if status == 'mask_unavailable' else 'measurement_only'
+    return 'pose_required' if other == {POINTS_FAILURE} else 'other_gates'
 
 
 def classify(rejected, failures, count, kim_status):
@@ -104,6 +113,16 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
         result['contact_review'] = quality['contact_review']
     if isinstance(status, str) and status != 'measured':
         result['kim_status'] = status
+        failures = quality.get('collection_failures')
+        result['recovery'] = recovery(failures, status)
+        if isinstance(failures, list):
+            result['blockers'] = list(dict.fromkeys(v for v in failures if isinstance(v,str)))
+        mask = quality.get('rf_quality') or {}
+        refinement = geometry.get('pose_refinement') if isinstance(geometry,dict) else None
+        for stage in (mask, refinement):
+            if isinstance(stage,dict) and stage.get('reason'):
+                result['mask_reason'] = stage['reason']
+                break
     return result
 
 
@@ -131,6 +150,11 @@ def _field(raw, evidence, field):
         return int(raw == field[4:])
     if field.startswith('diagnosis/'):
         return int(primary == field[10:])
+    if field in ('kim_only','kim_with_other_gates'):
+        failures, _, status = _unpack(evidence, 3)
+        kind = recovery(failures, status)
+        return int(kind in (('mask_only','measurement_only') if field == 'kim_only'
+                            else ('pose_required','other_gates')))
     if field in ('kim_missing_mask','kim_unavailable'):
         status = _unpack(evidence, 3)[2]
         return int(status == 'mask_unavailable' if field == 'kim_missing_mask' else
