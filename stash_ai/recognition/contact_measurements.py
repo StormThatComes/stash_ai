@@ -126,6 +126,9 @@ def describe(person, people, masks, quality, settings, linked, *, faces=()):
     close = bool(not complete and frame and (u-x)*(v-y) >= .5*frame[0]*frame[1])
     if close:
         signals.add('incomplete_close_view')
+    # Reuse the contact review floor. A box alone cannot prove a second owner.
+    unresolved = bool(own is not None and not peers['torsos'] and
+                      (quality.get('unverified_box_peak') or 0.) >= .25)
     corroboration = signals & {'foreign_torso','extra_head','multiple_face_regions','converging_tracks'}
     weak = signals - corroboration
     risk = ('corroborated' if (corroboration and weak) or len(corroboration)>1 else
@@ -142,9 +145,10 @@ def describe(person, people, masks, quality, settings, linked, *, faces=()):
         unverified_box_peak=quality.get('unverified_box_peak'),
         orientation=quality.get('orientation') or 'unknown',
         priority='first' if ('extra_leg_bands' in signals or len(signals)>=2) else
-                 'review' if signals else 'normal',
+                 'review' if signals or unresolved else 'normal',
+        unresolved_peer_overlap=unresolved,
         risk=risk, signals=sorted(signals), linked_face=bool(linked),
-        review_before_promotion=bool(corroboration or weak), role_changed=False,
+        review_before_promotion=bool(corroboration or weak or unresolved), role_changed=False,
         needs_independent_shot_or_face=risk=='corroborated',
         overlap=quality.get('overlap_basis'), uses_mask_for_overlap=bool(own is not None and uses(person,'overlap')),
         encoder=quality.get('embedding_foreground'), kim_region=record.get('region'),

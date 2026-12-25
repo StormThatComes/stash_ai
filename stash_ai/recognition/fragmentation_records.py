@@ -103,6 +103,7 @@ def quality_record(quality):
         result['contact_summary'] = dict(
             **{name:code(review.get(name)) for name in ('partner_data','separation','priority','risk','orientation')},
             **numbers(review,('mask_peak','box_peak','unverified_box_peak','peer_head_hits')),
+            unresolved_peer_overlap=review.get('unresolved_peer_overlap') is True,
             peer_only_joints=[j for j in (review.get('peer_only_joints') or ()) if type(j) is int and 0<=j<17][:17])
     if quality.get('kim_recovery') in ('mask_only','measurement_only','pose_required','other_gates'):
         result['kim_recovery'] = quality['kim_recovery']

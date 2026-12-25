@@ -105,3 +105,25 @@ def test_kim_retry_counts_collection_and_final_pairs_independently():
     assert result["outcomes"]["collected"]["gained"] == ["crop"]
     assert result["outcomes"]["pairs"]["gained"] == []
     assert "owner" not in result["subjects"][0]["a"]
+
+
+def test_unmeasured_partner_overlap_gets_review_priority_without_becoming_proof():
+    p = dict(
+        bounds=[0, 0, 20, 20],
+        keypoints=[[-1, -1]] * 17,
+        pose_refinement=dict(mask_valid=True),
+    )
+    peer = dict(p, bounds=[10, 1, 21, 19])
+    data = {id(p): (np.ones((20, 20), bool), 400), id(peer): None}
+    quality = body_overlap.measure(p, [p, peer], masks=data, audit=True)
+    report = contact_measurements.describe(p, [p, peer], data, quality, {}, False)
+    assert report["priority"] == "review" and report["unresolved_peer_overlap"]
+    assert report["risk"] == "unknown" and not report["signals"]
+    assert report["review_before_promotion"] and not report["role_changed"]
+    quality["unverified_box_peak"] = 0.24
+    assert (
+        contact_measurements.describe(p, [p, peer], data, quality, {}, False)[
+            "priority"
+        ]
+        == "normal"
+    )
