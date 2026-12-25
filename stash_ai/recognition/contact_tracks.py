@@ -26,6 +26,7 @@ class Assignment:
     refined: bool = False
     contact_retry: bool = False
     color_retry: bool = False
+    endpoint_retry: bool = False
 
     @property
     def ordered(self):
@@ -201,8 +202,10 @@ def assign(frames):
         result = _retry_contact(valid, result)
     from .contact_chroma import resolve
 
+    from .contact_endpoints import rescue
+
     it = iter(resolve(valid, result))
-    return [next(it) if f is not None else None for f in frames]
+    return rescue(frames, [next(it) if f is not None else None for f in frames])
 
 
 def _assign(valid, priors=None):
