@@ -33,6 +33,16 @@ pixel coordinates. To decode a mask, base64-decode, zlib-decompress, then use
 `numpy.unpackbits` with `count=width*height` and reshape to (height, width).
 The output includes sensitive silhouettes. It contains no encoder vectors.
 
+Prefer four or more distinct views from the same clip. The JSON `review`
+flags indicate short or incomplete context, low orientation margin (under
+0.05), single-model operation and conflicts with existing owners. These
+are warnings. A margin is a relative score.
+Add `--review-html review.html` to `contact-recover` for an offline comparison.
+The requested page embeds sensitive cue images and permits keep, swap and
+exclude decisions. Open it in a browser supporting DecompressionStream.
+The exported decisions file records pixel fingerprints and reviewer choices
+without changing the original results, the database or Stash.
+
 Append `--link-retained` to a VTT recovery command to cross-reference the
 current completed run. The same read-only comparison can run automatically
 after a successful normal run and model cleanup.

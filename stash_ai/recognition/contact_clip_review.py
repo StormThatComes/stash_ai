@@ -1,0 +1,122 @@
+"""Self-contained, explicitly requested review for sensitive local contact tracks."""
+
+import base64
+from io import BytesIO
+import json
+
+
+def warnings(result):
+    frames = result["frames"]
+    usable = [r for r in frames if r["status"] == "candidate"]
+    flags = []
+    if len(usable) < 4:
+        flags.append("short_context")
+    if len(usable) < len(frames):
+        flags.append("incomplete")
+    if any(r["margin"] < 0.05 for r in usable):
+        flags.append("small_margin")
+    if len(result["models"]) == 1:
+        flags.append("single_size")
+    if result.get("retained", {}).get("conflict"):
+        flags.append("owner_conflict")
+    return flags
+
+
+def capture(image):
+    with BytesIO() as raw:
+        image.save(raw, format="JPEG", quality=90)
+        return base64.b64encode(raw.getvalue()).decode("ascii")
+
+
+def render(result, images):
+    if len(result["frames"]) != len(images):
+        raise ValueError("contact review frame count mismatch")
+    data = json.dumps(
+        dict(result=result, images=images), allow_nan=False, ensure_ascii=True
+    )
+    return PAGE.replace("__CLIP__", data.replace("<", "\\u003c"))
+
+
+PAGE = """<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Contact track review</title>
+<style>
+*{box-sizing:border-box}body{max-width:1220px;margin:auto;padding:20px;background:#11171f;color:#e8f0f7;font:16px/1.45 system-ui}
+h1,h2,p{margin:0 0 .6rem}h2{font-size:1.04rem}header,article{padding:16px;border:1px solid #394955;border-radius:12px;background:#19232e}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:16px;margin-top:16px}
+aside{position:relative;background:#070a10}img,canvas{display:block;width:100%;height:auto}canvas{position:absolute;inset:0}
+button,select{font:inherit;padding:.45rem;color:inherit;background:#253643;border:1px solid #7493a6;border-radius:6px;cursor:pointer;margin:.35rem 0}
+#zero{color:#48ead0}#one{color:#ffc450}#flags{color:#ffc98a}.hide canvas{display:none}
+article p{font-size:.92rem;margin:.5rem 0;overflow-wrap:anywhere}button:disabled{opacity:.5}footer{margin-top:16px}
+</style>
+<header><h1>Contact track review</h1>
+<p>Check whether <strong id="zero">track 0</strong> and <strong id="one">track 1</strong> stay on the same subjects across the clip.
+Choose an action for each cue. The export contains local decisions and pixel fingerprints only.</p>
+<p id="flags"></p><label><input id="show" type="checkbox" checked> Masks</label></header>
+<main></main><footer><button id="save" disabled>Save reviewed decisions</button> <span id="count"></span></footer>
+<script id="data" type="application/json">__CLIP__</script>
+<script>
+const {result,images}=JSON.parse(document.getElementById('data').textContent);
+const flags=document.getElementById('flags'), save=document.getElementById('save');
+const notes={short_context:'Fewer than four usable cues. Add more views when possible.',
+incomplete:'At least one cue lacks a usable pair.',small_margin:'Small orientation margin. Check for swaps.',
+single_size:'Only one segmentation model was used.',owner_conflict:'Accepted owners conflict. Inspect before using these results.'};
+flags.textContent=result.review.map(k=>notes[k]).join(' ');
+const decisions=[],palette=[[72,234,208],[255,196,80]];
+document.getElementById('show').onchange=e=>document.body.classList.toggle('hide',!e.target.checked);
+function update(){
+  const n=decisions.filter(x=>x.action).length;
+  save.disabled=n!==result.frames.length;
+  document.getElementById('count').textContent=n+' / '+result.frames.length+' reviewed';
+}
+function element(parent,type,txt){
+  const node=document.createElement(type);
+  if(txt!==undefined) node.textContent=txt;
+  parent.append(node);return node;
+}
+async function unpack(region){
+  const data=Uint8Array.from(atob(region.mask),c=>c.charCodeAt(0));
+  const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function show(frame,k){
+  const card=element(document.querySelector('main'),'article');
+  element(card,'h2','Cue '+frame.cue+' · '+frame.status);
+  const stack=element(card,'aside'),img=element(stack,'img'),canvas=element(stack,'canvas');
+  img.alt='Original cue '+frame.cue;img.src='data:image/jpeg;base64,'+images[k];
+  const [w,h]=frame.size;canvas.width=w;canvas.height=h;
+  const details=frame.regions.map(r=>r.retained?.observation||r.retained?.result||'').filter(Boolean);
+  if(frame.margin!==undefined) element(card,'p','Margin '+frame.margin.toFixed(3)+' · pair rank '+frame.rank+(frame.reconsidered?' · reconsidered':''));
+  if(details.length) element(card,'p',details.join(' / '));
+  const pick=element(card,'select');
+  pick.setAttribute('aria-label','Review cue '+frame.cue);
+  const entry={cue:frame.cue,pixels:frame.pixels,action:''};decisions.push(entry);
+  const options=frame.status==='candidate'?['','keep','swap','exclude']:['','exclude'];
+  for(const s of options)pick.add(new Option(s||'Choose action',s));
+  pick.disabled=true;
+  const masks=await Promise.all(frame.regions.map(unpack));
+  function draw(){
+    const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(w,h);
+    if(entry.action!=='exclude') masks.forEach((bits,j)=>{
+      const color=palette[entry.action==='swap'?1-j:j];
+      for(let i=0;i<w*h;i++)if(bits[i>>3]&(128>>(i&7))){
+        const a=i*4;
+        if(pixels.data[a+3]){pixels.data.set([255,255,255,146],a);continue}
+        pixels.data[a]=color[0];pixels.data[a+1]=color[1];pixels.data[a+2]=color[2];pixels.data[a+3]=104;
+      }
+    });
+    ctx.putImageData(pixels,0,0);
+  }
+  pick.onchange=()=>{entry.action=pick.value;draw();update()};
+  draw();pick.disabled=false;
+}
+result.frames.forEach((f,i)=>show(f,i).catch(()=>flags.textContent='Cannot read masks. Open in a browser with DecompressionStream support.'));
+update();
+save.onclick=()=>{
+  const a=document.createElement('a');
+  a.download='contact-decisions.json';
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({format:'contact-decisions-v1',scene:result.scene,decisions},null,2)],{type:'application/json'}));
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+</script></html>"""

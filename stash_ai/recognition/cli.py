@@ -201,6 +201,7 @@ def parser(*, parser_class=RecognitionParser):
     contact.add_argument('--device', choices=('cuda', 'cpu', 'auto'))
     contact.add_argument('--faces-db', type=Path, help='Override the SQLite path for --link-retained.')
     contact.add_argument('--link-retained', action='store_true', help='Compare tracks with a compatible completed VTT run, read-only.')
+    contact.add_argument('--review-html', type=Path, help='Also create a private offline review with original images and switchable masks.')
     contact.add_argument('--single-model', action='store_true', help='Skip the second RF-DETR size.')
     contact.add_argument('--output', type=Path, required=True, help='New private JSON file with clip-local tracks and masks.')
     capacity=commands.add_parser('estimate-capacity',allow_abbrev=False,

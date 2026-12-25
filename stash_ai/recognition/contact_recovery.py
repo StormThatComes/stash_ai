@@ -103,13 +103,17 @@ def pixel_key(image):
     return h.hexdigest()
 
 
-def recover(images, engine):
+def recover(images, engine, *, previews=None):
     rows = []
     frames = []
     seen = set()
     for index, seconds, image in images:
         if len(rows) >= 12:
             raise ValueError("too many contact frames")
+        if previews is not None:
+            from .contact_clip_review import capture
+
+            previews.append(capture(image))
         digest = pixel_key(image)
         row = dict(
             cue=index, seconds=seconds, size=image.size, pixels=digest, regions=[]
@@ -155,10 +159,20 @@ def execute(args, config, services=None):
         raise ValueError("invalid VTT index")
     if args.output.exists():
         raise FileExistsError(args.output)
+    review = getattr(args, "review_html", None)
+    if review is not None and (
+        review.exists()
+        or review.resolve() == args.output.resolve()
+        or not review.parent.is_dir()
+    ):
+        raise ValueError(
+            "--review-html requires a separate new file under an existing directory"
+        )
+    previews = [] if review is not None else None
     engine = Engine(config, single=args.single_model)
     provenance = {}
     with closing(_images(args, config, services, provenance)) as source:
-        rows = recover(source, engine)
+        rows = recover(source, engine, previews=previews)
     models = ["rfdetr_seg_large"]
     if not args.single_model:
         models.append("rfdetr_seg_2xlarge")
@@ -173,9 +187,18 @@ def execute(args, config, services=None):
         from .contact_retained import link
 
         result["retained"] = link(config, args.scene_id, provenance["input_sha"], rows)
+    from .contact_clip_review import warnings, render
+
+    result["review"] = warnings(result)
     content = json.dumps(result, allow_nan=False, ensure_ascii=True, indent=2)
     with args.output.open("x", encoding="utf-8") as file:
         file.write(content + "\n")
+    if review is not None:
+        html = render(result, previews)
+        with review.open("x", encoding="utf-8") as file:
+            file.write(html)
+    if result["review"]:
+        print("Review suggested for " + ", ".join(result["review"]))
     candidates = sum(r["status"] == "candidate" for r in rows)
     print(
         f"Contact recovery proposed two tracks in {candidates}/{len(rows)} frames. Review {args.output}"
