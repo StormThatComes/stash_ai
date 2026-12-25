@@ -3,7 +3,9 @@ from collections import defaultdict
 from contextlib import nullcontext
 from itertools import combinations
 import json
-from math import prod
+
+
+MAX_PARTICIPANTS = 6
 
 
 def rival_cause(proof):
@@ -34,7 +36,7 @@ def assignments(members, decisions, rankings, settings, reflection):
     from .body_identity import quality
     from .contact_anchors import _distinct
     from .joint_claims import partial
-    if not 2 <= len(members) <= 4:
+    if not 2 <= len(members) <= MAX_PARTICIPANTS:
         return {}, 'crowd_limit'
     active, obstacles, locked = [], [], set()
     for r in members:
@@ -66,10 +68,11 @@ def assignments(members, decisions, rankings, settings, reflection):
                       if valid and owner not in locked and mean >= settings['match_threshold']
                       and low >= settings['cohesion_threshold']]
         domains.append(candidates)
-    if prod(len(v)+1 for v in domains) > 4096:
-        return {}, 'combination_limit'
+    trace = {}
     chosen = partial(domains, lambda i,a,j,b: a[0] is None or a[0]!=b[0],
-                     settings['match_threshold'], margin)
+                     settings['match_threshold'], margin, diagnostics=trace)
+    if trace['status']=='budget_exhausted':
+        return {}, 'combination_limit'
     winners = {active[i]['id']:option for i,option in chosen}
     # A rejected winner can no longer explain away a rival of another row.
     while winners:
@@ -127,7 +130,7 @@ def review(rows, decisions, rankings, settings, frozen, *, reflection, limit):
             if cause == 'support' and d.get('rival') in frozen.modes and d.get('query_owner') in frozen.modes:
                 info['outside'] = verify(r,d['query_owner'])
     for members in cues.values():
-        if not 2 <= len(members) <= 4:
+        if not 2 <= len(members) <= MAX_PARTICIPANTS:
             continue
         targets = [r for r in members if decisions[r['id']].get('reason') in (
             'body_copresence_conflict','ambiguous_or_insufficient_face_body_bank','body_group_ambiguous')]
