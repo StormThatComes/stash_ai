@@ -212,7 +212,17 @@ def recover_local(workflow, image, bounds, original):
             continue
         owner['rf_contact_check'] = report
         from . import detection_phases as phases
+        from .contact_measurements import fingerprint, timed_trial
+        from .profiling import pipeline_timing, pipeline_count
+        attempted = set()
         for slot, pair in enumerate(shortlist):
+            if len(shortlist) > 1:
+                key = fingerprint(pair)
+                if key in attempted:
+                    report['duplicate_inputs'] = report.get('duplicate_inputs',0)+1
+                    pipeline_count('rf_contact_duplicate_trial')
+                    continue
+                attempted.add(key)
             if allowance.remaining < 2:
                 report['result'] = 'budget'
                 return original
@@ -226,12 +236,15 @@ def recover_local(workflow, image, bounds, original):
             held = 2 if slot == 0 and len(shortlist) > 1 and allowance.remaining >= 4 else 0
             allowance.remaining -= held
             try:
-                revised = _attempt(workflow, image, pair, boxes, allowance)
+                with timed_trial(replaced,pair.angle), pipeline_timing('rf_contact_pose_trial'):
+                    revised = _attempt(workflow, image, pair, boxes, allowance)
             finally:
                 allowance.remaining += held
             report['remaining'] = allowance.remaining
             report['result'] = _verify(workflow, original, revised, replaced, report)
-            report.setdefault('attempts', []).append(dict(angle=pair.angle, result=report['result']))
+            report.setdefault('attempts', []).append(dict(angle=pair.angle, result=report['result'],
+                owners=list(replaced), previous=[bool(original[3][i].get('mask_valid')) for i in replaced],
+                proposed=[bool(r.get('mask_valid')) for r in revised[3]] if revised is not None else None))
             if report['result'] == 'recovered':
                 return _merge(workflow, original, revised, retained, pair, report)
         return original

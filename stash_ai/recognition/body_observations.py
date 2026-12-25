@@ -96,6 +96,21 @@ def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, lega
 
 
 def compatible_contracts(config):
+    # Old observations may veto a new match but must not be used as if their
+    # retry policy or the paired encoder input were collected today.
+    from .person_signal import contact_revision, contact_collection
+    current = _compatible_contracts(config)
+    if not contact_revision.get() or not contact_collection(config.data['sapiensid']):
+        return current
+    token = contact_revision.set(False)
+    try:
+        prior = _compatible_contracts(config)
+    finally:
+        contact_revision.reset(token)
+    return list(dict.fromkeys([*current, *prior]))
+
+
+def _compatible_contracts(config):
     from .person_association import VERSION, previous_version
     from .rf_workflow import isolated_mask_policy
     # Contact, foreground auditing and RF retries can be rolled out separately.

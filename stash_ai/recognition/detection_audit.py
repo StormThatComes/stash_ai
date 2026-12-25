@@ -42,7 +42,9 @@ def render_frame(image, detector, scene_id, index, cue, *, mask_options=None, qu
     mask_options = mask_options or MaskOptions()
     with landmark_repair_audit.capture() as landmark_reports, dedup_audit.capture(image) as dedup_reports, capture_masks(
             image, enabled=mask_options.view != 'off') as masks, detector.prepared_frame(image):
-        faces = detector.detect(image, force_pose=True)
+        from .contact_measurements import capture
+        with capture() as trials:
+            faces = detector.detect(image, force_pose=True)
         from .detection_phases import finish
         finish(image)
         people = detector.frame_people
@@ -57,6 +59,8 @@ def render_frame(image, detector, scene_id, index, cue, *, mask_options=None, qu
         record = dict(shot=getattr(image,'_recognition_cue_signature',(None,None))[1], previous_cue_available=bool(getattr(image,'_previous_cue_available',False)),cue_index=index, start_seconds=float(cue.start), end_seconds=float(cue.end),
                       source_rect=list(cue.rect), source_dimensions=list(image.size),
                       output_dimensions=list(output_size), file=name, faces=[], people=[])
+        if trials:
+            record['contact_trials'] = dict(attempts=trials, seconds=sum(t['seconds'] for t in trials))
         if quality_settings is not None:
             from .tune_sharpness import preview
             if measurements := preview(image, faces, people, quality_settings):

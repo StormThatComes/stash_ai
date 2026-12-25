@@ -39,7 +39,9 @@ def prepare(mode, model, image, value, person, people, masks, metadata, resize, 
     q = metadata['quality']
     if mode=='off' or value is None:
         return
-    extra = mode=='audit' and (metadata.get('_separated_probe') or q.get('query_only') or q.get('contact_face_evidence')
+    separated = (person.get('pose_refinement', {}).get('separated') and len(people)>1
+                 and masks.get(id(person)) is not None and not q.get('query_only'))
+    extra = mode=='audit' and (separated or metadata.get('_separated_probe') or q.get('query_only') or q.get('contact_face_evidence')
             or not any(min(p) >= 0 for p in value[1][:3]))
     if (not extra and (q.get('query_only') or
             not (max(q.get('box_overlap',0),q.get('overlap',0))>=.25
@@ -54,6 +56,9 @@ def prepare(mode, model, image, value, person, people, masks, metadata, resize, 
         mask = None  # The retained input already supplies the masked side.
     elif mask is None:
         return
+    if mode == 'audit':
+        q['foreground_probe'].update(source=q.get('embedding_foreground'),
+            alternate='full' if mask is None else 'unshared_interior', separated=bool(separated))
     # Keep ordinary inputs in the original batches, including in audit mode.
     with pipeline_timing('body_foreground_probe'), encoder_crop(image,bounds,mask) as crop:
         prepared = prepare_person_input(crop,points,resize)
