@@ -145,6 +145,42 @@ def _solve(frames):
     return best[1:]
 
 
+def _boundary(region):
+    # A two-cell inset tolerates slight padding in the proposal decoder.
+    g = region.grid
+    perimeter = g[2].sum() + g[-3].sum() + g[:, 2].sum() + g[:, -3].sum()
+    return float(perimeter) / np.sqrt(float(g.sum()))
+
+
+def _refine(frame, current, sign, peer):
+    """Compare alternatives without letting replacements vote for each other."""
+    if len(frame.pairs) < 2:
+        return current, sign
+    costs = {}
+
+    def penalty(pair):
+        a, b = pair.regions
+        for r in (a, b):
+            if r.key not in costs:
+                costs[r.key] = _boundary(r)
+        # Border truncation often indicates a referee or another bystander.
+        # Overlap and confidence imbalance are additional leakage risks.
+        return (
+            0.6 * (costs[a.key] + costs[b.key])
+            + 2 * pair.overlap
+            + abs(a.score - b.score)
+        )
+
+    appearance = frame.differences @ peer
+    utility = np.array(
+        [np.log(p.score) - penalty(p) for p in frame.pairs]
+    ) + 2 * np.abs(appearance)
+    best = int(utility.argmax())
+    if utility[best] - utility[current] <= 0.5 or abs(appearance[best]) <= 1e-6:
+        return current, sign
+    return best, np.sign(appearance[best])
+
+
 def assign(frames):
     """Return one mutually exclusive pair per usable cue or an explicit gap."""
     if not 1 <= len(frames) <= 12:
@@ -158,10 +194,20 @@ def assign(frames):
     indices, signs, peers, margin = _solve(valid)
     result = []
     for f, k, sign, peer in zip(valid, indices, signs, peers):
+        original = k
+        if margin > 1e-6 and len(valid) >= 3:
+            k, sign = _refine(f, k, sign, peer)
         score = float(sign * (f.differences[k] @ peer))
         state = "candidate" if min(margin, score) > 1e-6 else "ambiguous"
         result.append(
-            Assignment(f.pairs[k], bool(sign < 0), k + 1, min(margin, score), state)
+            Assignment(
+                f.pairs[k],
+                bool(sign < 0),
+                k + 1,
+                min(margin, score),
+                state,
+                k != original,
+            )
         )
     it = iter(result)
     return [next(it) if f is not None else None for f in frames]
