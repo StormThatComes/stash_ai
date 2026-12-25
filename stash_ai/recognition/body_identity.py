@@ -599,7 +599,10 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     # Only a join by mean can hide a weaker edge, even after pruning/splits.
     mean_only = set()
     from .body_seed_modes import paired_order
-    if settings.get('body_first_matching'):
+    if settings.get('body_first_matching') and settings.get('_audit_evidence_order'):
+        from .body_evidence_order import order
+        remaining=order(remaining,settings,scores,guard,decisions)
+    elif settings.get('body_first_matching'):
         remaining=paired_order(remaining,settings,scores,guard)
     for row in remaining:
         if not anchor(row,settings):weak.append(row);continue
