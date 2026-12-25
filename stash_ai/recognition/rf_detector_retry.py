@@ -29,9 +29,9 @@ def candidates(pose, size, boxes, scores, selected, bounds):
             options.append((box, float(scores[i])))
     if local:
         # Keep a bounded list of crop hints. They never become detector outputs.
-        weak = [(box, score) for box, score in options[1:]
-                if max(iou(box, primary) for primary in bounds) < .8]
-        return weak[:8] or None
+        from .rf_retry_review import shortlist
+        weak = options[1:]
+        return [weak[i] for i in shortlist(size, bounds, weak)] or None
     # Keep an existing high-confidence box. With no primary, try the
     # strongest overlapping pair. Never promote isolated weak detections.
     for i, first in enumerate(options):
@@ -81,7 +81,20 @@ def retry(workflow, image, bounds, original):
         return original
     row = trial(workflow, image, list(boxes), allowance)
     report = dict(boxes=list(boxes), scores=list(scores), result='unconfirmed')
-    if not confirmed(row, workflow.settings):
+    accepted = confirmed(row, workflow.settings)
+    if accepted and original[3]:
+        from .rf_contact_rank import preserves
+        from .prompt_recovery import eligible
+        for key, candidate in (('before', original), ('after', row)):
+            valid = eligible(*candidate[:3], [r['bounds'] for r in candidate[3]], workflow.settings)[0]
+            report[key] = [int(points.sum()) for points in valid]
+        if not preserves(original, row, [0], workflow.settings):
+            accepted = False
+            report['result'] = 'owner_support_lost'
+        elif report['before'][0] - report['after'][0] >= 3:
+            accepted = False
+            report['result'] = 'primary_joints_lost'
+    if not accepted:
         if original[3]:
             original[3][0]['rf_detector_retry'] = report
             original[3][0]['retry_budget'] = dict(remaining=allowance.remaining,

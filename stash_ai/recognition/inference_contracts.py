@@ -27,7 +27,7 @@ def detector(config):
     floor = threshold(p)
     return ['person-detector-contact-reserve-v3' if reserve else 'person-detector-v1',contract(model) if model!='yolo' else [p['sha256'] or POSE_SHA256,POSE_INFERENCE],
             dict({k:p[k] for k in ('score_threshold','nms_threshold','max_people_per_frame')},
-                 **({'rf_detector_retry_score': floor} if floor else {}),
+                 **({'rf_detector_retry_score': floor, 'rf_owner_guard': 2} if floor else {}),
                  **({'contact_retry': True} if floor and p['refinement'].get('rf_contact_recovery') else {}),
                  **({'contact_max_iou':p['deduplication']['contact_max_iou']} if reserve else {})),
             p['backend']=='yolo',config.data['models']['device'],config.data['execution']['rfdetr_precision']]
