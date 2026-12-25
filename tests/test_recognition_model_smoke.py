@@ -73,7 +73,7 @@ def test_faceocc_checkpoint_detects_lower_face_covering_on_public_domain_portrai
     from contextlib import ExitStack
     import hashlib
     from io import BytesIO
-    import requests
+    from tests.helpers.smoke_portrait import portrait_bytes
     from PIL import Image, ImageDraw
     from stash_ai.recognition.config import load
     from stash_ai.recognition.models import checked_detection, ensure_assets
@@ -81,12 +81,7 @@ def test_faceocc_checkpoint_detects_lower_face_covering_on_public_domain_portrai
     from stash_ai.recognition.face_contour import resolve
     from dataclasses import replace
     from tests.test_recognition_visibility_rotation import quarter_turn
-    # Grace Hopper, US Navy/public domain; immutable content checked independently
-    # of the matplotlib tag. Download only in the explicit model smoke jobs.
-    url = 'https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.1/lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg'
-    with requests.get(url, timeout=30) as response:
-        response.raise_for_status()
-        data = response.content
+    data = portrait_bytes()
     assert hashlib.sha256(data).hexdigest() == 'a8ca6d734765703b09728ab47fe59f473d93ae3967fc24c7c0288c3c7adb7130'
     config = load(root=tmp_path, device='cpu')
     config = replace(config, data=dict(config.data, detection=dict(config.data['detection'], visibility_region=region_mode)))
@@ -139,13 +134,12 @@ def test_faceocc_checkpoint_detects_lower_face_covering_on_public_domain_portrai
 def test_pinned_expression_task_associates_mesh_and_scores_public_domain_portrait(tmp_path):
     import hashlib
     from io import BytesIO
-    import requests
+    from tests.helpers.smoke_portrait import portrait_bytes
     from PIL import Image
     from stash_ai.recognition.config import load
     from stash_ai.recognition.expression import FaceExpression, cached
     from stash_ai.recognition.models import checked_detection, ensure_assets
-    with requests.get('https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.1/lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg', timeout=30) as response:
-        response.raise_for_status(); data = response.content
+    data = portrait_bytes()
     assert hashlib.sha256(data).hexdigest() == 'a8ca6d734765703b09728ab47fe59f473d93ae3967fc24c7c0288c3c7adb7130'
     path = tmp_path / 'expression.yml'
     path.write_text('version: 1\nmodels: {device: cpu}\nportraits: {weights: {closed_mouth: 2}}\n')
@@ -196,14 +190,13 @@ def test_pinned_scrfd_onnx_kps_cpu_smoke(tmp_path, detector_key):
 def test_pinned_retinaface_landmarks_on_public_domain_portrait(tmp_path):
     import hashlib
     from io import BytesIO
-    import requests
+    from tests.helpers.smoke_portrait import portrait_bytes
     import numpy as np
     from PIL import Image
     from stash_ai.recognition.config import load
     from stash_ai.recognition.models import ensure_assets, YuNetDetector
     from stash_ai.recognition.quality import alignment_measurements
-    with requests.get('https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.1/lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg', timeout=30) as response:
-        response.raise_for_status();data=response.content
+    data = portrait_bytes()
     assert hashlib.sha256(data).hexdigest()=='a8ca6d734765703b09728ab47fe59f473d93ae3967fc24c7c0288c3c7adb7130'
     path=tmp_path/'retinaface.yml'
     path.write_text('version: 2\nface: {detector: {backend: retinaface_r50, score_threshold: 0.55}}\nexecution: {gpu: {device: cpu}}\n')
@@ -241,15 +234,14 @@ def test_pinned_retinaface_landmarks_on_public_domain_portrait(tmp_path):
 def test_pinned_facebox_landmarks_preserve_box_on_public_domain_portrait(tmp_path, key):
     import hashlib
     from io import BytesIO
-    import requests
+    from tests.helpers.smoke_portrait import portrait_bytes
     import numpy as np
     from PIL import Image
     from stash_ai.recognition.config import load
     from stash_ai.recognition.models import ensure_assets, YuNetDetector
     from stash_ai.recognition.quality import alignment_measurements
     from stash_ai.recognition.landmark_repair_audit import capture
-    with requests.get('https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.1/lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg', timeout=30) as response:
-        response.raise_for_status(); data = response.content
+    data = portrait_bytes()
     assert hashlib.sha256(data).hexdigest() == 'a8ca6d734765703b09728ab47fe59f473d93ae3967fc24c7c0288c3c7adb7130'
     path = tmp_path/'facebox.yml'
     path.write_text(f'version: 2\nface: {{detector: {{backend: {key}, score_threshold: 0.55, landmarks_from_facebox: true}}}}\nexecution: {{gpu: {{device: cpu}}}}\n')

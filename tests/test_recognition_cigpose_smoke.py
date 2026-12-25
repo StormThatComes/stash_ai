@@ -12,7 +12,7 @@ import pytest
 
 @pytest.mark.skipif(os.getenv('STASH_AI_CIGPOSE_SMOKE') != '1', reason='explicit 385 MB CIGPose-L smoke')
 def test_pretrained_cigpose_l_against_upstream(tmp_path):
-    import requests
+    from tests.helpers.smoke_portrait import portrait_bytes
     import yaml
     from stash_ai.recognition import cigpose_pose, cigpose_registry as registry, config
     from stash_ai.recognition.pose_crop_policy import wider_context
@@ -21,11 +21,7 @@ def test_pretrained_cigpose_l_against_upstream(tmp_path):
     source = reference['provenance']
     assert source['checkpoint_sha256'] == registry.SHA256
     assert source['source_revision'] == registry.SOURCE_REVISION
-    url = ('https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.1/'
-           'lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg')
-    with requests.get(url, timeout=30) as response:
-        response.raise_for_status()
-        raw = response.content
+    raw = portrait_bytes()
     assert hashlib.sha256(raw).hexdigest() == source['image_sha256']
     path = tmp_path / 'recognition.yml'
     folder = os.getenv('STASH_AI_CIGPOSE_DIRECTORY', '')

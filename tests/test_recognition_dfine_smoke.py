@@ -10,7 +10,7 @@ def test_pretrained_dfine_people_and_batched_coordinates(tmp_path, request, dete
     import hashlib
     from io import BytesIO
     import numpy as np
-    import requests
+    from tests.helpers.smoke_portrait import portrait_bytes
     import torch
     import yaml
     from PIL import Image
@@ -21,11 +21,7 @@ def test_pretrained_dfine_people_and_batched_coordinates(tmp_path, request, dete
     previous = torch.get_num_threads()
     request.addfinalizer(lambda: torch.set_num_threads(previous))
     torch.set_num_threads(2)
-    url = ('https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.1/'
-           'lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg')
-    with requests.get(url, timeout=30) as response:
-        response.raise_for_status()
-        raw = response.content
+    raw = portrait_bytes()
     assert hashlib.sha256(raw).hexdigest() == 'a8ca6d734765703b09728ab47fe59f473d93ae3967fc24c7c0288c3c7adb7130'
     models = dict(device='cpu', directory=os.getenv('STASH_AI_DFINE_MODEL_DIRECTORY', str(tmp_path/'models')))
     path = tmp_path / 'recognition.yml'

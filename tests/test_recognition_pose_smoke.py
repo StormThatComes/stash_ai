@@ -9,7 +9,7 @@ def test_default_yolo26m_associates_face_and_exports_exact_person_input(tmp_path
     import hashlib
     from io import BytesIO
     import numpy as np
-    import requests
+    from tests.helpers.smoke_portrait import portrait_bytes
     from PIL import Image
     from stash_ai.recognition.config import load
     from stash_ai.recognition.models import checked_detection
@@ -18,9 +18,7 @@ def test_default_yolo26m_associates_face_and_exports_exact_person_input(tmp_path
     from stash_ai.recognition.sapiensid_registry import POSE_NAME, POSE_BYTES, POSE_SHA256
 
     # Grace Hopper, US Navy/public domain; the same pinned portrait as face smoke tests.
-    url='https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.1/lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg'
-    with requests.get(url,timeout=30) as response:
-        response.raise_for_status();data=response.content
+    data = portrait_bytes()
     assert hashlib.sha256(data).hexdigest()=='a8ca6d734765703b09728ab47fe59f473d93ae3967fc24c7c0288c3c7adb7130'
     path=tmp_path/'recognition.yml'
     path.write_text('version: 1\nmodels: {device: cpu}\nsapiensid: {enabled: true}\n')
