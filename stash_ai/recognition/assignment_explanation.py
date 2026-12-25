@@ -4,6 +4,7 @@ from .decision_evidence import REASONS
 from .inspection_bank_checks import bank_checks
 
 BODY_REASONS = {
+    'contact_birth_pending': 'Waiting for independent evidence outside contact before establishing this body group.',
     'body_owner_unconfirmed': 'This uncertain crop or weak unopposed match lacks two independent measured endpoints.',
     'unconfirmed_contact_face': 'The overlapping body/face link lacks independent ownership confirmation or has conflicting evidence.',
     'measured_face_association': 'This body was associated with an assigned face in the same cue.',
@@ -45,7 +46,7 @@ MEASUREMENTS = ('score', 'face_score', 'similarity', 'match_score', 'mean_score'
                 'track_floor', 'threshold', 'match_threshold', 'cohesion_threshold', 'ambiguity_margin',
                 'required_margin', 'independent_support', 'anchor_support', 'rival_score', 'runner', 'rival',
                 'signal', 'rival_scope', 'rival_cluster', 'perspective', 'required_support', 'reference_count', 'certified_floor', 'face_threshold')
-BODY_MEASUREMENTS = (*MEASUREMENTS, 'attachment_blocker', 'candidate_owner', 'view_score', 'view_runner', 'view_rival', 'edge_margin')
+BODY_MEASUREMENTS = (*MEASUREMENTS, 'clean_support', 'required_clean_support', 'missing_clean_support', 'attachment_blocker', 'candidate_owner', 'view_score', 'view_runner', 'view_rival', 'edge_margin')
 
 
 def references(proof, kind, linked_face=None):
@@ -58,6 +59,9 @@ def references(proof, kind, linked_face=None):
             seen.add((address, label, source_kind))
 
     add(linked_face, 'Linked face', 'face')
+    if kind == 'body' and proof.get('reason') == 'contact_birth_pending':
+        for address in (proof.get('contact_birth') or {}).get('clean_witness_ids', ()):
+            add(address, 'Independent clean cue')
     add(proof.get('root'), 'Track root')
     add(proof.get('medoid'), 'View medoid')
     for key in ('witness_ids', 'support_ids', 'support_examples', 'source_reference_ids',
@@ -195,7 +199,21 @@ def terminal_body_evidence(proof, linked_face=None):
             del metrics[field]
     if 'margin_rival' in proof and proof['margin_rival'] is None:
         metrics.pop('edge_margin', None)
+    if proof.get('reason') == 'contact_birth_pending':
+        metrics.update(clean_counts(proof.get('contact_birth')))
     return metrics, references(proof, 'body', linked_face)
+
+
+def clean_counts(record):
+    """Derive counts for earlier proofs. Never read a new threshold for old decisions."""
+    if not isinstance(record,dict):
+        return {}
+    ids, required = record.get('clean_witness_ids'), record.get('required_clean_support')
+    if not isinstance(ids,list) or type(required) is not int or required < 0:
+        return {}
+    total = len({v for v in ids if isinstance(v,str) and v})
+    return dict(clean_support=total, required_clean_support=required,
+                missing_clean_support=max(0,required-total))
 
 
 def body(proof, *, linked_face, role, status, policy, current, merges, target):

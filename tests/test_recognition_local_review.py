@@ -94,3 +94,24 @@ def test_unknown_provisional_reason_is_visible_and_filterable(tmp_path):
     rows,more=ScopeUnassignedReader(config).page(state='provisional',reason='unknown_reason')
     assert not more and len(rows)==1
     assert UnassignedInspector.row_values(None,rows[0])[4]=='unknown_reason'
+
+
+def test_pending_contact_group_links_only_current_cues_and_uses_retained_requirement(tmp_path):
+    from stash_ai.recognition.local_group_review import review_rows
+    from stash_ai.recognition.assignment_explanation import terminal_body_evidence
+    config,_=scene_fixture(tmp_path)
+    proof=dict(reason='contact_birth_pending',anonymous_fragment='pending-A',independent_support=2,
+               required_support=2,contact_birth=dict(required_clean_support=3,clean_witness_ids=['a','a','b']))
+    with FaceDatabase(config.database) as state, state.connection as db:
+        db.execute("UPDATE body_members SET proof=? WHERE status='provisional'",(json.dumps(proof),))
+    original=config.database.read_bytes()
+    rows=review_rows(Catalogue(config))
+    group,=[r for r in rows if r['state']=='provisional']
+    assert group['person']=='pending-A' and group['independent']=='2/2'
+    assert group['clean']==2 and group['missing']==1
+    assert [v[1] for v in group['cues']]==['provisional-body']
+    assert any(r['state']=='accepted' for r in rows)
+    metrics,refs=terminal_body_evidence(proof)
+    assert metrics['missing_clean_support']==1 and metrics['required_clean_support']==3
+    assert [r['observation'] for r in refs]==['a','b']
+    assert config.database.read_bytes()==original
