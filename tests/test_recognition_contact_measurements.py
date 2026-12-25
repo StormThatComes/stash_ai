@@ -66,3 +66,24 @@ def test_silhouette_alarm_alone_never_changes_admission(monkeypatch):
                         {},{'foreground_probe':'audit'},False)
     assert info['priority']=='first' and info['role_changed'] is False
     assert priority(dict(contact_signals=info['signals'])) > priority(dict(contact_signals=['unsupported_area']))
+
+
+def test_contact_collection_version_keeps_prior_vetoes_and_unaffected_keys():
+    from stash_ai.recognition import body_observations as bodies
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.person_signal import contact_revision
+    cfg=SimpleNamespace(data=defaults())
+    body=cfg.data['sapiensid']
+    body['collection']['enabled']=True
+    before=bodies.contract(cfg)
+    token=contact_revision.set(False)
+    try:
+        assert bodies.contract(cfg)==before
+        body['collection']['foreground_probe']='audit'
+        prior=bodies.contract(cfg)
+    finally:
+        contact_revision.reset(token)
+    live=bodies.contract(cfg)
+    keys=bodies.compatible_contracts(cfg)
+    assert live==keys[0] and prior!=live and prior in keys[1:]
+    assert bodies.contract(cfg)==live

@@ -2,11 +2,23 @@
 
 This module must remain usable without torch, CUDA or model assets.
 """
+from contextvars import ContextVar
 from . import kim_policy
 from .config import digest
 from .pose_crop_policy import TOP_DOWN
 from .sapiensid_registry import (POSE_NAME, POSE_SHA256, LEGACY_POSE_SHA256, POSE_INFERENCE,
                                 MODEL_YAML_SHA256, MODELS, WB4M_SHA256, UPSTREAM_COMMIT)
+
+contact_revision = ContextVar('retained_contact_revision', default=True)
+
+
+def contact_collection(body):
+    mask = body['pose'].get('refinement', {})
+    return (body['collection'].get('foreground_probe') == 'audit' or
+            bool(mask.get('enabled') and mask.get('rf_mask_first') and
+                 any(mask.get(k) for k in ('rf_contact_rank','rf_contact_roi_retry','rf_local_retry',
+                                           'rf_single_box_risk','rf_separated_probe'))))
+
 
 DIMENSIONS = 4096
 CONTRACT = 'sapiensid-person-v4'
@@ -367,6 +379,8 @@ def contract(config,*,legacy_boundaries=False,legacy_association=False,legacy_ma
                     masks = (evidence.get('pose_mask',{}),evidence.get('pose_refiner',{}).get('refinement',{}))
                     if any(mask.get('enabled') and mask.get('pose_second_pass') for mask in masks):
                         evidence['masked_second_pass'] = 'isolated-complete-skeleton-v1'
+    if contact_revision.get() and contact_collection(s):
+        evidence['contact_collection'] = 'protected-owner-retries-v1'
     if previous_probe and 'foreground_probe' in evidence:
         evidence['foreground_probe'] = ('owner-challenge-v2' if previous_probe == 'v2' else 'unshared-interior-v1', probe)
     return digest(evidence)
