@@ -50,3 +50,15 @@ def test_batch_probe_does_not_read_cache():
             return [[0.,1.] if len(b)>1 else [1.,0.] for v in b]
     reports=SapiensIDV1Encoder.audit_batch(Fake(),[0,1,2],gallery=[[1.,0.]],threshold=.5)
     assert len(reports)==6 and reports[-1]['threshold_crossings']==3
+
+
+def test_unresolved_component_does_not_consume_a_disjoint_certain_claim():
+    dense = [[('a',.9,.2),('b',.8,.2),('c',.7,.1)] for _ in range(7)]
+    domains = dense + [[('other',.9,.1)]]
+    def compatible(i,a,j,b):
+        if j==7:
+            return True
+        return a[0]==b[0]
+    trace = {}
+    assert partial(domains,compatible,.4,.03,diagnostics=trace)==[(7,domains[-1][0])]
+    assert trace['status']=='partial_budget' and trace['exhausted_components']==1

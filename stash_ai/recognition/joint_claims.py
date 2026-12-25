@@ -1,8 +1,8 @@
 """Small frozen strict assignment problems, with explicit alternative identities.
 
 No greedy winner: only a complete solution separated from every other feasible
-solution by the ambiguity margin can resolve a cue. Larger/dense problems keep
-the normal conservative path. Recovered rows remain attachment-only evidence.
+solution by the ambiguity margin can resolve a cue. Large components may
+use exact one-to-one assignment when all pairwise rules permit it. Recovered rows remain attachment-only evidence.
 """
 from itertools import groupby, product
 from .clustering import vector, _similarities
@@ -50,6 +50,7 @@ def partial(domains, compatible, threshold, margin, maximum=4096, *, diagnostics
         return []
     methods = []
     selected = []
+    exhausted = 0
     for ids, exclusive in parts:
         local = [domains[i] for i in ids]
         def rule(i,a,j,b):
@@ -61,10 +62,20 @@ def partial(domains, compatible, threshold, margin, maximum=4096, *, diagnostics
             result = assignment(local, threshold, margin)
             methods.append('one_to_one')
         else:
-            info.update(status='budget_exhausted', method='enumeration', components=len(parts))
-            return []
+            # Abstaining on every member is itself a feasibility certificate.
+            # Only then can another independent component stand on its own.
+            empty = (None,threshold-margin,0.)
+            if not all(compatible(i,empty,j,empty) for i in ids for j in ids if i<j):
+                info.update(status='budget_exhausted', method='enumeration', components=len(parts))
+                return []
+            exhausted += 1
+            methods.append('abstained')
+            continue
         selected.extend((ids[i],choice) for i,choice in result)
-    info.update(method=methods, components=len(parts), status='resolved' if selected else 'ambiguous')
+    status = 'resolved' if selected else 'ambiguous'
+    if exhausted:
+        status = 'partial_budget' if selected else 'budget_exhausted'
+    info.update(method=methods, components=len(parts), status=status, exhausted_components=exhausted)
     return sorted(selected)
 
 
@@ -165,7 +176,11 @@ def recover(db, policy, history, config):
                     solution=tuple(next(o for o in options if o[0]==chosen[0]) for options,chosen in zip(domains,candidate))
                     signal='face_and_body'
         if solution is None:
-            resolved = partial(domains,compatible,settings['match_threshold'],settings['ambiguity_margin'])
+            from .profiling import pipeline_count
+            trace = {}
+            resolved = partial(domains,compatible,settings['match_threshold'],settings['ambiguity_margin'],
+                               diagnostics=trace)
+            pipeline_count('joint_face_claims_'+trace['status'])
             if not resolved:
                 continue
             cue = [cue[i] for i,_ in resolved]
