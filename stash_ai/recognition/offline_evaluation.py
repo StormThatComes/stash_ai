@@ -103,7 +103,8 @@ def _copy_scene(source, target, scan):
 
 def evaluate(config, labels, *, scenes=None, scope=None, variants=None, batch_sizes=(0, 1),
              scene_orders=('numeric',), shuffle_seed=0, history_modes=('cold',), repeat_runs=1,
-             retune_from_baseline=False, source_snapshot=None, omitted_cues=None, variant_started=None, omission_mode="rejected", ordered_scenes=None, swapped_bodies=None):
+             retune_from_baseline=False, source_snapshot=None, omitted_cues=None, variant_started=None, omission_mode="rejected", ordered_scenes=None, swapped_bodies=None,
+             stable_body_order=False, gallery_audit=False, body_holdout=None):
     """Labels map retained observation IDs to human person labels, not predictions."""
     if not isinstance(labels, dict) or not labels or any(not isinstance(k, str) or not k or
             not isinstance(v, str) or not v.strip() for k, v in labels.items()):
@@ -150,12 +151,20 @@ def evaluate(config, labels, *, scenes=None, scope=None, variants=None, batch_si
             for oid,scene in body_observations(source,config,[s['id'] for s in scans]).items() if oid in labels)
         if set(known) != set(labels):
             raise ValueError('Every truth label must address an observation in the selected latest scans.')
+        extras = {}
+        if gallery_audit or body_holdout is not None:
+            from .body_validation import audits
+            extras = audits(source, config, scans, labels, scope, gallery_audit, body_holdout, stable_body_order)
+        if stable_body_order:
+            extras['body_seed_order'] = 'experimental_evidence_v1'
         for name, variant in configurations.items():
             if variant_started is not None:
                 variant_started(name)
             data = plain(variant.data)
             # Explicit evaluation never writes durable replay checkpoints.
             data['execution']['rebuild_checkpoint_scenes'] = 0
+            if stable_body_order:
+                data['sapiensid']['identities']['_audit_evidence_order'] = True
             trial_config = replace(variant, data=data)
             for size, order, history_mode in product(batch_sizes, scene_orders, history_modes):
                 trial_scans = ordered(scans, order, shuffle_seed)
@@ -220,7 +229,7 @@ def evaluate(config, labels, *, scenes=None, scope=None, variants=None, batch_si
                             reason_counts=reasons, event_reason_counts=events, decisions=decisions)
     return dict(format=2, kind='recognition_evaluation', source_read_only=True, source='retained_vtt_embeddings',
         starting_state='per_trial_history_mode', scope=scope, selection=[s['scene'] for s in scans],
-        labels_sha256=digest(labels), labelled_observations=len(labels),
+        labels_sha256=digest(labels), labelled_observations=len(labels), **extras,
         metrics=compare_identity_runs(list(known.values()), predictions), trials=trials,
         limitations=['Quality metrics describe only the explicitly labelled observations.',
                      'Unlabelled observations compete; retained trials include frozen external historical evidence.',
@@ -248,7 +257,10 @@ def execute(args, config):
                       batch_sizes=tuple(args.batch_size if args.batch_size is not None else (0, 1)),
                       scene_orders=tuple(args.scene_order or ('numeric',)), shuffle_seed=args.shuffle_seed,
                       history_modes=tuple(args.history or ('cold',)), repeat_runs=args.repeat_runs,
-                      retune_from_baseline=args.retune_from_baseline)
+                      retune_from_baseline=args.retune_from_baseline,
+                      stable_body_order=getattr(args, 'stable_body_order', False),
+                      body_holdout=getattr(args, 'body_holdout', None),
+                      gallery_audit=getattr(args, 'gallery_audit', False))
     output = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + '\n'
     if args.output is None:
         print(output, end='')

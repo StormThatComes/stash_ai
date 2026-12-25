@@ -235,6 +235,12 @@ def parser(*, parser_class=RecognitionParser):
     selection.add_argument('--all-scenes', action='store_true')
     evaluation.add_argument('--labels', type=Path, required=True,
         help='JSON object mapping retained observation IDs to explicit human truth labels.')
+    evaluation.add_argument('--gallery-audit', action='store_true',
+        help='Audit labelled frozen body reference banks with and without the true owner.')
+    evaluation.add_argument('--stable-body-order', action='store_true',
+        help='Experiment with evidence order for body-first seeds in isolated replay only.')
+    evaluation.add_argument('--body-holdout', type=int, metavar='MAX_FALSE_PAIRS',
+        help='Run an extra cold per-scene body threshold sweep with purged leave-one-scene-out validation.')
     evaluation.add_argument('--compare-config', action='append', type=Path,
         help='Additional YAML with the same model/detection contract; repeatable.')
     evaluation.add_argument('--batch-size', action='append', type=int,
