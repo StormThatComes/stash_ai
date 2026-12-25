@@ -194,6 +194,11 @@ def parser(*, parser_class=RecognitionParser):
         maintenance.add_argument('--faces-db', type=Path, help='Existing recognition SQLite; overrides storage.database.')
         maintenance.add_argument('--json', action='store_true', help='Print machine-readable sizes and counts as JSON.')
         maintenance.add_argument('--progress-style', choices=('auto', 'compact', 'verbose', 'off'), default='auto')
+        if name == 'db-status':
+            maintenance.add_argument('--check-crops', choices=('off','references','full'), default='off',
+                                     help='Check retained crop addresses and optionally hash their payloads.')
+            maintenance.add_argument('--crop-check-limit', type=int, default=10000,
+                                     help='Maximum unique crop addresses to inspect (0 checks all).')
         if name == 'db-vacuum':
             maintenance.add_argument('--dry-run', action='store_true', help='Report estimated savings without executing VACUUM.')
         if name == 'db-prune':

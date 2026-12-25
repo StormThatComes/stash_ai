@@ -139,11 +139,41 @@ def _inspect(db, path, notify):
                 warnings=warnings, **_files(path))
 
 
-def inspect_database(path, *, notify=lambda *args: None):
+def crop_health(db, mode, limit):
+    from .cold_payloads import available, get
+    if mode not in ('off','references','full') or limit<0:
+        raise ValueError('Choose a valid crop check and a nonnegative limit.')
+    out = dict(mode=mode, checked=0, missing=0, corrupt=0, truncated=False, limit=limit)
+    if mode == 'off' or not available(db):
+        return dict(out, available=available(db))
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    sources = [f"SELECT crop FROM {t} WHERE length(crop)=69 AND substr(crop,1,5)=X'63726f703a'"
+               for t in ('observations','body_observations','person_evidence') if t in tables]
+    if not sources:
+        return out
+    keys = ' UNION '.join(sources)
+    for (key,) in db.execute('SELECT DISTINCT crop FROM ('+keys+') ORDER BY crop LIMIT ?', (limit+1 if limit else -1,)):
+        if limit and out['checked'] == limit:
+            out['truncated'] = True
+            break
+        out['checked'] += 1
+        if not db.execute('SELECT 1 FROM crop_payloads WHERE id=?',(key,)).fetchone():
+            out['missing'] += 1
+        elif mode == 'full':
+            try:
+                get(db,key)
+            except ValueError:
+                out['corrupt'] += 1
+    return out
+
+
+def inspect_database(path, *, check_crops='off', crop_check_limit=10000, notify=lambda *args: None):
     path = _path(path)
     with _connect(path) as db:
         db.execute('BEGIN')
-        return _inspect(db, path, notify)
+        result = _inspect(db, path, notify)
+        result['crop_health'] = crop_health(db,check_crops,crop_check_limit)
+        return result
 
 
 def _checkpoint(db):
@@ -223,6 +253,8 @@ def format_report(report):
             lines.append(f"  {row['name']:<26} rows={row['rows']:,} logical values={format_bytes(row['logical_value_bytes'])} | physical size unavailable")
     lines.append(f"Estimated VACUUM savings from free pages: {format_bytes(report['reclaimable_estimate_bytes'])} "
                  f"({report['freelist_count']:,} pages; conservative estimate, actual savings can differ).")
+    if health := report.get('crop_health'):
+        lines.append('Retained crop addresses | ' + ' | '.join(f'{k}={v}' for k,v in health.items()))
     for table, counts in report['states'].items():
         lines.append(f"{table}: " + (', '.join(f'{status}={count:,}' for status, count in sorted(counts.items())) or '(empty)'))
     lines.extend('Warning: ' + warning for warning in report['warnings'])
@@ -244,7 +276,8 @@ def execute(args, config):
                               saved_disk_bytes=before['total_disk_bytes']-after['total_disk_bytes'],
                               saved_allocated_bytes=before['allocated_bytes']-after['allocated_bytes'])
             else:
-                result = inspect_database(config.database, notify=notify)
+                result = inspect_database(config.database, notify=notify, check_crops=getattr(args,'check_crops','off'),
+                                          crop_check_limit=getattr(args,'crop_check_limit',10000))
         report.console.finish_rendering()
         if args.json:
             report.write(json.dumps(result, indent=2, allow_nan=False))

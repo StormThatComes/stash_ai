@@ -230,6 +230,8 @@ def format_report(result):
              f"Obsolete person contracts considered: {result['obsolete_person_contracts']}"]
     for row in result['actions']:
         lines.append(f"  {row['table']}: {row['action']} rows={row['rows']:,}, payload={format_bytes(row['logical_bytes'])}")
+    lines.append(f"Logical rows {format_bytes(result['logical_row_bytes'])} | last crop references "
+                 f"{format_bytes(result['released_shared_crop_bytes'])} | page reuse and file shrinkage depend on SQLite.")
     lines.append(f"Reclaimable evidence payload: {format_bytes(result['reclaimable_payload_bytes'])} "
                  '(logical bytes; excludes indexes, bookkeeping and page fragmentation).')
     lines.append('Identity/audit references may exceed the retention count. Run db-vacuum separately to shrink the file.')

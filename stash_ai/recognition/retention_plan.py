@@ -300,11 +300,18 @@ def _contracts(db, config):
                        f'(SELECT 1 FROM retention_pins p WHERE p.id={address} AND p.image>={2 if kind == "person" else 1})', (scan, variant))
 
 def summarize(db):
-    from .cold_payloads import length_sql,available
-    crop_size=length_sql('o.crop') if available(db) else 'length(o.crop)'
+    from .cold_payloads import available
+    cold = available(db)
+    crop_size = "CASE WHEN length(o.crop)=69 AND substr(o.crop,1,5)=X'63726f703a' THEN 0 ELSE length(o.crop) END" if cold else 'length(o.crop)'
+    candidates, survivors = [], []
     tables = []
     for table, address in (('observations', 'id'), ('body_observations', 'id'), ('person_evidence', 'observation')):
         join = f'a.id=o.{address}' + (' AND a.contract=o.contract' if table == 'person_evidence' else '')
+        if cold:
+            candidates.append(f"SELECT o.crop FROM retention_actions a JOIN {table} o ON {join} "
+                              f"WHERE a.table_name='{table}' AND length(o.crop)=69")
+            survivors.append(f"NOT EXISTS (SELECT 1 FROM {table} o WHERE length(o.crop)=69 AND o.crop=p.id "
+                             f"AND NOT EXISTS (SELECT 1 FROM retention_actions a WHERE a.table_name='{table}' AND {join}))")
         columns = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
         size = '+'.join(f'COALESCE(length(CAST(o.{c} AS BLOB)),0)' for c in columns)
         if table == 'body_observations':
@@ -315,8 +322,15 @@ def summarize(db):
                 f'SELECT a.action,COUNT(*),SUM(CASE WHEN a.action=\'clear_crop\' THEN {crop_size} ELSE {size} END) '
                 f'FROM {table} o JOIN retention_actions a ON {join} WHERE a.table_name=? GROUP BY a.action', (table,)):
             tables.append(dict(table=table, action=action, rows=count, logical_bytes=size or 0))
+    released = 0
+    if cold and tables:
+        # Count each payload once, only when every holder is in this plan.
+        released = db.execute("SELECT coalesce(sum(length(p.data)),0) FROM crop_payloads p WHERE p.id IN ("
+                              + " UNION ".join(candidates) + ") AND " + " AND ".join(survivors)).fetchone()[0]
+    logical = sum(t['logical_bytes'] for t in tables)
     return dict(scans=dict(db.execute('SELECT action,COUNT(*) FROM retention_scans GROUP BY action')),
                 protected_reasons=dict(db.execute('SELECT reason,COUNT(*) FROM retention_scans '
                                                  'WHERE reason IS NOT NULL GROUP BY reason')),
                 obsolete_person_contracts=db.execute('SELECT COUNT(*) FROM retention_contracts').fetchone()[0],
-                actions=tables, reclaimable_payload_bytes=sum(t['logical_bytes'] for t in tables))
+                actions=tables, logical_row_bytes=logical, released_shared_crop_bytes=released,
+                reclaimable_payload_bytes=logical+released)

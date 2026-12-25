@@ -118,11 +118,23 @@ def repair_observation(config, observation, services=None):
         if row is None or row['crop'] is None:
             raise ValueError('No retained face JPEG for this observation ID.')
         quality = json.loads(row['quality'])
-        needs_repair = stale(db, row['crop'], quality)
+        # A matching address proves nothing about the referenced bytes.
+        try:
+            get(db, row['crop'])
+            needs_repair = stale(db, row['crop'], quality)
+        except ValueError:
+            needs_repair = True
         if needs_repair:
             with closing(services.client(url=os.getenv('STASH_URL','http://localhost:9999'),
                          api_key=os.getenv('STASH_API_KEY',''), timeout=config.data['execution']['timeout_seconds'])) as client:
                 with closing(Crops(db, config, client, services.source, maintenance_writer=True)) as crops:
-                    crops._from_source(row, quality)
+                    crop, _ = crops._from_source(row, quality)
+                    # INSERT OR IGNORE cannot heal a damaged shared payload.
+                    # Only restore the original address from verified, identical bytes.
+                    from .cold_payloads import PREFIX
+                    if row['crop'] == PREFIX + hashlib.sha256(crop).hexdigest().encode('ascii'):
+                        db.execute('UPDATE crop_payloads SET data=? WHERE id=?', (crop, row['crop']))
+                    if get(db, _observation(db, observation)['crop']) != crop:
+                        raise ValueError('Restored JPEG failed read-back verification.')
     print(('Repaired' if needs_repair else 'Kept existing') + f' retained JPEG for observation {observation}.')
     return 0
