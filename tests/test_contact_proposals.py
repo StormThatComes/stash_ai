@@ -66,3 +66,19 @@ def test_native_mask_and_context_after_quarter_turn():
         [result] = from_segmenter(net, image, "m", 3)
         assert np.array_equal(item.mask(), result.mask())
         assert net.done and image.getpixel((1, 1)) == (0, 0, 0)
+
+
+def test_repeated_queries_cannot_fill_the_shortlist():
+    from dataclasses import replace
+
+    a, b, spectator, _ = pool()
+    duplicates = [replace(a, instance=10 + i) for i in range(90)]
+    candidates = [b, spectator, *duplicates]
+    pairs = rank(candidates, limit=6)
+    assert len(pairs) == 6
+    assert pairs == rank(reversed(candidates), limit=6)
+    assert pairs[0] == rank(candidates, limit=1)[0]
+    assert all(p.score >= q.score for p, q in zip(pairs, pairs[1:]))
+    assert any(spectator in p.regions for p in pairs)
+    for limit in (2, 3, 5, 80):
+        assert len(rank(candidates, limit=limit)) == limit
