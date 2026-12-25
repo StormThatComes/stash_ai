@@ -258,7 +258,8 @@ class SceneInspector(Inspector):
         self.listing.delete(marker)
         for row in rows:
             state = row.get('state') or (row['role'] if row['status']=='accepted' else row['status'])
-            child = self.listing.insert(item, 'end', text=row['id'],
+            from .scene_inspection import support_text
+            child = self.listing.insert(item, 'end', text=row['id']+support_text(row),
                 values=(row['scene'],row['cue'],row['kind'],state),
                 tags=('entry_scene',) if row['scene']==self.reader.scene else ())
             self.rows[child] = dict(row, reader=branch['reader'].owner(row) if branch['level']=='search' else branch['reader'])

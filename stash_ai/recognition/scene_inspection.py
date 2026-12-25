@@ -20,6 +20,13 @@ from .reference_roles import observation_sql
 from .scan_heads import predicate as current_scan
 
 
+def support_text(row):
+    values = [row.get(k) for k in ('independent_support','required_support')]
+    if not any(type(v) is int for v in values):
+        return ''
+    return ' · independent ' + '/'.join(str(v) if type(v) is int else '?' for v in values)
+
+
 def _accepted(kind):
     return "m.person IS NOT NULL" + (" AND m.status='accepted'" if kind == 'body' else '')
 
@@ -54,6 +61,9 @@ def _unassigned_query(kind, config, scan=None, *, scope=None):
     reason = _reason('m.proof' if kind == 'body' else 'c.payload')
     if kind == 'body':
         rejection, reason = body_diagnostics.display_sql(rejection, reason)
+    support = ('NULL AS independent_support,NULL AS required_support,' if kind=='face' else
+               "CASE WHEN json_valid(m.proof) THEN json_extract(m.proof,'$.independent_support') END AS independent_support,"
+               "CASE WHEN json_valid(m.proof) THEN json_extract(m.proof,'$.required_support') END AS required_support,")
     if scan is None:
         location, location_args = 's.scope=? AND s.namespace=?', [scope, namespace(config)]
         scan_fields = 'o.scan,s.scope,s.namespace,s.policy_sha,s.status AS scan_status,'
@@ -61,7 +71,7 @@ def _unassigned_query(kind, config, scan=None, *, scope=None):
         location, location_args = 'o.scan=?', [scan['id']]
         scan_fields = ''
     return (f"SELECT u.*,{state} AS state FROM ("
-            f"SELECT '{kind}' AS kind,o.id,s.scene,o.cue,o.seconds,{scan_fields}"
+            f"SELECT '{kind}' AS kind,o.id,s.scene,o.cue,o.seconds,{scan_fields}{support}"
             f'{status} AS status,{role} AS role,o.rejected AS retained_rejection,'
             f'{rejection} AS rejected,{reason} AS reason FROM {observations} o '
             f'JOIN scans s ON s.id=o.scan LEFT JOIN {members} m ON m.observation=o.id '
@@ -104,7 +114,7 @@ class SceneReader:
                                       ') GROUP BY state,reason ORDER BY state,COUNT(*) DESC,reason', args):
                     group = states.setdefault(row['state'], dict(kind=kind, state=row['state'], count=0))
                     group['count'] += row['count']
-                    if row['state'] in ('withheld', body_diagnostics.INSUFFICIENT):
+                    if row['state'] in ('withheld', 'provisional', body_diagnostics.INSUFFICIENT):
                         group.setdefault('reasons', []).append(dict(reason=row['reason'], count=row['count']))
                 unassigned_groups.extend(states.values())
             # Count only scene-local metadata. All-scene member pages are loaded on expansion.

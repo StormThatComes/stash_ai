@@ -119,15 +119,25 @@ def timeline(reader,scan,ids):
     with closing(open_readonly(reader.config.database)) as db:
         if not available(db):
             return []
-        rows=list(db.execute("SELECT b.id,b.cue,b.face,b.quality,m.person,m.status,m.proof,f.person AS face_owner "
+        rows=db.execute("SELECT b.id,b.cue,b.face,b.quality,b.embedding,m.person,m.status,m.proof,m.role,f.person AS face_owner "
             "FROM body_observations b LEFT JOIN body_members m ON m.observation=b.id AND m.policy=? "
             "LEFT JOIN members f ON f.observation=b.face WHERE b.scan=? AND b.contract=? ORDER BY b.cue,b.id",
-            (policy(reader.config),scan['id'],contract(reader.config))))
+            (policy(reader.config),scan['id'],contract(reader.config)))
         cuts=db.execute('SELECT value FROM metadata WHERE key=?',('cue-view-shots:'+scan['id'],)).fetchone()
         starts={a for a,b in json.loads(cuts[0]) if b is not None} if cuts else set()
-    index={r['id']:r for r in rows}
-    result=[]
+        index = {r['id']:r for r in db.execute(
+            "SELECT b.id,f.person AS face_owner FROM body_observations b "
+            "LEFT JOIN members f ON f.observation=b.face WHERE b.scan=? AND b.contract=?",
+            (scan['id'],contract(reader.config)))}
+        from .timeline_review import annotate
+        settings=reader.config.data['sapiensid']['identities']
+        return annotate(_timeline_rows(rows,index,starts,scan,ids),
+                        settings['match_threshold'], settings['ambiguity_margin'])
+
+
+def _timeline_rows(rows,index,starts,scan,ids):
     for row in rows:
+        check_cancelled()
         p=json.loads(row['proof'] or '{}')
         q=json.loads(row['quality'] or '{}').get('quality',{})
         blocker=p.get('track_blocker') or {}
@@ -147,6 +157,6 @@ def timeline(reader,scan,ids):
         labels=[s for s in ('Shot boundary' if cut else None,
                 ('Face '+('A' if row['face_owner']==ids[0] else 'B')) if row['face_owner'] in ids else None,
                 p.get('perspective') or q.get('orientation'),p.get('reason'),blocker.get('reason')) if s]
-        result.append(dict(id=row['id'],scene=scan['scene'],cue=row['cue'],kind='body',face=row['face'],owner=owner,
-                           related=related,loss=loss,blocked=bool(blocker),refs=refs,reason=' · '.join(labels) or 'No recorded track decision'))
-    return result
+        yield dict(id=row['id'],scene=scan['scene'],cue=row['cue'],kind='body',face=row['face'],owner=owner,
+                           role=row['role'],shot=shot,cut=cut,embedding=row['embedding'],
+                           related=related,loss=loss,blocked=bool(blocker),refs=refs,reason=' · '.join(labels) or 'No recorded track decision')

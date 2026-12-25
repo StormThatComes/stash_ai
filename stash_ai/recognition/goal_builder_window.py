@@ -36,6 +36,8 @@ class GoalBuilder:
             ttk.Button(bar, text=label, command=action).pack(side='left', padx=2)
         self.export_button = ttk.Button(bar, text='Export fragmentation…', command=self.export_review)
         self.export_button.pack(side='left', padx=2)
+        ttk.Button(bar, text='Local groups…', command=self.local_groups).pack(side='left', padx=2)
+        ttk.Button(bar, text='No body assignments…', command=partial(self.local_groups, True)).pack(side='left', padx=2)
         self.source = ttk.Label(bar)
         self.source.pack(side='left', padx=8)
         panes = ttk.Panedwindow(window, orient='horizontal')
@@ -390,6 +392,15 @@ class GoalBuilder:
         self.group_worker.request(partial(preview, self.catalogue, selected), ready,
                                   lambda error: self.message.set(str(error)))
 
+    def local_groups(self, zero=False):
+        from .local_group_review import local_groups, zero_scenes, show
+        self.message.set('Reading current scene memberships…')
+        def ready(rows):
+            self.message.set(f'{len(rows)} rows available for review.')
+            show(self, rows, zero)
+        self.group_worker.request(partial(zero_scenes if zero else local_groups, self.catalogue),
+                                  ready, lambda error: self.message.set(str(error)))
+
     def export_review(self):
         from .fragmentation_review import export
         plan = deepcopy(self.plan) if self.plan.groups or self.plan.splits else None
@@ -411,7 +422,12 @@ class GoalBuilder:
         def done(summary):
             finish(f"Exported {Path(path).name} · {summary['groups']} groups · {summary['scenes']} scenes")
 
-        self.export_worker.request(partial(export, self.catalogue.config, self.catalogue.context, plan, path), done,
+        def checked_export():
+            if plan is not None:
+                self.catalogue.validate(plan, full=True)
+            return export(self.catalogue.config, self.catalogue.context, plan, path)
+
+        self.export_worker.request(checked_export, done,
                                    lambda error: finish(f'Export failed · {error}'))
 
     def save(self):

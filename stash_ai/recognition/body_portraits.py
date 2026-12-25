@@ -26,7 +26,7 @@ def eligible(db, config, person, observation):
 
 def score(quality, isolation_weight=0):
     # Prefer a complete, unobstructed, sharp view before applying portrait framing.
-    composition = ((1 - quality.get('overlap', 0)) + isolation_weight * quality.get('face_isolation', 1)) / (1 + isolation_weight)
+    composition = ((1 - quality.get('overlap', 0)) + isolation_weight * quality.get('face_isolation', 1) * quality.get('body_isolation', 1)) / (1 + isolation_weight)
     return (composition,-quality.get('border_edges',0),
             min(quality.get('portrait_sharpness',quality.get('sharpness',0)),100),quality.get('keypoints',0),
             min(quality.get('width',0),quality.get('height',0)))
@@ -95,7 +95,7 @@ def current_prior(database, prior, config, target):
     if config.data['portraits']['kind']=='face' or not eligible(database.connection,config,target['person'],metadata.get('observation')):
         return None
     db = database.connection
-    row = db.execute(f'SELECT b.geometry,b.scan,b.cue,{_BODY_FACE} FROM body_observations b '
+    row = db.execute(f'SELECT b.id,b.geometry,b.scan,b.cue,{_BODY_FACE} FROM body_observations b '
                      'JOIN body_members m ON m.observation=b.id WHERE b.id=? AND m.person=?',
                      (metadata['observation'], target['person'])).fetchone()
     if metadata.get('framing') != dict(kind='pose',version=2,geometry=json.loads(row['geometry'])):

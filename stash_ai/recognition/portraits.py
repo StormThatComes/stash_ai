@@ -57,6 +57,8 @@ def _policy_value(config):
             version = 17
         elif any(texture_enabled(grouping, prefix) for prefix in ('anchor_', 'auxiliary_')):
             version = 16
+    if policy.get('kind') in ('person','auto') and policy.get('weights',{}).get('face_isolation'):
+        tuning['partner_isolation'] = 'accepted-mask-or-torso-v1'
     return {'version': version, 'portraits': policy, **tuning,
                    'pose_contract': pose_contract(config) if policy['kind'] == 'auto' else None,
                    'body_policy': body_policy(config) if bodies_enabled(config) else None,

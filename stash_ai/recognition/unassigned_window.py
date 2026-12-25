@@ -100,6 +100,8 @@ class UnassignedInspector(Inspector):
         reason = row['reason']
         if reason == 'unknown_reason' and row['state'] != 'withheld':
             reason = ''
+        from .scene_inspection import support_text
+        reason += support_text(row)
         return row['scene'], row['cue'], row['kind'], row['state'], reason, (f"{row['gap']:.4f}" if 'gap' in row else ''), row['id']
 
     def clear_detail(self):
