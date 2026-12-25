@@ -269,6 +269,16 @@ def validate_tables(db, schema, tables, actual_tables):
             raise ValueError(f'Invalid facial recognition CHECK constraints: {table}.')
 
 
+def read_installation(connection):
+    row = connection.execute("SELECT value FROM metadata WHERE key='installation'").fetchone()
+    if row is None:
+        raise ValueError('Recognition installation identity is missing.')
+    try:
+        return str(uuid.UUID(row[0]))
+    except (ValueError, TypeError, AttributeError) as error:
+        raise ValueError('Recognition installation identity is invalid.') from error
+
+
 class FaceDatabase(AbstractContextManager):
     def __init__(self, path):
         self.path = Path(path).expanduser().resolve()
@@ -409,13 +419,7 @@ class FaceDatabase(AbstractContextManager):
 
     @property
     def installation(self):
-        row = self.connection.execute("SELECT value FROM metadata WHERE key='installation'").fetchone()
-        if row is None:
-            raise ValueError('Recognition installation identity is missing.')
-        try:
-            return str(uuid.UUID(row[0]))
-        except (ValueError, TypeError, AttributeError) as error:
-            raise ValueError('Recognition installation identity is invalid.') from error
+        return read_installation(self.connection)
 
     def start_run(self, scope, selection, configuration):
         identifier = str(uuid.uuid4())

@@ -110,6 +110,14 @@ def test_orphan_cleanup_is_explicit_protects_known_and_manual_profiles(tmp_path,
                               'details': orphan + '\n' + local['token'], 'image_path': ''}
     inventory(client)
     assert tokens(client.profiles['888']) == {orphan}
+    before = config.database.read_bytes()
+    dry = cleanup_args()
+    dry.no_history = True
+    assert cleanup(dry, config, services=services) == 0
+    assert config.database.read_bytes() == before and '888' in client.profiles
+    dry.apply = True
+    with pytest.raises(ValueError,match='no-history'):
+        cleanup(dry, config, services=services)
     assert cleanup(cleanup_args(), config, services=services) == 0
     assert not any(item[0] == 'delete' for item in client.writes)
     assert cleanup(cleanup_args(apply=True), config, services=services) == 0

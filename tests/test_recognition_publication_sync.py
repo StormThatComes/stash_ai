@@ -317,3 +317,17 @@ def test_historical_plan_is_read_only_even_with_explicit_apply(tmp_path, monkeyp
         with pytest.raises(ValueError, match=rf'sync-identities --apply.*v{version}'):
             execute(args(apply=True, scenes=scenes), settings, services=services)
     assert config.database.read_bytes() == before
+
+
+def test_preview_separates_scope_and_missing_scenes(tmp_path,monkeypatch,capsys):
+    config,client,services,_ = setup(tmp_path,monkeypatch)
+    assert run(config,services,'1') == 0
+    capsys.readouterr()
+    monkeypatch.setattr(services,'client',lambda **kw:pytest.fail('offline preview'))
+    assert execute(args(scenes=['1','101']),config,services=services)==0
+    report=json.loads(capsys.readouterr().out)
+    assert report['selection']['missing']==['101']
+    assert report['selection']['no_pending_changes']==['1']
+    assert report['inventory_scope']=='all_scenes_in_namespace'
+    with pytest.raises(SystemExit):
+        parser().parse_args(['cleanup','--apply','--no-history'])

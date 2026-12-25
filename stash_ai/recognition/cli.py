@@ -322,8 +322,11 @@ def parser(*, parser_class=RecognitionParser):
         description='Compare Stash recognition-owned performers with the face SQLite. '
                     'Report orphan candidates by default; --apply deletes only verified orphans. '
                     'Never delete unmarked/manual performers.')
-    cleanup.add_argument('--apply', action='store_true',
-        help='Explicitly destroy verified orphan performer profiles in Stash (default is read-only).')
+    mode = cleanup.add_mutually_exclusive_group()
+    mode.add_argument('--apply', action='store_true',
+        help='Delete verified orphans in Stash. Default preview writes local history and reconciles prior deletions.')
+    mode.add_argument('--no-history', action='store_true',
+        help='Preview with read-only SQLite access, without recording a run or reconciling prior deletions.')
     cleanup.add_argument('--face-config', type=Path, help='Face-only YAML; default facial_recognition.yml.')
     cleanup.add_argument('--faces-db', type=Path, help='Existing face SQLite to compare with Stash; must exist.')
     cleanup.add_argument('--progress-style', choices=('auto', 'compact', 'verbose', 'off'), default='auto')
