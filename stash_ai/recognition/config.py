@@ -425,6 +425,27 @@ def validate(data, *, detection_preview=False):
         validate_sharpness(data)
 
 
+def policy_changes(data):
+    """Report changed policy paths without serializing local paths or device choices."""
+    _, baseline = effective_data({})
+    def differences(current, default, prefix):
+        for key in sorted(current):
+            path = prefix + '.' + key
+            if key.endswith('_directory') or key in ('path','directory','device','batch_size') or key.endswith('_batch_size'):
+                continue
+            if path == 'sapiensid.execution':
+                continue
+            actual, expected = current[key], default.get(key)
+            if isinstance(actual, dict) and isinstance(expected, dict):
+                yield from differences(actual,expected,path)
+            elif actual != expected:
+                yield path
+        for key in sorted(default.keys()-current.keys()):
+            yield prefix + '.' + key
+    return [p for section in ('detection','recognition','clustering','portraits','sapiensid')
+            for p in differences(plain(data[section]),baseline[section],section)]
+
+
 @dataclass(frozen=True)
 class FaceConfig:
     data: object
@@ -443,12 +464,17 @@ class FaceConfig:
 
     def snapshot(self):
         baseline = defaults()
-        custom = any(plain(self.data[section]) != baseline[section]
-                     for section in ('detection', 'recognition', 'clustering', 'portraits'))
+        changes = policy_changes(self.data)
+        custom = bool(changes)
+        execution_changed = plain(self.data['execution']) != baseline['execution'] or (
+            self.data['models']['device'] != baseline['models']['device'] or
+            plain(self.data['sapiensid']['execution']) != baseline['sapiensid']['execution'])
         return {'version': 1, 'document_version': self.document_version, 'source_sha256': hashlib.sha256(self.source).hexdigest(),
                 'source': self.source.decode('utf-8-sig'), 'effective': plain(self.data),
                 'paths': {'database': str(self.database), 'models': str(self.model_dir),
                           'names': str(self.names_path) if self.names_path else None},
+                'execution_origin': 'custom' if execution_changed else 'bundled-default',
+                'changed_policy_paths': changes,
                 'policy_origin': 'custom' if custom else 'bundled-default',
                 'default_policy': ('custom-operator-policy-not-domain-calibrated' if custom
                                    else 'conservative-v1-not-domain-calibrated')}
