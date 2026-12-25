@@ -57,7 +57,7 @@ def scene_hints(records, scan):
     return dict(candidates=list(map(hint, candidates)), rivals=list(map(hint, rivals)))
 
 
-def observations(archive, records, scans, memberships, summary, excluded, owners):
+def observations(archive, records, scans, memberships, summary, excluded, owners, review=None):
     results = []
     with archive.open('observations.jsonl', 'w', force_zip64=True) as out:
         for scene, scan in scans.items():
@@ -87,6 +87,8 @@ def observations(archive, records, scans, memberships, summary, excluded, owners
                         timeline[goal['group']][record['cue']].add(owner)
                 tally(item['counts'], record)
                 tally(summary['counts'], record)
+                if review is not None:
+                    review.add(record)
                 out.write(line(record))
             item['fragment_boundaries'] = list(boundaries(timeline))
             if records.has_body and 'body' in item['counts'] and scan['complete'] and scan['policy_matches_current']:
@@ -94,7 +96,7 @@ def observations(archive, records, scans, memberships, summary, excluded, owners
     return results
 
 
-def write_report(archive, db, config, context, plan):
+def write_report(archive, db, config, context, plan, *, homogeneity=False, truth=None):
     scope, ns = context['scope'], context['namespace']
     if plan is None:
         goals = dict(groups=[])
@@ -142,7 +144,11 @@ def write_report(archive, db, config, context, plan):
     for group in groups:
         for i in restrictions(labels, group['index'])[0]:
             excluded[i].add(group['index'])
-    scenes = observations(archive, records, scans, memberships, summary, excluded, labels.setdefault('_excluded_owners', set()))
+    from .fragmentation_homogeneity import Review
+    review=Review(labels,truth or {}) if homogeneity or truth is not None else None
+    scenes = observations(archive, records, scans, memberships, summary, excluded, labels.setdefault('_excluded_owners', set()),review)
+    if review is not None:
+        document(archive,'homogeneity',review.report())
     document(archive, 'scenes', scenes)
     del memberships
     comparisons = Comparisons(db, config, scope, ns, focus, labels=labels)
@@ -173,7 +179,7 @@ def write_report(archive, db, config, context, plan):
     return summary
 
 
-def export(config, context, plan, output):
+def export(config, context, plan, output, *, homogeneity=False, truth=None):
     """Publish a completed private archive only if the destination is still free."""
     path = Path(output).expanduser().absolute()
     if path.suffix.lower() != '.zip':
@@ -186,7 +192,7 @@ def export(config, context, plan, output):
                 alias_scope(db, context['scope'], context['namespace'],
                             budget=config.data['clustering']['max_reference_bytes']), \
                 ZipFile(stream, 'w', compression=ZIP_DEFLATED) as archive:
-            summary = write_report(archive, db, config, context, plan)
+            summary = write_report(archive, db, config, context, plan, homogeneity=homogeneity, truth=truth)
         check_cancelled()
         os.link(staging, path)
         return summary
@@ -199,6 +205,11 @@ def execute(args, config):
     from .goal_builder_plan import Plan
     context = Catalogue(config, args.scope).context
     plan = Plan.read(args.draft, context) if args.draft else None
-    summary = export(config, context, plan, args.output)
+    truth=None
+    if getattr(args,'truth_labels',None):
+        from .threshold_tuning import read_json, truth_split
+        truth=read_json(args.truth_labels)
+        truth_split(truth)  # same validation as tune
+    summary = export(config, context, plan, args.output, homogeneity=getattr(args,'homogeneity',False),truth=truth)
     print(f"Fragmentation report written to {args.output} ({summary['groups']} groups, {summary['scenes']} scenes).")
     return 0

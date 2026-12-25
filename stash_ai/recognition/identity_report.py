@@ -192,10 +192,13 @@ def _export(config, directory, identity_id, performer_id, scope, client, source_
             (person['id'], person['scope'], model_namespace)).fetchone()
         if invalid:
             raise ValueError('Identity has incompatible retained membership evidence.')
+        from .body_report_policy import profile, retained
         report = {
             'format': 1, 'kind': 'recognition_identity',
             'requested_identity': requested, 'identity': person,
+            'retained_body_configurations': retained(db,config,person['scope'],model_namespace,[person['id']]),
             'current_configuration': {
+                'sapiensid': profile(config),
                 'recognizer': config.data['models']['recognizer'], 'matching_policy': policy,
                 **{key: plain(config.data[key]) for key in ('detection', 'recognition', 'clustering')},
             },

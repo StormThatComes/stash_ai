@@ -376,6 +376,8 @@ def parser(*, parser_class=RecognitionParser):
     source = review.add_mutually_exclusive_group(required=True)
     source.add_argument('--draft', type=Path, help='Solver Builder draft for this database, YAML and scope.')
     source.add_argument('--latest-run', action='store_true', help='Review the latest retained rebuild without labels.')
+    review.add_argument('--homogeneity', action='store_true', help='Include labelled splits, exclusions and independent group review hints.')
+    review.add_argument('--truth-labels', type=Path, help='Optional observation-to-person JSON for pair metrics. Labels are not exported.')
     review.add_argument('--output', type=Path, required=True, help='New .zip file for offline analysis.')
     merge_report = commands.add_parser('report-merge', allow_abbrev=False,
         help='Compare two Stash performers or internal identities and propose verified YAML changes for frozen-catalogue consolidation (offline, read-only).')
