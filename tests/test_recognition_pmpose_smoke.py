@@ -12,7 +12,7 @@ def test_pretrained_pmpose_reference_and_audit(tmp_path, monkeypatch, request):
     from pathlib import Path
     from types import SimpleNamespace
     import numpy as np
-    import requests
+    from tests.helpers.smoke_portrait import portrait_bytes
     import torch
     import yaml
     from PIL import Image
@@ -27,11 +27,7 @@ def test_pretrained_pmpose_reference_and_audit(tmp_path, monkeypatch, request):
     reference = json.loads((Path(__file__).parent / 'fixtures/pmpose_b_reference.json').read_text())
     assert reference['provenance']['checkpoint_sha256'] == pmpose_registry.MODELS['b'].sha256
     assert reference['provenance']['source_revision'] == pmpose_registry.SOURCE_REVISION
-    url = ('https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.1/'
-           'lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg')
-    with requests.get(url, timeout=30) as response:
-        response.raise_for_status()
-        raw = response.content
+    raw = portrait_bytes()
     assert hashlib.sha256(raw).hexdigest() == reference['provenance']['image_sha256']
     path = tmp_path / 'recognition.yml'
     path.write_text(yaml.safe_dump(dict(version=1, models=dict(device='cpu'), sapiensid=dict(

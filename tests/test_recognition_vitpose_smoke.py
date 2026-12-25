@@ -9,7 +9,7 @@ def test_pretrained_vitpose_large_person_geometry_and_audit(tmp_path, request):
     import hashlib
     from io import BytesIO
     import numpy as np
-    import requests
+    from tests.helpers.smoke_portrait import portrait_bytes
     import torch
     from PIL import Image
     from stash_ai.recognition.config import load
@@ -20,11 +20,7 @@ def test_pretrained_vitpose_large_person_geometry_and_audit(tmp_path, request):
     previous_threads = torch.get_num_threads()
     request.addfinalizer(lambda: torch.set_num_threads(previous_threads))
     torch.set_num_threads(2)
-    url = ('https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.1/'
-           'lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg')
-    with requests.get(url, timeout=30) as response:
-        response.raise_for_status()
-        raw = response.content
+    raw = portrait_bytes()
     assert hashlib.sha256(raw).hexdigest() == 'a8ca6d734765703b09728ab47fe59f473d93ae3967fc24c7c0288c3c7adb7130'
     path = tmp_path / 'recognition.yml'
     path.write_text('version: 1\nmodels: {device: cpu}\nsapiensid:\n'
