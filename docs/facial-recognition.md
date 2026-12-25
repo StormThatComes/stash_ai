@@ -33,6 +33,24 @@ pixel coordinates. To decode a mask, base64-decode, zlib-decompress, then use
 `numpy.unpackbits` with `count=width*height` and reshape to (height, width).
 The output includes sensitive silhouettes. It contains no encoder vectors.
 
+Append `--link-retained` to a VTT recovery command to cross-reference the
+current completed run. The same read-only comparison can run automatically
+after a successful normal run and model cleanup.
+
+```powershell
+python stash_ai.py recognition run --scene-id 123 --contact-cue 12 --contact-cue 15 --contact-cue 16 --contact-output result.json
+```
+
+All ordinary run publication settings still apply. The secondary pass writes
+only its JSON. It requires the same Stash scope, complete source fingerprint,
+recognizer, scan policy and body contract to link a retained observation.
+A sampled or stale scan can still yield new local tracks without links.
+Mask IoU of 0.50 or box IoU of 0.70 is required, with 0.10 separation in both
+directions. A box alone cannot link if it covers at least 75% of the other
+subject's mask. Rejected observations remain rejected. Inspect `retained.conflict`
+for either a track spanning multiple accepted owners or one owner occurring on
+both sides. If the optional pass fails, retry it via `contact-recover` alone.
+
 For independent confirmation of ordinary pending VTT body groups, set
 `body.collection.foreground_probe` to `paired_contact` before recollecting.
 This mode compares two SapiensID inputs and measured rivals under the usual
