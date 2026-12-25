@@ -60,8 +60,9 @@ only its JSON. It requires the same Stash scope, complete source fingerprint,
 recognizer, scan policy and body contract to link a retained observation.
 A sampled or stale scan can still yield new local tracks without links.
 Mask IoU of 0.50 or box IoU of 0.70 is required, with 0.10 separation in both
-directions. A box alone cannot link if it covers at least 75% of the other
-subject's mask. Rejected observations remain rejected. Inspect `retained.conflict`
+directions. A stored mask covering at least half the peer silhouette is ambiguous
+(`contains_peer`). With no stored mask, the enclosing box is less precise
+and the coverage veto applies at 75%. Rejected observations remain rejected. Inspect `retained.conflict`
 for either a track spanning multiple accepted owners or one owner occurring on
 both sides. If the optional pass fails, retry it via `contact-recover` alone.
 
