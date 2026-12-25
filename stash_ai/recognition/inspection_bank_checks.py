@@ -39,4 +39,8 @@ def bank_checks(proof):
     rows = _attempt(proof)
     for index, previous in enumerate(proof.get('previous_attempts', ()), 1):
         rows.extend(_attempt(previous, f'Previous attempt {index} · '))
+    for item in [*proof.get('previous_attempts', ()), proof]:
+        if item.get('local_anchor_reason'):
+            rows.append(dict(label='Local anchor gate', status='fail',
+                value=item['local_anchor_reason'], note='Rebuild outcome · '+str(item.get('reason') or 'unknown')))
     return rows

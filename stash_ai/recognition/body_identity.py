@@ -673,7 +673,10 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         support=len(independent(group,settings));status='accepted' if support>=settings['min_support'] else 'provisional'
         from .contact_identity_proof import birth_ready
         deferred=not birth_ready(group,settings,independent)
-        if deferred:status='provisional'
+        if deferred:
+            status='provisional'
+            from .contact_corroboration import observe
+            observe(group, rows, settings, independent, birth_ready)
         from .contact_identity_proof import pending_proof
         proof = pending_proof(group,settings,independent) if deferred else None
         for row in group:
@@ -712,8 +715,10 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                 decisions[row['id']].update(runner=runner, rival=ranked[1][1])
         rules=settings.get('anchor_keypoint_rules',{})
         if not good and (rules.get('all') or rules.get('any')):
-            regional=body_gate(row,settings)['keypoint_rules']
+            local_gate=body_gate(row,settings)
+            regional=local_gate['keypoint_rules']
             if not regional['eligible']:
+                decisions[row['id']]['local_anchor_reason']=local_gate['reason']
                 decisions[row['id']]['anchor_keypoint_rules']=regional
                 if decisions[row['id']]['reason']=='body_anchor_quality':
                     decisions[row['id']]['reason']=regional['reason']
@@ -835,7 +840,8 @@ def rebuild(database,selected,config,result):
     db=database.connection
     from .body_cache import cached,stamp as cache_stamp
     from .replay_intervention import controlled
-    if not controlled() and cached(db,selected,config):
+    from .contact_corroboration import active as auditing
+    if not controlled() and not auditing() and cached(db,selected,config):
         from .staged_aliases import waiting
         if enabled(config) and waiting(db,selected,config):
             from .body_global import reconcile

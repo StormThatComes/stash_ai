@@ -4,7 +4,7 @@ COMPARISON_FIELDS = (
     'attachment_blocker', 'candidate_owner', 'query_owner', 'score', 'minimum',
     'runner', 'rival', 'rival_evidence', 'bank_evidence', 'threshold', 'cohesion_threshold', 'required_margin',
     'reference_count', 'witness_ids', 'independent_support', 'required_support',
-    'failed_checks', 'certified_floor', 'anchor_keypoint_rules', 'entrant_score', 'roster_context',
+    'failed_checks', 'certified_floor', 'anchor_keypoint_rules', 'local_anchor_reason', 'entrant_score', 'roster_context',
 )
 
 

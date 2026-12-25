@@ -100,6 +100,13 @@ def planned(db, items, config, *, ids_only=False):
     from .run_cache import current as numerical_cache, MISSING
     from .stage_checkpoints import current as stage_current
 
+    # The optional audit owns callbacks and a short-lived second-view cache.
+    # Run it on the coordinator even when the normal backend uses processes.
+    from .contact_corroboration import active
+    if active():
+        for item in items:
+            yield scene_plan(db, item['scan'], config)
+        return
     observer = _observer.get()
     pool = compute()
     store, checkpoints, cache = current(), stage_current(), numerical_cache()
