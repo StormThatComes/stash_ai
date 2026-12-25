@@ -22,13 +22,18 @@ def retry(image, entry, error, config, backend, measure):
     reason, q, d = subreason(error), entry['quality'], config.data['detection']
     q['visibility_failure'] = reason
     if not d.get('mesh_crop_retry'):
+        q['mesh_retry_enabled'] = False
         return error
+    q['mesh_retry_enabled'] = True
     checks = [('region', d['visibility_region'] in ('mesh','mesh_3ddfa_fallback')),
               ('prior_rejection',entry['reason'] is None), ('alignment',q.get('alignment_valid')),
               ('incomplete',q.get('complete')), ('not_isolated',q.get('mesh_isolated')),
               ('size',q.get('pixels',0)>=max(48,d['min_face_pixels'])),
               ('failure_type',reason in ('presence','crop_boundary')),
               ('fallback_model',not error.diagnostics.get('mesh_recovery_model'))]
+    q['mesh_retry_checks'] = {name:bool(ok) for name,ok in checks}
+    if reason=='crop_boundary':
+        q['mesh_retry_checks']['wide_crop_isolated'] = bool(getattr(entry['face'],'wide_mesh_isolated',False))
     for gate, passed in checks:
         if not passed:
             q['mesh_retry_skip'] = gate

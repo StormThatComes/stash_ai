@@ -89,3 +89,38 @@ def evaluate(rules, points):
     return dict(result, enabled=bool(result['all'] or result['any']), eligible=eligible,
         failed_parameters=[row['parameter'] for row in failed],
         reason=None if eligible else 'body_anchor_keypoint_rules_missing' if missing else 'body_anchor_keypoint_rules')
+
+
+def retained_profiles(person, rules):
+    """Apply stricter floors to retained points, never recreate suppressed coordinates."""
+    import math
+    from .person_geometry import detected_crop_points, used_keypoints
+
+    points = person.get('keypoints')
+    if not isinstance(points,(tuple,list)) or len(points)!=17:
+        return []
+    def channel(key):
+        values = person.get('keypoint_'+key)
+        if not isinstance(values,(list,tuple)) or len(values)!=17 or person.get('keypoint_'+key+'_measured') is False:
+            return None
+        return values if all(type(v) in (float,int) and math.isfinite(v) for v in values) else None
+
+    presence, visibility = channel('presence'), channel('visibility')
+    result=[]
+    for p,v in ((None,None),(None,.5),(.99,None),(.99,.86)):
+        if (p is not None and presence is None) or (v is not None and visibility is None):
+            continue
+        coords = [point if (p is None or presence[i]>p) and (v is None or visibility[i]>v)
+                  else [-1.,-1.] for i,point in enumerate(points)]
+        try:
+            candidate = dict(person,keypoints=coords)
+            count = used_keypoints(candidate)
+            region = evaluate(rules,detected_crop_points(candidate))
+        except (ValueError,TypeError,KeyError,IndexError):
+            return []
+        failed = region['failed_parameters']
+        missing = [row['label'] for mode in ('all','any') for row in region[mode] if row['parameter'] in failed]
+        result.append(dict(presence=p,visibility=v,points=count,eligible=region['eligible'],
+                           missing=missing,removed=[POINTS[i] for i,(before,after) in
+                           enumerate(zip(points,coords)) if min(before)>=0 and min(after)<0]))
+    return result

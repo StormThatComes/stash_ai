@@ -200,6 +200,17 @@ def face(quality, geometry, config, policies, fingerprint):
     visibility = quality.get('visibility') or {}
     coverage = visibility.get('source_fraction', quality.get('visibility_source_fraction'))
     visibility_note = quality.get('visibility_geometry_error', 'Requires a retained valid visibility measurement.')
+    if failure := quality.get('visibility_failure'):
+        visibility_note += f" Initial geometry failed ({failure})."
+        if visible is None:
+            visibility_note += ' Visibility could not be measured. No occlusion percentage is inferred.'
+    if quality.get('mesh_retry_enabled') is False:
+        visibility_note += ' Second mesh crop disabled.'
+    if isinstance(quality.get('mesh_retry_checks'),dict):
+        visibility_note += ' Retry checks · ' + ', '.join(
+            f"{gate} {'pass' if ok else 'fail'}" for gate,ok in quality['mesh_retry_checks'].items())+'.'
+    if visible is not None and visible < (d.get('min_visible_face_fraction') or 0):
+        visibility_note += ' Measured visible fraction below the configured floor.'
     if quality.get('mesh_primary_error'):
         visibility_note = f"MediaPipe: {quality['mesh_primary_error']} 3DDFA-V2: {visibility_note}"
     if coverage is not None:
@@ -339,6 +350,14 @@ def person(metadata, config, policies, fingerprint, *, independent=False, face_e
     checks.extend(sharpness_checks(quality, identity, 'sapiensid.identities.', 'anchor_', 'anchor_min_sharpness'))
     groups.append(group('person_anchor_quality', checks,
         note='Current quality gates only. Face authority, complete evidence, support and matching are separate requirements.'))
+    from .pose_anchor_rules import retained_profiles
+    profiles = retained_profiles(person, identity.get('anchor_keypoint_rules',{}))
+    if profiles:
+        checks[1]['note'] = 'Retained pose before face supplementation · ' + ' | '.join(
+            ('retained' if not p['presence'] and not p['visibility'] else
+             ' '.join(f"{key} > {p[key]:g}" for key in ('presence','visibility') if p[key])) +
+            f" → {p['points']} points, " + ('regions pass' if p['eligible'] else 'missing '+', '.join(p['missing']))
+            for p in profiles)
     regional = gate['keypoint_rules']
     for mode in ('all', 'any'):
         rows = regional[mode]
@@ -353,6 +372,10 @@ def person(metadata, config, policies, fingerprint, *, independent=False, face_e
                 fallback = regional['face_landmark_fallback']
                 outcome = ', '.join(recovered) if recovered else str(fallback.get('reason') or fallback['skipped'] or 'not needed')
                 checked['note'] = 'Face detector fallback: '+outcome+'.'
+                if requested := fallback.get('requested'):
+                    checked['note'] += ' Missing in pose · '+', '.join(requested)+'.'
+                if 'face_score' in fallback:
+                    checked['note'] += f" Confidence {fallback['face_score']:.4f}, minimum {fallback['min_face_score']:g}."
                 if fallback.get('face_observation'):
                     checked['note'] += f" Linked face: {fallback['face_observation']}."
                 if fallback.get('face_rejection'):
@@ -374,6 +397,8 @@ def person(metadata, config, policies, fingerprint, *, independent=False, face_e
         groups.append(summary)
     result = report(config, evidence_kind='person', route='independent' if independent else 'face_associated',
                     groups=groups, anchor_gate=gate, sharpness=sharpness_summary(quality))
+    if profiles:
+        result['retained_pose_profiles'] = profiles
     if independent and observation is not None:
         from .body_diagnostics import diagnosis
         geometry = observation['geometry']

@@ -5,7 +5,7 @@ import math
 
 PARAMETER = 'sapiensid.identities.anchor_face_landmark_fallback'
 LANDMARKS = {'nose': (0, 2), 'left_eye': (1, 1), 'right_eye': (2, 0)}
-POLICY_VERSION = 2
+POLICY_VERSION = 3
 # Recognition size/framing/pose floors do not invalidate detector coordinates.
 # Blur, occlusion, invalid geometry and unknown rejection reasons still veto.
 GEOMETRY_ONLY_REJECTIONS = frozenset(('face_too_small', 'face_incomplete', 'face_pose'))
@@ -86,6 +86,7 @@ def supplement(points, metadata, settings, evidence):
     """
     result = dict(enabled=True, recovered=[], skipped={}, reason=None)
     wanted = [name for name in settings['points'] if min(points[LANDMARKS[name][0]]) < 0]
+    result.update(requested=wanted, min_face_score=settings['min_face_score'])
     if not wanted:
         result['reason'] = 'no_missing_selected_points'
         return points, result
@@ -98,15 +99,28 @@ def supplement(points, metadata, settings, evidence):
         if face_data.get('unavailable_reason'):
             result['reason'] = face_data['unavailable_reason']
             return points, result
+        geometry = _decoded(face_data.get('geometry'))
+        if isinstance(geometry,(list,tuple)) and len(geometry)==15:
+            confidence = geometry[14]
+            if type(confidence) in (int,float) and math.isfinite(confidence):
+                result['face_score'] = confidence
         rejected = face_data.get('rejected')
         if rejected is not None and rejected not in GEOMETRY_ONLY_REJECTIONS:
             result['reason'] = 'linked_face_rejected'
             return points, result
         from .models import checked_detection
-        face = checked_detection(_decoded(face_data['geometry']))
+        face = checked_detection(geometry)
         quality = _decoded(face_data.get('quality')) or {}
         person = metadata['person']
         result.update(face_score=face.score, min_face_score=settings['min_face_score'])
+        body = metadata.get('quality') or {}
+        # A face-only query can supply geometry. Recovery-only candidates cannot.
+        if quality.get('small_face_query') or quality.get('mesh_retry_query'):
+            result['reason'] = 'linked_face_query_only'
+            return points, result
+        if body.get('query_only_reason') in ('unresolved_partner','unassigned_face','independent_torso_unassigned_face'):
+            result['reason'] = 'ambiguous_body_owner'
+            return points, result
         if face.score < settings['min_face_score']:
             result['reason'] = 'linked_face_score'
             return points, result
