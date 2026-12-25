@@ -197,6 +197,14 @@ def portrait_bytes(image, detection, policy, *, limit, details=None):
         details['padding_adjusted'] = any(padding + .01 < wanted for padding, wanted in (
             (x - bounds[0], width * policy['margin']), (bounds[2] - x - width, width * policy['margin']),
             (y - bounds[1], height * policy['margin']), (bounds[3] - y - height, height * policy['margin'])))
+        requested = (width*policy['margin'],height*policy['margin'])*2
+        achieved = (x-bounds[0],y-bounds[1],bounds[2]-x-width,bounds[3]-y-height)
+        available = (x,y,image.width-x-width,image.height-y-height)
+        shortages = [max(0.,wanted-got) for wanted,got in zip(requested,achieved)]
+        edge = any(limit+.01 < wanted for wanted,limit in zip(requested,available))
+        details.update(padding_shortfall_px=max(shortages), padding_shortfall_ltrb=shortages,
+                       padding_reason='source_edge' if edge else
+                       'aspect_or_rounding' if details['padding_adjusted'] else 'sufficient')
     with image.crop(bounds) as crop, crop.convert('RGB') as rgb:
         data = encode_portrait(rgb, policy, limit=limit, details=details)
     return data, list(bounds)

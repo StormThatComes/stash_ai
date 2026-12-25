@@ -149,15 +149,17 @@ def test_unassigned_across_scenes_matches_scene_tree_before_paging(tmp_path, mon
             ('face', 'blurred'): 3, ('face', 'unassigned'): 1, ('face', 'withheld'): 1,
             ('body', 'person_blurred'): 2, ('body', 'provisional'): 1, ('body', 'unassigned'): 1,
             ('body', 'withheld'): 7}
-        assert {(g['kind'], r['reason']): r['count'] for g in groups for r in g.get('reasons', ())} == {
-            ('face', 'insufficient_match_or_cohesion'): 1, ('body', 'unknown_reason'): 4,
-            ('body', 'body_anchor_keypoint_rules'): 2, ('body', 'unconfirmed_contact_face'): 1}
+        assert {(g['kind'], g['state'], r['reason']): r['count'] for g in groups for r in g.get('reasons', ())} == {
+            ('face', 'withheld', 'insufficient_match_or_cohesion'): 1, ('body', 'withheld', 'unknown_reason'): 4,
+            ('body', 'withheld', 'body_anchor_keypoint_rules'): 2, ('body', 'withheld', 'unconfirmed_contact_face'): 1,
+            ('body', 'provisional', 'body_scene_core'): 1}
         expected = []
         for scene in ('2', '10'):
             scan = SceneReader(config, scene).catalogue()['scan']
             expected.extend(UnassignedReader(config, scan).page()[0])
         filters = [{}, dict(state='withheld'), dict(kind='face'), dict(kind='body', state='person_blurred'),
-                   dict(kind='body', state='withheld', reason='unknown_reason')]
+                   dict(kind='body', state='withheld', reason='unknown_reason'),
+                   dict(kind='body', state='provisional', reason='body_scene_core')]
         for selected in filters:
             ids = [r['id'] for r in expected if all(r[key] == value for key, value in selected.items())]
             for offset in range(0, len(ids) + 1, 2):

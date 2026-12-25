@@ -30,7 +30,55 @@ def body_measure(db, row, person, crop):
                              (row['scan'], row['cue'], person)).fetchall()
         if len(matches) == 1:
             own = matches[0][0]
-    return cue_measure(db, row['scan'], row['cue'], own, crop)
+    result = cue_measure(db, row['scan'], row['cue'], own, crop)
+    result.update(partner_measure(db,row,person,crop))
+    return result
+
+
+def partner_measure(db, row, person, crop):
+    """Use a different accepted owner in this cue. Never infer ownership from a box."""
+    from .retained_body_masks import mask_pixels
+    from .face_pose_points import pose_points
+    from math import ceil, floor
+    from zlib import error as ZlibError
+    left,top,right,bottom = crop
+    worst, method, count = 0., None, 0
+    table = db.execute("SELECT 1 FROM sqlite_master WHERE name='body_quality_masks'").fetchone()
+    mask = '(SELECT mask FROM body_quality_masks WHERE observation=b.id)' if table else 'NULL'
+    for geometry,payload in db.execute(
+            'SELECT b.geometry,'+mask+' FROM body_observations b JOIN body_members m ON m.observation=b.id '
+            'JOIN body_observations own ON own.id=? AND own.contract=b.contract '
+            "WHERE b.scan=? AND b.cue=? AND m.status='accepted' AND m.person<>? AND b.id<>own.id",
+            (row['id'],row['scan'],row['cue'],person)):
+        peer = json.loads(geometry)
+        if len(peer.get('bounds', ()))!=4:
+            continue
+        x,y,u,v = peer['bounds']
+        a,b,c,d = max(x,floor(left)), max(y,floor(top)), min(u,ceil(right)), min(v,ceil(bottom))
+        if a>=c or b>=d:
+            continue
+        share = None
+        if payload:
+            try:
+                pixels=mask_pixels(payload,u-x,v-y)
+                area=int(pixels.sum())
+                if area:
+                    share=float(pixels[b-y:d-y,a-x:c-x].sum())/area
+                    source='retained_mask'
+            except (ValueError,ZlibError):
+                pass
+        if share is None:
+            joints=pose_points(peer)
+            valid=[i for i in (5,6,11,12) if i in joints]
+            if not (any(i<7 for i in valid) and any(i>10 for i in valid)):
+                continue
+            share=sum(int(left<=joints[i][0]<right and top<=joints[i][1]<bottom) for i in valid)/len(valid)
+            source='visible_torso'
+        count+=1
+        if share>worst or method is None:
+            worst,method=share,source
+    return dict(other_body_fraction=worst,other_body_basis=method,other_body_candidates=count,
+                body_isolation=1/(1+worst))
 
 
 def source_bounds(crop, size, source):

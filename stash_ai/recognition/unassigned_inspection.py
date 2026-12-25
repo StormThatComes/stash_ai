@@ -60,7 +60,7 @@ class ScopeUnassignedReader:
             queries.append(query)
             args.extend(params)
         observations = ' UNION ALL '.join(queries)
-        return (f"SELECT u.*, CASE WHEN state IN ('withheld','{body_diagnostics.INSUFFICIENT}') THEN reason END AS group_reason "
+        return (f"SELECT u.*, CASE WHEN state IN ('withheld','provisional','{body_diagnostics.INSUFFICIENT}') THEN reason END AS group_reason "
                 'FROM (' + observations + ') u'), args
 
     def _quality(self, kind, query, params):
@@ -132,7 +132,7 @@ class ScopeUnassignedReader:
         groups = []
         for (kind, state), reasons in sorted(totals.items()):
             group = dict(kind=kind, state=state, count=sum(reasons.values()))
-            if state in ('withheld', body_diagnostics.INSUFFICIENT):
+            if state in ('withheld', 'provisional', body_diagnostics.INSUFFICIENT):
                 group['reasons'] = [dict(reason=reason, count=count) for reason, count in
                                     sorted(reasons.items(), key=lambda item: (-item[1], item[0]))]
             groups.append(group)

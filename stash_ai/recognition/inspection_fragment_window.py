@@ -37,6 +37,7 @@ class FragmentWindow:
             self.tree.heading(col,text=title)
             self.tree.column(col,width=width)
         self.tree.pack(fill='both',expand=True)
+        self.tree.tag_configure('suspicious',foreground='#bc3627')
         self.tree.bind('<Double-1>',self.open)
         self.tree.bind('<Return>',self.open)
         nav=ttk.Frame(self.window)
@@ -95,7 +96,7 @@ class FragmentWindow:
 
     def filter(self):
         self.filtered=[r for r in self.data if not self.only.get() or
-                       (r['loss'] or r.get('blocked',False) if self.is_track else r['state']!='target')]
+                       (r['loss'] or r.get('blocked',False) or r.get('suspicious') if self.is_track else r['state']!='target')]
         self.show(0)
 
     def show(self,page):
@@ -103,7 +104,7 @@ class FragmentWindow:
         self.tree.delete(*self.tree.get_children())
         for i,r in enumerate(self.filtered[page*100:(page+1)*100],page*100):
             self.tree.insert('','end',iid=str(i),values=(f"{r['scene']} / {r['cue']}",r.get('state') or r['owner'] or 'Unassigned',
-                ' · '.join(filter(None,(r['reason'],r.get('signal'))))))
+                ' · '.join(filter(None,(r.get('signal'),r['reason'])))),tags=('suspicious',) if r.get('suspicious') else ())
         self.draw_strip()
         self.prev.state(['!disabled'] if page else ['disabled'])
         self.next.state(['!disabled'] if (page+1)*100<len(self.filtered) else ['disabled'])
@@ -127,7 +128,7 @@ class FragmentWindow:
             lane=ids.index(r['owner']) if r['owner'] in ids else 2
             x=78+(r['cue']-start)*width/max(1,end-start)
             y=16+lane*23
-            color='#bd3b28' if r['loss'] or r['blocked'] else '#295e85' if r['face'] else '#53775b'
+            color='#bd3b28' if r['loss'] or r['blocked'] or r.get('suspicious') else '#295e85' if r['face'] else '#53775b'
             mark=self.strip.create_oval(x-4,y-4,x+4,y+4,fill=color,outline='')
             def select(event,index=str(i)):
                 self.tree.selection_set(index)

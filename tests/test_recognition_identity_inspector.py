@@ -390,7 +390,7 @@ def test_native_scene_tree_expands_all_scenes_and_unassigned_rejections(tmp_path
         face, body = owner['face'], owner['body']
         parent = ui.listing.parent(face)
         assert ui.listing.parent(body)==parent
-        assert len(ui.groups)==6
+        assert len(ui.groups)==7  # Separate parent for provisional reason branches.
         for group in ui.listing.get_children():
             assert [ui.listing.item(child,'text') for child in ui.listing.get_children(group)]==['Face','Body']
         expand(parent)
@@ -401,6 +401,11 @@ def test_native_scene_tree_expands_all_scenes_and_unassigned_rejections(tmp_path
         unassigned = {(v['kind'],v['state']):k for k,v in ui.branches.items() if v['unassigned']}
         unknown = unassigned['face','blurred']
         withheld = unassigned['body','withheld']
+        provisional = unassigned['body','provisional']
+        assert ui.branches[provisional]['reason']=='body_scene_core'
+        assert ui.listing.item(provisional,'text')=='body_scene_core · 1'
+        assert ui.listing.item(ui.listing.parent(provisional),'text')=='provisional · 1'
+        assert ui.branch_key(ui.branches[provisional]) != ui.branch_key(ui.branches[withheld])
         assert ui.branches[withheld]['reason']=='body_scene_core'
         assert ui.listing.item(withheld,'text')=='body_scene_core · 3'
         assert ui.listing.item(ui.listing.parent(withheld),'text')=='withheld · 3'
@@ -1386,12 +1391,17 @@ def test_native_reason_branches_page_independently_and_restore_ancestors(tmp_pat
     try:
         wait_for(lambda: any(b.get('reason') == 'unknown_reason' for b in ui.branches.values()))
         branches = {b['reason']:k for k,b in ui.branches.items() if b.get('reason')}
-        assert set(branches) == {'unknown_reason','body_anchor_keypoint_rules','unconfirmed_contact_face'}
-        assert len({ui.branch_key(ui.branches[k]) for k in branches.values()}) == 3
+        assert set(branches) == {'unknown_reason','body_anchor_keypoint_rules','unconfirmed_contact_face',
+                                 'body_scene_core'}
+        assert ui.branches[branches['body_scene_core']]['state'] == 'provisional'
+        assert all(ui.branches[k]['state'] == 'withheld' for reason,k in branches.items() if reason!='body_scene_core')
+        assert len({ui.branch_key(ui.branches[k]) for k in branches.values()}) == 4
         for item in branches.values():
             ui.listing.item(item, open=True)
             ui.load_branch(item)
         wait_for(lambda: all(ui.branches[k]['loaded'] for k in branches.values()))
+        provisional = branches['body_scene_core']
+        assert [ui.rows[k]['id'] for k in ui.listing.get_children(provisional)] == ['provisional-body']
         unknown = branches['unknown_reason']
         other = branches['unconfirmed_contact_face']
         assert ui.branches[unknown]['offset'] == 2 and ui.branches[other]['offset'] == 1
