@@ -21,6 +21,10 @@ def warnings(result):
         flags.append("color_retry")
     if any(r.get("endpoint_retry") for r in usable):
         flags.append("endpoint_retry")
+    if any(r.get("imbalance_retry") for r in frames):
+        flags.append("size_imbalance")
+    if any(r.get("disconnected") for r in usable):
+        flags.append("separate_foreground")
     if len(result["models"]) == 1:
         flags.append("single_size")
     if result.get("retained", {}).get("conflict"):
@@ -72,6 +76,8 @@ incomplete:'At least one cue lacks a usable pair.',small_margin:'Small orientati
 contact_retry:'Foreground and contact evidence changed the clip solution. Check for bystanders.',
 color_retry:'Opposing colors changed the proposed tracks. Check the original frames.',
 endpoint_retry:'A boundary frame was reconsidered using the adjacent silhouettes. Check the sequence order.',
+size_imbalance:'Repeated extreme size difference. Check for merged foreground and spectators.',
+separate_foreground:'Some subjects are far apart. Check for a referee or another bystander.',
 single_size:'Only one segmentation model was used.',owner_conflict:'Accepted owners conflict. Inspect before using these results.'};
 flags.textContent=result.review.map(k=>notes[k]).join(' ');
 const decisions=[],palette=[[72,234,208],[255,196,80]];

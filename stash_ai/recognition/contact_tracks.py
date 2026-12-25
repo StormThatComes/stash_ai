@@ -27,6 +27,7 @@ class Assignment:
     contact_retry: bool = False
     color_retry: bool = False
     endpoint_retry: bool = False
+    imbalance_retry: bool = False
 
     @property
     def ordered(self):
@@ -191,6 +192,12 @@ def assign(frames):
     """Return one mutually exclusive pair per usable cue or an explicit gap."""
     if not 1 <= len(frames) <= 12:
         raise ValueError("contact clips need 1 to 12 frames")
+    from .contact_imbalance import recover
+
+    return recover(frames, _initial(frames), _initial)
+
+
+def _initial(frames):
     valid = [f for f in frames if f is not None]
     if len(valid) < 2:
         return [
