@@ -171,11 +171,25 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
         raise VisibilityError('Alignment audit requires FaceOcc for detection.min_visible_face_fraction.')
     stats, reasons, samples, sizes, coverages = Counter(), Counter(), [], [], []
     body_samples=[]
+    pending = set(selected or ())
+    sampled_hard = set()
+    def priority(index_person):
+        i,p=index_person
+        ref=p.get('pose_refinement',{})
+        bounds=p['bounds']
+        sideways=(bounds[2]-bounds[0]) > (bounds[3]-bounds[1])
+        return (not bool(ref.get('overlap') or ref.get('contact') or ref.get('separated')), not sideways, i)
+
     subdir = directory / ('scene-' + scene_id)
     subdir.mkdir(mode=0o700, exist_ok=False)
     with closing(source.frames(), name='close alignment audit frames') as frames:
         for index, cue, image in frames:
             with closing(image, name='close alignment audit image'):
+                pending.discard(index)
+                # Leave a slot per later selected cue. Previously unused slots
+                # become available to difficult samples in the current cue.
+                cap = None if maximum is None else max(0,maximum-len(pending))
+                rejected_before = stats['faces_rejected']
                 stats['cues_examined'] += 1
                 from .models import with_mesh_context
                 faces = with_mesh_context(sorted(detector.detect(image), key=lambda item: tuple(item.row)))
@@ -210,7 +224,7 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                         continue
                     stats['faces_passed_detection'] += 1
                     if ((selected is not None and index not in selected) or
-                            (maximum is not None and len(samples) >= maximum)):
+                            (cap is not None and len(samples) >= cap)):
                         continue
                     measures, matrix, mask = _diagnostics(image, face)
                     if measures.get('source_coverage') is not None:
@@ -250,8 +264,15 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                     limit = head_error_limit(config)
                     matches = associate(faces, people, limit)
                     choices = association_choices(faces, people, limit)
-                    for person_index,person in enumerate(people):
-                        stats['persons_detected']+=1
+                    stats['persons_detected']+=len(people)
+                    if (selected is not None and index not in selected) or (cap is not None and len(body_samples)>=cap):
+                        continue
+                    candidates = enumerate(people)
+                    if cap is not None:
+                        candidates = sorted(candidates,key=priority)
+                    for person_index,person in candidates:
+                        if cap is not None and len(body_samples)>=cap:
+                            break
                         # Associated passing faces already have an exact person input.
                         face_index=next((i for i,m in enumerate(matches) if m==person_index),None)
                         if face_index is not None and any(s['cue_index']==index and s['face_index']==face_index for s in samples):continue
@@ -259,7 +280,8 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
                         measured, kim_reason = kim_quality(detector, image, person, config, measured)
                         rejected = kim_reason or rejected
                         if face_index is None and any(person_index in c for c in choices):rejected='person_face_association_ambiguous'
-                        if (selected is not None and index not in selected) or (maximum is not None and len(body_samples)>=maximum):continue
+                        if not all(priority((person_index,person))[:2]) or stats['faces_rejected']>rejected_before:
+                            sampled_hard.add(index)
                         name=f'cue-{index:05d}-body-{person_index:03d}'
                         details=dict(person=person,quality=measured,identity_rejection=rejected,face_status='absent_or_rejected')
                         if rejected is None:details=audit_person(detector,image,person,subdir/name,details=details)
@@ -271,6 +293,11 @@ def audit_scene(source, detector, config, scene_id, directory, *, maximum=None, 
         'sampling': ('explicit_indices' if cue_indices is not None else
                      'all_cues' if selected is None else 'evenly_spaced_indices'),
         'requested_sample_indices': None if selected is None else sorted(selected),
+        'saved_face_indices': sorted({x['cue_index'] for x in samples}),
+        'saved_body_indices': sorted({x['cue_index'] for x in body_samples}),
+        'difficult_body_cues': sorted(sampled_hard),
+        'difficult_body_cue_fraction': (len(sampled_hard)/len({x['cue_index'] for x in body_samples})
+                                        if body_samples else None),
         'max_saved_faces': maximum,
         'counters': dict(stats), 'detection_rejections': dict(reasons),
         'sampled_faces': len(samples),
