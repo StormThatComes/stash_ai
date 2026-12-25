@@ -17,6 +17,8 @@ def warnings(result):
         flags.append("small_margin")
     if any(r.get("contact_retry") for r in usable):
         flags.append("contact_retry")
+    if any(r.get("color_retry") for r in usable):
+        flags.append("color_retry")
     if len(result["models"]) == 1:
         flags.append("single_size")
     if result.get("retained", {}).get("conflict"):
@@ -64,6 +66,7 @@ const flags=document.getElementById('flags'), save=document.getElementById('save
 const notes={short_context:'Fewer than four usable cues. Add more views when possible.',
 incomplete:'At least one cue lacks a usable pair.',small_margin:'Small orientation margin. Check for swaps.',
 contact_retry:'Foreground and contact evidence changed the clip solution. Check for bystanders.',
+color_retry:'Opposing colors changed the proposed tracks. Check the original frames.',
 single_size:'Only one segmentation model was used.',owner_conflict:'Accepted owners conflict. Inspect before using these results.'};
 flags.textContent=result.review.map(k=>notes[k]).join(' ');
 const decisions=[],palette=[[72,234,208],[255,196,80]];
