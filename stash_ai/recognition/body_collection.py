@@ -360,7 +360,7 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         probe = settings.get('foreground_probe','off')
         if config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe'):
             from .separated_probe import request
-            if probe!='enforce' and request(measured, refinement, face_accepted):
+            if probe not in ('enforce','paired_contact') and request(measured, refinement, face_accepted):
                 metadata['_separated_probe'] = True
                 probe = 'audit'
         if probe!='off':
