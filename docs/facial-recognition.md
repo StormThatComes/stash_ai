@@ -36,7 +36,11 @@ The output includes sensitive silhouettes. It contains no encoder vectors.
 Prefer four or more distinct views from the same clip. The JSON `review`
 flags indicate short or incomplete context, low orientation margin (under
 0.05), single-model operation and conflicts with existing owners. These
-are warnings. A margin is a relative score.
+are warnings. A margin is a relative score. For at least three usable frames,
+a second assignment can favor more foreground and closer silhouettes if
+both mean contact and mean box overlap increase substantially. The
+`contact_retry` flag identifies that solution. It reuses the same model
+outputs. Check that the selected people are the intended subjects.
 Add `--review-html review.html` to `contact-recover` for an offline comparison.
 The requested page embeds sensitive cue images and permits keep, swap and
 exclude decisions. Open it in a browser supporting DecompressionStream.

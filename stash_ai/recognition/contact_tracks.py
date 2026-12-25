@@ -2,7 +2,7 @@
 usable frame and has no meaning in a different clip, scan or identity bank.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import product
 
 import numpy as np
@@ -23,6 +23,7 @@ class Assignment:
     margin: float
     status: str
     refined: bool = False
+    contact_retry: bool = False
 
     @property
     def ordered(self):
@@ -118,12 +119,12 @@ def _orient(matrix):
     return signs[best], float((total[best] - runner_up) / (4 * (n - 1)))
 
 
-def _solve(frames):
-    unary = [
+def _solve(frames, priors=None):
+    unary = priors if priors is not None else [
         np.log([pair.score / frame.pairs[0].score for pair in frame.pairs])
         for frame in frames
     ]
-    chosen = [0] * len(frames)
+    chosen = [int(np.argmax(values)) for values in unary]
     seen = set()
     best = None
     for _ in range(5):
@@ -152,7 +153,7 @@ def _boundary(region):
     return float(perimeter) / np.sqrt(float(g.sum()))
 
 
-def _refine(frame, current, sign, peer):
+def _refine(frame, current, sign, peer, prior=None):
     """Compare alternatives without letting replacements vote for each other."""
     if len(frame.pairs) < 2:
         return current, sign
@@ -172,9 +173,9 @@ def _refine(frame, current, sign, peer):
         )
 
     appearance = frame.differences @ peer
-    utility = np.array(
-        [np.log(p.score) - penalty(p) for p in frame.pairs]
-    ) + 2 * np.abs(appearance)
+    if prior is None:
+        prior = np.log([p.score for p in frame.pairs])
+    utility = prior - [penalty(p) for p in frame.pairs] + 2 * np.abs(appearance)
     best = int(utility.argmax())
     if utility[best] - utility[current] <= 0.5 or abs(appearance[best]) <= 1e-6:
         return current, sign
@@ -191,12 +192,21 @@ def assign(frames):
             None if f is None else Assignment(f.pairs[0], False, 1, 0.0, "isolated")
             for f in frames
         ]
-    indices, signs, peers, margin = _solve(valid)
+    result = _assign(valid)
+    if len(valid) >= 3 and all(p.coverage > 0 for f in valid for p in f.pairs):
+        result = _retry_contact(valid, result)
+    it = iter(result)
+    return [next(it) if f is not None else None for f in frames]
+
+
+def _assign(valid, priors=None):
+    indices, signs, peers, margin = _solve(valid, priors)
     result = []
-    for f, k, sign, peer in zip(valid, indices, signs, peers):
+    for i, (f, k, sign, peer) in enumerate(zip(valid, indices, signs, peers)):
         original = k
         if margin > 1e-6 and len(valid) >= 3:
-            k, sign = _refine(f, k, sign, peer)
+            prior = None if priors is None else priors[i]
+            k, sign = _refine(f, k, sign, peer, prior)
         score = float(sign * (f.differences[k] @ peer))
         state = "candidate" if min(margin, score) > 1e-6 else "ambiguous"
         result.append(
@@ -209,5 +219,28 @@ def assign(frames):
                 k != original,
             )
         )
-    it = iter(result)
-    return [next(it) if f is not None else None for f in frames]
+    return result
+
+
+def _retry_contact(frames, original):
+    """A bystander can be much easier to track than either opponent.
+
+    Try a second, joint solution that rewards foreground area and adjacent
+    silhouettes. Require substantial *clip-wide* gains on two different
+    geometric measures before replacing the entire orientation. A single
+    merged or distant view is insufficient evidence to change the others.
+    """
+    priors = [
+        np.array([np.log(p.score * p.coverage) + p.contact for p in f.pairs])
+        for f in frames
+    ]
+    retry = _assign(frames, priors)
+    if any(d.status != "candidate" for d in retry):
+        return original
+    pairs = [(r.pair, d.pair) for r, d in zip(retry, original, strict=True)]
+    if (
+        sum(a.contact - b.contact for a, b in pairs) < 0.5 * len(frames)
+        or sum(a.box_iou - b.box_iou for a, b in pairs) < 0.1 * len(frames)
+    ):
+        return original
+    return [replace(d, contact_retry=True) for d in retry]

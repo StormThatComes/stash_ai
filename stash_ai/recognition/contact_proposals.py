@@ -36,6 +36,15 @@ class Pair:
     regions: tuple[Region, Region]
     score: float
     overlap: float
+    contact: float = 0.0
+    coverage: float = 0.0
+
+    @property
+    def box_iou(self):
+        x, y, r, b = self.regions[0].bounds
+        a, c, u, v = self.regions[1].bounds
+        common = max(0, min(r, u) - max(x, a)) * max(0, min(b, v) - max(y, c))
+        return common / max(1, (r - x) * (b - y) + (u - a) * (v - c) - common)
 
 
 def regions(view, instances, turns=0):
@@ -184,6 +193,12 @@ def rank(pool, *, limit=80):
     )
     quality[overlap >= 0.35] = 0
     return [
-        Pair((items[i[t]], items[j[t]]), float(quality[t]), float(overlap[t]))
+        Pair(
+            (items[i[t]], items[j[t]]),
+            float(quality[t]),
+            float(overlap[t]),
+            min(2.0, float(contact[t])),
+            float((area[i[t]] + area[j[t]] - common[i[t], j[t]]) / (h * w)),
+        )
         for t in _diverse(quality, i, j, common, area, score, limit)
     ]
