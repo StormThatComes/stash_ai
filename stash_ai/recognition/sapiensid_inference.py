@@ -221,28 +221,75 @@ class SapiensIDV1Encoder:
         # namespace implementation; threshold calibration is still required.
         return [body_embedding(row) for row in values]
 
-    def audit_batch(self, prepared, *, gallery=(), threshold=None):
-        """Compare scalar and mixed execution without consulting or filling the feature cache."""
+    def audit_batch(self, prepared, *, gallery=(), threshold=None, margin=0., replacements=None):
+        """Uncached, single-threaded experiment. Each replacement changes one neighbour.
+
+        replacements maps a sample index to a second prepared input. Only unchanged
+        rows count in that comparison. Isolate torch RNG so stochastic preprocessing
+        gets a repeated control without perturbing the next production inference.
+        """
+        from contextlib import nullcontext
         import numpy as np
         samples = list(prepared)
         if not samples or len(samples) > self.max_batch_size:
             raise ValueError('Provide a nonempty batch within the configured maximum.')
         refs = np.asarray(gallery, dtype=np.float64)
-        base = np.asarray([self._embed_prepared([x])[0] for x in samples],dtype=np.float64)
+        if refs.size and (refs.ndim != 2 or not np.isfinite(refs).all() or threshold is None):
+            raise ValueError('Supply a finite matrix of normalized gallery vectors and a threshold.')
+        if margin < 0 or not np.isfinite(margin) or (threshold is not None and not np.isfinite(threshold)):
+            raise ValueError('Invalid threshold or margin.')
+        replacements = replacements or {}
+        if any(type(i) is not int or not 0 <= i < len(samples) or len(samples) < 2 for i in replacements):
+            raise ValueError('Each intervention needs a valid index and another sample.')
+
+        def run(inputs, size):
+            torch = getattr(self, 'torch', None)
+            cuda = [self.device.index] if torch is not None and self.device.type == 'cuda' else []
+            with torch.random.fork_rng(devices=cuda) if torch is not None else nullcontext():
+                return np.asarray([v for i in range(0,len(inputs),size)
+                                   for v in self._embed_prepared(inputs[i:i+size])], dtype=np.float64)
+
+        def winners(scores):
+            top = np.argmax(scores, axis=1)
+            ranked = np.sort(scores, axis=1)
+            valid = ranked[:,-1] >= threshold
+            if len(refs) > 1:
+                lead = ranked[:,-1] - ranked[:,-2]
+                valid &= (lead > 0) & (lead >= margin)
+            return np.where(valid, top, -1)
+
+        def measure(base, vectors, **info):
+            cosine = np.einsum('ij,ij->i', base, vectors)
+            report = dict(info, compared=len(base), changed=int((base!=vectors).any(axis=1).sum()),
+                          minimum_cosine=float(cosine.min()), max_abs_delta=float(abs(vectors-base).max()))
+            if refs.size:
+                before, after = base @ refs.T, vectors @ refs.T
+                report.update(threshold_crossings=int(np.count_nonzero((before>=threshold)!=(after>=threshold))),
+                              decision_changes=int(np.count_nonzero(winners(before)!=winners(after))))
+            return report
+
+        base = run(samples, 1)
         result = []
-        for size in sorted({1,min(2,len(samples)),len(samples)}):
-            for reverse in (False,True):
+        for size in sorted({1, min(2, len(samples)), len(samples)}):
+            for reverse in (False, True):
                 inputs = samples[::-1] if reverse else samples
-                vectors = np.asarray([v for i in range(0,len(inputs),size)
-                                      for v in self._embed_prepared(inputs[i:i+size])],dtype=np.float64)
-                if reverse:
-                    vectors = vectors[::-1]
-                cosine = np.einsum('ij,ij->i',base,vectors)
-                report = dict(batch=size, reverse=reverse, changed=int((base!=vectors).any(axis=1).sum()),
-                              minimum_cosine=float(cosine.min()), max_abs_delta=float(abs(vectors-base).max()))
-                if refs.size and threshold is not None:
-                    report['threshold_crossings'] = int(np.count_nonzero((base@refs.T>=threshold)!=(vectors@refs.T>=threshold)))
-                result.append(report)
+                vectors = run(inputs, size)
+                result.append(measure(base, vectors[::-1] if reverse else vectors,
+                                      batch=size, reverse=reverse, experiment='scalar'))
+                if size == 1 or not replacements:
+                    continue
+                result.append(measure(vectors, run(inputs, size), batch=size,
+                                      reverse=reverse, experiment='repeat'))
+                for index, replacement in replacements.items():
+                    pos = len(inputs)-1-index if reverse else index
+                    start = pos//size*size
+                    peers = [i for i in range(start, min(start+size,len(inputs))) if i != pos]
+                    if not peers:
+                        continue
+                    altered = list(inputs)
+                    altered[pos] = replacement
+                    result.append(measure(vectors[peers], run(altered, size)[peers], batch=size,
+                                          reverse=reverse, experiment='neighbour', replaced=index))
         return result
 
     def resident_modules(self):

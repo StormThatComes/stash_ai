@@ -56,7 +56,7 @@ def assignment(domains, threshold, margin):
     total=weights[rows,cols].sum()
     selected=[]
     for i,j in zip(rows.tolist(),cols.tolist()):
-        if j>=m:
+        if j>=m or weights[i,j]<threshold:
             continue
         value=weights[i,j]
         weights[i,j]=-np.inf
