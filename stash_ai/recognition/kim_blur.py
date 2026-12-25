@@ -46,6 +46,10 @@ class Estimator:
         from .inference_cache import many
         result = list(requests)
         pending = [i for i, item in enumerate(requests) if not isinstance(item, dict)]
+        from .profiling import pipeline_count
+        for item in requests:
+            if isinstance(item, dict) and item.get('status') in ('empty_region','mask_unavailable'):
+                pipeline_count('kim_'+item['status'])
         if not pending:
             return result
         device = self.config.data['models']['device'] if self.config else str(self.device)
@@ -54,8 +58,12 @@ class Estimator:
             device = str(resolve_device(device))
         # The input includes the exact padded pixels and resized mask. Neither
         # the admission thresholds nor the observation UUID affect this score.
-        measured = many('kim_measurement', [METHOD, WEIGHTS.sha256, device],
-                        [requests[i] for i in pending], self._calculate)
+        try:
+            measured = many('kim_measurement', [METHOD, WEIGHTS.sha256, device],
+                            [requests[i] for i in pending], self._calculate)
+        except Exception:
+            pipeline_count('kim_estimator_exception')
+            raise
         for i, record in zip(pending, measured, strict=True):
             result[i] = record
         return result

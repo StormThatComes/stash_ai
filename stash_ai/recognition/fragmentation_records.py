@@ -98,7 +98,13 @@ def quality_record(quality):
     for field in ('embedding_foreground', 'embedding_mask_reason', 'merged_pose_risk','query_only_reason'):
         if value := code(quality.get(field)):
             result[field] = value
-    if quality.get('kim_recovery') in ('mask_only','pose_required','other_gates'):
+    review = quality.get('contact_review')
+    if isinstance(review,dict):
+        result['contact_summary'] = dict(
+            **{name:code(review.get(name)) for name in ('partner_data','separation','priority','risk','orientation')},
+            **numbers(review,('mask_peak','box_peak','unverified_box_peak','peer_head_hits')),
+            peer_only_joints=[j for j in (review.get('peer_only_joints') or ()) if type(j) is int and 0<=j<17][:17])
+    if quality.get('kim_recovery') in ('mask_only','measurement_only','pose_required','other_gates'):
         result['kim_recovery'] = quality['kim_recovery']
     if isinstance(quality.get('collection_failures'), list):
         result['collection_failures'] = [code(c) for c in quality['collection_failures'][:16]
@@ -540,8 +546,18 @@ def tally(counts, record):
         if primary := diagnosis.get('primary'):
             kind['diagnosis.'+primary] += 1
         kind.update('evidence.'+flag for flag in diagnosis.get('flags', ()))
-        if (record.get('quality') or {}).get('kim', {}).get('status') == 'mask_unavailable':
-            kind['kim.mask_unavailable'] += 1
+        q = record.get('quality') or {}
+        status = q.get('kim', {}).get('status')
+        if status in ('mask_unavailable','empty_region','model_unavailable','invalid_probabilities','estimator_exception'):
+            kind['kim.'+status] += 1
+        if status and status != 'measured':
+            from .body_diagnostics import recovery
+            kind['kim_input.'+recovery(q.get('collection_failures'),status)] += 1
+        review = q.get('contact_summary') or {}
+        if review.get('peer_only_joints'):
+            kind['contact.peer_only_joints'] += 1
+        if review.get('orientation') == 'unknown':
+            kind['contact.orientation_unknown'] += 1
         if record.get('unsupported_area_trial'):
             kind['unsupported_area_trial.'+record['unsupported_area_trial']] += 1
         from .kim_retry_outcomes import stages
