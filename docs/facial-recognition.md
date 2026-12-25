@@ -66,6 +66,16 @@ and the coverage veto applies at 75%. Rejected observations remain rejected. Ins
 for either a track spanning multiple accepted owners or one owner occurring on
 both sides. If the optional pass fails, retry it via `contact-recover` alone.
 
+With `paired_contact` and body tracklet matching enabled, the ordinary
+scene rebuild can also retain an `anonymous_fragment` in the proof for
+withheld bodies missing the regional pose layout. It requires at least
+three consecutive independent cues in the same shot. Every pair must
+clear the configured thresholds against all measured rivals in both input
+views. Only the two largest crops per cue can start this path. Gaps,
+missing rivals and competing tracks prevent a join. The label is available
+to the fragmentation report and the unanimous track retry. It grants no
+ownership, reference role or publication permission by itself.
+
 For independent confirmation of ordinary pending VTT body groups, set
 `body.collection.foreground_probe` to `paired_contact` before recollecting.
 This mode compares two SapiensID inputs and measured rivals under the usual
