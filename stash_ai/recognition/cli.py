@@ -181,6 +181,16 @@ def parser(*, parser_class=RecognitionParser):
     from .config_check import DEFAULT_SCORE_GAP
     check.add_argument('--min-score-gap', type=float, default=DEFAULT_SCORE_GAP,
         help='Adjacent-cue body score spacing (0..1, default %(default)s).')
+    contact = commands.add_parser('contact-recover', allow_abbrev=False,
+        help='Propose two local tracks in a short two-subject VTT clip or ordered local frames.')
+    source = contact.add_mutually_exclusive_group(required=True)
+    source.add_argument('--scene-id', type=stash_id, help='One original Stash VTT scene.')
+    source.add_argument('--frame', type=Path, action='append', help='Repeat for 2 to 12 images from the same clip.')
+    contact.add_argument('--cue-index', type=int, action='append', help='Repeat with --scene-id for 2 to 12 original VTT indices.')
+    contact.add_argument('--face-config', type=Path)
+    contact.add_argument('--device', choices=('cuda', 'cpu', 'auto'))
+    contact.add_argument('--single-model', action='store_true', help='Skip the second RF-DETR size.')
+    contact.add_argument('--output', type=Path, required=True, help='New private JSON file with clip-local tracks and masks.')
     capacity=commands.add_parser('estimate-capacity',allow_abbrev=False,
         help='Estimate retained evidence sizes from bounded read-only samples; emits JSON.')
     capacity.add_argument('--face-config',type=Path)
@@ -538,6 +548,9 @@ def main(argv=None, *, services=None):
 
 
 def _execute(args, config, services):
+    if args.command == 'contact-recover':
+        from .contact_recovery import execute
+        return execute(args, config, services)
     if args.command == 'estimate-capacity':
         from .capacity import execute
         return execute(args,config)

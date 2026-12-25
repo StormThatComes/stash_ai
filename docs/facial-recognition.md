@@ -6,6 +6,38 @@ Optional video decoding is used only for portraits. It is never started by `--mo
 
 [Compare labelled cues, inspect unassigned results and configure solver trials](recognition/review-tools.md)
 
+## Recover two local tracks in a contact clip
+
+Use `recognition contact-recover` for 2–12 different frames from a short
+sequence with the same two principal subjects. Select original VTT indices or
+repeat `--frame` for local RGB images. The command performs inference on
+original pixels and writes a new private JSON file.
+
+```powershell
+python stash_ai.py recognition contact-recover --scene-id 123 --cue-index 12 --cue-index 15 --cue-index 16 --cue-index 17 --output clip.json
+python stash_ai.py recognition contact-recover --frame a.jpg --frame b.jpg --frame c.jpg --device cpu --output local.json
+```
+
+The default runs RF-DETR-Seg Large upright and a quarter turn, plus 2XL
+upright. Both model instances stay loaded for the clip. Use `--single-model`
+for Large alone. Model paths, download policy, device and precision follow the
+recognition YAML. The command uses an independent candidate threshold of 0.1.
+It does not change run settings, the face database or published performers.
+
+Each frame in `contact-tracks-v1` has original dimensions, an RGB fingerprint,
+and a status. Only `candidate` has two track numbers, 0 and 1. Their meaning is
+local to this output. A small margin indicates an uncertain orientation. Review
+both subjects together before using any link. `duplicate`, `no_pair`,
+`ambiguous` and `isolated` cannot establish a link. Region bounds are half-open
+pixel coordinates. To decode a mask, base64-decode, zlib-decompress, then use
+`numpy.unpackbits` with `count=width*height` and reshape to (height, width).
+The output includes sensitive silhouettes. It contains no encoder vectors.
+
+For independent confirmation of ordinary pending VTT body groups, set
+`body.collection.foreground_probe` to `paired_contact` before recollecting.
+This mode compares two SapiensID inputs and measured rivals under the usual
+anchor gates. The clip command works independently of this setting.
+
 ## Run recognition
 
 Install the [CPU or GPU application profile](../constraints/README.md). Both
