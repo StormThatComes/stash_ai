@@ -5,6 +5,9 @@ from itertools import combinations
 import json
 
 
+MAX_PARTICIPANTS = 6
+
+
 def rival_cause(proof):
     rival = proof.get('rival_evidence') or {}
     if rival.get('owner_admissible'):
@@ -33,7 +36,7 @@ def assignments(members, decisions, rankings, settings, reflection):
     from .body_identity import quality
     from .contact_anchors import _distinct
     from .joint_claims import partial
-    if not 2 <= len(members) <= 6:
+    if not 2 <= len(members) <= MAX_PARTICIPANTS:
         return {}, 'crowd_limit'
     active, obstacles, locked = [], [], set()
     for r in members:
@@ -127,7 +130,7 @@ def review(rows, decisions, rankings, settings, frozen, *, reflection, limit):
             if cause == 'support' and d.get('rival') in frozen.modes and d.get('query_owner') in frozen.modes:
                 info['outside'] = verify(r,d['query_owner'])
     for members in cues.values():
-        if not 2 <= len(members) <= 4:
+        if not 2 <= len(members) <= MAX_PARTICIPANTS:
             continue
         targets = [r for r in members if decisions[r['id']].get('reason') in (
             'body_copresence_conflict','ambiguous_or_insufficient_face_body_bank','body_group_ambiguous')]

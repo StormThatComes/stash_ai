@@ -82,7 +82,24 @@ def test_partial_ownership_is_counterfactual_and_retains_invalid_rivals():
     ranks['0'].append((.919,.8,'other',[],False,.919))
     assert set(trials.assignments(rows,decisions,ranks,S,.9)[0]) == {'1'}
     ranks = {k:ranking(*[(str(i),.9) for i in range(16)]) for k in ranks}
+    # 17**3 used to exceed the Cartesian bound. Exact assignment proves the tie.
+    assert trials.assignments(rows,decisions,ranks,S,.9) == ({},'ambiguous')
+    # A true compatibility limit must still be distinguishable from a tie.
+    ranks = {k:ranking(*[(str(i),.9) for i in range(160)]) for k in ranks}
     assert trials.assignments(rows,decisions,ranks,S,.9) == ({},'combination_limit')
+
+
+@pytest.mark.parametrize('count',[5,6])
+def test_large_cue_trial_reports_exact_owners_without_promoting_them(count):
+    rows = [body(str(i),9,30+100*i,detected_people=count) for i in range(count)]
+    decisions = {r['id']:dict(person=None,status='withheld',reason='body_copresence_conflict')
+                 for r in rows}
+    ranks = {k:ranking(*[(v,.91 if v==k else .44) for v in decisions]) for k in decisions}
+    trials.review(rows,decisions,ranks,S,bank(),reflection=.9,limit=0)
+    for k,d in decisions.items():
+        assert d['joint_trial']['participants']==count and d['joint_trial']['owner']==k
+        assert d['joint_trial']['outside']=='missing_input' and not d['joint_trial']['confirmed']
+        assert d['person'] is None and d['status']=='withheld'
 
 
 def test_measured_lock_and_spatial_obstacle():
