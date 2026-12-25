@@ -176,6 +176,8 @@ def contract(settings, *, generic=False):
             active.pop(name, None)
     else:
         active['rf_pipeline'] = _rf_pipeline.get() if settings.get('rf_local_retry') else 1
+        if settings.get('rf_local_retry') or settings.get('rf_contact_rank'):
+            active['rf_owner_regions'] = 1
         if not active.get('rf_rerank_candidates'):
             active.pop('rf_rerank_candidates', None)
         if not active.get('rf_seg_rotation_retry'):

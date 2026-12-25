@@ -3,19 +3,31 @@ from .profiling import pipeline_count
 
 
 def alternative(state, index, target, positive, record):
-    """Retry one distinct existing proposal for an isolated, strongly supported box."""
+    """Try a distinct assigned proposal before using any additional inference."""
     from .rf_workflow import isolated_mask_policy
     from .rf_instances import match
     from .mask_cleanup import inside
-    if (len(state.bounds) != 1 or len(positive) < 2 or 'rf_seed' in record
+    if (len(state.bounds) not in (1, 2) or len(positive) < 2 or 'rf_seed' in record
             or not isolated_mask_policy(getattr(state.workflow, 'config', None))):
         return None
     pool = [p for p in state.pool if p.query != target.query and p.score >= state.settings['min_mask_score']
             and inside(p.mask,positive).all()]
+    if len(state.bounds) == 2:
+        import numpy as np
+        peer = state.matches.get(1-index)
+        if (peer is None or peer.score < state.settings['min_mask_score']
+                or getattr(state, 'local_rois', {}) or record.get('mask_conflict')
+                or record.get('temporal_prompts') or inside(peer.mask, positive).any()):
+            return None
+        pool = [p for p in pool if p.query != peer.query and not np.any(p.mask & peer.mask)]
     if not pool:
         return None
-    matches, _ = match(state.bounds, pool, state.settings)
-    return matches.get(index)
+    matches, margins = match(state.bounds, pool, state.settings)
+    other = matches.get(index)
+    if other is not None:
+        state.trace[index]['second_instance'] = dict(query=int(other.query),
+            score=float(other.score), margin=float(margins[index]))
+    return other
 
 
 def torso_review(points, reliable, mask, region):
@@ -71,7 +83,14 @@ def trace(details, foreground, kim):
     retained = bool(details.get('mask_valid') and chosen is not None
                     and chosen == ranking.get('selected') and not details.get('rf_sam')
                     and not details.get('rf_roi')) if ranking else None
-    return dict(torso_review=details.get('torso_review'),stage=stage, reason=details.get('reason'), matched=target is not None,
+    rejection = pose.get('first_rejection') or details.get('reason')
+    route = ('independent_pose_required' if rejection == 'no_reliable_prompts' else
+             'verify_alternative' if rejection == 'weak_recovery_mask' else
+             'local_instance' if stage == 'no_valid_proposal' else None)
+    return dict(proposal=target, selected_instance=chosen, assignment_margin=pose.get('margin'),
+                initial_assignment=pose.get('initial_assignment'), retry_route=route,
+                second_instance=pose.get('second_instance'), local_retry=dict(retry),
+                torso_review=details.get('torso_review'),stage=stage, reason=details.get('reason'), matched=target is not None,
                 ranking=ranking, ranked_retained=retained, rerank_skip=pose.get('rerank_skip'),
                 sam_reason=sam.get('reason'), sam_score=sam.get('score'), sam_checked=bool(sam),
                 fallback=bool(details.get('rf_sam')), replacement=target is not None and
@@ -300,3 +319,30 @@ def exclude_peers(state, index, roi, neighbours, positive, negative, record, *, 
         return finish('overlap')
     pipeline_count('rf_kim_peer_exclusion_candidates')
     return finish('candidate',candidate)
+
+
+def retained_cores(previous, revised, evidence):
+    """Report only a loss of previously exclusive measured head or torso support."""
+    from .mask_cleanup import inside
+    import numpy as np
+    lost = []
+    for i, own in previous.items():
+        xy = (evidence or {}).get(i)
+        if xy is None:
+            continue
+        indices = [k for k in (0,1,2,5,6,11,12) if k<len(xy) and np.all(xy[k]>=0)]
+        if not indices:
+            continue
+        points = xy[indices]
+        old = inside(own.mask, points)
+        new = inside(revised[i].mask, points) if i in revised else np.zeros_like(old)
+        for j, candidate in previous.items():
+            if j != i:
+                old &= ~inside(candidate.mask, points)
+        for j, candidate in revised.items():
+            if j != i:
+                new &= ~inside(candidate.mask, points)
+        missing = [k for k, flag in zip(indices,old & ~new) if flag]
+        if missing:
+            lost.append(dict(owner=i, joints=missing))
+    return lost

@@ -161,7 +161,10 @@ class Decoder:
                 self.pool = [other]
                 candidates, checks, extra = select_instances(self, assess, positive, negative)
                 count += extra
-                if any(a[3] is None for a in checks):
+                passed = any(a[3] is None for a in checks)
+                state.trace[index]['second_instance'].update(
+                    accepted=passed, reason=None if passed else checks[0][3])
+                if passed:
                     return candidates, checks, count
             if weak and assessments[0][3] == 'weak_recovery_mask':
                 from .rf_mask_lifecycle import retry_weak

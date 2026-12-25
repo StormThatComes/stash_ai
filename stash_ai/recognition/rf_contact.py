@@ -141,7 +141,7 @@ def _verify(workflow, original, revised, replaced, report):
         if loses_owner(original[3], revised[3], replaced):
             return 'lost_temporal_segment'
     if workflow.settings.get('rf_contact_rank'):
-        if not preserves(original, revised, replaced, workflow.settings):
+        if not preserves(original, revised, replaced, workflow.settings, report):
             return 'lost_original_support'
         if not improves(original, revised, replaced, workflow.settings, report):
             return 'no_joint_gain'
