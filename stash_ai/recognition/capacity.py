@@ -40,13 +40,28 @@ def estimate(db,config,*,scenes=10000,cues=300,positive_fraction=.7,faces=2.,bod
         if kind == 'bodies' and 'body_input_pairs' in tables:
             fields[0] += '+COALESCE((SELECT length(alternate)+32 FROM body_input_pairs WHERE observation=o.id),0)'
         rows=[]
+        scene_means=[]
         for scan,_ in selected if table in tables else ():
-            rows.extend(db.execute(f'SELECT {",".join(fields)} FROM {table} o WHERE scan=? ORDER BY cue,id LIMIT 1000',(scan,)))
+            # Rank only narrow keys. Resolve at most 1000 payloads per scan,
+            # including both ends even if the number of people per cue varies.
+            sample=list(db.execute(f'''
+                WITH ranked AS (
+                  SELECT id, row_number() OVER (ORDER BY cue,id)-1 AS i, count(*) OVER () AS n
+                  FROM {table} WHERE scan=?
+                )
+                SELECT {",".join(fields)} FROM ranked r JOIN {table} o ON o.id=r.id
+                WHERE n<=1000 OR i=0 OR i*999/(n-1)>(i-1)*999/(n-1)
+            ''',(scan,)))
+            rows.extend(sample)
+            if sample:
+                scene_means.append(sum(r[1] for r in sample)/len(sample))
         count=math.ceil(target_frames*positive_fraction*per_frame)
         parts={name:sum(r[i] for r in rows)/len(rows) for i,name in enumerate(('embedding','crop','mask','metadata'))} if rows else None
         mean=sum(parts.values()) if parts else None
         projected=0 if not count else math.ceil(count*mean*overhead) if mean is not None else None
         report['components'][kind]=dict(sample_rows=len(rows),target_rows=count,mean_payload_bytes=parts,
+            sampling='evenly_spaced_rows_per_scene', empty_crop_fraction=sum(not r[1] for r in rows)/len(rows) if rows else None,
+            scene_mean_crop_range=[min(scene_means),max(scene_means)] if scene_means else None,
             projected_bytes=projected,projected_at_largest_sample_bytes=0 if not count else math.ceil(count*max(map(sum,rows))*overhead) if rows else None)
         if projected is not None:totals.append(projected)
     complete=db.execute("SELECT COUNT(*) FROM scans WHERE status='complete' AND namespace=?",(selected_namespace,)).fetchone()[0]

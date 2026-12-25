@@ -506,6 +506,16 @@ def test_one_historical_face_repair_is_independent_of_active_scan_and_readonly_e
         assert [r[0] for r in db.execute('SELECT id FROM scans')] == [scan]
         assert db.execute('SELECT crop FROM observations WHERE id=?', (oid,)).fetchone()[0] == value
         assert tuple(db.execute('SELECT * FROM members').fetchone()) == (oid, 'person')
+    # Corrupt only the addressed bytes, leaving a matching digest in the row.
+    from stash_ai.recognition.cold_payloads import get
+    assert value.startswith(b'crop:')
+    for sql in ("UPDATE crop_payloads SET data=X'ff' WHERE id=?", "DELETE FROM crop_payloads WHERE id=?"):
+        with FaceDatabase(c.database) as state, state.connection as db:
+            db.execute(sql,(value,))
+        assert main(args, services=services) == 0
+        with FaceDatabase(c.database) as state:
+            assert get(state.connection,value).startswith(b'\xff\xd8')
+
 
 
 @pytest.mark.parametrize('status', ['failed', 'partial', 'interrupted', 'running'])
