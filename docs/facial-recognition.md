@@ -54,6 +54,18 @@ exclude decisions. Open it in a browser supporting DecompressionStream.
 The exported decisions file records pixel fingerprints and reviewer choices
 without changing the original results, the database or Stash.
 
+Apply the file saved by the review page to that exact clip offline.
+
+```powershell
+python stash_ai.py recognition contact-review --tracks clip.json --decisions contact-decisions.json --output reviewed.json
+```
+
+The `contact-decisions-v2` export binds the entire original result, including
+mask choice and order. Older v1 decisions lack that binding and must be
+reviewed again. The new `contact-reviewed-v1` file has `reviewed` or
+`excluded` frames. It discards stale database links. This command runs
+without models or a database and never publishes to Stash.
+
 Append `--link-retained` to a VTT recovery command to cross-reference the
 current completed run. The same read-only comparison can run automatically
 after a successful normal run and model cleanup.

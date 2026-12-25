@@ -37,8 +37,10 @@ def capture(image):
 def render(result, images):
     if len(result["frames"]) != len(images):
         raise ValueError("contact review frame count mismatch")
+    from .contact_decisions import fingerprint
+
     data = json.dumps(
-        dict(result=result, images=images), allow_nan=False, ensure_ascii=True
+        dict(result=result, images=images, source=fingerprint(result)), allow_nan=False, ensure_ascii=True
     )
     return PAGE.replace("__CLIP__", data.replace("<", "\\u003c"))
 
@@ -63,7 +65,7 @@ Choose an action for each cue. The export contains local decisions and pixel fin
 <main></main><footer><button id="save" disabled>Save reviewed decisions</button> <span id="count"></span></footer>
 <script id="data" type="application/json">__CLIP__</script>
 <script>
-const {result,images}=JSON.parse(document.getElementById('data').textContent);
+const {result,images,source}=JSON.parse(document.getElementById('data').textContent);
 const flags=document.getElementById('flags'), save=document.getElementById('save');
 const notes={short_context:'Fewer than four usable cues. Add more views when possible.',
 incomplete:'At least one cue lacks a usable pair.',small_margin:'Small orientation margin. Check for swaps.',
@@ -125,7 +127,7 @@ update();
 save.onclick=()=>{
   const a=document.createElement('a');
   a.download='contact-decisions.json';
-  a.href=URL.createObjectURL(new Blob([JSON.stringify({format:'contact-decisions-v1',scene:result.scene,decisions},null,2)],{type:'application/json'}));
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({format:'contact-decisions-v2',source,scene:result.scene,decisions},null,2)],{type:'application/json'}));
   a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
 </script></html>"""
