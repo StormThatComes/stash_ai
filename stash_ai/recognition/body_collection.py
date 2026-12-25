@@ -338,6 +338,8 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             proof = measured['contact_face_evidence']
             for peer in [*proof['peers'], *proof.get('upper_body', {}).get('peers', ())]:
                 peer['observation'] = identifier(scan, cue, people[peer['person_index']], expected)
+        from .contact_measurements import describe
+        measured['contact_review'] = describe(person, people, masks, measured, settings, face_accepted)
         # Rejected face geometry must not invent head landmarks for a body query.
         usable_face=face if face_accepted else None
         metadata=dict(person=public_person(person),quality=measured,identity_rejection=reason,

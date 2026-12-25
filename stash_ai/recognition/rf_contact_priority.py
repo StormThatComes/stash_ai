@@ -13,7 +13,10 @@ def enabled(settings):
 
 def priority(trace):
     reasons = trace.get('contact_signals', ())
-    if 'extra_leg_bands' in reasons or 'unsupported_area' in reasons:
+    independent = {'extra_head','multiple_face_regions','extra_foot_regions','extra_limb_regions'}
+    if independent.intersection(reasons) and set(reasons) - independent:
+        return 3
+    if 'extra_leg_bands' in reasons or {'unsupported_area','wide_limb'} <= set(reasons):
         return 2
     if trace.get('contact_priority')=='observe':
         return -1

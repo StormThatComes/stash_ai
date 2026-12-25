@@ -16,8 +16,10 @@ OVERLAP = 'person_overlap'
 AMBIGUOUS = 'person_face_association_ambiguous'
 SUPPORT = ('no_pose_evidence', 'insufficient_keypoints', 'insufficient_pixels')
 ANATOMY = ('single_limb_only', 'insufficient_anatomical_coverage')
-FILTERS = SUPPORT + ANATOMY
-DETAIL_KEYS = (*FILTERS, 'mask_unavailable')
+DETAIL_KEYS = (*SUPPORT, *ANATOMY, 'mask_unavailable')
+RAW = (KIM, SHARPNESS, POINTS_FAILURE, SIZE_FAILURE, OVERLAP, AMBIGUOUS)
+FILTERS = (*SUPPORT, *ANATOMY, 'kim_missing_mask', 'kim_unavailable',
+           *('raw/'+v for v in RAW), *('diagnosis/'+v for v in (MASK, INSUFFICIENT, OVERLAP, AMBIGUOUS)))
 LIMBS = tuple(frozenset(GROUPS[key]) for key in ('left_leg', 'right_leg', 'left_arm', 'right_arm'))
 HEAD, TORSO = frozenset(GROUPS['head']), frozenset(GROUPS['torso'])
 KNOWN = frozenset((POINTS_FAILURE, SIZE_FAILURE, OVERLAP, AMBIGUOUS))
@@ -98,6 +100,8 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
         if flag:
             flags.append(flag)
     result = dict(primary=primary, subreason=reason, flags=flags)
+    if quality.get('contact_review'):
+        result['contact_review'] = quality['contact_review']
     if isinstance(status, str) and status != 'measured':
         result['kim_status'] = status
     return result
@@ -123,6 +127,14 @@ def _unpack(value, length):
 
 def _field(raw, evidence, field):
     primary, flags = classify(raw, *_unpack(evidence, 3))
+    if field.startswith('raw/'):
+        return int(raw == field[4:])
+    if field.startswith('diagnosis/'):
+        return int(primary == field[10:])
+    if field in ('kim_missing_mask','kim_unavailable'):
+        status = _unpack(evidence, 3)[2]
+        return int(status == 'mask_unavailable' if field == 'kim_missing_mask' else
+                   raw == KIM or status not in (None,'measured'))
     if field == 'state':
         return primary
     if field == 'reason':
@@ -147,7 +159,7 @@ def filter_sql(flag):
     """For a body_observations table aliased as o. Bind the flag as a parameter."""
     if flag in ANATOMY:
         return f'o.face IS NULL AND body_anatomy({POSE_SQL})=?'
-    if flag in SUPPORT:
+    if flag in FILTERS:
         return f'body_diagnostic(o.rejected,{QUALITY_SQL},?)=1'
     raise ValueError('Unknown body evidence filter.')
 

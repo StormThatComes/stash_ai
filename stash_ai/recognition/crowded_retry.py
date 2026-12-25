@@ -86,6 +86,13 @@ def retry_people(model, image, faces, people):
             regions.append((tile,[centre]))
     else:
         regions = _regions(image,faces,heads,(left,top,right,bottom))
+    if temporal:
+        from .refinement_budget import budget
+        from .profiling import pipeline_count
+        if not budget(image, mask).admit('two_torso_tiles', len(regions)):
+            pipeline_count('two_torso_skip_budget')
+            return people
+        pipeline_count('two_torso_tiles', len(regions))
     for region, required_heads in regions:
         x0,y0,x1,y1 = region
         with image.crop(region) as crop:
@@ -113,8 +120,10 @@ def retry_people(model, image, faces, people):
     matches = associate(faces, found, head_error_limit(model.config))
     if temporal:
         from .crowd_context import follows, pair
-        if not follows(context[4],pair(found)):
+        if len(found) != 2 or not follows(context[4],pair(found)):
+            pipeline_count('two_torso_unconfirmed_or_duplicate')
             return people
+        pipeline_count('two_torso_confirmed')
     if None in matches or len(set(matches)) != len(faces):
         return people
     for person in found:

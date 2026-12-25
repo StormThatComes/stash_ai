@@ -103,6 +103,16 @@ class DiagnosticWindow:
         text.configure(state='disabled')
         if self.row and self.row['kind'] == 'body':
             from .inspection_diagnostics import pose_landmarks
+            from .contact_measurements import roles
+            person = next((item['geometry'] for item in self.detail.get('geometry', {}).get('shapes', ())
+                           if item['kind']=='body' and item['selected']), {})
+            points = roles(person)
+            if points:
+                columns = ('source','state','visibility','encoder','head_check')
+                uses = self.tree('Point roles', columns)
+                for point in points:
+                    uses.insert('', 'end', text=point['joint'], values=[
+                        point[key] if point[key] is not None else 'Unknown' for key in columns])
             landmarks = self.tree('Pose landmarks', ('first_pass', 'prompt_gates', 'sam_input', 'final_pose'))
             rows = pose_landmarks(self.detail.get('geometry', {}))
             for name, *values in rows:

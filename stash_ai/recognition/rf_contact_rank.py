@@ -96,10 +96,16 @@ def improves(previous, revised, replaced, settings, report):
         if (coverage(old, slot, joints) & ~coverage(new, slot, joints)).any():
             report['dropped_owner_joint'] = i
             return False
+        local_before,local_after = before,after
         for a, b in BONES:
             if valid[i, a] and valid[i, b]:
                 points = np.linspace(xy[a], xy[b], 7)
                 before += int(coverage(old, slot, points).sum())
                 after += int(coverage(new, slot, points).sum())
+        retained, proposed = before-local_before, after-local_after
+        report.setdefault('owner_support', []).append(dict(owner=i, before=retained, after=proposed))
+        if proposed < retained:
+            report['dropped_owner_support'] = i
+            return False
     report.update(previous_support=before, proposed_support=after)
     return after > before

@@ -25,6 +25,11 @@ def stages(detail):
             children.append(dict(label='Mask', status='recorded', value=diagnosis['mask_reason'], note=''))
         result.append(dict(label='Body diagnosis', status='review', source='Retained evidence',
                            note=diagnosis.get('primary') or 'No collection rejection', children=children))
+    if review := diagnosis.get('contact_review'):
+        children = [dict(label=key, status='recorded', value=str(value), note='Review only')
+                    for key,value in review.items()]
+        result.append(dict(label='Contact and measurement regions', status='review',
+                           source='Retained evidence',note=review['partner_data'],children=children))
     for group in detail.get('admission',{}).get('groups',[]):
         checks=[dict(label=c.get('yaml_parameter',c['parameter']),status=c['status'],value=boundary(c),
                      note=c.get('note','')) for c in group['checks']]
