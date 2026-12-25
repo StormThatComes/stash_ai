@@ -114,11 +114,38 @@ def apply(tracks, choices):
     )
 
 
-def execute(args):
+def _compare(result, scene, config, services):
+    from contextlib import closing
+    from types import SimpleNamespace
+    from . import contact_recovery, contact_retained
+
+    if not scene or result["scene"] != scene:
+        raise ValueError("review requires its original VTT scene")
+    rows = result["frames"]
+    request = SimpleNamespace(
+        frame=None, scene_id=scene, link_retained=True,
+        cue_index=[r["cue"] for r in rows],
+    )
+    provenance = {}
+    with closing(contact_recovery._images(request, config, services, provenance)) as images:
+        for row, (index, seconds, image) in zip(rows, images, strict=True):
+            if (
+                index != row["cue"]
+                or seconds != row["seconds"]
+                or tuple(row["size"]) != image.size
+                or contact_recovery.pixel_key(image) != row["pixels"]
+            ):
+                raise ValueError("VTT frame differs from the original contact review")
+    return contact_retained.link(config, scene, provenance["input_sha"], rows)
+
+
+def execute(args, config=None, services=None):
     if args.output.exists():
         raise FileExistsError(args.output)
     tracks = _read(args.tracks, 128 * 1024**2)
     result = apply(tracks, _read(args.decisions, 1024**2))
+    if getattr(args, "link_retained", False):
+        result["retained"] = _compare(result, args.scene_id, config, services)
     with args.output.open("x", encoding="utf-8") as file:
         json.dump(result, file, allow_nan=False, indent=2)
         file.write("\n")
