@@ -249,6 +249,8 @@ def parser(*, parser_class=RecognitionParser):
     tuning.add_argument('--labels', type=Path,
         help='Optional observation-to-truth JSON; without labels only partition comparisons are reported.')
     tuning.add_argument('--max-trials', type=int, default=64, help='Cartesian grid limit including baseline (1..1024).')
+    tuning.add_argument('--split-unit', choices=('scene_component','truth_identity'), default='scene_component',
+                        help='Keep scenes and linked people together, or opt into the legacy person split.')
     tuning.add_argument('--max-false-merge-pairs', type=int, default=0)
     tuning.add_argument('--face-config', type=Path)
     tuning.add_argument('--faces-db', type=Path)

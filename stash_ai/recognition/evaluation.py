@@ -109,5 +109,8 @@ def compare_identity_runs(records, predictions):
         coverage=sum((pa[key] is None)!=(pb[key] is None) for key in common)
         changed=sum(pa[key] is not None and pb[key] is not None and pa[key]!=pb[key] for key in common)
         comparisons.append(dict(left=left,right=right,common_observations=len(common),
-            coverage_changes=coverage,partition_changes=changed,equivalent=coverage==0 and changed==0))
+            coverage_changes=coverage, partition_changes=changed,
+            left_only=len(a)-len(common), right_only=len(b)-len(common), same_universe=a.keys()==b.keys(),
+            equivalent_on_common=coverage==0 and changed==0,
+            equivalent=a.keys()==b.keys() and coverage==0 and changed==0))
     return dict(scope='supplied-local-identity-ground-truth-only',runs=metrics,comparisons=comparisons)

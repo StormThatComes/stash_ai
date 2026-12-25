@@ -77,17 +77,53 @@ def truth_split(labels):
             {k: v for k, v in labels.items() if v not in train})
 
 
+def component_split(labels, scenes):
+    """Keep connected components of the scene/person graph intact."""
+    people = {}
+    seen = {}
+    for key, person in labels.items():
+        scene = scenes[key]
+        seen.setdefault(scene, set()).add(person)
+        people.setdefault(person, []).append(key)
+    remaining = set(people)
+    components = []
+    visited = set()
+    for start in sorted(people, key=lambda p: (hashlib.sha256(p.encode()).digest(), p)):
+        if start not in remaining:
+            continue
+        remaining.remove(start)
+        stack, group = [start], {}
+        while stack:
+            person = stack.pop()
+            for key in people[person]:
+                group[key] = person
+                scene = scenes[key]
+                if scene not in visited:
+                    visited.add(scene)
+                    new = seen[scene] & remaining
+                    remaining.difference_update(new)
+                    stack.extend(sorted(new))
+        components.append(group)
+    train, holdout = {}, {}
+    for group in sorted(components, key=len, reverse=True):
+        (train if len(train) <= len(holdout) else holdout).update(group)
+    return train, holdout, len(components)
+
+
 def _objective(metrics):
     return (metrics['pair_recall'] or 0., metrics['coverage'] or 0.,
             -metrics['false_merge_pairs'], -metrics['extra_fragments'])
 
 
-def tune(config, grid, *, labels=None, scenes=None, scope=None, max_trials=64, max_false_merge_pairs=0):
+def tune(config, grid, *, labels=None, scenes=None, scope=None, max_trials=64, max_false_merge_pairs=0, split_unit='scene_component'):
     if type(max_false_merge_pairs) is not int or max_false_merge_pairs < 0:
         raise ValueError('max_false_merge_pairs must be a nonnegative integer.')
     variants, patches, skipped = configurations(config, grid, max_trials)
     labels = {} if labels is None else labels
+    if split_unit not in ('scene_component','truth_identity'):
+        raise ValueError('Unknown tuning split unit.')
     train, holdout = truth_split(labels)
+    components = None
     # Both partitions need positive and negative pairs. One identity per side
     # cannot expose false merges, even when thousands of frames are labelled.
     def usable(part):
@@ -98,10 +134,14 @@ def tune(config, grid, *, labels=None, scenes=None, scope=None, max_trials=64, m
     training_metrics, labelled_scenes = {}, {}
     def consume(name, observations, retained, predictions):
         nonlocal selected, selected_predictions, baseline_predictions
+        nonlocal train, holdout, validation_ready, components
         if set(labels)-observations.keys():
             raise ValueError('Every truth label must address a selected latest observation.')
         if name == 'baseline':
             labelled_scenes.update((k, observations[k]) for k in labels)
+            if split_unit == 'scene_component':
+                train, holdout, components = component_split(labels, labelled_scenes)
+                validation_ready = usable(train) and usable(holdout)
         rows = [dict(observation=k, scene=observations[k], truth=v, predicted=predictions[k]) for k, v in train.items()]
         metric = evaluate_identities(rows) if train else None
         training_metrics[name] = metric
@@ -117,7 +157,10 @@ def tune(config, grid, *, labels=None, scenes=None, scope=None, max_trials=64, m
     result.update(kind='recognition_threshold_tuning', labels_sha256=digest(labels) if labels else None,
         labelled_observations=len(labels), skipped_invalid_combinations=skipped,
         max_false_merge_pairs=max_false_merge_pairs, recommendation=None,
-        split=dict(unit='truth_identity', training_identities=len(set(train.values())),
+        split=dict(unit=split_unit, components=components,
+                   shared_scenes=len({labelled_scenes[k] for k in train} & {labelled_scenes[k] for k in holdout}),
+                   reason='single_connected_component' if components == 1 else None,
+                   training_identities=len(set(train.values())),
                    holdout_identities=len(set(holdout.values())), usable=validation_ready),
         status='unlabelled_comparison' if not labels else 'insufficient_independent_truth')
     for name, patch in patches.items():
@@ -160,7 +203,7 @@ def execute(args, config):
         raise FileExistsError('Tuning outputs must be distinct new files.')
     result = tune(config, read_json(args.grid), labels=read_json(args.labels) if args.labels else None,
         scenes=args.scene_id, scope=args.scope, max_trials=args.max_trials,
-        max_false_merge_pairs=args.max_false_merge_pairs)
+        max_false_merge_pairs=args.max_false_merge_pairs, split_unit=getattr(args,'split_unit','scene_component'))
     result['yaml_exported'] = bool(args.yaml_output and result['recommendation'])
     if result['yaml_exported']:
         with args.yaml_output.expanduser().open('x', encoding='utf-8') as file:

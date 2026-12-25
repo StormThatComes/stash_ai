@@ -122,7 +122,10 @@ def test_holdout_rejection_never_reranks_candidates(tmp_path, monkeypatch, rejec
             trials[name] = consume(name, dict.fromkeys(labels, '1'), {}, predictions)
         return dict(trials=trials, limitations=[])
     monkeypatch.setattr(module, 'replay', simulate)
-    result = tune(config, {'recognition.match_threshold': [.98, .99]}, labels=labels)
+    blocked = tune(config, {'recognition.match_threshold': [.98, .99]}, labels=labels)
+    assert blocked['split']['reason'] == 'single_connected_component'
+    assert blocked['recommendation'] is None
+    result = tune(config, {'recognition.match_threshold': [.98, .99]}, labels=labels, split_unit='truth_identity')
     assert result['selected_on_training'] == 'trial-1'
     assert result['status'] == ('holdout_rejected' if reject_holdout else 'validated_proposal')
     assert bool(result['recommendation']) is not reject_holdout

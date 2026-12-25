@@ -41,7 +41,8 @@ def test_joint_and_batched_replays_are_isolated_and_report_real_decisions(tmp_pa
     assert all(m['false_merge_pairs'] == m['extra_fragments'] == m['withheld'] == 0
                for m in result['metrics']['runs'].values())
     assert all(len(t['decisions']) == 9 for t in result['trials'].values())
-    assert all(t['reason_counts'] for t in result['trials'].values())
+    assert all(sum(t['reason_counts'].values()) == len(t['decisions']) > 0
+               and 'event_reason_counts' in t for t in result['trials'].values())
     assert all('embedding' not in d['evidence'] for t in result['trials'].values() for d in t['decisions'].values())
 
 
