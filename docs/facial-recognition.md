@@ -44,7 +44,10 @@ outputs. For low-margin clips, `color_retry` identifies an alternate
 orientation based on contrasting saturated colors on opposite subjects in
 at least half the usable frames. Check the original images for team colors,
 lighting changes and bystanders. The displayed margin is the original
-appearance margin before color correction.
+appearance margin before color correction. Provide the frames in time order.
+In complete clips of four or more views, `endpoint_retry` marks a boundary
+pair recovered from its closest adjacent foreground. It requires a spatial
+anchor and better agreement for the lost mask without sacrificing the other. Check for cuts at the endpoints.
 Add `--review-html review.html` to `contact-recover` for an offline comparison.
 The requested page embeds sensitive cue images and permits keep, swap and
 exclude decisions. Open it in a browser supporting DecompressionStream.

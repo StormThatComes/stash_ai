@@ -136,6 +136,7 @@ def recover(images, engine, *, previews=None):
             reconsidered=decision.refined,
             contact_retry=decision.contact_retry,
             color_retry=decision.color_retry,
+            endpoint_retry=decision.endpoint_retry,
             overlap=decision.pair.overlap,
         )
         row["regions"] = [
