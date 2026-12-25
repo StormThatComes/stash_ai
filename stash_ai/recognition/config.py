@@ -425,9 +425,24 @@ def validate(data, *, detection_preview=False):
         validate_sharpness(data)
 
 
+def _resolve_pose_pass(pose):
+    if pose['refinement']['pose_second_pass'] is None:
+        from .mask_usage import applications
+        pose['refinement']['pose_second_pass'] = applications(
+            pose['refinement'], generic=pose['backend'] != 'pmpose')['pose_refinement']
+    legacy_second = pose['refinement'].pop('generic_second_pass', False)
+    if type(legacy_second) is not bool:
+        raise ValueError('pose.refinement.generic_second_pass must be boolean.')
+
+
 def policy_changes(data):
     """Report changed policy paths without serializing local paths or device choices."""
-    _, baseline = effective_data({})
+    # Callers can supply either defaults() or a loaded and frozen document.
+    # Resolve inherited pose settings on private copies for both forms.
+    baseline = defaults()
+    _resolve_pose_pass(baseline['sapiensid']['pose'])
+    current = {name:plain(data[name]) for name in ('detection','recognition','clustering','portraits','sapiensid')}
+    _resolve_pose_pass(current['sapiensid']['pose'])
     def differences(current, default, prefix):
         for key in sorted(current):
             path = prefix + '.' + key
@@ -442,8 +457,8 @@ def policy_changes(data):
                 yield path
         for key in sorted(default.keys()-current.keys()):
             yield prefix + '.' + key
-    return [p for section in ('detection','recognition','clustering','portraits','sapiensid')
-            for p in differences(plain(data[section]),baseline[section],section)]
+    return [p for section, values in current.items()
+            for p in differences(values,baseline[section],section)]
 
 
 @dataclass(frozen=True)
@@ -468,7 +483,10 @@ class FaceConfig:
         custom = bool(changes)
         execution_changed = plain(self.data['execution']) != baseline['execution'] or (
             self.data['models']['device'] != baseline['models']['device'] or
-            plain(self.data['sapiensid']['execution']) != baseline['sapiensid']['execution'])
+            plain(self.data['sapiensid']['execution']) != baseline['sapiensid']['execution'] or
+            any(value != baseline['sapiensid']['pose'].get(key)
+                for key,value in self.data['sapiensid']['pose'].items()
+                if key == 'batch_size' or key.endswith('_batch_size')))
         return {'version': 1, 'document_version': self.document_version, 'source_sha256': hashlib.sha256(self.source).hexdigest(),
                 'source': self.source.decode('utf-8-sig'), 'effective': plain(self.data),
                 'paths': {'database': str(self.database), 'models': str(self.model_dir),
@@ -503,14 +521,7 @@ def effective_data(supplied, *, device=None, detection_preview=False):
             support = supplied['recognition'].pop('min_support')
             supplied['recognition'].update(min_identity_support=support, min_merge_support=support)
         _merge(data, supplied)
-    pose = data['sapiensid']['pose']
-    if pose['refinement']['pose_second_pass'] is None:
-        from .mask_usage import applications
-        pose['refinement']['pose_second_pass'] = applications(
-            pose['refinement'], generic=pose['backend'] != 'pmpose')['pose_refinement']
-    legacy_second = pose['refinement'].pop('generic_second_pass', False)
-    if type(legacy_second) is not bool:
-        raise ValueError('pose.refinement.generic_second_pass must be boolean.')
+    _resolve_pose_pass(data['sapiensid']['pose'])
     if device is not None:
         data['models']['device'] = device
     try:

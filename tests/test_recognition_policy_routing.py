@@ -29,3 +29,21 @@ def test_explicit_pair_options():
             assert cli._execute(parsed,None,None)==(1 if extra else 2)
     with pytest.raises(SystemExit):
         cli.parser().parse_args(args+['--targeted-trials','3'])
+
+
+def test_raw_defaults_and_loaded_defaults_share_policy_origin(tmp_path):
+    raw = config.defaults()
+    cfg = replace(config.load(root=tmp_path), data=raw)
+    assert cfg.snapshot()['policy_origin']=='bundled-default'
+    assert raw==config.defaults()
+    pose = raw['sapiensid']['pose']
+    pose['pmpose_batch_size'] += 1
+    state = cfg.snapshot()
+    assert state['execution_origin']=='custom'
+    assert state['changed_policy_paths']==[]
+    pose['keypoint_score_threshold']=.451
+    state = cfg.snapshot()
+    assert state['policy_origin']=='custom'
+    assert state['changed_policy_paths']==['sapiensid.pose.keypoint_score_threshold']
+    pose['refinement']['generic_second_pass']=True
+    assert 'sapiensid.pose.refinement.pose_second_pass' in cfg.snapshot()['changed_policy_paths']
