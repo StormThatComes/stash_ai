@@ -48,6 +48,10 @@ appearance margin before color correction. Provide the frames in time order.
 In complete clips of four or more views, `endpoint_retry` marks a boundary
 pair recovered from its closest adjacent foreground. It requires a spatial
 anchor and better agreement for the lost mask without sacrificing the other. Check for cuts at the endpoints.
+When one proposal is over eight times larger than the other in multiple
+frames, a retry looks for two masks covering the large silhouette instead.
+It needs two supporting frames. Unresolved affected frames are ambiguous.
+`size_imbalance` and `separate_foreground` flag potential bystanders.
 Add `--review-html review.html` to `contact-recover` for an offline comparison.
 The requested page embeds sensitive cue images. Open it in a browser
 supporting DecompressionStream. Keep, swap or exclude a pair, or select an

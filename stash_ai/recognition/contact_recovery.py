@@ -155,6 +155,8 @@ def recover(images, engine, *, previews=None):
             contact_retry=decision.contact_retry,
             color_retry=decision.color_retry,
             endpoint_retry=decision.endpoint_retry,
+            imbalance_retry=decision.imbalance_retry,
+            disconnected=decision.pair.contact == 0 and decision.pair.box_iou == 0,
             overlap=decision.pair.overlap,
         )
         row["regions"] = [
