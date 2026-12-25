@@ -353,6 +353,12 @@ class Frame:
             return pool, instances.separate(matches), margins
 
         self.pool, self.matches, self.margins = match(None)
+        for i, trace in enumerate(self.trace):
+            initial = self.matches.get(i)
+            trace['initial_assignment'] = dict(
+                pool=len(self.pool), query=int(initial.query) if initial else None,
+                score=float(initial.score) if initial else None,
+                margin=float(self.margins[i]) if initial else None)
         if phases.active(image) is not None:
             phases.rf_pool(image, self.seg_angle, self.pool, {p.query for p in self.matches.values()},
                            description='initial assignment')
@@ -384,8 +390,14 @@ class Frame:
                 for i in missing:
                     self.trace[i]['local_retry']['result'] = 'unchanged'
                 if self.matches.keys() < matches.keys():
-                    self.pool, self.matches, self.margins, self.roi = pool, matches, margins, roi
-                    for i in missing.intersection(matches):
+                    from .rf_mask_lifecycle import retained_cores
+                    lost = retained_cores(self.matches, matches, evidence)
+                    if lost:
+                        for i in missing:
+                            self.trace[i]['local_retry'].update(result='lost_owner_support', lost=lost)
+                    else:
+                        self.pool, self.matches, self.margins, self.roi = pool, matches, margins, roi
+                    for i in missing.intersection(self.matches):
                         self.trace[i]['local_retry']['result'] = 'matched'
                         pipeline_count('rf_retry_' + kind + '_matched')
             elif roi != [0,0,*image.size]:

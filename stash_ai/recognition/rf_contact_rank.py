@@ -49,7 +49,7 @@ def rank(pair, row, replaced, settings, report, parts=None):
     return best
 
 
-def preserves(previous, revised, replaced, settings):
+def preserves(previous, revised, replaced, settings, report=None):
     """A split must preserve the measured union and each established person's core."""
     from .rf_limb_guard import _masks
     if not all(r.get('overlap_mask') for r in revised[3]):
@@ -66,6 +66,15 @@ def preserves(previous, revised, replaced, settings):
         x, y = [inside(m, xy-shift) for m, shift in masks]
         if np.any(before & ~(x | y)):
             return False
+        if len(replaced) == 2 and record.get('separated'):
+            keys = [0,1,2,5,6,11,12]
+            missing = before & ~(x, y)[slot]
+            lost = [k for k in keys if missing[k]]
+            if report is not None:
+                report.setdefault('owner_regions', []).append(dict(
+                    owner=i, before=int(before[keys].sum()), lost=lost))
+            if lost:
+                return False
         core = before[[0,5,6,11,12]]
         if core.any() and (core & (x, y)[slot][[0,5,6,11,12]]).sum() < min(2, core.sum()):
             return False
