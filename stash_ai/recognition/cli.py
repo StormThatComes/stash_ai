@@ -37,6 +37,11 @@ def scene_intervals(value):
 class RecognitionParser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
         result = super().parse_args(args, namespace)
+        if result.command == 'contact-review':
+            if result.link_retained != (result.scene_id is not None):
+                self.error('Reviewed VTT comparison requires --link-retained and --scene-id together.')
+            if not result.link_retained and (result.faces_db or result.face_config):
+                self.error('Offline contact review cannot use a database or configuration.')
         if result.command == 'estimate-capacity':
             import math
             if any(getattr(result,k)<=0 for k in ('target_scenes','cues_per_scene','sample_scenes')):
@@ -206,6 +211,10 @@ def parser(*, parser_class=RecognitionParser):
     contact.add_argument('--output', type=Path, required=True, help='New private JSON file with clip-local tracks and masks.')
     review = commands.add_parser('contact-review', allow_abbrev=False,
         help='Apply an offline review to its original contact tracks without running models.')
+    review.add_argument('--scene-id', type=stash_id, help='Original Stash VTT scene for --link-retained.')
+    review.add_argument('--face-config', type=Path)
+    review.add_argument('--faces-db', type=Path)
+    review.add_argument('--link-retained', action='store_true', help='Verify live VTT cues and compare stored masks read-only.')
     review.add_argument('--tracks', type=Path, required=True, help='Original private contact tracks JSON.')
     review.add_argument('--decisions', type=Path, required=True, help='Decisions saved by the matching offline page.')
     review.add_argument('--output', type=Path, required=True, help='New reviewed contact JSON.')
@@ -531,7 +540,7 @@ def parser(*, parser_class=RecognitionParser):
 
 def main(argv=None, *, services=None):
     args = parser().parse_args(argv)
-    if args.command == 'contact-review':
+    if args.command == 'contact-review' and not args.link_retained:
         from .contact_decisions import execute
         return execute(args)
     solver_profile = (args.command == 'solver-builder' or
@@ -571,6 +580,9 @@ def main(argv=None, *, services=None):
 
 
 def _execute(args, config, services):
+    if args.command == 'contact-review':
+        from .contact_decisions import execute
+        return execute(args, config, services)
     if args.command == 'contact-recover':
         from .contact_recovery import execute
         return execute(args, config, services)

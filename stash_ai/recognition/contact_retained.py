@@ -43,7 +43,7 @@ def match(row, records):
     """Require a unique best in both directions. Never force a missing subject."""
     _clear(row)
     regions = row["regions"]
-    if row["status"] != "candidate" or len(regions) != 2:
+    if row["status"] not in ("candidate", "reviewed") or len(regions) != 2:
         return
     candidates = [[], []]
     masks = [_mask(entry, row["size"]) for entry in regions]
@@ -74,7 +74,10 @@ def match(row, records):
         # IoU alone can be high for a dominant subject when the stored
         # mask also includes almost the entire smaller opponent.
         result["peer_coverage"] = covered
-        if covered >= (0.50 if method == "mask" else 0.75):
+        if row["status"] == "reviewed" and method == "box":
+            # A large shared rectangle cannot confirm a reviewed silhouette.
+            result["reason"] = "missing_stored_mask"
+        elif covered >= (0.50 if method == "mask" else 0.75):
             result["reason"] = "contains_peer"
         elif score - rival >= 0.1:
             result.update(
@@ -84,6 +87,11 @@ def match(row, records):
                 status=record["status"],
                 person=record["person"] if record["status"] == "accepted" else None,
             )
+            if (
+                record["status"] == "withheld"
+                and "fragment" in record.keys() and record["fragment"]
+            ):
+                result["anonymous_fragment"] = record["fragment"]
         regions[i]["retained"] = result
 
 
@@ -141,6 +149,8 @@ def link(config, scene, fingerprint, rows):
         for row in rows:
             records = db.execute(
                 "SELECT b.id,b.geometry,b.rejected,m.status,m.person,"
+                "CASE WHEN m.status='withheld' AND json_valid(m.proof) "
+                "THEN json_extract(m.proof,'$.anonymous_fragment') END AS fragment,"
                 + mask_column
                 + " FROM body_observations b LEFT JOIN body_members m ON m.observation=b.id AND m.policy=? "
                 + join

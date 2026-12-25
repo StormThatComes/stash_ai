@@ -73,8 +73,18 @@ python stash_ai.py recognition contact-review --tracks clip.json --decisions con
 The `contact-decisions-v2` export binds the entire original result, including
 mask choice and order. Older v1 decisions lack that binding and must be
 reviewed again. The new `contact-reviewed-v1` file has `reviewed` or
-`excluded` frames. It discards stale database links. This command runs
+`excluded` frames. It discards stale database links. By default, this runs
 without models or a database and never publishes to Stash.
+
+For an optional read-only check after corrections, add both
+`--link-retained --scene-id 123` to the **contact-review** command. This requires
+a review of that VTT scene. It reopens the scene and checks cue order,
+timestamps, image dimensions and RGB digests, including excluded cues.
+It then compares only reviewed pairs with a compatible completed scan.
+A box alone cannot verify a reviewed silhouette. A high box score without
+a stored mask stays ambiguous (`missing_stored_mask`). A withheld linked
+observation may expose an `anonymous_fragment` for diagnosis. It supplies
+no accepted owner. No review operation changes stored memberships.
 
 Append `--link-retained` to a VTT recovery command to cross-reference the
 current completed run. The same read-only comparison can run automatically
