@@ -98,3 +98,39 @@ def test_encoder_hook_removed_on_failure(monkeypatch):
     with pytest.raises(RuntimeError, match="model failed"):
         engine.prepare(None)
     assert done
+
+
+def test_offline_review_requires_opt_in_and_separate_file(tmp_path, monkeypatch):
+    from stash_ai.recognition.contact_clip_review import render, warnings
+
+    monkeypatch.setattr(recovery, "Engine", Stub)
+    a, b = tmp_path / "a.png", tmp_path / "b.png"
+    with Image.new("RGB", (96, 64), "red") as im:
+        im.save(a)
+    with Image.new("RGB", (96, 64), "blue") as im:
+        im.save(b)
+    out, page = tmp_path / "tracks.json", tmp_path / "review.html"
+    argv = [
+        "contact-recover",
+        "--frame",
+        str(a),
+        "--frame",
+        str(b),
+        "--output",
+        str(out),
+        "--review-html",
+    ]
+    with pytest.raises(ValueError):
+        cli.main(argv + [str(out)])
+    assert not out.exists()
+    assert cli.main(argv + [str(page)]) == 0
+    data = json.loads(out.read_text())
+    assert data["review"] == ["short_context"]
+    assert "data:image/jpeg;base64," in page.read_text()
+    assert "data:image/jpeg;base64," not in out.read_text()
+    data["retained"] = dict(conflict=True, example="</script><img>")
+    data["frames"][0]["margin"] = 0.001
+    assert "owner_conflict" in warnings(data) and "small_margin" in warnings(data)
+    assert "</script><img>" not in render(data, ["a", "b"])
+    with pytest.raises(ValueError):
+        render(data, [])
