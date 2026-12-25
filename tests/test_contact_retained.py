@@ -29,7 +29,7 @@ def frame():
 def record(oid, bounds=(0, 0, 48, 64), mask=False):
     packed = None
     if mask:
-        packed = zlib.compress(np.packbits(np.ones((64, 48), np.uint8)).tobytes())
+        packed = zlib.compress(np.packbits(np.ones((bounds[3] - bounds[1], bounds[2] - bounds[0]), np.uint8)).tobytes())
     return dict(
         id=oid,
         geometry=json.dumps(dict(bounds=bounds)),
@@ -155,3 +155,46 @@ def test_box_containing_most_of_other_subject_cannot_link():
     result = row["regions"][0]["retained"]
     assert result["result"] == "ambiguous" and result["peer_coverage"] == 1.0
     assert "observation" not in result
+
+
+def test_dominant_mask_containing_the_other_person_is_not_an_owner():
+    import base64
+
+    row = frame()
+    peer = np.zeros((64, 96), np.uint8)
+    peer[:, 48:60] = 1
+    row["regions"][1].update(
+        bounds=[48, 0, 60, 64],
+        mask=base64.b64encode(zlib.compress(np.packbits(peer).tobytes())).decode(),
+    )
+    # 80% IoU with the large subject and a large winning margin are misleading.
+    merged = record("both", (0, 0, 60, 64), True)
+    retained.match(row, [merged])
+    result = row["regions"][0]["retained"]
+    assert result["iou"] == 0.8
+    assert result["result"] == "ambiguous" and result["reason"] == "contains_peer"
+    assert result["peer_coverage"] == 1 and "observation" not in result
+    # The same enclosing box with a clean stored mask must still be usable.
+    clean = np.zeros((64, 60), np.uint8)
+    clean[:, :48] = 1
+    merged["mask"] = zlib.compress(np.packbits(clean).tobytes())
+    retained.match(row, [merged])
+    assert row["regions"][0]["retained"]["result"] == "linked"
+    row["status"] = "ambiguous"
+    retained.match(row, [merged])
+    assert all("retained" not in r for r in row["regions"])
+
+
+def test_half_of_peer_counts_only_if_it_is_stored_foreground():
+    row = frame()
+    mask = np.zeros((64, 96), np.uint8)
+    mask[:, :72] = 1
+    entry = record("both", (0, 0, 96, 64))
+    entry["mask"] = zlib.compress(np.packbits(mask).tobytes())
+    retained.match(row, [entry])
+    result = row["regions"][0]["retained"]
+    assert result["reason"] == "contains_peer" and result["peer_coverage"] == 0.5
+    mask[:, 71] = 0
+    entry["mask"] = zlib.compress(np.packbits(mask).tobytes())
+    retained.match(row, [entry])
+    assert row["regions"][0]["retained"]["result"] == "linked"
