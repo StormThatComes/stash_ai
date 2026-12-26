@@ -134,6 +134,14 @@ def apply_scene_context(database, selected, config, *, progress=None):
                                                   peer_threshold=local_match,
                                                   cohesion_threshold=local_cohesion):
                             continue
+                        if ranked[0][0] < settings['match_threshold'] or ranked[0][3] < grouping['cohesion_threshold']:
+                            conflict = _occupied_pair(db, row, cores[group.identifier])
+                            if conflict:
+                                db.execute("""UPDATE candidates SET payload=json_set(payload,
+                                    '$.prior_reason',json_extract(payload,'$.reason'),
+                                    '$.reason','occupied_face_positions','$.rival_observation',?) WHERE id=?""",
+                                    (conflict, row['candidate']))
+                                continue
                         proof = {'scene': item['scene'], 'match_bonus': bonus,
                                  'threshold': local_match, 'cohesion_threshold': local_cohesion,
                                  'reference_context': strict_context, 'minimum': ranked[0][3],
@@ -175,3 +183,52 @@ def apply_scene_context(database, selected, config, *, progress=None):
                              local_cores=cores)
     groups.clear()
     usage.emit(force=True)
+
+
+def _occupied_pair(db, row, core):
+    """Two persistent positions veto a bonus, never provide face evidence.
+
+    Check only adjacent, continuous frames. A rejected detection may show
+    that a position is occupied. Never read or promote the peer embedding.
+    """
+    import json
+    import math
+    nearby = {oid for seconds, oid in core.items() if 0 < abs(row['seconds'] - seconds) <= 1}
+    if not nearby:
+        return
+    shot = json.loads(row['quality']).get('view_shot')
+    if shot is None:
+        return
+    def box(raw):
+        values = json.loads(raw)
+        if not isinstance(values, list) or len(values) < 4:
+            return
+        x, y, w, h = values[:4]
+        if all(isinstance(v, (int, float)) and math.isfinite(v) for v in (x, y, w, h)) and min(w, h) > 0:
+            return (x + w/2, y + h/2), max(w, h)
+
+    def covers(a, b):
+        return (a and b and max(a[1], b[1]) <= 1.5 * min(a[1], b[1])
+                and math.dist(a[0], b[0]) <= min(a[1], b[1]) / 2)
+
+    query = box(row['geometry'])
+    if not query:
+        return
+    cue = row['cue']
+    peers = list(db.execute("""SELECT id,cue,geometry,json_extract(quality,'$.view_shot'),
+        json_extract(quality,'$.transition_verified') FROM observations
+        WHERE scan=? AND cue BETWEEN ? AND ? ORDER BY cue,id LIMIT 65""",
+        (row['scan'], cue-1, cue+1)))
+    if len(peers) > 64:
+        return
+    for oid, other, raw, view, continuous in peers:
+        if oid not in nearby or other == cue or shot != view:
+            continue
+        if not (continuous if other > cue else json.loads(row['quality']).get('transition_verified')):
+            continue
+        target = box(raw)
+        if not target or math.dist(query[0], target[0]) < 3 * max(query[1], target[1]):
+            continue
+        if (any(i == cue and covers(target, box(g)) for _, i, g, _, _ in peers)
+                and any(i == other and covers(query, box(g)) for _, i, g, _, _ in peers)):
+            return oid
