@@ -99,3 +99,28 @@ def test_sam_fallback_keeps_frame_peers_after_rejected_local_retry(monkeypatch, 
         assert (checks[0][3] is None) == (not overlap)
         assert record['rf_fallback']['reason'] == ('shared_mask_pixels' if overlap else None)
         assert budget(image, settings).used == {'rf_local': 1, 'rf_sam': 1}
+
+
+def test_frame_ownership_revisions_are_rivals_only():
+    from stash_ai.recognition.config import defaults
+    from stash_ai.recognition.body_observations import contract, compatible_contracts
+    from stash_ai.recognition.pose_refinement_config import previous_frame_ownership
+    cfg = SimpleNamespace(data=defaults())
+    body = cfg.data['sapiensid']
+    body['collection'].update(enabled=True, measure_kim_blur=True)
+    body['pose'].update(backend='pmpose', detector='rfdetr_xl')
+    mask = body['pose']['refinement']
+    mask.update(enabled=True, backend='rfdetr_seg_large', rf_mask_first=True,
+                rf_soft_masks=True, rf_sam_fallback=True)
+    with previous_frame_ownership():
+        original = contract(cfg)
+    with previous_frame_ownership(1):
+        interim = contract(cfg)
+    keys = compatible_contracts(cfg)
+    assert keys[0] == contract(cfg)
+    assert len({original, interim, keys[0]}) == 3
+    assert {original, interim}.issubset(keys[1:])
+    mask.update(rf_sam_fallback=False, rf_soft_masks=False)
+    with previous_frame_ownership():
+        old = contract(cfg)
+    assert contract(cfg) == old

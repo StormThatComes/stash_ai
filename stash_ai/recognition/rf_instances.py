@@ -160,14 +160,18 @@ def separate(matches):
 
 def owned_mask(target, others, settings):
     mask = target.mask.copy()
-    if settings['rf_soft_masks'] and target.probability is not None:
+    if settings['rf_soft_masks']:
         delta = settings['rf_pixel_margin'] * 255
         for peer in others:
-            if peer.probability is not None:
-                shared_pixels = mask & peer.mask
-                mask[shared_pixels] &= (
-                    target.probability[shared_pixels].astype(np.int16) - peer.probability[shared_pixels] > delta
-                )
+            # The bounded soft-plane pool can run out before the binary
+            # proposals do. Neither direction has evidence of a winning margin.
+            if target.probability is None or peer.probability is None:
+                mask[peer.mask] = False
+                continue
+            shared_pixels = mask & peer.mask
+            mask[shared_pixels] &= (
+                target.probability[shared_pixels].astype(np.int16) - peer.probability[shared_pixels] > delta
+            )
     return mask
 
 

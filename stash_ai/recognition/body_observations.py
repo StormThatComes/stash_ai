@@ -96,6 +96,21 @@ def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, lega
 
 
 def compatible_contracts(config):
+    from .pose_refinement_config import previous_frame_ownership
+    current = _contact_contracts(config)
+    mask = config.data['sapiensid']['pose'].get('refinement', {})
+    if not (mask.get('enabled') and mask.get('rf_mask_first')
+            and (mask.get('rf_soft_masks') or mask.get('rf_sam_fallback'))):
+        return current
+    with previous_frame_ownership():
+        prior = _contact_contracts(config)
+    if mask.get('rf_soft_masks') and mask.get('rf_sam_fallback'):
+        with previous_frame_ownership(1):
+            prior.append(contract(config))
+    return list(dict.fromkeys([*current, *prior]))
+
+
+def _contact_contracts(config):
     # Old observations may veto a new match but must not be used as if their
     # retry policy or the paired encoder input were collected today.
     from .person_signal import contact_revision, contact_collection
