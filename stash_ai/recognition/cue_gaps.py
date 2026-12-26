@@ -3,7 +3,7 @@ import json
 import math
 
 
-def blockers(db, scan, contract):
+def blockers(db, scan, contract, *, face_regions=None):
     cues = {}
     for cue, raw, kind in db.execute(
         "SELECT cue,geometry,'body' FROM body_observations WHERE scan=? AND contract=? "
@@ -16,6 +16,8 @@ def blockers(db, scan, contract):
             box = [x,y,x+w,y+h]
         valid = box and len(box)==4 and all(math.isfinite(v) for v in box) and box[0]<box[2] and box[1]<box[3]
         cues.setdefault(cue,[]).append(box if valid else None)
+        if face_regions is not None and kind == 'face' and valid:
+            face_regions.setdefault(cue, []).append(box)
     return cues
 
 

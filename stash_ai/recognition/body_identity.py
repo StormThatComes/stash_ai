@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v75-face-control'
+LOCAL_POLICY_VERSION = 'body-local-v76-occlusion-path'
 
 
 def defaults():
@@ -453,7 +453,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     record['masked_face_claims'] = reservations(db, scan, expected)
     from .fragment_claim_review import unlinked_faces
     record['unlinked_faces'] = unlinked_faces(db, scan, rows)
-    record['gap_boxes'] = blockers(db,scan,expected)
+    record['face_regions'] = {}
+    record['gap_boxes'] = blockers(db,scan,expected,face_regions=record['face_regions'])
     record['occupied_cues'] = sorted(record['gap_boxes'])
     motion = db.execute('SELECT value FROM metadata WHERE key=?',('cue-continuity:'+scan,)).fetchone()
     record['motion'] = motion[0] if motion else ''
