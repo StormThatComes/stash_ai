@@ -78,7 +78,7 @@ def turns(scene, sightings, bonus):
         if not earlier or not later:
             continue
         actors = [earlier[0], a, later[0], b]
-        if (len({r['scan'] for r in actors}) != 2 or len(independent(actors, scene.settings)) != 4
+        if (not 2 <= len({r['scan'] for r in actors}) <= 3 or len(independent(actors, scene.settings)) != 4
                 or len(independent([x, y], scene.settings)) != 2
                 or not all(scene.guard.allows(r, [v for v in group if v is not r])
                            for group in (actors, [x, y]) for r in group)):

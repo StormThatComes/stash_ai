@@ -101,8 +101,13 @@ def returns(scene, first, second):
             if r['person'] or r['proof'].get('reason') == 'incomplete_mask_singleton':
                 by_owner[r['person'] or r['id']].append(r)
         for group in by_owner.values():
+            if any(r['proof'].get('reason') == 'body_confirmed_core_attachment' for r in group):
+                if (not all(r['status'] == 'accepted' for r in group)
+                        or not any(r['role'] == 'anchor' and r['proof'].get('reason') == 'body_scene_core'
+                                   for r in group)):
+                    continue
             if all(r['proof'].get('reason') in ('contact_birth_pending', 'anonymous_body_track',
-                    'body_scene_core', 'body_core_attachment', 'mask_global_confirmation',
+                    'body_scene_core', 'body_core_attachment', 'body_confirmed_core_attachment', 'mask_global_confirmation',
                     'incomplete_mask_singleton') and not r['proof'].get('reference_scope') for r in group):
                 yield group
     for a in groups(first):
@@ -182,24 +187,56 @@ def proposal(db, scene, reason, groups, proof):
 
 def pair(first, second, settings, scores, guard, *, ordered=False):
     left, right = (first, second) if ordered else sorted((first, second), key=lambda item: min(r['seconds'] for r in item[1]))
-    a, b = left[1], right[1]
-    offset = left[0]['total']
-    if offset + right[0]['total'] > settings['contact_max_cues']:
+    return context_for([left, right], settings, scores, guard)
+
+
+def context_for(fragments, settings, scores, guard):
+    if sum(f[0]['total'] for f in fragments) > settings['contact_max_cues']:
         return
-    b = [dict(r, cue=r['cue'] + offset, scene_offset=offset) for r in b]
-    rows = a + b
-    claims = left[2] + [(cue + offset, owner, oid) for cue, owner, oid in right[2]]
+    offset = 0
+    parts, claims = [], []
+    for scan, group, reserved in fragments:
+        parts.append([dict(r, cue=r['cue'] + offset, scene_offset=offset) for r in group] if offset else group)
+        claims.extend((cue + offset, owner, oid) for cue, owner, oid in reserved)
+        offset += scan['total']
+    rows = list(chain.from_iterable(parts))
     decisions = {r['id']: dict(r['proof'], person=r['person'], status=r['status']) for r in rows}
     scene = Scene(rows, decisions, settings, scores, guard, dict(masked_face_claims=claims))
     if any(len(group) > 16 for group in scene.by_cue.values()):
         return
-    return scene, a, b
+    return scene, *parts
+
+
+def short_turns(db, fragments, settings, scores, guard):
+    """Four direct views can straddle two cuts. Do not chain pair matches."""
+    from .foreground_partners import partners
+    if not 3 <= len(fragments) <= 8:
+        return
+    def start(part):
+        return min(r['seconds'] for r in part[1])
+    for triple in combinations(sorted(fragments, key=start), 3):
+        if (not any(f[0]['selected'] for f in triple) or any(f[0].get('local_clock') for f in triple)
+                or not any(f[0]['total'] == 1 for f in triple)
+                or any(not 0 < start(b) - max(r['seconds'] for r in a[1]) <= 3
+                       for a, b in zip(triple, triple[1:]))):
+            continue
+        ctx = context_for(triple, settings, scores, guard)
+        if not ctx:
+            continue
+        scene = ctx[0]
+        for reason, groups, proof in partners(scene):
+            if reason != 'mask_partner_turn' or len({r['scan'] for r in groups[0][1]}) != 3:
+                continue
+            plan = proposal(db, scene, reason, groups, dict(proof, scans=3))
+            if plan:
+                yield plan
 
 
 def proposals(db, scans, fragments, config, expected, settings, scores, guard, remaining):
     from .foreground_profile import proposals as profile_plans
     from .foreground_layout import matches
     ordinary = [f for f in fragments if not any(r['proof'].get('mask_cohort') for r in f[1])]
+    yield from short_turns(db, ordinary, settings, scores, guard)
     yield from profile_plans(db, scans, ordinary, config, settings, scores, guard)
     for first, second in combinations(fragments, 2):
         if not first[0]['selected']:

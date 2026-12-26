@@ -74,3 +74,20 @@ def test_returning_partner_needs_distinct_independent_looks(bad):
         (reason, pairs, proof), = results
         assert reason == 'mask_partner_turn' and len(proof['witness_ids']) == 6
         assert pairs[1][0] == 'b'
+
+
+@pytest.mark.parametrize('bad', [None, 'delay', 'camera', 'unrelated'])
+def test_turn_with_a_single_cue_in_the_middle_needs_all_three_scans(bad):
+    items = paired_turn()
+    for r, d in items:
+        change(r, frame_signature=('80' if bad == 'camera' and r['cue'] == 2 else '20') * 48)
+        if d['person'] == 'b':
+            r.update(face='f' + r['id'], _face_vector=.6)
+            change(r, contact_face_evidence=dict(version=VERSION, confirmed=True, face=r['face']))
+    scene = context(items, 2)
+    items[2][0].update(scan='middle')
+    if bad == 'delay':
+        items[2][0]['seconds'] = 30.
+    if bad == 'unrelated':
+        items[3][0]['scores']['r2'] = .18
+    assert bool(list(partners(scene))) == (bad is None)

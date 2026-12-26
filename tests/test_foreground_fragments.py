@@ -131,3 +131,23 @@ def test_local_origins_only_allow_a_bounded_independent_bracket(bad):
     q.update(scan='scene' if bad == 'same' else 'second', local_clock=True, seconds=0.)
     b.update(scan=q['scan'], local_clock=True, seconds=24. if bad == 'delayed' else 0. if bad == 'unordered' else 1.)
     assert supported_context([a], [b], [(q, [])]) is (bad is None)
+
+
+@pytest.mark.parametrize('bad', [None, 'pending', 'no_anchor'])
+def test_confirmed_attachment_must_be_rechecked_with_its_anchor(tmp_path, bad):
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, ids = fragment(db, cfg, '1', 2)
+        b, queries = fragment(db, cfg, '2', 2)
+        for i, oid in enumerate(ids):
+            status = 'provisional' if i == 1 and bad == 'pending' else 'accepted'
+            reason = 'body_confirmed_core_attachment' if i or bad == 'no_anchor' else 'body_scene_core'
+            proof = encoded(dict(person='1', reason=reason, status=status))
+            db.execute("UPDATE body_members SET status=?,role=?,proof=? WHERE observation=?",
+                       (status, 'auxiliary' if i or bad == 'no_anchor' else 'anchor', proof, oid))
+        db.commit()
+        reconcile(db, [b], cfg)
+        for oid in queries:
+            assert db.execute('SELECT person FROM body_members WHERE observation=?', (oid,)).fetchone()[0] == (
+                '2' if bad else '1')
