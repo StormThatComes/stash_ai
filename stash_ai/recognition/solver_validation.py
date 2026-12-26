@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from .database import encoded
-from .evaluation import evaluate_identities
+from .evaluation import evaluate_identities, performer_coverage
 from .fragmentation_report import _open_readonly
 from .merge_report_policy import patched
 from .offline_evaluation import evaluate, _selection
@@ -26,7 +26,7 @@ def _metrics(labels, samples, locations, decisions, exclude=(), partner_sets=(),
         owners = {row['predicted'] for row in rows if row['predicted'] is not None}
         conflicts += len(owners)>1
         projections.append(dict(observation=encoded([scene,cue,truth]),scene=scene,truth=truth,
-            predicted=physical_owner(owners),
+            predicted=physical_owner(owners), projection_conflict=len(owners) > 1,
             slices={s for row in rows for s in samples[row['observation']]['slices']}))
     for (scene,cue,truth),info in (unbound or {}).items():
         if (scene,cue,truth) not in physical:
@@ -35,10 +35,15 @@ def _metrics(labels, samples, locations, decisions, exclude=(), partner_sets=(),
     provisional = [dict(row, predicted=decisions[row['observation']]['identity'])
                    for row in records if row['predicted'] is None
                    and decisions[row['observation']].get('status') == 'provisional']
-    metrics = {'all': all_metrics, 'provisional_only': evaluate_identities(provisional),
+    pending = {row['observation']: row['predicted'] for row in provisional}
+    # A split across accepted and provisional IDs disappears from both slices alone.
+    inclusive = [dict(row, predicted=pending.get(row['observation'], row['predicted'])) for row in records]
+    metrics = {'with_provisional': evaluate_identities(inclusive), 'all': all_metrics,
+               'provisional_only': evaluate_identities(provisional),
                'partners': partner_metrics(partner_sets, labels, locations, decisions, exclude)}
     from .sequence_validation import sequence_metrics
-    metrics['physical'] = dict(evaluate_identities(projections),projection_conflicts=conflicts,
+    metrics['physical'] = dict(evaluate_identities(projections), projection_conflicts=conflicts,
+        performers=performer_coverage(projections),
         slices={name:evaluate_identities([row for row in projections if name in row['slices']])
                 for name in ('back','entangled','entrant')})
     metrics['sequences'] = sequence_metrics(labels,samples,locations,decisions,exclude,timing=timing,unbound=unbound)
@@ -494,6 +499,11 @@ def holdout_verdict(metrics, contamination=None, incremental=None, omissions=(),
     covered = all(p.get('observations', 0) for p in physical)
     for field in ('withheld', 'extra_fragments', 'false_split_pairs', 'false_merge_pairs', 'projection_conflicts'):
         risk('physical_' + field, physical[0].get(field, 0), physical[1].get(field, 0), covered)
+    rosters = [p.get('performers', {}) for p in physical]
+    for total, success in (('scene_people', 'clean_scene_people'),
+                           ('recurring_people', 'consistent_recurring_people')):
+        if all(r.get(total) for r in rosters) and rosters[0][total] == rosters[1][total]:
+            risk('unresolved_' + total, *(r[total] - r[success] for r in rosters), True)
     before, after = (set(map(tuple, trial.get('shared_owner_pairs', ()))) for trial in physical)
     introduced = sorted(after - before)
     risk('new_shared_owner_pairs', 0, len(introduced), all(trial.get('co_visible_pairs', 0) for trial in physical))

@@ -114,3 +114,42 @@ def compare_identity_runs(records, predictions):
             equivalent_on_common=coverage==0 and changed==0,
             equivalent=a.keys()==b.keys() and coverage==0 and changed==0))
     return dict(scope='supplied-local-identity-ground-truth-only',runs=metrics,comparisons=comparisons)
+
+
+def performer_coverage(records):
+    """Count labelled people once per scene, even if all their cues were lost.
+
+    Input is the validated physical projection (one decision per person/cue).
+    A repeated person needs one uncontaminated identity in *each* labelled scene.
+    Missing observations inside a scene do not by themselves disqualify an ID.
+    """
+    from collections import defaultdict
+
+    conflicts = set()
+    tracks = defaultdict(set)
+    owners = defaultdict(set)
+    scenes = defaultdict(set)
+    for row in records:
+        truth, scene, person = row['truth'], row['scene'], row['predicted']
+        scenes[truth].add(scene)
+        assigned = tracks[truth, scene]
+        if row.get('projection_conflict'):
+            conflicts.add((truth, scene))
+        if person is not None:
+            assigned.add(person)
+            owners[person].add(truth)
+
+    clean = {}
+    for key, ids in tracks.items():
+        if key not in conflicts and len(ids) == 1:
+            person, = ids
+            if len(owners[person]) == 1:
+                clean[key] = person
+    repeated = {truth: group for truth, group in scenes.items() if len(group) > 1}
+    consistent = 0
+    for truth, group in repeated.items():
+        ids = {clean.get((truth, scene)) for scene in group}
+        consistent += len(ids) == 1 and None not in ids
+    return dict(scene_people=len(tracks), missed_scene_people=sum(not ids for ids in tracks.values()),
+                clean_scene_people=len(clean), recurring_people=len(repeated),
+                consistent_recurring_people=consistent)
