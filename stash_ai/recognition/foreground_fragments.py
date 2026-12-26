@@ -231,6 +231,10 @@ def short_turns(db, fragments, settings, scores, guard):
         if not ctx:
             continue
         scene = ctx[0]
+        from .foreground_occluded import cut_plans
+        for plan in cut_plans(db, scene):
+            if plan[4]['scans'] == 3:
+                yield plan
         for reason, groups, proof in across(scene):
             if proof['scans'] == 3 and (plan := proposal(db, scene, reason, groups, proof)):
                 yield plan
@@ -271,6 +275,8 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
         from .foreground_static import stationary
         from .foreground_triad import triads
         from .foreground_assignment import across
+        from .foreground_occluded import cut_plans
+        yield from cut_plans(db, scene)
         for reason, groups, proof in chain(across(scene), triads(scene), stationary(db, scene, a, b, remaining),
                                            extensions(db, scene, a, b, config, remaining)):
             if (plan := proposal(db, scene, reason, groups, proof)):
@@ -336,6 +342,13 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
     for ids, owners, updates, reason, proof in plans:
         if any(used[x] > 1 for x in ids) or any(claimed[x] > 1 for x in owners):
             continue
+        if reason == 'mask_occlusion_return':
+            from .database import read_installation
+            import time
+            key = proof['companion_id']
+            db.execute("INSERT OR IGNORE INTO people VALUES (?,?,?,?,?,?)",
+                       (key, scans[0]['scope'], scans[0]['namespace'], time.time(), None,
+                        f'stash-ai-recognition:{read_installation(db)}:{key}'))
         for owner, r in updates:
             d = r['proof']
             companion = proof.get('companion')
