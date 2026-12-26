@@ -95,7 +95,7 @@ HELP = {
     'pose.mask.rf_clip_to_detection_box': 'Clip each RF-DETR-Seg mask (including SAM fallback) to its original detector box before cleanup and validation. Does not crop model inputs.',
     'pose.mask.rf_detection_box_padding': 'Extra margin per side for mask clipping, as a fraction of detector width and height. Zero keeps exactly the detection box. Range 0..1.',
     'pose.mask.rf_mask_first': 'Experimental RF-DETR-Seg workflow for top-down pose. Match instances before estimating joints. Enables the rf_ settings below.',
-    'pose.mask.rf_soft_masks': 'Use temporary pixel probabilities for conditioning and exclude ambiguous contact pixels from the selected mask.',
+    'pose.mask.rf_soft_masks': 'Use temporary pixel probabilities for conditioning and exclude ambiguous contact pixels, including overlaps with missing probability maps.',
     'pose.mask.rf_match_margin': 'Required advantage over the next global box assignment. Ties stay unresolved.',
     'pose.mask.rf_min_coverage': 'Minimum fraction of a proposed instance inside its detector box.',
     'pose.mask.rf_pixel_margin': 'Minimum probability advantage over another matched foreground at a shared pixel.',

@@ -9,6 +9,19 @@ _rf_pipeline = ContextVar('rf_pipeline', default=4)
 _ownership = ContextVar('rf_negative_ownership', default='connected-limbs-v3')
 
 
+_frame_ownership = ContextVar('rf_frame_ownership', default=2)
+
+
+@contextmanager
+def previous_frame_ownership(revision=0):
+    """Generate historical collection keys for frozen rivals only."""
+    token = _frame_ownership.set(revision)
+    try:
+        yield
+    finally:
+        _frame_ownership.reset(token)
+
+
 @contextmanager
 def previous_negative_ownership(version='joint-withdrawal-v2'):
     token = _ownership.set(version)
@@ -176,8 +189,10 @@ def contract(settings, *, generic=False):
             active.pop(name, None)
     else:
         active['rf_pipeline'] = _rf_pipeline.get() if settings.get('rf_local_retry') else 1
-        if settings.get('rf_sam_fallback'):
+        if settings.get('rf_sam_fallback') and _frame_ownership.get() >= 1:
             active['rf_sam_frame_peers'] = 1
+        if settings.get('rf_soft_masks') and _frame_ownership.get() >= 2:
+            active['rf_incomplete_soft_planes'] = 'abstain-v1'
         if settings.get('rf_local_retry') or settings.get('rf_contact_rank'):
             active['rf_owner_regions'] = 1
         if not active.get('rf_rerank_candidates'):

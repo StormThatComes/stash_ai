@@ -394,3 +394,20 @@ def test_condition_preserves_float32_rounding_and_overlap_precedence(background,
     gains[2:4] = [background, 1.]
     expected = np.rint(rgb * gains[:, None, None]).astype(np.uint8)
     np.testing.assert_array_equal(rf.condition(rgb, target, [], options), expected)
+
+
+@pytest.mark.parametrize('which', ['target', 'peer', 'both'])
+def test_short_soft_plane_budget_abstains_only_at_contact(which):
+    a, b = mask(), mask(55, 96)
+    p = np.full(a.shape, 250, np.uint8) if which == 'peer' else None
+    q = np.full(a.shape, 130, np.uint8) if which == 'target' else None
+    first, second = rf.Proposal(1, a, .99, p), rf.Proposal(2, b, .95, q)
+    for proposal, peer in [(first, second), (second, first)]:
+        owned = rf.owned_mask(proposal, [peer], defaults())
+        np.testing.assert_array_equal(owned, proposal.mask & ~peer.mask)
+        np.testing.assert_array_equal(rf.owned_mask(proposal, [], defaults()), proposal.mask)
+        hard = dict(defaults(), rf_soft_masks=False)
+        np.testing.assert_array_equal(rf.owned_mask(proposal, [peer], hard), proposal.mask)
+    rgb = rf.condition(np.full((*a.shape, 3), 100, np.uint8), first, [second], defaults())
+    assert rgb[50, [30, 57, 75], 0].tolist() == [100, 75, 15]
+    assert a[50, 57] and b[50, 57]
