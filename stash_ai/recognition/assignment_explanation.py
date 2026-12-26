@@ -4,6 +4,7 @@ from .decision_evidence import REASONS
 from .inspection_bank_checks import bank_checks
 
 FOREGROUND_PROOFS = {
+    'mask_torso_support': 'mask_torso',
     'mask_group_confirmed': 'mask_group',
     'mask_bracket_attachment': 'mask_bracket',
     'mask_core_continuity': 'mask_continuity',
@@ -29,6 +30,7 @@ def foreground(proof):
 
 
 BODY_REASONS = {
+    'mask_torso_support': 'A separated torso in an adjacent cue matches this mask well above all nearby alternatives.',
     'mask_group_confirmed': 'Independent masks consistently match one another and beat the other visible people.',
     'mask_bracket_attachment': 'Two independent observations on either side support the same person.',
     'mask_core_continuity': 'A separate neighbouring mask and both original anchors agree.',

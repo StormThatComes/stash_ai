@@ -165,6 +165,7 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     occluded(scene, record)
     from .foreground_assignment import assignment
     assignment(scene)
+    torso_support(scene)
     from .foreground_returns import nominate
     nominate(scene)
 
@@ -316,3 +317,54 @@ def suppress_partial(scene):
             continue
         change(d, None, 'incomplete_mask_singleton', status='withheld',
                partial_mask=dict(torso=torso, supported_head=len(supported & set(range(5)))))
+
+
+def torso_support(scene):
+    """Confirm a unique body singleton with an independent, separated torso."""
+    from .body_identity import independent, quality
+
+    cfg = scene.settings
+    if cfg['min_support'] > 2 or cfg['contact_birth_support'] > 2 or scene.window < 2:
+        return
+    gap = max(.15, 2 * scene.margin)
+    for owner, group in scene.groups.items():
+        if len(group) != 1 or owner in scene.protected:
+            continue
+        root, = group
+        d = scene.decisions[root['id']]
+        if (d.get('reason') != 'body_scene_core' or d.get('status') != 'provisional'
+                or d.get('role') != 'anchor' or d.get('independent_support') != 1
+                or not scene.eligible(root) or scene.mask(root)['torso'] < 3 or not scene.mask(root)['head']
+                or not scene.mask(root)['frame'] or (root['cue'], owner) in scene.reserved):
+            continue
+        cue = root['cue']
+        neighbourhood = [scene.by_cue.get(i, ()) for i in range(cue-2, cue+3)]
+        if any(len(part) > 16 for part in neighbourhood):
+            continue
+        for other in [*neighbourhood[1], *neighbourhood[3]]:
+            p = scene.decisions[other['id']]
+            if (p.get('reason') != 'body_anchor_keypoint_rules' or p['status'] != 'withheld'
+                    or p.get('person') or not scene.eligible(other) or scene.mask(other)['torso'] < 3
+                    or not scene.mask(other)['separated'] or scene.mask(other)['frame'] != scene.mask(root)['frame']
+                    or not 0 < abs(root['seconds'] - other['seconds']) <= 3
+                    or (other['cue'], owner) in scene.reserved
+                    or any(scene.decisions[r['id']].get('person') == owner for r in scene.by_cue[other['cue']])):
+                continue
+            pair = root, other
+            if (any(quality(r).get('source_gap') or (quality(r).get('contact_review') or {}).get('signals')
+                    or (quality(r).get('mask_overlap_peak') or 0.) > 0 for r in pair)
+                    or len(independent(pair, cfg)) != 2):
+                continue
+            sizes = [scene.mask(r)['pixels'] for r in pair]
+            if max(sizes) > 1.6 * min(sizes):
+                continue
+            direct = scene.score(root, other)
+            if direct < scene.floor + max(.2, 2 * scene.margin):
+                continue
+            rival = max((scene.score(query, r) for part in neighbourhood for r in part
+                         if r is not root and r is not other for query in pair), default=-1.)
+            if direct - rival >= gap:
+                proof = dict(score=direct, margin=direct-rival, witness_ids=[r['id'] for r in pair])
+                for r in pair:
+                    accept(scene.decisions[r['id']], owner, 'mask_torso_support', mask_torso=proof)
+                break

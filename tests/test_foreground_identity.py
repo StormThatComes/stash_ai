@@ -618,3 +618,39 @@ def test_joint_assignment_needs_an_independently_confirmed_companion(bad):
         for i in range(4):
             assert result[f'r{i}']['reason'] == 'mask_supported_companion'
             assert result[f'r{i}']['person'] == 'p'
+
+
+@pytest.mark.parametrize('bad', [None, 'low', 'rival', 'duplicate', 'missing', 'long', 'support',
+                                 'unseparated', 'occupied', 'face', 'size'])
+def test_torso_query_needs_a_unique_high_match_and_three_torso_points(bad):
+    a, d = lone(2)
+    a['score'] = .6
+    b, p = sample(1, person=None)
+    p.update(status='withheld', reason='body_anchor_keypoint_rules')
+    if bad != 'unseparated':
+        separated(b)
+    items = [(a, d), (b, p)]
+    record = {}
+    if bad == 'low':
+        a['score'] = .52
+    if bad == 'rival':
+        items.append(sample(0, person='other', score=.58))
+    if bad == 'duplicate':
+        change(b, pixel_digest=a['id'])
+    if bad == 'long':
+        a['seconds'] = 5.
+    if bad == 'missing':
+        change(b, source_gap=True)
+    if bad == 'occupied':
+        record['masked_face_claims'] = [(1, 'loose', 'owner')]
+    if bad == 'face':
+        b['_face_vector'] = .9
+    if bad == 'size':
+        change(b, frame_size=[1280, 960])
+    trial(items, record=record, min_support=3 if bad == 'support' else 2)
+    if bad:
+        assert d['status'] == 'provisional' and p['status'] == 'withheld'
+    else:
+        assert p['person'] == d['person'] == 'loose'
+        assert d['reason'] == p['reason'] == 'mask_torso_support'
+        assert p['reference_scope'] == 'scene' and d['role'] == 'auxiliary'
