@@ -4,6 +4,7 @@ from .decision_evidence import REASONS
 from .inspection_bank_checks import bank_checks
 
 FOREGROUND_PROOFS = {
+    'mask_pair_evidence': 'mask_pair',
     'ambiguous_background_motion': 'mask_positions',
     'mask_core_query': 'mask_fragment',
     'conflicting_body_positions': 'mask_positions',
@@ -55,6 +56,7 @@ BODY_REASONS = {
     'mask_companion_endpoints': 'Repeated head views and a separate torso track rule out a swapped pairing.',
     'mask_companion_torso': 'Three mutually consistent torso masks separate this participant from the other person.',
     'mask_stationary_return': 'Repeated silhouettes match in position, measured foreground pixels and appearance, ahead of all visible rivals.',
+    'mask_pair_evidence': 'Two independent foreground masks agree above all visible rivals. This evidence stays within the scene.',
     'mask_torso_support': 'A separated torso in an adjacent cue matches this mask well above all nearby alternatives.',
     'mask_group_confirmed': 'Independent masks consistently match one another and beat the other visible people.',
     'distinct_visible_subject': 'Simultaneous separate torsos establish distinct subjects in this scene only.',
