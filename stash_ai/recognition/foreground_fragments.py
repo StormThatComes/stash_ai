@@ -140,7 +140,7 @@ def pair(first, second, settings, scores, guard):
     offset = left[0]['total']
     if offset + right[0]['total'] > settings['contact_max_cues']:
         return
-    b = [dict(r, cue=r['cue'] + offset) for r in b]
+    b = [dict(r, cue=r['cue'] + offset, scene_offset=offset) for r in b]
     rows = a + b
     claims = left[2] + [(cue + offset, owner, oid) for cue, owner, oid in right[2]]
     decisions = {r['id']: dict(r['proof'], person=r['person'], status=r['status']) for r in rows}
@@ -181,8 +181,10 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
             continue
         scene, a, b = context
         from .foreground_partners import partners
+        from .foreground_boundary import crossings
         from itertools import chain
-        for reason, groups, proof in chain(returns(scene, a, b), partners(scene)):
+        for reason, groups, proof in chain(returns(scene, a, b), partners(scene),
+                                           crossings(db, scene, a, b, expected)):
             plan = proposal(db, scene, reason, groups, proof)
             if plan:
                 plans.append(plan)

@@ -52,7 +52,7 @@ def other_head(regions, cue, control, current):
         return candidates[0]
 
 
-def proposal(scene, start, end, regions):
+def proposal(scene, start, end, regions, *, boundary=None):
     """Find a unique continuous alternate path through a short occlusion."""
     settings = scene.settings
     a, b = start['cue'], end['cue']
@@ -79,7 +79,10 @@ def proposal(scene, start, end, regions):
             return
         if path:
             prev, (pos, scale) = path[-1]
-            if (not quality(r).get('transition_verified') or quality(r).get('source_gap')
+            crosses = prev['scan'] != r['scan']
+            verified = boundary(prev, r) if crosses and boundary else (
+                not crosses and quality(r).get('transition_verified'))
+            if (not verified or quality(r).get('source_gap')
                     or not 0 < r['seconds'] - prev['seconds'] <= 3
                     or math.dist(pos, t[0]) > .7 * min(scale, t[1]) or not .7 <= t[1] / scale <= 1.4):
                 return
