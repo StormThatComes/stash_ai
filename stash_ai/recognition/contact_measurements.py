@@ -58,8 +58,11 @@ def silhouette_signals(person, mask):
 def _inside(point, bounds, mask):
     x, y = point
     left, top, right, bottom = bounds
-    return (left <= x < right and top <= y < bottom
-            and bool(mask[0][int(y)-top, int(x)-left]))
+    # A short-circuited NumPy comparison would otherwise turn a sum of
+    # mixed in/out-of-crop head hits into a non-serializable NumPy scalar.
+    if not (left <= x < right and top <= y < bottom):
+        return False
+    return bool(mask[0][int(y)-top, int(x)-left])
 
 
 def _head_count(faces, bounds, mask):
