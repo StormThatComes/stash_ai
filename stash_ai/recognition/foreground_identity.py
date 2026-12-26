@@ -174,6 +174,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     defer(scene)
     from .foreground_returns import nominate
     nominate(scene)
+    from .foreground_positions import veto
+    veto(scene)
 
 
 def bridge(scene):
