@@ -1,10 +1,10 @@
 """Nominate an earlier masked fragment for one ordinary retained-scope rebuild."""
 from .body_guards import FaceGuard
-from .body_identity import Scores, enabled, policy
+from .body_identity import Scores, enabled, independent, policy
 from .body_observations import contract
-from .foreground_identity import active
+from .foreground_identity import active, evidence
 from .foreground_profile import anchors, profile, support
-from .foreground_scenes import candidates, cost, snapshot
+from .foreground_scenes import candidates, cost, snapshot, writable
 
 
 def witnesses(row):
@@ -83,6 +83,42 @@ def endpoints(db, scans, rows, config, limits, room):
             yield scan['id']
 
 
+def rebindings(db, scans, rows, config, limits):
+    """A later face decision can invalidate an otherwise complete body core.
+
+    This is a dependency check, not an instruction to merge. Require independent
+    body confirmation on both sides and rerun the normal joint solver once.
+    """
+    from collections import defaultdict
+    current, frozen = defaultdict(list), defaultdict(list)
+    totals = {s['id']: s['total'] for s in scans}
+    for r in rows:
+        if not r['person']:
+            continue
+        if not r['selected']:
+            frozen[r['person']].append(r)
+        elif (r['status'] == 'accepted' and r['role'] == 'anchor' and r['face_person'] == r['person']
+              and r['proof'].get('reason') == 'measured_face_association' and evidence(r, paired_face=True)):
+            current[r['person'], r['scan']].append(r)
+    scores = Scores(config)
+    threshold = max(limits['match_threshold'], limits['cohesion_threshold']) + limits['ambiguity_margin']
+    for owner, group in frozen.items():
+        targets = {r['face_person'] for r in group if r['face_person']}
+        scan = group[0]['scan']
+        if (len(targets) != 1 or owner in targets or len(group) < 2 or
+                not all(r['scan'] == scan and r['status'] == 'accepted' and r['role'] == 'anchor'
+                        and r['proof'].get('reason') in ('body_scene_core', 'body_core_attachment')
+                        and not r['proof'].get('global_merge') and evidence(r, paired_face=True) for r in group)
+                or len(independent(group, limits)) < 2 or not writable(db, owner, scan)):
+            continue
+        for (person, other), roots in current.items():
+            if (person in targets and totals[scan] + totals[other] <= limits['contact_max_cues']
+                    and len(independent(roots, limits)) >= 2
+                    and all(scores.compare_query(r, [s])[0] >= threshold for r in group for s in roots)):
+                yield scan
+                break
+
+
 def expand(db, selected, config):
     """Read candidate scan IDs only. Apply no labels and make no database writes."""
     from .replay_intervention import omitted
@@ -117,6 +153,7 @@ def expand(db, selected, config):
     nominated = {dormant[oid] for r in rows if r['selected'] for oid in witnesses(r) if oid in dormant}
     limits = dict(local, **{k: max(local[k], match[k]) for k in (
         'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
+    nominated.update(rebindings(db, scans, rows, config, limits))
     nominated.update(profiles(db, scans, rows, config, limits))
     nominated.update(endpoints(db, scans, rows, config, limits, remaining))
     if not nominated or len(selected) + len(nominated) > options['max_scenes']:

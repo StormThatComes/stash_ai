@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v26-stationary-masks'
+GLOBAL_POLICY_VERSION = 'body-global-v27-owner-replay'
 
 
 def key(selected,config):

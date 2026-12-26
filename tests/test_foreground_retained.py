@@ -89,3 +89,30 @@ def test_profile_can_nominate_but_cannot_overwrite_a_frozen_owner(tmp_path, monk
     monkeypatch.setattr(replay, 'support', lambda q, r, *args: [bad != 'unrelated' and r['person'] == 'current'])
     assert list(replay.profiles(None, scans, rows, cfg, local)) == ([] if bad else ['a'])
     assert root['person'] == 'frozen'
+
+
+@pytest.mark.parametrize('bad', [None, 'frozen', 'alias', 'assigned', 'unsupported', 'weak', 'conflict'])
+def test_new_face_binding_only_nominates_an_anonymous_core(tmp_path, monkeypatch, bad):
+    from stash_ai.recognition import foreground_replay as replay
+    cfg = configured_cohort(tmp_path)
+    local = dict(cfg.data['sapiensid']['identities'], match_threshold=.42, ambiguity_margin=.06)
+    stale = dict(id='old', scan='a', face_person='current', person='frozen', face='head', cue=1,
+                 proof=dict(reason='body_scene_core'), status='accepted', selected=False, role='anchor')
+    if bad == 'assigned':
+        stale.update(person='current')
+    if bad == 'alias':
+        stale['proof']['global_merge'] = True
+    second = dict(stale, id='old2', cue=2, face_person='unrelated' if bad == 'conflict' else None)
+    root = dict(stale, id='new', scan='b', selected=True, person='current',
+                proof=dict(reason='measured_face_association'))
+    monkeypatch.setattr(replay, 'writable', lambda *args: bad != 'frozen')
+    monkeypatch.setattr(replay, 'evidence', lambda *args, **kw: True)
+    monkeypatch.setattr(replay, 'independent', lambda group, _: group)
+    monkeypatch.setattr(replay.Scores, 'compare_query', lambda *args: [.43 if bad == 'weak' else .8])
+    rows = [stale, second, root]
+    if bad != 'unsupported':
+        rows.append(dict(root, id='new2', cue=2))
+    scans = [dict(id=i, total=2) for i in ('a', 'b')]
+    before = stale.copy()
+    assert list(replay.rebindings(None, scans, rows, cfg, local)) == ([] if bad else ['a'])
+    assert stale == before

@@ -220,9 +220,9 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
                                            extensions(db, scene, a, b, config, remaining)):
             plan = None
             if reason == 'mask_fragment_return':
-                matches = list(companions(scene, groups, proof))
-                if len(matches) == 1:
-                    group, evidence = matches[0]
+                related = list(companions(scene, groups, proof))
+                if len(related) == 1:
+                    group, evidence = related[0]
                     plan = proposal(db, scene, reason, groups + [group], dict(proof, companion=evidence))
             if not plan:
                 plan = proposal(db, scene, reason, groups, proof)
