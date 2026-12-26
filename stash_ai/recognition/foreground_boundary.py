@@ -61,8 +61,9 @@ def crossings(db, scene, first, second, expected):
         for end in second:
             if (not 2 <= end['cue'] - start['cue'] <= min(4, cfg['contact_max_hidden'])
                     or not start['cue'] - 1 < boundary <= end['cue']
-                    or end['status'] != 'provisional' or end.get('face')
-                    or end['proof'].get('reason') not in ('body_scene_core', 'contact_birth_pending')
+                    or end.get('face') or (end['status'], end['proof'].get('reason')) not in (
+                        ('provisional', 'body_scene_core'), ('provisional', 'contact_birth_pending'),
+                        ('withheld', 'mask_disputed_endpoint'))
                     or not scene.eligible(end) or not torso(end)):
                 continue
             if regions is None:
@@ -80,4 +81,6 @@ def crossings(db, scene, first, second, expected):
                 if len({r['scan'] for r in path}) != 2:
                     continue
                 members = [r for r in path if scene.mask(r)]
+                if not end['selected'] and end['person'] != start['person']:
+                    owner = end['person'] or owner
                 yield 'mask_boundary_path', [(owner, members), (start['person'], [start])], proof

@@ -11,7 +11,9 @@ from .masked_face_claims import reservations
 
 def target(rows):
     """Preserve committed and read-only owners. Ambiguous choices are vetoes."""
-    fixed = {r['person'] for r in rows if r['person'] and (not r['selected'] or r['status'] == 'accepted')}
+    fixed = {r['person'] for r in rows if r['person'] and not r['selected']}
+    if not fixed:
+        fixed = {r['person'] for r in rows if r['person'] and r['status'] == 'accepted'}
     if fixed:
         return next(iter(fixed)) if len(fixed) == 1 else None
     support = Counter(r['person'] for r in rows)
@@ -122,11 +124,18 @@ def proposal(db, scene, reason, groups, proof):
                            for x in scene.by_cue[r['cue']])):
                 return
             if previous and previous != owner:
-                if (not r['selected'] or r['status'] != 'provisional'
+                # An anonymous local plan is still inside the transaction. It
+                # may follow a frozen ID only as a complete, unowned group.
+                local = (r['status'] == 'accepted' and r['proof'].get('reason') in (
+                    'body_scene_core', 'body_core_attachment', 'mask_torso_support')
+                    and not r.get('face_person') and r.get('_face_vector') is None
+                    and not r['proof'].get('global_merge')
+                    and any(x['person'] == owner and not x['selected'] for x in rows))
+                if (not r['selected'] or not (r['status'] == 'provisional' or local)
                         or any(x['id'] not in ids for x in scene.groups[previous])
                         or not writable(db, previous, r['scan'])):
                     return
-            if r['selected'] and r['status'] != 'accepted':
+            if r['selected'] and (r['status'] != 'accepted' or previous != owner):
                 if r.get('_face_vector') is not None and not scene.guard.allows(r, [], owner):
                     return
                 updates.append((owner, r))
@@ -163,7 +172,7 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
             continue
         if not any(r['status'] == 'provisional' or r['proof'].get('reason') in (
                 'incomplete_mask_singleton', 'unresolved_mask_singleton', 'mask_global_confirmation',
-                'mask_torso_support', 'unconfirmed_contact_face', 'body_anchor_keypoint_rules') for r in rows):
+                'mask_torso_support', 'unconfirmed_contact_face', 'body_anchor_keypoint_rules', 'body_scene_core') for r in rows):
             continue
         remaining -= sum(3 * len(r['embedding']) + len(r['geometry']) + len(r['quality']) +
                          len(encoded(r['proof'])) + 8192 for r in rows)

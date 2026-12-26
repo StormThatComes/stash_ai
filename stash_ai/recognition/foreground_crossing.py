@@ -52,12 +52,12 @@ def other_head(regions, cue, control, current):
         return candidates[0]
 
 
-def proposal(scene, start, end, regions, *, boundary=None):
+def proposal(scene, start, end, regions, *, boundary=None, veto_only=False):
     """Find a unique continuous alternate path through a short occlusion."""
     settings = scene.settings
     a, b = start['cue'], end['cue']
-    window = range(a - 1, b + 1)
-    if (a == 0 or b - a < 2 or b - a > min(settings['contact_max_hidden'], 4)
+    window = range(a if veto_only else a - 1, b + 1)
+    if ((a == 0) != veto_only or b - a < 2 or b - a > min(settings['contact_max_hidden'], 4)
             or len(window) > scene.window or any(not 1 <= len(scene.by_cue.get(i, ())) <= 16 for i in window)
             or not start.get('linked_geometry') or end.get('face')
             or any(not scene.eligible(r) or scene.mask(r)['head'] < 3 or scene.mask(r)['torso'] < 3
@@ -88,16 +88,20 @@ def proposal(scene, start, end, regions, *, boundary=None):
                 return
         path.append((r, t))
     rows = [r for r, _ in path]
-    first, *mid, final = rows
-    d = scene.decisions[first['id']]
-    owner = d.get('person')
-    if (final is not end or not owner or owner in scene.protected or len(scene.groups[owner]) != 1
-            or d['status'] != 'provisional' or d.get('reason') != 'contact_birth_pending'
-            or not scene.eligible(first) or scene.mask(first)['head'] < 3
-            or not scene.eligible(mid[0]) or not scene.mask(mid[0])['separated']
-            or math.dist(path[1][1][0], control[0]) < 1.25 * control[1]
-            or len(independent(rows, settings)) != len(rows)
-            or any((cue, owner) in scene.reserved for cue in window)):
+    first = None if veto_only else rows[0]
+    mid = rows[:-1] if veto_only else rows[1:-1]
+    owner = None
+    if first is not None:
+        d = scene.decisions[first['id']]
+        owner = d.get('person')
+        if (not owner or owner in scene.protected or len(scene.groups[owner]) != 1
+                or d['status'] != 'provisional' or d.get('reason') != 'contact_birth_pending'
+                or not scene.eligible(first) or scene.mask(first)['head'] < 3
+                or any((cue, owner) in scene.reserved for cue in window)):
+            return
+    if (rows[-1] is not end or not scene.eligible(mid[0]) or not scene.mask(mid[0])['separated']
+            or math.dist(torso(mid[0])[0], control[0]) < 1.25 * control[1]
+            or len(independent(rows, settings)) != len(rows)):
         return
     for r in mid:
         m = scene.decisions[r['id']]
@@ -115,7 +119,7 @@ def proposal(scene, start, end, regions, *, boundary=None):
     if (min(support) < scene.floor + scene.margin or min(links) < scene.floor + 2 * scene.margin
             or min(links) < scene.score(start, mid[1]) + 2 * scene.margin
             or min(links) + scene.margin < scene.score(start, end)
-            or scene.score(first, end) < settings['cohesion_threshold'] / 2):
+            or (first is not None and scene.score(first, end) < settings['cohesion_threshold'] / 2)):
         return
     proof = dict(links=links, support=support, other_head_cues=len(heads),
                  witness_ids=[r['id'] for r in rows], competitor=start['id'])
@@ -135,6 +139,15 @@ def separate(scene, regions):
             continue
         start, end = sorted(group, key=lambda r: r['cue'])
         if (start['cue'], key) in scene.reserved:
+            continue
+        if start['cue'] == 0:
+            # There is no independent earlier owner. A separated trajectory
+            # can still veto the disputed endpoint, but cannot create an ID.
+            result = proposal(scene, start, end, regions, veto_only=True)
+            if result:
+                from .foreground_identity import change
+                change(scene.decisions[end['id']], None, 'mask_disputed_endpoint', status='withheld',
+                       mask_path=result[2])
             continue
         result = proposal(scene, start, end, regions)
         if result:
