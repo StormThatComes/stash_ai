@@ -1125,3 +1125,18 @@ body cores for another performer. In retained scope, nominate that scan
 for one ordinary joint rebuild. The completed match identifies a dependency
 only. It never gives the pending cores a shared identity. Selected scope,
 scene restrictions, resource limits and the one-retry boundary still apply.
+
+### Anonymous body label at face birth
+
+In selected scope, a strict face group can receive the anonymous body label already
+attached to its single recovered external view. The complete current group and
+the frozen core must each provide independent masked witnesses with reciprocal
+margins over every same-cue rival. Every usable face must have a confirmed
+same-frame head and torso link. A rejected face casts no vote. Existing identities,
+aliases, competing claims, incomplete scans and stale core policies are excluded.
+The pass uses the existing global and local support, similarity, ambiguity,
+short-scene and memory limits. It inspects at most 32 recent scans plus 32 selected
+scans, 64 retained bodies per scan and 32 pooled view groups. If these checks
+fail the ordinary face result stands. No historical body member is edited.
+Inspect and exported decisions retain the body witness IDs, minimum score and
+margin under `body_label_binding` on the new face group.
