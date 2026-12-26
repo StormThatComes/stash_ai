@@ -2,6 +2,7 @@
 import math
 
 from .rf_instances import iou
+from .rf_frame_limits import capacity
 
 
 def threshold(pose):
@@ -69,7 +70,7 @@ def retry(workflow, image, bounds, original):
     from .rf_pair_recovery import trial
     pair = getattr(image, '_rf_detector_candidates', None)
     if (not pair or len(bounds) > 1 or len(original[3]) >= 2
-            or image.width * image.height * workflow.settings['rf_max_instances'] > 32 * 1024**2):
+            or workflow.settings['rf_max_instances'] > capacity(image.size)):
         return original
     from . import detection_phases as phases
     phases.rf_trial(image, pair)

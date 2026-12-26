@@ -198,7 +198,9 @@ class Workflow:
 
         # Keep fallback frames on their ordinary pipeline. Each RF window owns
         # only its CPU masks and views after the bounded segmentation forward.
+        from .rf_frame_limits import bypass
         window, charge, active = [], 0, False
+        fallback = []
 
         def flush():
             if not window:
@@ -225,7 +227,10 @@ class Workflow:
                     from .rf_limb_guard import verify
                     rows = [verify(self, image, bounds, row)
                             for (image, bounds), row in zip(window, rows, strict=True)]
-                for (image, _), row in zip(window, rows, strict=True):
+                for (image, _), row, skipped in zip(window, rows, fallback, strict=True):
+                    if skipped and len(row) > 3 and row[3]:
+                        for record in row[3]:
+                            record['rf_mask_first_bypass'] = dict(skipped)
                     if len(row) > 3 and row[3] and ('rf_recovered_score' in row[3][0]
                             or 'rf_local_score' in row[3][0]
                             or row[3][0].get('rf_limb_check', {}).get('result') == 'recovered'):
@@ -240,6 +245,7 @@ class Workflow:
                         phases.rf_result(image, row)
                 results.extend(rows)
             window.clear()
+            fallback.clear()
 
         # Bidirectional prompts require unconditioned neighbouring poses even
         # when both cues happen to be present in the same detector batch.
@@ -249,14 +255,15 @@ class Workflow:
         # downstream pose queue benefits from additional independent frames.
         window_limit = pose_window(self.config, self.refined.frame_batch_size)
         for image, bounds in frames:
-            pixels = image.width * image.height
             use_rf = len(bounds) > 0 and (self.settings['mode'] != 'overlap' or any(
                 overlaps(a, b, self.settings['overlap_threshold'])
                 for i, a in enumerate(bounds)
                 for b in bounds[:i]
             ))
-            if use_rf and (len(bounds) > limit or pixels * limit > 32 * 1024**2):
+            skipped = bypass(image.size, len(bounds), limit) if use_rf else None
+            if skipped:
                 pipeline_count('rf_frame_limit')
+                pipeline_count('rf_frame_' + skipped['reason'])
                 use_rf = False
             amount = _view_bytes(image, bounds, limit) if use_rf else 0
             if window and (single or active != use_rf or len(window) >= window_limit
@@ -266,6 +273,7 @@ class Workflow:
                 charge = 0
             active = use_rf
             window.append((image, bounds))
+            fallback.append(skipped)
             charge += amount
         flush()
         return results

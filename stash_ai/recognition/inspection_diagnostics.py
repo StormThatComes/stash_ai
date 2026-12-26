@@ -17,7 +17,7 @@ def stages(detail):
     """Provenance belongs to every stage: current gates are not historic decisions."""
     result=[]
     diagnosis = detail.get('admission', {}).get('diagnosis') or {}
-    if diagnosis.get('primary') or diagnosis.get('flags') or diagnosis.get('kim_status'):
+    if any(diagnosis.get(k) for k in ('primary', 'flags', 'kim_status', 'rf_mask_first_bypass', 'retry_budget')):
         children = [dict(label=flag, status='review', value='', note='Diagnostic only') for flag in diagnosis.get('flags', ())]
         if diagnosis.get('kim_status'):
             children.append(dict(label='Kim measurement', status='recorded', value=diagnosis['kim_status'], note=''))
@@ -30,6 +30,16 @@ def stages(detail):
             children.append(dict(label='Kim recovery', status='review', value=action, note=note))
         if diagnosis.get('mask_reason'):
             children.append(dict(label='Mask', status='recorded', value=diagnosis['mask_reason'], note=''))
+        if limit := diagnosis.get('rf_mask_first_bypass'):
+            note = (f"Ordinary pose path. Detector boxes {limit.get('boxes')}, "
+                    f"configured instances {limit.get('configured_instances')}, "
+                    f"full-frame capacity {limit.get('capacity')}.")
+            children.append(dict(label='RF mask first', status='review', value=limit.get('reason'), note=note))
+        if budget := diagnosis.get('retry_budget'):
+            used = budget.get('used')
+            rotations = used.get('rf_rotation', 0) if isinstance(used, dict) else 'unknown'
+            children.append(dict(label='Retry budget', status='review', value='shared_retry_budget',
+                                 note=f"Retry skipped. Rotation jobs across this cue {rotations}."))
         result.append(dict(label='Body diagnosis', status='review', source='Retained evidence',
                            note=diagnosis.get('primary') or 'No collection rejection', children=children))
     if review := diagnosis.get('contact_review'):
