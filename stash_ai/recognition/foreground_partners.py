@@ -3,6 +3,7 @@ from itertools import combinations
 
 from .body_identity import independent, quality, turn_feature
 from .contact_face_evidence import retained
+from .foreground_clock import step
 from .foreground_fragments import target
 from .foreground_identity import evidence
 from .foreground_motion import frame_distance
@@ -37,7 +38,7 @@ def adjacent(scene, row, cue):
         if (not scene.eligible(other, allow_unbound=True) or scene.mask(other)['torso'] < 3
                 or other['proof'].get('reason') not in ('body_anchor_keypoint_rules', 'mask_torso_support',
                                                       'contact_birth_pending', 'unresolved_mask_singleton')
-                or not 0 < abs(row['seconds'] - other['seconds']) <= 3
+                or not step(other, row, 3)
                 or frame_distance(row, other) > 12 or not scene.guard.allows(row, [other])):
             continue
         value = scene.score(row, other)
@@ -52,7 +53,7 @@ def turns(scene, sightings, bonus):
     """A turn needs two matched local looks and a separate, recurring partner."""
     for (a, x), (b, y) in combinations(sightings, 2):
         if (b['cue'] - a['cue'] < 2 or b['cue'] - a['cue'] > scene.settings['contact_max_hidden'] + 1
-                or not 0 < b['seconds'] - a['seconds'] <= 6 or frame_distance(a, b) > 16
+                or not step(a, b, 6) or frame_distance(a, b) > 16
                 or not any(r.get('_face_vector') is not None and retained(r, quality(r)).get('confirmed')
                            for r in (x, y))
                 or not all(scene.eligible(r, allow_unbound=True) for r in (a, b))

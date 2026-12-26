@@ -121,3 +121,13 @@ def test_contact_consensus_across_split_needs_independent_strict_faces_and_peer(
             else:
                 assert member['person'] is None and member['status'] == 'withheld'
         assert db.execute('SELECT COUNT(*) FROM identity_merges').fetchone()[0] == 0
+
+
+@pytest.mark.parametrize('bad', [None, 'same', 'one_origin', 'delayed', 'unordered'])
+def test_local_origins_only_allow_a_bounded_independent_bracket(bad):
+    from stash_ai.recognition.foreground_fragments import supported_context
+    a, q, b = [sample(i)[0] for i in range(3)]
+    a.update(seconds=2., local_clock=bad != 'one_origin')
+    q.update(scan='scene' if bad == 'same' else 'second', local_clock=True, seconds=0.)
+    b.update(scan=q['scan'], local_clock=True, seconds=24. if bad == 'delayed' else 0. if bad == 'unordered' else 1.)
+    assert supported_context([a], [b], [(q, [])]) is (bad is None)
