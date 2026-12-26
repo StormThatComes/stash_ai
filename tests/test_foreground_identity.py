@@ -152,3 +152,57 @@ def test_small_core_needs_a_bound_independent_and_uncontested_neighbour(bad):
     assert d['person'] == ('p' if bad is None else 'pending')
     if not bad:
         assert d['role'] == 'auxiliary' and d['mask_continuity']['adjacent'] == 'r2'
+
+
+def paired_turn():
+    items = [sample(0), sample(1, person='left'), sample(2, person='right'),
+             sample(3, person='right'), sample(1, name='b1', person='b'),
+             sample(3, name='b3', person='b')]
+    items[0][1].update(status='withheld', person=None, reason='body_anchor_keypoint_rules')
+    items[1][1].update(reason='body_scene_core', independent_support=1)
+    for r, d in items:
+        separated(r, 2 if r['cue'] >= 2 else 0)
+        change(r, mask_overlap_peak=0.)
+        r['score'] = .05
+        if d['person'] == 'b':
+            r['face_person'] = 'b'
+            d.update(status='accepted', reason='measured_face_association')
+    items[1][0]['scores'] = dict(r0=.7, r3=.25)
+    items[3][0]['scores'] = dict(r2=.60)
+    items[4][0]['scores'] = dict(b3=.65)
+    return items
+
+
+@pytest.mark.parametrize('bad', [None, 'swap', 'weak', 'repeat', 'occluded', 'unbound', 'claimed',
+                                 'overlap', 'disabled', 'support', 'competing'])
+def test_change_of_view_needs_two_local_pairs_and_one_stable_partner(bad):
+    items = paired_turn()
+    if bad == 'swap':
+        items[1][0]['scores']['b3'] = .32
+    if bad == 'weak':
+        items[3][0]['scores']['r2'] = .33
+    if bad == 'repeat':
+        change(items[0][0], pixel_digest='r3')
+    if bad == 'occluded':
+        change(items[1][0], contact_review={})
+    if bad == 'unbound':
+        for r, _ in items[4:]:
+            r.pop('face_person')
+    if bad == 'claimed':
+        items[0][0]['face_person'] = 'other'
+    if bad == 'overlap':
+        change(items[3][0], mask_overlap_peak=.08)
+    if bad == 'competing':
+        items.append(sample(2, name='third', person='other'))
+        items[3][0]['scores']['third'] = .59
+    result = trial(items[::-1], turn_recovery=bad != 'disabled', min_support=5 if bad == 'support' else 2)
+    if bad:
+        assert result['r1']['person'] == 'left' and result['r0']['status'] == 'withheld'
+    else:
+        for i in range(4):
+            d = result[f'r{i}']
+            assert d['person'] == 'right' and d['reason'] == 'mask_pair_turn'
+            assert d['reference_scope'] == 'scene' and d['role'] == 'auxiliary'
+            assert d['mask_turn']['partner'] == 'b'
+        assert result['r0']['previous_attempts'][-1]['reason'] == 'body_anchor_keypoint_rules'
+    assert result['b3']['reason'] == 'measured_face_association'
