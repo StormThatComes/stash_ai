@@ -106,7 +106,7 @@ def reconcile(db, selected, config):
     if not match['enabled'] or not active(settings) or controlled() or match['min_support'] > 2:
         return
     scans = candidates(db, selected, settings['contact_max_cues'])
-    if len(scans) < 2:
+    if not scans:
         return
     stamp, expected = policy(config), contract(config)
     scores = Scores(config)

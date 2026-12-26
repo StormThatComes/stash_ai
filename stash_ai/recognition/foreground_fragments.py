@@ -181,7 +181,8 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
         for r in rows:
             r['selected'] = scan['selected']
         fragments.append((scan, rows, reservations(db, scan['id'], expected)))
-    plans = []
+    from .foreground_profile import proposals as profile_plans
+    plans = list(profile_plans(db, scans, fragments, config, settings, scores, guard))
     for first, second in combinations(fragments, 2):
         if not first[0]['selected']:
             break

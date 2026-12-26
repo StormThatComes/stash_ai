@@ -10,6 +10,7 @@ FOREGROUND_PROOFS = {
     'mask_group_confirmed': 'mask_group',
     'distinct_visible_subject': 'mask_cohort',
     'mask_fragment_return': 'mask_fragment',
+    'mask_profile_support': 'mask_fragment',
     'mask_boundary_path': 'mask_fragment',
     'mask_disputed_endpoint': 'mask_path',
     'mask_partner_return': 'mask_fragment',
@@ -49,6 +50,7 @@ BODY_REASONS = {
     'mask_group_confirmed': 'Independent masks consistently match one another and beat the other visible people.',
     'distinct_visible_subject': 'Simultaneous separate torsos establish distinct subjects in this scene only.',
     'mask_fragment_return': 'Independent masked bodies agree across scenes and outrank their simultaneous rivals.',
+    'mask_profile_support': 'Two independent face views and a connected upper-body mask support this profile despite a mouth landmark outside the edge.',
     'mask_boundary_path': 'A continuous torso path, separate head and reciprocal background matches distinguish the two people.',
     'mask_disputed_endpoint': 'A separate torso reaches this endpoint, but the earlier view needed to assign an owner is missing.',
     'mask_partner_return': 'The recurring partner matches by face and body. Both subjects beat simultaneous alternatives.',
@@ -148,6 +150,8 @@ def references(proof, kind, linked_face=None):
             add(address, 'View support')
     if kind == 'body':
         local = foreground(proof)
+        for oid in local.get('face_witnesses', ()):
+            add(oid, 'Independent face comparison', 'face')
         for oid in local.get('witness_ids', ()):
             add(oid, 'Mask comparison')
         add(local.get('adjacent'), 'Neighbouring mask')
