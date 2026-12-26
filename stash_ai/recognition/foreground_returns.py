@@ -59,6 +59,14 @@ def blocker(first, second, config, mean, minimum, face_min):
             return 'foreground_dual_support'
     else:
         support = min(first['support'], second['support'])
+        # A cropped torso can match another person's clothes particularly
+        # well. Do not convert a singleton and such a query into a permanent
+        # alias. A separate bounded mask pass can still verify the context.
+        if support == 1 and any('incomplete_close_view' in
+                (quality(row).get('contact_review') or {}).get('signals', ())
+                for bank in (first, second) if bank.get('foreground_query')
+                for row in bank.get('witnesses', ())):
+            return 'foreground_incomplete_singleton'
         if (first['support'] + second['support'] < max(3, local['contact_birth_support'])
                 or mean < local['match_threshold'] + (.15 if support == 1 else .09)
                 or minimum < local['cohesion_threshold'] + (.15 if support == 1 else gap)):

@@ -5,6 +5,7 @@ from itertools import combinations
 from .body_identity import independent, quality
 from .database import encoded
 from .foreground_identity import Scene, accept
+from .foreground_motion import frame_distance
 from .foreground_scenes import snapshot, writable
 from .masked_face_claims import reservations
 
@@ -59,7 +60,7 @@ def bracket(scene, group):
             continue
         for cue in range(a['cue'] + 1, b['cue']):
             for r in scene.by_cue.get(cue, ()):
-                if (r['proof']['reason'] != 'unresolved_mask_singleton'
+                if (r['proof'].get('reason') != 'unresolved_mask_singleton'
                         or not r['proof'].get('mask_pending', {}).get('upper_body_gap')
                         or not a['seconds'] < r['seconds'] < b['seconds']
                         or not scene.eligible(r, allow_unbound=True) or scene.mask(r)['torso'] < 3
@@ -72,6 +73,23 @@ def bracket(scene, group):
                         and all(v - max(scene.rival(r, x), scene.rival(x, r)) >= scene.margin
                                 for x, v in zip((a, b), values))):
                     yield r, values
+
+
+def supported_context(a, b, extra):
+    """Anonymous appearances alone must not join unrelated short videos."""
+    if any(frame_distance(x, y) <= 8 for x in a for y in b):
+        return True
+    # Across a cut the thumbnails can differ substantially. Require both a
+    # separate bracket observation and compatible, ordered capture context.
+    if len(extra) != 1:
+        return False
+    query, _ = extra[0]
+    size = quality(query).get('frame_size')
+    if not size or any(quality(r).get('frame_size') != size for r in a + b):
+        return False
+    adjacent = sorted(a + b + [query], key=lambda r: r['cue'])
+    return all(0 < right['seconds'] - left['seconds'] <= 10
+               for left, right in zip(adjacent, adjacent[1:]))
 
 
 def returns(scene, first, second):
@@ -96,6 +114,8 @@ def returns(scene, first, second):
             if not owner or not (proof := clean_group(scene, group)):
                 continue
             extra = list(bracket(scene, group))
+            if not supported_context(a, b, extra):
+                continue
             if len(extra) == 1:
                 row, values = extra[0]
                 proof.update(adjacent=row['id'], bracket_scores=values)

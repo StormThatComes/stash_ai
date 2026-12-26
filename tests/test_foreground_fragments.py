@@ -14,6 +14,13 @@ def fragment(db, cfg, key, count, *, bad=None):
     db.execute("INSERT INTO people VALUES (?,?,?,0,NULL,?)", (key, 'scope', 'ns', 'ref:' + key))
     for i, oid in enumerate(ids):
         row, d = sample(i, name=oid, person=key)
+        change(row, frame_signature='30' * 48)
+        if bad == 'camera':
+            change(row, frame_signature='70' * 48)
+        if bad == 'size':
+            change(row, frame_size=[500, 300])
+        if bad == 'missing':
+            change(row, frame_signature=None)
         if i == 0 and bad == 'duplicate':
             change(row, pixel_digest='repeat')
         if bad == 'contaminated':
@@ -28,7 +35,7 @@ def fragment(db, cfg, key, count, *, bad=None):
 
 
 @pytest.mark.parametrize('bad', [None, 'stale', 'occupied', 'contaminated', 'duplicate', 'competing',
-                                 'too_few', 'disabled', 'budget', 'both'])
+                                 'too_few', 'disabled', 'budget', 'both', 'camera', 'size', 'missing'])
 def test_attachment_needs_unique_independent_views_without_aliasing(tmp_path, bad):
     cfg = configured_cohort(tmp_path)
     if bad == 'budget':
