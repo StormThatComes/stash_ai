@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v77-partial-view'
+LOCAL_POLICY_VERSION = 'body-local-v78-unexplained-head'
 
 
 def defaults():
@@ -455,6 +455,11 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     record['unlinked_faces'] = unlinked_faces(db, scan, rows)
     record['face_regions'] = {}
     record['gap_boxes'] = blockers(db,scan,expected,face_regions=record['face_regions'])
+    from .foreground_identity import active as foreground_active
+    if foreground_active(settings):
+        from .foreground_occupancy import unsupported_heads
+        record['unsupported_heads'] = unsupported_heads(
+            db, rows, record['face_regions'], config.data['sapiensid']['execution']['reference_bytes']-cost)
     record['occupied_cues'] = sorted(record['gap_boxes'])
     motion = db.execute('SELECT value FROM metadata WHERE key=?',('cue-continuity:'+scan,)).fetchone()
     record['motion'] = motion[0] if motion else ''

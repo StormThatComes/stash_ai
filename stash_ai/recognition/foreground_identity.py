@@ -4,6 +4,7 @@ from itertools import combinations
 import json
 
 from .body_attempts import transition
+from .mask_usage import uses
 
 
 def evidence(row, *, paired_face=False):
@@ -20,7 +21,7 @@ def evidence(row, *, paired_face=False):
         return None
     pose = json.loads(row['geometry'])
     ref = pose.get('pose_refinement') or {}
-    if (not ref.get('mask_valid') or ref.get('mask_conflict') or (
+    if (not uses(pose, 'contact_confirmation') or not ref.get('mask_valid') or ref.get('mask_conflict') or (
             ref.get('foreign_prompt_hits') and not (paired_face and ref['foreign_prompt_hits'] == 1
             and (ref.get('mask_score') or 0.) >= .9))
             or not ref.get('mask_pixels') or not pose.get('bounds')
@@ -137,11 +138,17 @@ def confirm(scene):
                 accept(d, owner, 'mask_group_confirmed', mask_group=proof)
 
 
+def active(settings):
+    return (settings.get('defer_contact_births') and settings.get('tracklet_matching')
+            and settings.get('body_first_matching') and settings.get('scene_bonus_mode') == 'evidence')
+
+
 def reconcile(rows, decisions, settings, scores, guard, record):
-    if (not settings.get('defer_contact_births') or not settings.get('tracklet_matching')
-            or not settings.get('body_first_matching') or settings.get('scene_bonus_mode') != 'evidence'):
+    if not active(settings):
         return
+    from .foreground_occupancy import withhold
     scene = Scene(rows, decisions, settings, scores, guard, record)
+    withhold(scene, record.get('unsupported_heads', {}))
     confirm(scene)
     bridge(scene)
     continuity(scene)
@@ -291,7 +298,8 @@ def suppress_partial(scene):
             continue
         g = json.loads(row['geometry'])
         ref = g.get('pose_refinement') or {}
-        if not ref.get('mask_valid') or ref.get('bounds') != g.get('bounds') or 'support_indices' not in ref:
+        if (not uses(g, 'contact_confirmation') or not ref.get('mask_valid')
+                or ref.get('bounds') != g.get('bounds') or 'support_indices' not in ref):
             continue
         supported = set(ref['support_indices']) - set(review.get('peer_only_joints', ()))
         torso = sorted(supported & {5, 6, 11, 12})

@@ -369,3 +369,42 @@ def test_close_up_alone_does_not_create_an_extra_performer(keep):
         assert d['person'] is None and d['status'] == 'withheld'
         assert d['reason'] == 'incomplete_mask_singleton'
         assert d['previous_attempts'][-1]['person'] == 'loose'
+
+
+@pytest.mark.parametrize('bad', [None, 'outside', 'corrupt', 'owned', 'hip', 'eyes', 'missing',
+                                 'room', 'disabled', 'anchor', 'partial'])
+def test_unexplained_head_uses_real_mask_intersection_without_dropping_anchors(bad):
+    import sqlite3
+    import zlib
+    from stash_ai.recognition.foreground_occupancy import unsupported_heads
+    row, d = sample(0)
+    d.update(reason='body_core_attachment', status='accepted')
+    if bad == 'anchor':
+        d['role'] = 'anchor'
+    if bad == 'owned':
+        row['face'] = 'existing'
+    ids = [3, 4, 5, 6]
+    if bad in ('hip', 'eyes'):
+        ids.append(11 if bad == 'hip' else 1)
+    bounds = [80, 90, 144, 154]
+    ref = dict(bounds=bounds, mask_valid=True, support_indices=ids)
+    row['geometry'] = json.dumps(dict(bounds=bounds, pose_refinement=ref,
+                                      mask_usage=dict(contact_confirmation=bad != 'disabled')))
+    change(row, detected_people=1)
+    db = sqlite3.connect(':memory:')
+    try:
+        db.execute('CREATE TABLE body_quality_masks (observation TEXT,mask BLOB)')
+        if bad != 'missing':
+            data = zlib.compress(b'\xff' * 256 + b'\x00' * 256)
+            db.execute('INSERT INTO body_quality_masks VALUES (?,?)', ('r0', data[:4] if bad == 'corrupt' else data))
+        y = 122 if bad == 'outside' else 110 if bad == 'partial' else 90
+        proof = unsupported_heads(db, [row], {0: [[80, y, 110, y+30]]}, 10 if bad == 'room' else 16384)
+    finally:
+        db.close()
+    trial([(row, d)], record={'unsupported_heads': proof})
+    if bad:
+        assert d['status'] == 'accepted'
+    else:
+        assert d['person'] is None and d['reason'] == 'mask_unexplained_head'
+        assert d['unexplained_face_fraction'] == 1.
+        assert d['previous_attempts'][-1]['reason'] == 'body_core_attachment'
