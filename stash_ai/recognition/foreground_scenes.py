@@ -37,7 +37,7 @@ def candidates(db, selected, window):
     return sorted(records, key=lambda r: (r['selected'], r['scene']))
 
 
-def snapshot(db, scan, stamp, expected, *, subjects=False):
+def snapshot(db, scan, stamp, expected, *, subjects=False, grouping=None):
     """Load retained, non-rejected evidence only. Check the entire frame on use."""
     query = """SELECT b.id,b.cue,b.scan,b.seconds,b.face,b.quality,b.geometry,b.embedding,
         m.person,m.proof,m.status,m.role,f.geometry AS linked_geometry,
@@ -54,8 +54,17 @@ def snapshot(db, scan, stamp, expected, *, subjects=False):
         scan['id'], expected, stamp, limit + 1))]
     if len(rows) > limit:
         return []
+    if grouping is not None:
+        from .pose_policy import anchor_sql
+        from .reference_roles import strict_sql
+        strict = """SELECT 1 FROM observations f JOIN members fm ON fm.observation=f.id
+            WHERE f.id=? AND f.scan=? AND f.cue=? AND f.rejected IS NULL AND f.embedding IS NOT NULL AND """
+        strict += strict_sql('f', 'fm') + ' AND ' + anchor_sql('f', grouping)
     for row in rows:
         row['proof'] = json.loads(row['proof'])
+        if (grouping is not None and row['face_person'] and row['status'] == 'withheld'
+                and row['proof'].get('reason') == 'unconfirmed_contact_face'):
+            row['face_anchor'] = bool(db.execute(strict, (row['face'], row['scan'], row['cue'])).fetchone())
     _prepare_vectors(rows)
     return rows
 

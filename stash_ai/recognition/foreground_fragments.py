@@ -1,9 +1,10 @@
 """Conservative, non-transitive recovery of short masked fragments."""
 from collections import Counter, defaultdict
-from itertools import combinations
+from itertools import chain, combinations
 
 from .body_identity import independent, quality
 from .database import encoded
+from .foreground_contact import consensus
 from .foreground_identity import Scene, accept
 from .foreground_motion import frame_distance
 from .foreground_scenes import snapshot, writable
@@ -123,6 +124,15 @@ def returns(scene, first, second):
             yield 'mask_fragment_return', [(owner, group)], proof
 
 
+def companions(scene, groups, proof):
+    """Keep the original strict face ID across a cut, never infer it from a peer."""
+    partner, _ = groups[0]
+    peers = dict.fromkeys(proof['witness_ids'], partner)
+    for owner, rows, evidence in consensus(scene, {}, peer_owners=peers):
+        if len({r['scan'] for r in rows}) == 2:
+            yield (owner, rows), evidence
+
+
 def proposal(db, scene, reason, groups, proof):
     """Validate a whole assignment against the frozen scene and every rival."""
     owners = {owner for owner, _ in groups}
@@ -186,7 +196,7 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
     for scan in reversed(scans):
         if not scan['selected'] and not fragments:
             return
-        rows = snapshot(db, scan, stamp, expected)
+        rows = snapshot(db, scan, stamp, expected, grouping=guard.grouping)
         if (not rows or any(r['proof'].get('mask_cohort') for r in rows)
                 or not any(quality(r).get('contact_review') for r in rows)):
             continue
@@ -212,10 +222,16 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
         scene, a, b = context
         from .foreground_partners import partners
         from .foreground_boundary import crossings
-        from itertools import chain
         for reason, groups, proof in chain(returns(scene, a, b), partners(scene),
                                            crossings(db, scene, a, b, expected)):
-            plan = proposal(db, scene, reason, groups, proof)
+            plan = None
+            if reason == 'mask_fragment_return':
+                matches = list(companions(scene, groups, proof))
+                if len(matches) == 1:
+                    group, evidence = matches[0]
+                    plan = proposal(db, scene, reason, groups + [group], dict(proof, companion=evidence))
+            if not plan:
+                plan = proposal(db, scene, reason, groups, proof)
             if plan:
                 plans.append(plan)
     used = Counter(oid for ids, _, _, _, _ in plans for oid in ids)
@@ -226,7 +242,11 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
             continue
         for owner, r in updates:
             d = r['proof']
-            accept(d, owner, reason, mask_fragment=proof)
+            companion = proof.get('companion')
+            if companion and r['id'] in companion['witness_ids']:
+                accept(d, owner, 'mask_face_consensus', mask_faces=companion, mask_fragment=proof)
+            else:
+                accept(d, owner, reason, mask_fragment=proof)
             d.pop('foreground_query', None)
             db.execute("UPDATE body_members SET person=?,status='accepted',role='auxiliary',proof=? "
                        "WHERE observation=? AND policy=?", (owner, encoded(d), r['id'], stamp))

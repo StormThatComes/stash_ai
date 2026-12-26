@@ -9,7 +9,7 @@ from .foreground_identity import accept
 from .mask_usage import uses
 
 
-def corroborated(scene, row):
+def corroborated(scene, row, *, peer_owners=None):
     """Only unambiguous measured facial landmarks may overrule a halo overlap."""
     if not row.get('face_anchor') or row.get('_face_vector') is None or not row.get('face_person'):
         return
@@ -41,14 +41,20 @@ def corroborated(scene, row):
             or not stages.get('validated') or not stages.get('final_mask') or review.get('peer_head_hits')
             or (review.get('peers') or {}).get('max_peer_core_hits', 0) or review.get('risk') == 'corroborated'):
         return
-    partner = scene.decisions.get(peer.get('observation'), {})
+    oid = peer.get('observation')
+    if not any(r['id'] == oid for r in scene.by_cue[row['cue']]):
+        return
+    if peer_owners is not None:
+        # A proposed continuation may establish physical occupancy only.
+        # Do not let a bracketed query or a prior recovery act as a peer.
+        return peer_owners.get(oid)
+    partner = scene.decisions.get(oid, {})
     if (partner.get('status') == 'accepted' and partner.get('person') != row['face_person']
-            and partner.get('reference_scope') != 'scene'
-            and any(r['id'] == peer.get('observation') for r in scene.by_cue[row['cue']])):
+            and partner.get('reference_scope') != 'scene'):
         return partner.get('person')
 
 
-def recover(scene, roots):
+def consensus(scene, roots, *, peer_owners=None):
     groups = defaultdict(list)
     for cue, rows in scene.by_cue.items():
         if not 2 <= len(rows) <= scene.settings['contact_max_people']:
@@ -59,7 +65,7 @@ def recover(scene, roots):
                     or d.get('view_exclusion') or d.get('query_only_reason')
                     or d.get('contact_correction') or d.get('contested_by')):
                 continue
-            partner = corroborated(scene, row)
+            partner = corroborated(scene, row, peer_owners=peer_owners)
             if not partner:
                 continue
             owner = roots.get(row['face_person'], row['face_person'])
@@ -82,5 +88,10 @@ def recover(scene, roots):
         if minimum < scene.guard.floor + max(.1, scene.margin):
             continue
         proof = dict(partner=partner, minimum=minimum, witness_ids=sorted(r['id'] for r in rows))
+        yield owner, rows, proof
+
+
+def recover(scene, roots):
+    for owner, rows, proof in consensus(scene, roots):
         for row in rows:
             accept(scene.decisions[row['id']], owner, 'mask_face_consensus', mask_faces=proof)
