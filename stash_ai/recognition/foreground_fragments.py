@@ -277,7 +277,9 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
         from .foreground_assignment import across
         from .foreground_occluded import cut_plans
         yield from cut_plans(db, scene)
-        for reason, groups, proof in chain(across(scene), triads(scene), stationary(db, scene, a, b, remaining),
+        from .foreground_pixel_cut import matches as pixels
+        for reason, groups, proof in chain(pixels(db, scene, a, b, remaining), across(scene),
+                                           triads(scene), stationary(db, scene, a, b, remaining),
                                            extensions(db, scene, a, b, config, remaining)):
             if (plan := proposal(db, scene, reason, groups, proof)):
                 yield plan
