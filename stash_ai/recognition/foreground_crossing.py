@@ -9,6 +9,7 @@ from collections import Counter
 
 from .body_identity import independent, quality
 from .foreground_identity import accept
+from .mask_usage import uses
 
 
 def torso(row):
@@ -17,7 +18,7 @@ def torso(row):
     q = quality(row)
     review = q.get('contact_review') or {}
     stages = review.get('stages') or {}
-    if (row.get('rejected') or q.get('query_only') or q.get('collection_failures')
+    if (not uses(g, 'contact_confirmation') or row.get('rejected') or q.get('query_only') or q.get('collection_failures')
             or q.get('mask_overlap_peak') != 0 or not stages.get('validated') or not stages.get('final_mask')
             or review.get('signals') or review.get('peer_head_hits') or review.get('risk') == 'corroborated'
             or (review.get('peers') or {}).get('max_peer_core_hits', 0) >= 2
