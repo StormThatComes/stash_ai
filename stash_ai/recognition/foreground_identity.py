@@ -6,7 +6,7 @@ import json
 from .body_attempts import transition
 
 
-def evidence(row):
+def evidence(row, *, paired_face=False):
     """A quality mask is useful evidence of ownership, never a second embedding."""
     fields = json.loads(row['quality']).get('quality', {})
     review = fields.get('contact_review') or {}
@@ -20,7 +20,9 @@ def evidence(row):
         return None
     pose = json.loads(row['geometry'])
     ref = pose.get('pose_refinement') or {}
-    if (not ref.get('mask_valid') or ref.get('mask_conflict') or ref.get('foreign_prompt_hits')
+    if (not ref.get('mask_valid') or ref.get('mask_conflict') or (
+            ref.get('foreign_prompt_hits') and not (paired_face and ref['foreign_prompt_hits'] == 1
+            and (ref.get('mask_score') or 0.) >= .9))
             or not ref.get('mask_pixels') or not pose.get('bounds')
             or ref.get('bounds') != pose['bounds']):
         return None
@@ -68,17 +70,19 @@ class Scene:
         return max((self.score(query, other) for other in self.by_cue[target['cue']]
                     if other['id'] != target['id']), default=-1.)
 
+    def unclaimed(self, row):
+        d = self.decisions[row['id']]
+        return (not d.get('view_exclusion') and not d.get('query_only_reason')
+                and not d.get('contact_correction') and not d.get('contested_by')
+                and not row.get('face_person'))
+
     def eligible(self, row, *, allow_unbound=False):
         if row.get('_face_vector') is not None:
             from .contact_face_evidence import ownership_conflict
             link = json.loads(row['quality']).get('quality', {}).get('contact_face_evidence')
             if not allow_unbound or (link and ownership_conflict(link)):
                 return False
-        d = self.decisions[row['id']]
-        return (not d.get('view_exclusion') and not d.get('query_only_reason')
-                and not d.get('contact_correction') and not d.get('contested_by')
-                and not row.get('face_person')
-                and self.mask(row) is not None)
+        return self.unclaimed(row) and self.mask(row) is not None
 
 
 def accept(decision, owner, reason, **proof):
@@ -138,8 +142,9 @@ def reconcile(rows, decisions, settings, scores, guard, record):
     confirm(scene)
     bridge(scene)
     continuity(scene)
-    from .foreground_pairs import turns
+    from .foreground_pairs import complement, turns
     turns(scene)
+    complement(scene)
 
 
 def bridge(scene):

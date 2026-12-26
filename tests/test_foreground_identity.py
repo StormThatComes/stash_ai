@@ -34,8 +34,8 @@ def trial(items, **overrides):
         value = row.get('scores', {}).get(other['id'], other.get('scores', {}).get(
             row['id'], min(row['score'], other['score'])))
         return value, value
-    scores = SimpleNamespace(compare_query=compare)
-    reconcile(rows, decisions, cfg, scores, SimpleNamespace(allows=lambda *args: True), {})
+    scores = SimpleNamespace(compare_query=compare, face_similarity=lambda a, b: min(a, b))
+    reconcile(rows, decisions, cfg, scores, SimpleNamespace(allows=lambda *args: True, floor=.3), {})
     return decisions
 
 
@@ -206,3 +206,62 @@ def test_change_of_view_needs_two_local_pairs_and_one_stable_partner(bad):
             assert d['mask_turn']['partner'] == 'b'
         assert result['r0']['previous_attempts'][-1]['reason'] == 'body_anchor_keypoint_rules'
     assert result['b3']['reason'] == 'measured_face_association'
+
+
+def controls():
+    from stash_ai.recognition.contact_face_evidence import VERSION
+    items = [sample(0, person='left'), sample(1, person='right'),
+             sample(0, name='b0', person='control'), sample(1, name='b1', person='control')]
+    for r, d in items:
+        separated(r, r['cue'])
+        change(r, mask_overlap_peak=0.)
+        g = json.loads(r['geometry'])
+        g['pose_refinement'].update(support_indices=[0, 1, 2, 3, 5, 6, 11, 12])
+        r['geometry'] = json.dumps(g)
+        r['score'] = .1
+        if d['person'] == 'control':
+            r.update(face='f'+r['id'], _face_vector=.52)
+            change(r, contact_face_evidence=dict(version=VERSION, confirmed=True, face=r['face'],
+                                                reason='same_frame_head_torso'))
+    items[0][0]['scores'] = dict(r1=.27)
+    items[2][0]['scores'] = dict(b1=.65)
+    return items
+
+
+@pytest.mark.parametrize('bad', [None, 'weak', 'rival', 'face', 'third', 'duplicate',
+                                 'landmark', 'support', 'missing', 'changed', 'conflict'])
+def test_joint_pair_requires_distinct_foregrounds_and_a_verified_double_match(bad):
+    from stash_ai.recognition.contact_face_evidence import VERSION
+    items = controls()
+    r = items[1][0]
+    r.update(face='border', _face_vector=.16)
+    peer = dict(reason='peer_mask_contact', face_edge_only=True, face_fraction=.005,
+                landmark_contact=bad == 'landmark', pose_fraction=0., competing_head=bad == 'conflict')
+    change(r, contact_face_evidence=dict(face='border', version=VERSION, reason='peer_mask_contact',
+                                        head_error=.04, peers=[peer]))
+    control = items[3][0]
+    g = json.loads(control['geometry'])
+    g['pose_refinement'].update(foreign_prompt_hits=1, mask_score=.95)
+    control['geometry'] = json.dumps(g)
+    if bad == 'weak':
+        items[0][0]['scores']['r1'] = .2
+    if bad == 'rival':
+        items[0][0]['scores']['b1'] = .23
+    if bad == 'face':
+        control['_face_vector'] = .26
+    if bad == 'third':
+        items.append(sample(0, person='third', name='third'))
+    if bad == 'duplicate':
+        change(control, pixel_digest='b0')
+    if bad == 'missing':
+        change(control, contact_face_evidence={})
+    if bad == 'changed':
+        control['face'] = 'updated'
+    result = trial(items[::-1], min_support=3 if bad == 'support' else 2)
+    if bad:
+        assert all(d['status'] == 'provisional' for d in result.values())
+    else:
+        assert result['r1']['person'] == 'left'
+        assert result['b1']['person'] == 'control'
+        assert all(d['reason'] == 'mask_pair_confirmed' and d['reference_scope'] == 'scene'
+                   for d in result.values())
