@@ -706,6 +706,12 @@ class _SelectedFaceReplay:
                 self.database.face_rebuild_mode = 'partial'
             pool.scenes_applied += 1
             pool.publish()
+            # Applying a cached scene can leave inserts pending, even for an
+            # empty cohort. Seal the completed prefix on the private replay
+            # connection before a periodic save or the final partial interval.
+            if (checkpoints.enabled and replay.in_transaction and
+                    (index + 1 == len(selected) or (index + 1) % checkpoints.interval == 0)):
+                replay.commit()
             checkpoints.save(replay, index + 1, temporary.identity_clock.value)
 
         parallel=(config.data['execution']['rebuild_parallel_scenes'] and pool.workers>1
