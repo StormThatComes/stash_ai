@@ -1,12 +1,10 @@
 """Final frozen repairs can alias references, never train new appearances."""
-from dataclasses import replace
 
 from .clustering import _groups, matching_policy
-from .config import plain
 from .global_views import catalogue, consolidation_plan, merge_views
 from .identity_merges import canonical
 from .reference_usage import ReferenceUsage
-from .strict_partition import summary_views
+from .strict_partition import planner_config, summary_views
 
 
 def finalize(database, config, mapping, history):
@@ -32,12 +30,7 @@ def finalize(database, config, mapping, history):
     summaries = summary_views(tuple(groups)+external, usage)
     views = catalogue(db, config, *first, usage=usage, complete=True)
     views += tuple(v for v in history.views if v.authority == 'strict' and v.group.identifier not in local)
-    strict_data = plain(config.data)
-    strict_data['recognition']['min_merge_support'] = 1
-    strict_data['clustering'].update(view_match_threshold=strict_data['recognition']['match_threshold'],
-        view_cohesion_threshold=strict_data['clustering']['cohesion_threshold'],
-        view_ambiguity_margin=strict_data['recognition']['ambiguity_margin'])
-    strict = replace(config, data=strict_data)
+    strict = planner_config(config)
     # A formerly incomplete component can become complete after other
     # resolutions. Retry once, on both frozen routes, only for untouched
     # members of the same original component. Never extend an alias chain.

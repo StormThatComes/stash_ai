@@ -82,13 +82,8 @@ def proposal(config, changes):
 def _planner_config(config, route):
     if route != 'strict_core':
         return config
-    # Exactly the overrides used by strict_partition.resolve.
-    data = plain(config.data)
-    data['recognition']['min_merge_support'] = 1
-    data['clustering'].update(view_match_threshold=data['recognition']['match_threshold'],
-        view_cohesion_threshold=data['clustering']['cohesion_threshold'],
-        view_ambiguity_margin=data['recognition']['ambiguity_margin'])
-    return replace(config, data=data)
+    from .strict_partition import planner_config
+    return planner_config(config)
 
 
 def check(db, views, config, identities, route, *, matrix=None):
