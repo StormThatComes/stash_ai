@@ -209,13 +209,20 @@ def cohort_evidence(db, left, right, config, *, cooccurs=None):
         blockers.append('view_medoid_below_match_threshold')
     if min(left.support_count,right.support_count)<minimum:
         blockers.append('view_independent_merge_support_insufficient')
-    if low<cohesion:
-        blockers.append('view_cross_sample_below_cohesion_threshold')
+    corroboration = None
+    if low < cohesion:
+        if strict and not blockers and not copresent:
+            from .strict_partition import reciprocal_support
+            corroboration = reciprocal_support(db, left, right, config, low, mean)
+        if not corroboration:
+            blockers.append('view_cross_sample_below_cohesion_threshold')
     if mean<threshold:
         blockers.append('view_cross_mean_below_match_threshold')
     if copresent and low<max(threshold,settings['cooccurrence_merge_threshold']):
         blockers.append('view_copresence_requires_reflection_strength')
-    return dict(cooccurring=copresent,medoids=[left.medoid,right.medoid],
+    return dict(cooccurring=copresent,
+        **({'reciprocal_support': corroboration} if corroboration else {}),
+        medoids=[left.medoid,right.medoid],
         authority='strict_core' if strict else 'strict_view',
         support=[left.support_count,right.support_count],support_ids=[left.support,right.support],
         minimum_cross_similarity=low,mean_cross_similarity=mean,match_score=score,
