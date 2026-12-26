@@ -426,7 +426,7 @@ def compact_feature_sql(source):
 
 
 def copy_evidence(source,target,scan, *, compact=False, donor=None):
-    """Copy only admitted observations into offline trials; never copy pixels."""
+    """Copy retained evidence and binary silhouettes into trials without RGB crops."""
     from .body_observations import copy_evidence as copy_bodies
     copy_bodies(source,target,scan,donor=donor)
     if not available(source):return

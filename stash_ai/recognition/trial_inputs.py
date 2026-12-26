@@ -28,6 +28,7 @@ def prepare(target, seed):
             images.publish('trial.sqlite', target)
     from .snapshot_vectors import projection
     target.execute('CREATE TEMP VIEW body_input_pairs AS SELECT * FROM retained.body_input_pairs')
+    target.execute('CREATE TEMP VIEW body_quality_masks AS SELECT * FROM retained.body_quality_masks')
     for table in SHARED:
         target.execute(f'CREATE TEMP VIEW {table} AS '+projection(target,'retained',table))
     row = seed.execute("SELECT value FROM metadata WHERE key='replay-input-statistics'").fetchone()
