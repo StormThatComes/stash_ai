@@ -231,10 +231,13 @@ class Decoder:
                 or not inside(mask, positive).any()
             ):
                 reason = 'sam_support_or_score'
-            if reason is None and any(
-                instances.shared(instances.Proposal(-1, mask, variant[1]), p) > 0.15 for p in self.others
-            ):
-                reason = 'shared_mask_pixels'
+            if reason is None:
+                # The last RF trial may have used its own ROI query space.
+                # SAM and all expanded proposals share frame coordinates.
+                candidate = instances.Proposal(-1, mask, variant[1])
+                if any(instances.shared(candidate, peer) > 0.15
+                       for k, peer in state.matches.items() if k != index):
+                    reason = 'shared_mask_pixels'
             record['rf_fallback'] = dict(
                 reason=reason,
                 score=float(variant[1]),

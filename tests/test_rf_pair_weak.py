@@ -64,3 +64,38 @@ def test_prior_masks_remain_rivals_only():
                                       rf_mask_first=True, rf_local_retry=True, mask_sharpness=True)
     prior = contract(cfg, previous_isolated_retry='v8')
     assert prior != contract(cfg) and prior in compatible_contracts(cfg)[1:]
+
+
+@pytest.mark.parametrize('local_peer', [False, True])
+@pytest.mark.parametrize('overlap', [False, True])
+def test_sam_fallback_keeps_frame_peers_after_rejected_local_retry(monkeypatch, local_peer, overlap):
+    settings = pipeline(rf_sam_fallback=True, rf_roi_padding=0., rf_local_retry=True).settings
+    cfg = SimpleNamespace(data=dict(sapiensid=dict(collection=dict(enabled=True,
+        measure_kim_blur=True, min_person_pixels=10), pose=dict(refinement=settings))))
+    own, rival = np.array([[30., 40.], [40., 50.]]), np.array([[90., 40.], [100., 50.]])
+    weak = dict(own=3, independent=1, regions=2, foreign_clear=True)
+    target, peer = rf.Proposal(1, mask(), .55), rf.Proposal(2, mask(80, 120), .95)
+    def assess(variant, *, sam=False):
+        raw, score = variant
+        if sam:
+            return (True, score), raw, BOX, None, {}
+        reason = 'weak_recovery_mask' if score < .8 else 'ownership'
+        return (False, score), raw, BOX, reason, dict(recovery_check=weak)
+
+    monkeypatch.setattr(rf_workflow, 'extract', lambda *args: [rf.Proposal(2, mask(), .96)])
+    # Even the leaking candidate avoids both negative points. Overlap with
+    # the peer is visible only in the full frame, across separate query IDs.
+    def prompted(*args):
+        return mask(20, 88 if overlap else 78), .95
+    with Image.new('RGB', (160, 100)) as image:
+        state = SimpleNamespace(bounds=[[80, 10, 120, 90], BOX], matches={1: target, 0: peer},
+            weak_support={1: (own, own), 0: (rival, rival)}, pool=[target, peer], settings=settings,
+            local_rois={0: [80, 10, 120, 90]} if local_peer else {},
+            image=image, workflow=SimpleNamespace(config=cfg, prompted=prompted),
+            size=image.size, indices=[0, 1], trace=[{}, {}])
+        record = {}
+        _, checks, _ = Decoder(state).select(1, assess, own, rival, record)
+        assert state.trace[1]['local_retry']['result'] == 'rejected'
+        assert (checks[0][3] is None) == (not overlap)
+        assert record['rf_fallback']['reason'] == ('shared_mask_pixels' if overlap else None)
+        assert budget(image, settings).used == {'rf_local': 1, 'rf_sam': 1}
