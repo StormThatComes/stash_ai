@@ -136,6 +136,7 @@ def reconcile(rows, decisions, settings, scores, guard, record):
     scene = Scene(rows, decisions, settings, scores, guard, record)
     confirm(scene)
     bridge(scene)
+    continuity(scene)
 
 
 def bridge(scene):
@@ -192,3 +193,62 @@ def bridge(scene):
             accept(d, owner, 'mask_bracket_attachment', mask_bracket=dict(
                 witness_ids=[r['id'] for r in endpoints], scores=scores, bonus=bonus, margin=min(margins)))
             break
+
+
+def continuity(scene):
+    """Verify an existing small-core claim using a separated, adjacent silhouette.
+
+    The neighbour must itself clear both original anchor floors. It can only
+    corroborate continuity, never replace either of the two frozen references.
+    """
+    from .body_identity import independent
+    settings = scene.settings
+    proposals = defaultdict(list)
+    for cue, rows in scene.by_cue.items():
+        for row in rows:
+            d = scene.decisions[row['id']]
+            if d.get('reason') != 'small_core_pending' or d.get('status') == 'accepted':
+                continue
+            owner = d.get('candidate_owner')
+            check = d.get('small_core') or {}
+            scores = check.get('scores', ())
+            if (not owner or not check.get('continuous') or check.get('face_conflict', True)
+                    or len(scores) != 2 or min(scores) < settings['cohesion_threshold']
+                    or sum(scores) / 2 < scene.floor + scene.margin
+                    or not d.get('two_anchor_review', {}).get('independent')
+                    or not scene.eligible(row) or (cue, owner) in scene.reserved
+                    or any(scene.decisions[r['id']].get('person') == owner for r in rows)):
+                continue
+            shot = scene.mask(row)['shot']
+            if shot is None or len(rows) > 16:
+                continue
+            prior = next((p for p in reversed(d.get('previous_attempts', ()))
+                          if p.get('reason') == 'body_core_attachment' and p.get('person') == owner), {})
+            witnesses = set(prior.get('witness_ids', ()))
+            group = scene.groups.get(owner, ())
+            bank = [r for r in group if r['id'] in witnesses
+                    and scene.decisions[r['id']].get('status') == 'accepted'
+                    and scene.decisions[r['id']].get('role') == 'anchor']
+            if len(bank) != 2 or not scene.guard.allows(row, bank, owner):
+                continue
+            for other in group:
+                peer = scene.decisions[other['id']]
+                if (abs(cue - other['cue']) != 1 or len(scene.by_cue[other['cue']]) > 16
+                        or peer.get('reason') != 'body_core_attachment' or peer['status'] != 'accepted'
+                        or set(peer.get('witness_ids', ())) != witnesses or not scene.eligible(other)):
+                    continue
+                mask = scene.mask(other)
+                if (mask['shot'] != shot or not mask['separated'] or mask['torso'] < 3
+                        or len(independent([row, other, *bank], settings)) != 4
+                        or min(scene.score(other, ref) for ref in bank) < scene.floor):
+                    continue
+                link = scene.score(row, other)
+                margin = link - max(scene.rival(row, other), scene.rival(other, row))
+                if link >= scene.floor + scene.margin and margin >= scene.margin:
+                    proposals[cue, owner].append((d, dict(adjacent=other['id'], score=link,
+                        margin=margin, witness_ids=sorted(witnesses))))
+                    break
+    for (_, owner), choices in proposals.items():
+        if len(choices) == 1:
+            decision, proof = choices[0]
+            accept(decision, owner, 'mask_core_continuity', mask_continuity=proof)
