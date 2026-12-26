@@ -1176,3 +1176,15 @@ is still mandatory. The same face, torso, independence and rival tests as in
 the local occlusion check must hold. The third pair supplies verification only
 and participates in conflict detection. A new companion label is allocated
 only when the complete plan survives every veto in the transaction.
+
+### Retained pixels around an unmasked neighbour
+
+`mask_pixel_pair` checks the stored silhouettes before confirming a short
+provisional pair. At least 70% intersection over union, one isolated supported
+head in both masks, a measured link for the usable face, strong body similarity
+and reciprocal margins are required. The rejected face supplies no identity
+vote. Its rectangle only checks ownership of the crop. Missing bitmaps,
+ambiguous foreground heads and insufficient memory disable this route.
+Measurements precede scene worker dispatch. The masks themselves are never
+added to worker plans. Inspect exposes the IoU, occupancy, body comparison,
+margin and witness observations. This assignment is local and auxiliary.
