@@ -146,9 +146,10 @@ def active(settings):
 def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     if not active(settings):
         return
-    from .foreground_occupancy import withhold
+    from .foreground_occupancy import veto_splits, withhold
     scene = Scene(rows, decisions, settings, scores, guard, record)
     withhold(scene, record.get('unsupported_heads', {}))
+    veto_splits(scene, record.get("split_masks", {}))
     confirm(scene)
     bridge(scene)
     continuity(scene)

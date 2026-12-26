@@ -463,3 +463,53 @@ def test_only_independent_strict_faces_can_settle_peer_mask_contact(bad):
         else:
             assert d['person'] == 'known' and d['reason'] == 'mask_face_consensus'
             assert d['role'] == 'auxiliary' and d['reference_scope'] == 'scene'
+
+
+@pytest.mark.parametrize('bad', [None, 'long', 'shared', 'duplicate', 'small', 'changed', 'incomplete',
+                                 'dimensions', 'strong', 'conflicting', 'owned', 'room', 'gap'])
+def test_mask_split_is_a_veto_only_and_uses_crop_coordinates(bad):
+    import sqlite3
+    import zlib
+    from stash_ai.recognition.foreground_occupancy import split_masks
+    items = [lone(1), sample(0, person='other', name='left'), sample(0, person='third', name='right')]
+    db = sqlite3.connect(':memory:')
+    try:
+        db.execute('CREATE TABLE body_quality_masks (observation TEXT,mask BLOB)')
+        for i, (row, d) in enumerate(items):
+            x = [16, 16, 64][i]
+            width = 96 if not i else 48
+            if i == 2:
+                if bad == 'shared':
+                    x = 56
+                if bad == 'small':
+                    x = 96
+                if bad == 'duplicate':
+                    x = 16
+            shape = [192, 128] if bad == 'dimensions' and i == 1 else [160, 128]
+            change(row, source_gap=bad == 'gap', frame_size=shape, mask_overlap_peak=0., box_overlap=.05)
+            bounds = [x, 20, x + width, 84]
+            ref = dict(bounds=bounds, mask_valid=True, mask_pixels=width * 64, separated=bool(i),
+                       mask_score=.9, support_indices=[5, 11])
+            if bad == 'changed' and i == 1:
+                ref['mask_pixels'] -= 1
+            row['geometry'] = json.dumps(dict(bounds=bounds, pose_refinement=ref))
+            row['seconds'] = row['cue'] * (1 if bad == 'long' else .5)
+            if not (bad == 'incomplete' and i == 1):
+                db.execute('INSERT INTO body_quality_masks VALUES (?,?)',
+                           (row['id'], zlib.compress(b'\xff' * (width * 8))))
+        if bad == 'owned':
+            items[0][0]['face_person'] = 'known'
+        if bad == 'strong':
+            items[0][1].update(status='accepted')
+        proof = split_masks(db, [r for r, _ in items], 100 if bad == 'room' else 50000)
+    finally:
+        db.close()
+    record = dict(split_masks=proof, protected_turn_owners=['loose'] if bad == 'conflicting' else [])
+    result = trial(items, record=record)
+    if bad:
+        assert result['r1']['person'] == 'loose'
+    else:
+        assert result['r1']['reason'] == 'mask_multiple_foregrounds'
+        assert result['r1']['mask_split']['mask_fraction'] == [.5, .5]
+        assert result['r1']['person'] is None
+    assert result['left']['status'] == result['right']['status'] == 'provisional'

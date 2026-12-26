@@ -61,3 +61,99 @@ def withhold(scene, occupied):
                 and d.get('status') == 'accepted' and d.get('person') not in scene.protected):
             change(d, None, 'mask_unexplained_head', status='withheld',
                    unexplained_face_fraction=fraction)
+
+
+def _read_mask(db, item):
+    row, ref, _ = item
+    packed = db.execute('SELECT mask FROM body_quality_masks WHERE observation=?',
+                        (row['id'],)).fetchone()
+    if not packed or not packed[0]:
+        return
+    x, y, r, b = ref['bounds']
+    try:
+        bits = mask_pixels(packed[0], r - x, b - y)
+    except (ValueError, zlib.error):
+        return
+    if int(bits.sum()) == ref['mask_pixels']:
+        return (x, y, r, b), bits
+
+
+def _intersection(left, right):
+    import numpy as np
+    (x, y, r, b), a = left
+    (u, v, s, t), c = right
+    l, top, end, bottom = max(x, u), max(y, v), min(r, s), min(b, t)
+    if l >= end or top >= bottom:
+        return 0
+    return int(np.count_nonzero(a[top-y:bottom-y, l-x:end-x] & c[top-v:bottom-v, l-u:end-u]))
+
+
+def _split_proof(db, target, peers, room):
+    """Fixed upper bound of three decoded masks and one intersection at once."""
+    items = (target, *peers)
+    sizes = [(r-x)*(b-y) for _, ref, _ in items for x, y, r, b in [ref['bounds']]]
+    if min(sizes) <= 0 or sum(sizes) + max(sizes) > room:
+        return
+    counts = [ref['mask_pixels'] for _, ref, _ in items]
+    if min(counts[1:]) < .25 * counts[0]:
+        return
+    a, b, c = [_read_mask(db, item) for item in items]
+    if a is None or b is None or c is None or _intersection(b, c):
+        return
+    overlaps = [_intersection(a, m) for m in (b, c)]
+    if (min(overlaps) >= .25 * counts[0] and sum(overlaps) >= .67 * counts[0]
+            and all(n >= .45 * area for n, area in zip(overlaps, counts[1:]))):
+        return dict(witness_ids=[r['id'] for r, _, _ in peers],
+                    mask_fraction=[n / counts[0] for n in overlaps])
+
+
+def split_masks(db, rows, room):
+    """A nearby pair of disjoint silhouettes can veto, never create, a member."""
+    from collections import defaultdict
+    from .body_identity import quality
+
+    candidates = []
+    separated = defaultdict(list)
+    for row in rows:
+        q = quality(row)
+        shape = q.get('frame_size')
+        if not shape or q.get('source_gap') or q.get('mask_overlap_peak') != 0:
+            continue
+        pose = json.loads(row['geometry'])
+        ref = pose.get('pose_refinement') or {}
+        indices = set(ref.get('support_indices', ()))
+        if (not uses(pose, 'contact_confirmation') or not ref.get('mask_valid') or ref.get('mask_conflict')
+                or ref.get('bounds') != pose.get('bounds') or not pose.get('bounds')
+                or not ref.get('mask_pixels') or (ref.get('mask_score') or 0.) < .75
+                or ref.get('foreign_prompt_hits') or not indices & {5, 6} or not indices & {11, 12}
+                or q.get('collection_failures') or q.get('query_only') or row.get('rejected')):
+            continue
+        frame = shape[0] * shape[1]
+        item = row, ref, shape
+        if ref.get('separated') and ref['mask_pixels'] >= .05 * frame:
+            separated[row['cue']].append(item)
+        if (not row.get('face_person') and (not row.get('face') or row.get('face_rejected'))
+                and ref['mask_pixels'] >= .15 * frame and (q.get('box_overlap') or 0.) < .15):
+            candidates.append(item)
+    found = {}
+    for item in candidates:
+        row, _, shape = item
+        for offset in (-1, 1):
+            peers = separated.get(row['cue'] + offset, ())
+            if len(peers) != 2 or any(s != shape or not 0 < abs(r['seconds'] - row['seconds']) <= .75
+                                      for r, _, s in peers):
+                continue
+            proof = _split_proof(db, item, peers, room)
+            if proof:
+                found[row['id']] = proof
+                break
+    return found
+
+
+def veto_splits(scene, split):
+    from .foreground_identity import change
+    for oid, proof in split.items():
+        d = scene.decisions.get(oid, {})
+        if (d.get('status') == 'provisional' and d.get('person') not in scene.protected
+                and d.get('reason') in ('body_scene_core', 'contact_birth_pending')):
+            change(d, None, 'mask_multiple_foregrounds', status='withheld', mask_split=proof)
