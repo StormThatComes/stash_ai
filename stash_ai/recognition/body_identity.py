@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v80-split-mask'
+LOCAL_POLICY_VERSION = 'body-local-v81-occluded-pair'
 
 
 def defaults():

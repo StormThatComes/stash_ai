@@ -161,6 +161,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     suppress_partial(scene)
     from .foreground_contact import recover
     recover(scene, roots or {})
+    from .foreground_occluded import occluded
+    occluded(scene, record)
 
 
 def bridge(scene):
