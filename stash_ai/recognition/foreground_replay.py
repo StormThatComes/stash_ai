@@ -256,6 +256,8 @@ def expand(db, selected, config):
     limits = dict(local, **{k: max(local[k], match[k]) for k in (
         'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
     nominated.update(pending_companions(rows))
+    from .foreground_pair_evidence import companions
+    nominated.update(companions(db, rows, config, limits))
     from .foreground_assignment import nominate
     nominated.update(nominate(db, scans, rows, config, limits, remaining))
     nominated.update(masked_groups(db, scans, rows, config, limits, remaining))
