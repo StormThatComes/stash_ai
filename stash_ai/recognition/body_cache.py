@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v23-edge-context'
+GLOBAL_POLICY_VERSION = 'body-global-v24-asymmetric-singletons'
 
 
 def key(selected,config):

@@ -30,3 +30,30 @@ def test_two_faceless_singletons_cannot_bypass_local_thresholds(tmp_path, cosine
             if not confirmed:
                 pairs = report(db, config, 'scope', 'ns')['pairs']
                 assert 'weak_singleton_pair' in pairs[0]['blockers']
+
+
+@pytest.mark.parametrize('core,success', [
+    ([.32, .32], False),  # passes the loose global floors only
+    ([.34, .41, .40], False),  # a good mean hides a weak view
+    ([.64, .62], True),
+])
+def test_one_unconfirmed_view_needs_support_from_every_core_witness(tmp_path, core, success):
+    config = configured(tmp_path)
+    config.data['sapiensid']['identities'].update(
+        min_support=2, attach_min_support=1, match_threshold=.36, cohesion_threshold=.31)
+    config.data['sapiensid']['global_matching'].update(
+        min_support=2, match_threshold=.14, cohesion_threshold=.03)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        a, ids = scene(db, config, '1', vectors=[[x, math.sqrt(1 - x*x)] for x in core])
+        b, (single,) = scene(db, config, '2', vectors=[[1, 0]])
+        db.commit()
+        for order in ([a, b], [b, a]):
+            rebuild(state, order, config, {s['scan']: [] for s in order})
+            members = {r['observation']: r for r in db.execute('SELECT * FROM body_members')}
+            assert all(members[oid]['status'] == 'accepted' for oid in ids)
+            assert len({members[oid]['person'] for oid in ids}) == 1
+            assert (members[single]['status'] == 'accepted') is success
+            assert (members[ids[0]]['person'] == members[single]['person']) is success
+            if not success:
+                assert 'weak_singleton_pair' in report(db, config, 'scope', 'ns')['pairs'][0]['blockers']

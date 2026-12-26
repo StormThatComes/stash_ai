@@ -577,13 +577,13 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked):
     if first.get('provisional') or second.get('provisional'):
         from .body_identity import independent
         local=config.data['sapiensid']['identities']
-        # Two singleton crops can satisfy the pooled sample count without
-        # ever proving a coherent local identity. Require the local floors
-        # too when neither side has an independent peer or face comparison.
-        # The compact path first calls this function with metadata alone.
-        if (mean is not None and face_min is None and first.get('provisional')
-                and second.get('provisional') and first['support'] == second['support'] == 1
-                and (mean < local['match_threshold'] or minimum < local['cohesion_threshold'])):
+        # Never let the pooled sample count stand in for support on the
+        # singleton side. Without a face, every core view must independently
+        # match the one new crop. Metadata-only planning has no scores yet.
+        if (mean is not None and face_min is None and
+                min(first['support'], second['support']) == 1 and
+                (mean < local['match_threshold'] or
+                 minimum < max(local['cohesion_threshold'], local['match_threshold']))):
             blockers.append('weak_singleton_pair')
         witnesses=independent(first['witnesses']+second['witnesses'],local)
         if (len({r['scan'] for r in witnesses})<2 or
