@@ -259,6 +259,10 @@ def _single_signature_cues(db, added):
     return True
 
 
+class _SelectionMiss(ValueError):
+    """The last checkpoint belongs to a different selection of scenes."""
+
+
 class Checkpoints:
     def __init__(self, database, selected, config, scope, namespace, *, phase=None, context=None):
         self.phase, self.phase_context = phase, context
@@ -368,6 +372,11 @@ class Checkpoints:
         self._restore_stage = 'ownership'
         try:
             return self._restore(replay)
+        except _SelectionMiss:
+            # Each phase keeps just one current generation. Selecting another
+            # batch is expected and cannot authorize importing any of its rows.
+            count('checkpoint_selection_misses')
+            return 0, 1
         except Exception as error:
             count('checkpoint_rejections')
             # Only fixed labels. Exception text can include paths or row values.
@@ -426,8 +435,7 @@ class Checkpoints:
         return cursor, clock
 
     def _compatible(self, header):
-        if self.phase and (header.get('phase') != self.phase or header.get('phase_context') != self.phase_context
-                           or header.get('selected') != self.selected):
+        if self.phase and header.get('phase') != self.phase:
             self._restore_stage = 'phase'
             raise ValueError('Late checkpoint dependencies changed.')
         previous = header.get('selected')
@@ -437,9 +445,19 @@ class Checkpoints:
                 or header.get('scope') != self.scope or header.get('namespace') != self.namespace
                 or header.get('policy') != matching_policy(self.config)
                 or type(cursor) is not int or type(clock) is not int or clock < 1
-                or not isinstance(previous, list) or not 0 < cursor <= len(previous)
-                or len(previous) > len(self.selected) or previous != self.selected[:len(previous)]):
+                or not isinstance(previous, list) or not 0 < cursor <= len(previous)):
             raise ValueError('Checkpoint dependencies do not match this replay.')
+        # Strict replay can reuse an exact prefix. Late results require the
+        # entire selection and context. A malformed catalogue is still an error.
+        expected = self.selected if self.phase else self.selected[:len(previous)]
+        if previous != expected:
+            if not all(isinstance(item, dict) and isinstance(item.get('scan'), str) and item['scan']
+                       and isinstance(item.get('scene'), str) and item['scene'] for item in previous):
+                raise ValueError('Malformed checkpoint selection.')
+            raise _SelectionMiss
+        if self.phase and header.get('phase_context') != self.phase_context:
+            self._restore_stage = 'phase'
+            raise ValueError('Late checkpoint dependencies changed.')
         self._restore_stage = 'limits'
         limits = header.get('limits')
         if (not isinstance(limits, dict) or any(type(limits.get(k)) is not int or v < limits[k]
