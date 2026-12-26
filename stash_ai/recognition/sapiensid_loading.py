@@ -2,6 +2,8 @@
 from contextlib import ExitStack, contextmanager
 import hashlib
 import importlib
+from importlib.machinery import ModuleSpec
+from importlib.util import module_from_spec
 from pathlib import Path
 import subprocess
 import sys
@@ -112,12 +114,29 @@ def source_imports(root):
                 valid = file is not None and Path(file).resolve().is_relative_to(expected)
             if not valid:
                 raise RuntimeError(f'SapiensID cannot reuse foreign Python package {key}.')
-    previous = list(sys.path)
-    sys.path[:0] = [str(root / 'tasks/sapiensID'), str(root)]
+    # Both roots in the pinned revision are implicit namespace packages.
+    # A temporary sys.path insertion lets Python merge unrelated directories
+    # (or prefer an unrelated regular package). The next encoder pass then
+    # sees a different namespace. Bind only the verified search locations.
+    created = {}
     try:
+        for name, folder in paths.items():
+            if name in sys.modules:
+                continue
+            spec = ModuleSpec(name, loader=None, is_package=True)
+            spec.submodule_search_locations = [str(folder)]
+            package = module_from_spec(spec)
+            if sys.modules.setdefault(name, package) is not package:
+                raise RuntimeError(f'SapiensID cannot reuse foreign Python package {name}.')
+            created[name] = package
         yield
     finally:
-        sys.path[:] = previous
+        # Keep imported children reachable just like a normal import, but
+        # release unused roots, including after a failed first import.
+        for name, package in created.items():
+            if sys.modules.get(name) is package and not any(
+                    key.startswith(name + '.') for key in tuple(sys.modules)):
+                del sys.modules[name]
 
 
 def load_encoder(config):
