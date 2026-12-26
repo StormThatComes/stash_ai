@@ -58,7 +58,7 @@ BODY_REASONS = {
     'mask_partner_return': 'The recurring partner matches by face and body. Both subjects beat simultaneous alternatives.',
     'mask_partner_turn': 'A recurring partner and independent views on each side of the turn rule out a swap.',
     'unresolved_mask_singleton': 'A cropped upper body or a disputed partner lacks independent evidence for a new identity.',
-    'cohort_continuation': 'The complete foreground layout and independent appearance matches identify the same people in another scene.',
+    'cohort_continuation': 'A verified group layout supports reciprocal matches in another scene. Unmatched subjects remain unresolved.',
     'cohort_motion': 'All torsos have reciprocal, separated matches in a continuous neighbouring frame.',
     'cohort_reappearance': 'The subject beats alternative appearances in both frames and all simultaneous rivals.',
     'indistinguishable_bodies': 'Visible people match one another. Appearance cannot identify the returning person.',
