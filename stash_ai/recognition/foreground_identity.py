@@ -150,6 +150,9 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     scene = Scene(rows, decisions, settings, scores, guard, record)
     withhold(scene, record.get('unsupported_heads', {}))
     veto_splits(scene, record.get("split_masks", {}))
+    from .foreground_cohort import resolve
+    if resolve(scene, record):
+        return
     confirm(scene)
     bridge(scene)
     continuity(scene)
