@@ -170,6 +170,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     from .foreground_assignment import assignment
     assignment(scene)
     torso_support(scene)
+    from .foreground_pending import defer
+    defer(scene)
     from .foreground_returns import nominate
     nominate(scene)
 
