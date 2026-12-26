@@ -7,6 +7,7 @@ from . import rf_seg_rotation as rotation
 from .mask_cleanup import inside
 from .profiling import pipeline_count
 from .refinement_budget import budget
+from .rf_frame_limits import capacity
 
 
 def supported(prediction, proposals, settings):
@@ -80,7 +81,7 @@ def recover(workflow, image, bounds, original):
     from .rf_workflow import extract
     settings = workflow.settings
     if (len(bounds) > 1 or settings['mode'] != 'all' or getattr(image, '_rf_detection_skipped', False)
-            or image.width * image.height * settings['rf_max_instances'] > 32 * 1024**2):
+            or settings['rf_max_instances'] > capacity(image.size)):
         return original
     if workflow.config and workflow.config.data['sapiensid']['pose']['max_people_per_frame'] < 2:
         return original

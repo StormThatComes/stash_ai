@@ -109,6 +109,15 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
         if flag:
             flags.append(flag)
     result = dict(primary=primary, subreason=reason, flags=flags)
+    refinement = geometry.get('pose_refinement') if isinstance(geometry, dict) else None
+    if isinstance(refinement, dict):
+        limit = refinement.get('rf_mask_first_bypass')
+        if isinstance(limit, dict) and limit.get('reason') in ('pixel_limit', 'instance_limit', 'both_limits'):
+            result['rf_mask_first_bypass'] = limit
+        # The budget totals are shared. Require the observation's own skip.
+        budget = refinement.get('retry_budget')
+        if refinement.get('retry_skip_reason') == 'shared_retry_budget' and isinstance(budget, dict):
+            result['retry_budget'] = budget
     if quality.get('contact_review'):
         result['contact_review'] = quality['contact_review']
     if isinstance(status, str) and status != 'measured':
@@ -118,7 +127,6 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
         if isinstance(failures, list):
             result['blockers'] = list(dict.fromkeys(v for v in failures if isinstance(v,str)))
         mask = quality.get('rf_quality') or {}
-        refinement = geometry.get('pose_refinement') if isinstance(geometry,dict) else None
         for stage in (mask, refinement):
             if isinstance(stage,dict) and stage.get('reason'):
                 result['mask_reason'] = stage['reason']
