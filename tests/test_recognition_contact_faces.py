@@ -108,6 +108,8 @@ def test_two_good_faces_survive_and_mixed_face_is_inspectable(tmp_path, strict):
         rows = db.execute('SELECT id,rejected,embedding,geometry,quality FROM observations ORDER BY id').fetchall()
         assert [r['rejected'] for r in rows] == [None,contact.MIXED,None]
         assert rows[1]['embedding'] is None
+        if strict:
+            assert all(not json.loads(rows[i]['quality'])['mesh_isolated'] for i in (0, 2))
         assert set(json.loads(rows[1]['quality'])['conflicting_pose_heads']) == set(bodies)
         assert [json.loads(r['geometry']) for r in rows] == [list(f.row) for f in (LEFT,MIXED,RIGHT)]
         for b, i in zip(bodies,('0','2')):
@@ -247,3 +249,29 @@ def test_contact_reuses_cue_mask_and_respects_its_own_switch(monkeypatch):
     person['mask_usage']['contact_confirmation'] = False
     assert _mask(person, masks) is None
     assert len(calls) == 1
+
+
+def test_replacement_uses_peers_in_its_own_cue_only(tmp_path):
+    cfg = configuration(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        scan, bodies = setup_scene(db, cfg, [LEFT.without_landmarks(), RIGHT], [None, None], strict=True)
+        db.execute("UPDATE observations SET cue=1 WHERE id='1'")
+        db.commit()
+        assert rotated_faces.store_recovered(
+            db, scan, 0, CUE, Image.new('RGB', CUE.rect[2:]), cfg, Backend(), None,
+            LEFT, {'id': bodies[0]}, contract_key='test', provenance={}, original='0')
+        quality, rejected = db.execute("SELECT quality,rejected FROM observations WHERE id='0'").fetchone()
+        assert rejected is None
+        assert json.loads(quality)['mesh_isolated'] is True
+
+
+def test_recovered_mesh_context_matches_joint_measurement():
+    from stash_ai.recognition.models import with_mesh_context
+
+    for other in (RIGHT, face(132), face(160)):
+        expected = with_mesh_context([LEFT, other], check_wide=True)[0]
+        [recovered] = with_mesh_context([LEFT], check_wide=True, peer_boxes=iter([other.box]))
+        assert recovered == expected
+        if other == face(132):
+            assert recovered.mesh_isolated and not recovered.wide_mesh_isolated
