@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v37-occluded-cut'
+GLOBAL_POLICY_VERSION = 'body-global-v38-pixel-cut'
 
 
 def key(selected,config):

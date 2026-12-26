@@ -1199,3 +1199,13 @@ The foregrounds must share a majority of their union, have comparable size,
 strong appearance agreement, reciprocal margins and verified continuity.
 The proof reports the IoU and the largest measured face fraction. This does
 not clear the neighbour's own mask warnings or establish global references.
+
+### Retained pixel evidence at a cut
+
+`mask_pixel_return` checks short, ordered adjacent views from different scans.
+Every face rectangle is read at the original local cue before comparing
+the stored masks. The torso-only check revalidates the camera transition
+from the two retained frame signatures. A pair with one valid face link
+must pass the stricter isolated head and silhouette test. No evidence is
+attached on a shared clock origin, a missing bitmap or a frozen selection.
+The retained planner may nominate the full input for one ordinary rebuild.
