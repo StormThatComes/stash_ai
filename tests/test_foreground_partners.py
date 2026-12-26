@@ -66,7 +66,7 @@ def test_returning_partner_needs_distinct_independent_looks(bad):
         items[3][0]['seconds'] = 35
     if bad in ('reset', 'frozen_clock'):
         for r, _ in items:
-            r.update(local_clock=True, seconds=float(r['cue'] % 2) if bad == 'reset' else 0.)
+            r.update(clock_origin=0., seconds=float(r['cue'] % 2) if bad == 'reset' else 0.)
     results = list(partners(context(items, 4 if bad == 'same' else 2)))
     if bad not in (None, 'reset'):
         assert not results

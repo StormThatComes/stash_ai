@@ -1,12 +1,15 @@
-"""Comparisons of elapsed time are valid inside a VTT, not across two origins."""
+"""A repeated VTT origin does not order two independent recordings."""
 
 
 def separate(a, b):
-    return a['scan'] != b['scan'] and a.get('local_clock') and b.get('local_clock')
+    origin = a.get('clock_origin')
+    return (a['scan'] != b['scan'] and type(origin) in (int, float)
+            and origin >= 0 and origin == b.get('clock_origin'))
 
 
 def step(a, b, limit):
     if separate(a, b):
-        # Still bound the amount of time within each independent fragment.
-        return 0 <= a['seconds'] <= min(10, 2 * limit) and 0 <= b['seconds'] <= min(10, limit)
+        # Bound local durations without inventing a gap between recordings.
+        t = a['clock_origin']
+        return 0 <= a['seconds'] - t <= min(10, 2 * limit) and 0 <= b['seconds'] - t <= min(10, limit)
     return 0 < b['seconds'] - a['seconds'] <= limit

@@ -127,9 +127,9 @@ def test_contact_consensus_across_split_needs_independent_strict_faces_and_peer(
 def test_local_origins_only_allow_a_bounded_independent_bracket(bad):
     from stash_ai.recognition.foreground_fragments import supported_context
     a, q, b = [sample(i)[0] for i in range(3)]
-    a.update(seconds=2., local_clock=bad != 'one_origin')
-    q.update(scan='scene' if bad == 'same' else 'second', local_clock=True, seconds=0.)
-    b.update(scan=q['scan'], local_clock=True, seconds=24. if bad == 'delayed' else 0. if bad == 'unordered' else 1.)
+    a.update(seconds=2., clock_origin=None if bad == 'one_origin' else 0.)
+    q.update(scan='scene' if bad == 'same' else 'second', clock_origin=0., seconds=0.)
+    b.update(scan=q['scan'], clock_origin=0., seconds=24. if bad == 'delayed' else 0. if bad == 'unordered' else 1.)
     assert supported_context([a], [b], [(q, [])]) is (bad is None)
 
 
@@ -151,3 +151,31 @@ def test_confirmed_attachment_must_be_rechecked_with_its_anchor(tmp_path, bad):
         for oid in queries:
             assert db.execute('SELECT person FROM body_members WHERE observation=?', (oid,)).fetchone()[0] == (
                 '2' if bad else '1')
+
+
+@pytest.mark.parametrize('bad', [None, 'different', 'stale', 'missing', 'long'])
+def test_clock_origin_is_independent_of_leading_silence(bad):
+    from stash_ai.recognition.foreground_clock import separate, step
+    first = dict(scan='a', seconds=53., clock_origin=51.)
+    second = dict(scan='b', seconds=51., clock_origin=51.)
+    if bad == 'different':
+        second.update(clock_origin=48.)
+    if bad == 'stale':
+        second.update(seconds=48.)
+    if bad == 'missing':
+        first.pop('clock_origin')
+    if bad == 'long':
+        first.update(seconds=67.)
+    assert bool(separate(first, second) and step(first, second, 3)) == (bad is None)
+
+
+def test_repeated_origin_preserves_an_order_independent_camera_match(tmp_path):
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, _ = fragment(db, cfg, '1', 2)
+        b, (oid,) = fragment(db, cfg, '2', 1)
+        db.execute("UPDATE scans SET manifest=?", (encoded(dict(cues=[[51.]])),))
+        db.commit()
+        reconcile(db, [a, b], cfg)
+        assert db.execute('SELECT status FROM body_members WHERE observation=?', (oid,)).fetchone()[0] == 'accepted'
