@@ -1,0 +1,204 @@
+"""Conservative, non-transitive recovery of short masked fragments."""
+from collections import Counter, defaultdict
+from itertools import combinations
+
+from .body_identity import independent, quality
+from .database import encoded
+from .foreground_identity import Scene, accept
+from .foreground_scenes import snapshot, writable
+from .masked_face_claims import reservations
+
+
+def target(rows):
+    """Preserve committed and read-only owners. Ambiguous choices are vetoes."""
+    fixed = {r['person'] for r in rows if r['person'] and (not r['selected'] or r['status'] == 'accepted')}
+    if fixed:
+        return next(iter(fixed)) if len(fixed) == 1 else None
+    support = Counter(r['person'] for r in rows)
+    def priority(r):
+        return (-support[r['person']], r['seconds'], r['geometry'], quality(r).get('pixel_digest') or '')
+    return next((r['person'] for r in sorted(rows, key=priority) if r['person']), None)
+
+
+def clean_group(scene, rows):
+    """Every view must be independently supported, including the weakest one."""
+    if (not max(3, scene.settings['contact_birth_support']) <= len(rows) <= 8
+            or len(independent(rows, scene.settings)) != len(rows)
+            or len({r['cue'] for r in rows}) != len(rows)
+            or not all(scene.eligible(r) for r in rows)):
+        return
+    masks = [scene.mask(r) for r in rows]
+    if (sum(m['head'] >= 2 and m['torso'] >= 3 for m in masks) < 2
+            or any(m['head'] < 2 and m['torso'] < 4 for m in masks)
+            or any(quality(r).get('mask_overlap_peak') for r in rows)):
+        return
+    values = []
+    for a, b in combinations(rows, 2):
+        value = scene.score(a, b)
+        if (value < scene.settings['cohesion_threshold'] + scene.margin
+                or value - max(scene.rival(a, b), scene.rival(b, a)) < scene.margin):
+            return
+        values.append(value)
+    mean = sum(values) / len(values)
+    if mean >= scene.floor + max(.1, 2 * scene.margin):
+        return dict(minimum=min(values), mean=mean, witness_ids=[r['id'] for r in rows])
+
+
+def bracket(scene, group):
+    """An incomplete query needs two independent, already proven endpoints."""
+    bonus = min(scene.settings.get('scene_match_bonus') or 0., scene.floor / 4)
+    if bonus <= 0:
+        return
+    ordered = sorted(group, key=lambda r: r['cue'])
+    if any(x['seconds'] >= y['seconds'] for x, y in zip(ordered, ordered[1:])):
+        return
+    for a, b in zip(ordered, ordered[1:]):
+        if not 1 < b['cue'] - a['cue'] <= scene.settings.get('contact_max_hidden', 0) + 1:
+            continue
+        for cue in range(a['cue'] + 1, b['cue']):
+            for r in scene.by_cue.get(cue, ()):
+                if (r['proof']['reason'] != 'unresolved_mask_singleton'
+                        or not r['proof'].get('mask_pending', {}).get('upper_body_gap')
+                        or not a['seconds'] < r['seconds'] < b['seconds']
+                        or not scene.eligible(r, allow_unbound=True) or scene.mask(r)['torso'] < 3
+                        or len(independent([a, r, b], scene.settings)) != 3):
+                    continue
+                sizes = [scene.mask(x)['pixels'] for x in (a, r, b)]
+                values = [scene.score(r, x) for x in (a, b)]
+                if (max(sizes) <= 2 * min(sizes) and min(values) + bonus >= scene.settings['cohesion_threshold']
+                        and sum(values) / 2 + bonus >= scene.floor
+                        and all(v - max(scene.rival(r, x), scene.rival(x, r)) >= scene.margin
+                                for x, v in zip((a, b), values))):
+                    yield r, values
+
+
+def returns(scene, first, second):
+    def groups(rows):
+        by_owner = defaultdict(list)
+        for r in rows:
+            if r['person'] or r['proof'].get('reason') == 'incomplete_mask_singleton':
+                by_owner[r['person'] or r['id']].append(r)
+        for group in by_owner.values():
+            if all(r['proof'].get('reason') in ('contact_birth_pending', 'anonymous_body_track',
+                    'body_scene_core', 'body_core_attachment', 'mask_global_confirmation',
+                    'incomplete_mask_singleton') and not r['proof'].get('reference_scope') for r in group):
+                yield group
+    for a in groups(first):
+        for b in groups(second):
+            group = a + b
+            if (not any(r['proof'].get('reason') in ('anonymous_body_track', 'contact_birth_pending',
+                                                     'mask_global_confirmation') for r in group)
+                    or any(r.get('face_person') or r.get('_face_vector') is not None for r in group)):
+                continue
+            owner = target(group)
+            if not owner or not (proof := clean_group(scene, group)):
+                continue
+            extra = list(bracket(scene, group))
+            if len(extra) == 1:
+                row, values = extra[0]
+                proof.update(adjacent=row['id'], bracket_scores=values)
+                group.append(row)
+            yield 'mask_fragment_return', [(owner, group)], proof
+
+
+def proposal(db, scene, reason, groups, proof):
+    """Validate a whole assignment against the frozen scene and every rival."""
+    owners = {owner for owner, _ in groups}
+    if None in owners or len(owners) != len(groups):
+        return
+    ids = {r['id'] for _, rows in groups for r in rows}
+    updates = []
+    if len(ids) != sum(len(rows) for _, rows in groups):
+        return
+    for owner, rows in groups:
+        if len({r['cue'] for r in rows}) != len(rows):
+            return
+        for r in rows:
+            previous = r['person']
+            if (r['proof'].get('contested_by') or r['proof'].get('query_only_reason')
+                    or r['proof'].get('view_exclusion') or r['proof'].get('contact_correction')
+                    or (r['cue'], owner) in scene.reserved or r.get('face_person') not in (None, owner)
+                    or any(x['id'] not in ids and owner in (x['person'], x['face_person'])
+                           for x in scene.by_cue[r['cue']])):
+                return
+            if previous and previous != owner:
+                if (not r['selected'] or r['status'] != 'provisional'
+                        or any(x['id'] not in ids for x in scene.groups[previous])
+                        or not writable(db, previous, r['scan'])):
+                    return
+            if r['selected'] and r['status'] != 'accepted':
+                if r.get('_face_vector') is not None and not scene.guard.allows(r, [], owner):
+                    return
+                updates.append((owner, r))
+    if updates:
+        return ids, owners, updates, reason, proof
+
+
+def pair(first, second, settings, scores, guard):
+    left, right = sorted((first, second), key=lambda item: min(r['seconds'] for r in item[1]))
+    a, b = left[1], right[1]
+    offset = left[0]['total']
+    if offset + right[0]['total'] > settings['contact_max_cues']:
+        return
+    b = [dict(r, cue=r['cue'] + offset) for r in b]
+    rows = a + b
+    claims = left[2] + [(cue + offset, owner, oid) for cue, owner, oid in right[2]]
+    decisions = {r['id']: dict(r['proof'], person=r['person'], status=r['status']) for r in rows}
+    scene = Scene(rows, decisions, settings, scores, guard, dict(masked_face_claims=claims))
+    if any(len(group) > 16 for group in scene.by_cue.values()):
+        return
+    return scene, a, b
+
+
+def recover(db, scans, config, stamp, expected, settings, scores, guard, remaining):
+    if settings['min_support'] > 2 or settings['contact_birth_support'] > 2:
+        return
+    fragments = []
+    for scan in reversed(scans):
+        if not scan['selected'] and not fragments:
+            return
+        rows = snapshot(db, scan, stamp, expected)
+        if (not rows or any(r['proof'].get('mask_cohort') for r in rows)
+                or not any(quality(r).get('contact_review') for r in rows)):
+            continue
+        if not any(r['status'] == 'provisional' or r['proof'].get('reason') in (
+                'incomplete_mask_singleton', 'unresolved_mask_singleton', 'mask_global_confirmation',
+                'mask_torso_support', 'unconfirmed_contact_face', 'body_anchor_keypoint_rules') for r in rows):
+            continue
+        remaining -= sum(3 * len(r['embedding']) + len(r['geometry']) + len(r['quality']) +
+                         len(encoded(r['proof'])) + 8192 for r in rows)
+        if remaining < 0:
+            return
+        for r in rows:
+            r['selected'] = scan['selected']
+        fragments.append((scan, rows, reservations(db, scan['id'], expected)))
+    plans = []
+    for first, second in combinations(fragments, 2):
+        if not first[0]['selected']:
+            break
+        context = pair(first, second, settings, scores, guard)
+        if not context:
+            continue
+        scene, a, b = context
+        for reason, groups, proof in returns(scene, a, b):
+            plan = proposal(db, scene, reason, groups, proof)
+            if plan:
+                plans.append(plan)
+    used = Counter(oid for ids, _, _, _, _ in plans for oid in ids)
+    claimed = Counter(owner for _, owners, _, _, _ in plans for owner in owners)
+    changed = set()
+    for ids, owners, updates, reason, proof in plans:
+        if any(used[x] > 1 for x in ids) or any(claimed[x] > 1 for x in owners):
+            continue
+        for owner, r in updates:
+            d = r['proof']
+            accept(d, owner, reason, mask_fragment=proof)
+            d.pop('foreground_query', None)
+            db.execute("UPDATE body_members SET person=?,status='accepted',role='auxiliary',proof=? "
+                       "WHERE observation=? AND policy=?", (owner, encoded(d), r['id'], stamp))
+            changed.add(r['scan'])
+    from .assignment_delta import enqueue
+    for scan in scans:
+        if scan['id'] in changed:
+            enqueue(db, scan['scope'], scan['namespace'], dict(scan=scan['id'], scene=scan['scene']),
+                    config, True, 'mask_fragment_recovery')
