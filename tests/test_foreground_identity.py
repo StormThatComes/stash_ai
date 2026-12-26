@@ -577,3 +577,44 @@ def test_occluded_person_needs_three_cues_and_a_verified_second_person(bad):
         assert result['r0']['status'] == result['b0']['status'] == 'withheld'
         for key in ('r1', 'r2', 'b1', 'b2'):
             assert result[key]['status'] == 'accepted' and result[key]['reference_scope'] == 'scene'
+
+
+@pytest.mark.parametrize('bad', [None, 'rival', 'weak', 'conflict', 'extra', 'same', 'disabled', 'protected'])
+def test_joint_assignment_needs_an_independently_confirmed_companion(bad):
+    from stash_ai.recognition.contact_face_evidence import VERSION
+    items = [sample(0), sample(1), sample(2, person=None), sample(3, person=None),
+             sample(2, person='left', name='left'), sample(3, person='right', name='right')]
+    for r, d in items:
+        separated(r, r['cue'])
+        change(r, mask_overlap_peak=0.)
+        g = json.loads(r['geometry'])
+        g['pose_refinement'].update(mask_score=.95, support_indices=[0, 1, 2, 5, 6, 11])
+        r['geometry'] = json.dumps(g)
+        if not d['person']:
+            d.update(status='withheld', reason='body_anchor_keypoint_rules')
+        r['score'] = .47 if r['id'].startswith('r') and r['id'] != 'right' else .2
+    left = items[4][0]
+    left.update(face='f', _face_vector=.6, scores=dict(right=.355))
+    change(left, contact_face_evidence=dict(face='f', version=VERSION, confirmed=True))
+    record = {}
+    if bad == 'rival':
+        left['scores']['r3'] = .34
+    if bad == 'weak':
+        left['scores']['right'] = .34
+    if bad == 'conflict':
+        items[2][0]['face_person'] = 'occupied'
+    if bad == 'extra':
+        items[0][0]['scores'] = dict(r2=.26)
+    if bad == 'same':
+        change(items[3][0], pixel_digest='r0')
+    if bad == 'protected':
+        record['protected_turn_owners'] = ['left']
+    result = trial(items[::-1], record=record, track_similarity_threshold=None if bad == 'disabled' else .34)
+    if bad:
+        assert result['right']['person'] == 'right' and result['r2']['status'] == 'withheld'
+    else:
+        assert result['right']['person'] == 'left'
+        assert result['left']['reason'] == 'mask_pair_assignment'
+        for i in range(4):
+            assert result[f'r{i}']['reason'] == 'mask_supported_companion'
+            assert result[f'r{i}']['person'] == 'p'
