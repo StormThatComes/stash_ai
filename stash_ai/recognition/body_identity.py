@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v78-unexplained-head'
+LOCAL_POLICY_VERSION = 'body-local-v79-face-consensus'
 
 
 def defaults():
@@ -854,7 +854,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         from .paired_fragments import preserve
         preserve(pairs, decisions, independent, starts)
     from .foreground_identity import reconcile as reconcile_masks
-    reconcile_masks(rows, decisions, settings, scores, guard, record)
+    reconcile_masks(rows, decisions, settings, scores, guard, record, roots=roots)
     return record,rows,decisions
 
 

@@ -408,3 +408,58 @@ def test_unexplained_head_uses_real_mask_intersection_without_dropping_anchors(b
         assert d['person'] is None and d['reason'] == 'mask_unexplained_head'
         assert d['unexplained_face_fraction'] == 1.
         assert d['previous_attempts'][-1]['reason'] == 'body_core_attachment'
+
+
+@pytest.mark.parametrize('bad', [None, 'partner', 'low', 'landmark', 'support', 'strict', 'same',
+                                 'reused', 'wrong', 'disabled', 'competitor', 'conflict'])
+def test_only_independent_strict_faces_can_settle_peer_mask_contact(bad):
+    from stash_ai.recognition.contact_face_evidence import VERSION
+    items = []
+    for i in [1, 3]:
+        r, d = sample(i, person=None)
+        r.update(face=f'f{i}', face_anchor=True, face_person='known', _face_vector=.46)
+        d.update(status='withheld', reason='unconfirmed_contact_face')
+        g = json.loads(r['geometry'])
+        g['pose_refinement'].update(mask_score=.8, support_indices=[0, 1, 2, 6])
+        r['geometry'] = json.dumps(g)
+        partner, p = sample(i, person='other', name=f'b{i}')
+        p.update(status='accepted', reason='body_core_attachment')
+        peer = dict(observation=partner['id'], competing_head=False, landmark_contact=False,
+                    face_fraction=.11, pose_fraction=.15, reason='peer_mask_contact')
+        checks = dict.fromkeys(('head', 'shoulders', 'faces', 'face_landmark_mask'), 'confirmed')
+        upper = dict(face_landmark_mask_support=1., peers=[peer], checks=checks)
+        link = dict(face=r['face'], version=VERSION, reason='peer_mask_contact',
+                    head_error=.07, head_points=[0, 1, 2], upper_body=upper)
+        if i == 3:
+            if bad == 'partner':
+                p.update(person='different')
+            if bad == 'low':
+                r['_face_vector'] = .38
+            if bad == 'landmark':
+                peer['landmark_contact'] = True
+            if bad == 'support':
+                upper['face_landmark_mask_support'] = .77
+            if bad == 'strict':
+                r['face_anchor'] = False
+            if bad == 'same':
+                change(r, pixel_digest='r1')
+            if bad == 'reused':
+                link['face'] = r['face'] = 'f1'
+            if bad == 'wrong':
+                link['face'] = 'relinked'
+            if bad == 'disabled':
+                upper['disabled_mask_settings'] = ['overlap']
+            if bad == 'competitor':
+                peer['competing_head'] = True
+            if bad == 'conflict':
+                items.append(sample(i, person='known', name='co-visible'))
+        change(r, contact_face_evidence=link, mask_overlap_peak=0.)
+        items.extend(((r, d), (partner, p)))
+    result = trial(items[::-1])
+    for key in ('r1', 'r3'):
+        d = result[key]
+        if bad:
+            assert d['status'] == 'withheld'
+        else:
+            assert d['person'] == 'known' and d['reason'] == 'mask_face_consensus'
+            assert d['role'] == 'auxiliary' and d['reference_scope'] == 'scene'
