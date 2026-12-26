@@ -257,10 +257,11 @@ def mesh_crop_isolated(box, other_boxes, *, side=1.5):
                for a, b, w, h in other_boxes)
 
 
-def with_mesh_context(faces, *, check_wide=False):
+def with_mesh_context(faces, *, check_wide=False, peer_boxes=()):
     from dataclasses import replace
     faces = list(faces)
     boxes = [face.box for face in faces]
+    boxes.extend(peer_boxes)
     for i, face in enumerate(faces):
         if isinstance(face, Detection):
             peers = (box for j, box in enumerate(boxes) if i != j)

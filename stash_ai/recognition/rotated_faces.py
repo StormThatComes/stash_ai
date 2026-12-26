@@ -146,8 +146,14 @@ def store_recovered(db, scan, index, cue, image, config, backend, visibility, fa
     from .scanning import assess, rejection, crop_bytes, geometry_contract, safe_url
     from .pixel_storage import compact
     from .cold_payloads import put
+    # One measurement is encoded at a time. Rejected peers can still be in the
+    # mesh crop, just as in an initial scan. Exclude only the row being replaced.
+    peers = [json.loads(row[1])[:4] for row in db.execute(
+        'SELECT id, geometry FROM observations WHERE scan=? AND cue=?', (scan, index))
+        if row[0] != original]
     with prepared_frame(backend, image):
         [record] = process(image, [face], backend, visibility, config, cue, assess=assess,
+                           mesh_peer_boxes=peers,
                            rejection=rejection, crop_bytes=crop_bytes, geometry_contract=geometry_contract)
     _, _, quality, reason, vector, crop = record
     if reason is not None:

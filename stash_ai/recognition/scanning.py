@@ -45,6 +45,9 @@ def scan_identity(config, namespace):
     if contact_faces.enabled(config):
         from .body_observations import contract
         detection['contact_heads'] = [contact_faces.CONTRACT, contract(config)]
+    if (visibility_contract and detection.get('visibility_region') != 'ellipse'
+            and ('contact_heads' in detection or 'pose_guided_rotation' in detection)):
+        detection['recovered_mesh_context'] = 'cue-peers-v1'
     if visibility_contract is None or detection.get('faceocc_logit_threshold') == DEFAULT_FACEOCC_LOGIT_THRESHOLD:
         detection.pop('faceocc_logit_threshold', None)  # Preserve legacy and visibility-disabled scan keys.
     # A retained settings snapshot identifies the evidence format that wrote it.

@@ -393,7 +393,7 @@ def cue_visibility(frames,prepared,visibility,config,stage,backend=None):
     return CueVisibility(values)
 
 
-def process(image, faces, backend, visibility, config, cue, *, assess, rejection, crop_bytes, geometry_contract, stage=None, defer_embeddings=False, defer_encoding=False, prepared_records=None):
+def process(image, faces, backend, visibility, config, cue, *, assess, rejection, crop_bytes, geometry_contract, stage=None, defer_embeddings=False, defer_encoding=False, prepared_records=None, mesh_peer_boxes=()):
     """Yield complete face records; caller checkpoints only after the whole cue."""
     from .quality import blur_rejection
     from .models import normalized_embedding
@@ -402,7 +402,8 @@ def process(image, faces, backend, visibility, config, cue, *, assess, rejection
     from stash_ai.runtime.cleanup import closing
     from .models import with_mesh_context
     if prepared_records is None:
-        faces = with_mesh_context(faces, check_wide=config.data['detection'].get('mesh_crop_retry',False))
+        faces = with_mesh_context(faces, check_wide=config.data['detection'].get('mesh_crop_retry',False),
+                                  peer_boxes=mesh_peer_boxes)
     settings = config.data['execution']
     owned_stage = stage is None
     stage = stage or CpuStage(settings['scan_cpu_workers'], settings['scan_queue_bytes']//2)
