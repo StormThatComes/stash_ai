@@ -1188,3 +1188,14 @@ ambiguous foreground heads and insufficient memory disable this route.
 Measurements precede scene worker dispatch. The masks themselves are never
 added to worker plans. Inspect exposes the IoU, occupancy, body comparison,
 margin and witness observations. This assignment is local and auxiliary.
+
+### Repeated headless torso
+
+`mask_torso_pixels` can confirm a provisional torso beside an otherwise
+withheld observation. Require two complete four-point torsos, large high
+confidence masks, observed zero mask intersection with peers, low unverified
+box overlap, no linked face and no substantially covered face rectangle.
+The foregrounds must share a majority of their union, have comparable size,
+strong appearance agreement, reciprocal margins and verified continuity.
+The proof reports the IoU and the largest measured face fraction. This does
+not clear the neighbour's own mask warnings or establish global references.
