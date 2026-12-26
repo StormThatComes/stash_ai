@@ -99,11 +99,38 @@ def resolve(scene, record):
     for row in chosen:
         owner = str(uuid.uuid5(uuid.NAMESPACE_URL, 'visible-body/' + physical_key(record, row)))
         selected[row['id']] = owner
+    from .foreground_motion import distinctive, neighbours
+    links = {}
+    if chosen:
+        sources = {chosen[0]['cue']: chosen}
+        roots = {r['id']: r for r in chosen}
+        for a, b, metrics in neighbours(scene, chosen, candidates):
+            links[b['id']] = (a, 'cohort_motion', dict(metrics, adjacent=a['id']))
+            sources[b['cue']] = scene.by_cue[b['cue']]
+            roots[b['id']] = a
+        for group in scene.by_cue.values():
+            if group is chosen or any(r['id'] in links for r in group):
+                continue
+            # Only direct physical matches may corroborate a return. Reject
+            # competing proposals in either direction, including across views.
+            proposals = {}
+            for source in sources.values():
+                for a, b, metrics in distinctive(scene, source, group):
+                    root = roots[a['id']]
+                    key = (root['id'], b['id'])
+                    proposals.setdefault(key, (root, 'cohort_reappearance', dict(metrics, adjacent=a['id'])))
+            for (owner, oid), match in proposals.items():
+                if sum(x == owner or y == oid for x, y in proposals) == 1:
+                    links[oid] = match
     for group in scene.by_cue.values():
         for row in group:
             d = scene.decisions[row['id']]
             if row['id'] in selected:
                 accept(d, selected[row['id']], 'distinct_visible_subject', mask_cohort=proof)
+            elif row['id'] in links:
+                source, reason, metrics = links[row['id']]
+                accept(d, selected[source['id']], reason,
+                       mask_cohort=dict(proof, **metrics))
             elif d.get('person'):
                 change(d, None, 'indistinguishable_bodies', status='withheld', mask_cohort=proof)
     return True
