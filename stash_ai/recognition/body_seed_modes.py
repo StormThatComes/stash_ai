@@ -130,32 +130,41 @@ class FrozenSeeds:
         return evidence
 
 
+def _physical_order(row):
+    """IDs are only a last resort for physically indistinguishable records."""
+    import json
+    geometry = json.loads(row.get('geometry') or '{}')
+    return (row['cue'], tuple(geometry.get('bounds') or ()), pixel(row) or '',
+            row.get('geometry') or '', row['id'])
+
+
 def paired_order(rows, settings, scores, guard):
     """Seed from reciprocal local neighbours before assigning isolated observations."""
     from .body_identity import anchor, independent
-    rows=sorted(rows,key=lambda r:(r['cue'],r['id']))
-    candidates=[r for r in rows if anchor(r,settings)]
-    nearest={}
-    for i,a in enumerate(candidates):
-        for b in candidates[i+1:i+9]:
-            if a['cue']==b['cue']:
+    rows = sorted(rows, key=_physical_order)
+    candidates = [r for r in rows if anchor(r, settings)]
+    nearest = {}
+    floor = max(settings['match_threshold'], settings['cohesion_threshold'])
+    start = 0
+    for i, a in enumerate(candidates):
+        # Co-present rivals cannot support a seed. Do not spend the eight
+        # candidate slots on them or truncate the window according to UUID.
+        while start < len(candidates) and candidates[start]['cue'] == a['cue']:
+            start += 1
+        for j in range(start, min(start + 8, len(candidates))):
+            b = candidates[j]
+            score = body_similarity(scores, a, b)
+            if score < floor or not guard.allows(a, [b]) or not guard.allows(b, [a]):
                 continue
-            score=body_similarity(scores,a,b)
-            if score<max(settings['match_threshold'],settings['cohesion_threshold']):
-                continue
-            if not guard.allows(a,[b]) or not guard.allows(b,[a]):
-                continue
-            for x,y in ((a,b),(b,a)):
-                key=(-score,y['id'])
-                if x['id'] not in nearest or key<nearest[x['id']]:
-                    nearest[x['id']]=key
-    by_id={r['id']:r for r in candidates}
-    paired=[]
-    for oid,(negative,peer) in nearest.items():
-        if oid<peer and nearest.get(peer,(None,None))[1]==oid:
-            pair=[by_id[oid],by_id[peer]]
-            if len(independent(pair,settings))==2:
-                paired.append((negative,oid,peer))
-    first=[by_id[oid] for _,a,b in sorted(paired) for oid in (a,b)]
-    seeded={r['id'] for r in first}
-    return first+[r for r in rows if r['id'] not in seeded]
+            for x, y in ((i, j), (j, i)):
+                key = (-score, y)
+                if x not in nearest or key < nearest[x]:
+                    nearest[x] = key
+    paired = []
+    for i, (negative, j) in nearest.items():
+        if i < j and j in nearest and nearest[j][1] == i:
+            if len(independent([candidates[i], candidates[j]], settings)) == 2:
+                paired.append((negative, i, j))
+    first = [candidates[k] for _, i, j in sorted(paired) for k in (i, j)]
+    seeded = {r['id'] for r in first}
+    return first + [r for r in rows if r['id'] not in seeded]
