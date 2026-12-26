@@ -67,11 +67,16 @@ class Scene:
         return max((self.score(query, other) for other in self.by_cue[target['cue']]
                     if other['id'] != target['id']), default=-1.)
 
-    def eligible(self, row):
+    def eligible(self, row, *, allow_unbound=False):
+        if row.get('_face_vector') is not None:
+            from .contact_face_evidence import ownership_conflict
+            link = json.loads(row['quality']).get('quality', {}).get('contact_face_evidence')
+            if not allow_unbound or (link and ownership_conflict(link)):
+                return False
         d = self.decisions[row['id']]
         return (not d.get('view_exclusion') and not d.get('query_only_reason')
                 and not d.get('contact_correction') and not d.get('contested_by')
-                and not row.get('face_person') and row.get('_face_vector') is None
+                and not row.get('face_person')
                 and self.mask(row) is not None)
 
 
@@ -130,3 +135,60 @@ def reconcile(rows, decisions, settings, scores, guard, record):
         return
     scene = Scene(rows, decisions, settings, scores, guard, record)
     confirm(scene)
+    bridge(scene)
+
+
+def bridge(scene):
+    """Repair one weak core inside independently confirmed foreground sightings.
+
+    Only the original two endpoints get to vote. An attachment cannot be
+    chained into a second attachment or replace an existing accepted owner.
+    """
+    from .body_identity import independent
+
+    settings = scene.settings
+    bonus = min(settings.get('scene_match_bonus') or 0., settings['match_threshold'] / 4)
+    gap = min(3, settings.get('contact_max_hidden', 0) + 1)
+    if bonus <= 0 or gap < 1:
+        return
+    spans = defaultdict(list)
+    for owner, group in scene.groups.items():
+        if not all(scene.decisions[r['id']].get('reason') == 'mask_group_confirmed' for r in group):
+            continue
+        ordered = sorted(group, key=lambda r: r['cue'])
+        for left, right in zip(ordered, ordered[1:]):
+            if 1 < right['cue'] - left['cue'] <= 2 * gap:
+                for cue in range(left['cue'] + 1, right['cue']):
+                    if max(cue - left['cue'], right['cue'] - cue) <= gap:
+                        spans[cue].append((owner, left, right))
+    for cue, candidates in spans.items():
+        if len(candidates) != 1 or len(scene.by_cue[cue]) > 16:
+            continue
+        owner, left, right = candidates[0]
+        if (cue, owner) in scene.reserved:
+            continue
+        for row in scene.by_cue[cue]:
+            d = scene.decisions[row['id']]
+            if (d.get('reason') != 'body_scene_core' or d.get('status') != 'provisional'
+                    or d.get('independent_support') != 1 or len(scene.groups[d['person']]) != 1
+                    or not scene.eligible(row, allow_unbound=True) or scene.mask(row)['torso'] < 3
+                    or scene.mask(row)['head'] < 2 or not left['seconds'] < row['seconds'] < right['seconds']
+                    or len(independent([left, row, right], settings)) != 3):
+                continue
+            endpoints = [left, right]
+            masks = [scene.mask(r) for r in [left, row, right]]
+            sizes = [m['pixels'] for m in masks]
+            if (not masks[0]['frame'] or any(m['frame'] != masks[0]['frame'] for m in masks)
+                    or max(sizes) > 2 * min(sizes) or not scene.guard.allows(row, endpoints, owner)):
+                continue
+            scores = [scene.score(row, r) for r in endpoints]
+            if (min(scores) + bonus < settings['cohesion_threshold']
+                    or sum(scores) / 2 + bonus < settings['match_threshold']):
+                continue
+            margins = [value - max(scene.rival(row, r), scene.rival(r, row))
+                       for r, value in zip(endpoints, scores)]
+            if min(margins) < scene.margin:
+                continue
+            accept(d, owner, 'mask_bracket_attachment', mask_bracket=dict(
+                witness_ids=[r['id'] for r in endpoints], scores=scores, bonus=bonus, margin=min(margins)))
+            break
