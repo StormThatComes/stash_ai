@@ -1021,3 +1021,10 @@ body contract, scene allowlist and `max_scenes` before expanding. It computes
 the face and body assignments again in the rebuild transaction. Stored scores
 and IDs cannot force a merge. Publication to Stash remains restricted to the
 original selection.
+
+A one-cue clip can contribute an auxiliary endpoint (`mask_edge_support`).
+The run checks the adjacent body and its alternatives, the original group
+and a second face visible on both sides of the cut. It measures the face
+against the stored mask pixels. Missing pixels, a face inside the query
+mask or conflicting identities prevent this attachment. The other face
+provides context and never supplies the target ID.
