@@ -207,3 +207,36 @@ this is a behavior smoke, not domain accuracy calibration. GPU provider routing,
 strict fallback handling and device overrides are tested without GPU hardware;
 these hosted jobs do not claim actual CUDA inference. This is a runtime,
 alignment and embedding-shape smoke test, not an accuracy benchmark.
+
+## Coverage per reference performer
+
+Use `stash_ai.recognition.evaluation.performer_ledger` after the run. Supply
+one physical projection per labelled person and cue, including a row with no
+prediction for a missing detection. Never build this universe by enumerating
+only successful assignments. Records have the same keys as
+`evaluate_identities`. Give each record a unique observation key. Keep the
+reference label stable across scenes when an independent reference allows it.
+
+```python
+from stash_ai.recognition.evaluation import performer_ledger
+
+report = performer_ledger([
+    dict(observation="a", scene="one", truth="returning", predicted="stored", status="accepted"),
+    dict(observation="b", scene="two", truth="returning", predicted="stored", status="accepted"),
+    dict(observation="c", scene="two", truth="brief", predicted="temp", status="provisional"),
+], catalog={"returning": "stored"})
+assert report["coverage"]["missed_scene_people"] == 1
+assert report["people"]["brief"]["outcome"] == "unassigned"
+```
+
+Only an accepted projection counts as assigned when a status is supplied.
+Keep the original reason and observation in the input ledger. Set
+`projection_conflict` on a disputed projection. A mixed ID in any scene
+invalidates a clean claim for that ID in every scene. The per-scene counts
+distinguish provisional, withheld, rejected and missing observations. A
+consistent ID within the projection does not establish real-world identity.
+
+Pass a complete pre-run mapping from independent truth labels to stable
+catalog IDs only if available. Omit it for an unknown catalog or a rebuild
+with regenerated IDs. The resulting catalog check is then unknown. The
+evaluation helper is never called by the matcher.
