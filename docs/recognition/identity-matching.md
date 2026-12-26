@@ -1153,3 +1153,15 @@ never certifies a clean mask. The proof records both witnesses, similarity,
 margin and whether faces contributed. The two observations remain auxiliary
 and cannot serve as new global references. The previous provisional outcome
 is retained. No changes are made to image generation or face membership.
+
+### Independent companion support across cuts
+
+`mask_assignment_return` checks the same two simultaneous assignments as the
+local solver against all six original witnesses. All four companion views
+must agree pairwise, including against visible alternatives. A cut separating
+the original support group requires a strong direct match of its two singleton
+cores. One of the two opposite views must also carry a measured face link.
+Only disjoint complete plans can be applied. Retained mode may nominate the
+relevant scans for one ordinary replay after proving the whole pattern on
+copies. Selected mode never writes a frozen fragment. Recovered observations
+are auxiliary and do not vote for further global attachments.

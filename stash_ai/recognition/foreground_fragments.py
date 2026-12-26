@@ -219,17 +219,23 @@ def short_turns(db, fragments, settings, scores, guard):
         return
     def start(part):
         return min(r['seconds'] for r in part[1])
+    from .foreground_assignment import across
     for triple in combinations(sorted(fragments, key=start), 3):
         if (not any(f[0]['selected'] for f in triple)
                 or any(separate(a[1][0], b[1][0]) for a, b in combinations(triple, 2))
                 or not any(f[0]['total'] == 1 for f in triple)
-                or any(not 0 < start(b) - max(r['seconds'] for r in a[1]) <= 3
+                or any(not 0 < start(b) - max(r['seconds'] for r in a[1])
                        for a, b in zip(triple, triple[1:]))):
             continue
         ctx = context_for(triple, settings, scores, guard)
         if not ctx:
             continue
         scene = ctx[0]
+        for reason, groups, proof in across(scene):
+            if proof['scans'] == 3 and (plan := proposal(db, scene, reason, groups, proof)):
+                yield plan
+        if any(start(b) - max(r['seconds'] for r in a[1]) > 3 for a, b in zip(triple, triple[1:])):
+            continue
         for reason, groups, proof in partners(scene):
             if reason != 'mask_partner_turn' or len({r['scan'] for r in groups[0][1]}) != 3:
                 continue
@@ -264,7 +270,8 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
         from .foreground_edges import extensions
         from .foreground_static import stationary
         from .foreground_triad import triads
-        for reason, groups, proof in chain(triads(scene), stationary(db, scene, a, b, remaining),
+        from .foreground_assignment import across
+        for reason, groups, proof in chain(across(scene), triads(scene), stationary(db, scene, a, b, remaining),
                                            extensions(db, scene, a, b, config, remaining)):
             if (plan := proposal(db, scene, reason, groups, proof)):
                 yield plan

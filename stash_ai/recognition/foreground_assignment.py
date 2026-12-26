@@ -27,7 +27,7 @@ def pairing(scene, cue):
             return left, other
 
 
-def assignment(scene):
+def _plans(scene, *, split=False):
     cfg = scene.settings
     if (cfg['contact_max_people'] < 2 or cfg['min_support'] > 2 or cfg['contact_birth_support'] > 2
             or not cfg.get('track_similarity_threshold') or not cfg.get('scene_match_bonus')):
@@ -40,6 +40,23 @@ def assignment(scene):
         if all(scene.decisions[r['id']].get('reason') == 'contact_birth_pending'
                and scene.decisions[r['id']]['status'] == 'provisional' for r in group):
             supports[min(r['cue'] for r in group)].append((key, group))
+    if split:
+        # A cut can leave one provisional core on each side. Require a stronger
+        # direct match before treating two singletons as the supporting pair.
+        single = []
+        for key, group in scene.groups.items():
+            if key in scene.protected or len(group) != 1:
+                continue
+            r = group[0]
+            d = scene.decisions[r['id']]
+            if (d.get('status') == 'provisional' and d.get('reason') in ('body_scene_core', 'contact_birth_pending')
+                    and scene.eligible(r) and scene.mask(r)['head'] >= 3 and scene.mask(r)['torso'] >= 3):
+                single.append(r)
+        for a,b in combinations(sorted(single, key=lambda r:r['cue']), 2):
+            if a['scan'] == b['scan'] or a['cue'] + 1 != b['cue']:
+                continue
+            if scene.score(a, b) >= scene.floor + max(.1, 2 * scene.margin):
+                supports[a['cue']].append((a['person'], [a, b]))
     if not supports:
         return
     for cue, rows in scene.by_cue.items():
@@ -48,7 +65,6 @@ def assignment(scene):
         pair = pairing(scene, cue)
         if pair:
             candidates[cue] = pair
-    proposals = []
     for cue, (a, x) in candidates.items():
         if cue + 1 not in candidates:
             continue
@@ -88,7 +104,26 @@ def assignment(scene):
                 if sum(links) / len(links) >= scene.floor + scene.margin:
                     proof = dict(direct=direct, threshold=threshold, minimum=min(links),
                                  witness_ids=[r['id'] for r in [a, b, *rows]])
-                    proposals.append((target, owner, [a, b], rows, proof))
+                    yield target, owner, [a, b], rows, proof
+
+
+def across(scene):
+    """Offer the same six-witness test to the conflict-checked fragment plan."""
+    pending = sum(d.get('status') == 'provisional' and d.get('reason') == 'contact_birth_pending'
+                  for d in scene.decisions.values())
+    if pending < 3 or not 4 <= len(scene.by_cue) <= 8:
+        return
+    for target, owner, pair, rows, proof in _plans(scene, split=True):
+        scans = {r['scan'] for r in pair + rows}
+        if (len(scans) not in (2, 3) or target == owner or
+                not all(r['selected'] for r in pair + rows)
+                or len({r['scan'] for r in rows}) < 2):
+            continue
+        yield 'mask_assignment_return', [(target, pair), (owner, rows)], dict(proof, scans=len(scans))
+
+
+def assignment(scene):
+    proposals = list(_plans(scene))
     used = Counter(oid for *_, proof in proposals for oid in proof['witness_ids'])
     for target, owner, pair, rows, proof in proposals:
         if all(used[oid] == 1 for oid in proof['witness_ids']):
@@ -96,3 +131,45 @@ def assignment(scene):
                 accept(scene.decisions[r['id']], target, 'mask_pair_assignment', mask_assignment=proof)
             for r in rows:
                 accept(scene.decisions[r['id']], owner, 'mask_supported_companion', mask_assignment=proof)
+
+
+def nominate(db, scans, rows, config, limits):
+    """Retained scope may replay one unambiguous cut. Do not copy any labels."""
+    from .body_guards import FaceGuard
+    from .body_identity import Scores
+    from .body_observations import contract
+    from .foreground_fragments import pair, proposal, short_turns
+    from .masked_face_claims import reservations
+
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r['scan']].append(r)
+    if not 2 <= len(groups) <= 8 or not any(
+            r['selected'] and r['status'] in ('provisional','withheld') for r in rows):
+        return
+    fragments = [(s, [dict(r, selected=True, clock_origin=s.get('clock_origin')) for r in groups[s['id']]],
+                  reservations(db, s['id'], contract(config))) for s in scans if groups.get(s['id'])]
+    scores = Scores(config)
+    guard = FaceGuard(db, config, scores=scores)
+    chosen = {s['id'] for s in scans if s['selected']}
+    def plans():
+        for a,b in combinations(fragments, 2):
+            if a[0]['selected'] == b[0]['selected']:
+                continue
+            ctx = pair(a, b, limits, scores, guard)
+            if ctx:
+                for reason, assignments, proof in across(ctx[0]):
+                    if plan := proposal(db, ctx[0], reason, assignments, proof):
+                        yield plan
+        for plan in short_turns(db, fragments, limits, scores, guard):
+            if plan[3] == 'mask_assignment_return':
+                yield plan
+    candidates = []
+    for _, _, updates, _, _ in plans():
+        sources = {r['scan'] for _, r in updates}
+        if sources & chosen and sources - chosen:
+            candidates.append(sources)
+    used = Counter(s for group in candidates for s in group)
+    for group in candidates:
+        if all(used[s] == 1 for s in group):
+            yield from group - chosen
