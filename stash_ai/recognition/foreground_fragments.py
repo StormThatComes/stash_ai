@@ -180,7 +180,9 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
         if not context:
             continue
         scene, a, b = context
-        for reason, groups, proof in returns(scene, a, b):
+        from .foreground_partners import partners
+        from itertools import chain
+        for reason, groups, proof in chain(returns(scene, a, b), partners(scene)):
             plan = proposal(db, scene, reason, groups, proof)
             if plan:
                 plans.append(plan)

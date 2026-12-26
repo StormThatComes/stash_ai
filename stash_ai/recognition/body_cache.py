@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v16-mask-fragments'
+GLOBAL_POLICY_VERSION = 'body-global-v17-partner-return'
 
 
 def key(selected,config):
