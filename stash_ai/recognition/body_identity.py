@@ -904,6 +904,8 @@ def rebuild(database,selected,config,result):
         with db:
             from .body_aliases import retire_disabled
             retire_disabled(database,selected,config)
+            from .foreground_lineage import capture
+            history = capture(db, selected, config) if plans else {}
             changed=set()
             # Keep temporary DDL inside the same rollback boundary for callers
             # invoking the body stage directly, without the outer rebuild wrapper.
@@ -957,7 +959,7 @@ def rebuild(database,selected,config,result):
                 from .rear_recovery import recover as recover_rear
                 recover_rear(db,selected,config)
                 from .foreground_scenes import reconcile as reconcile_scenes
-                reconcile_scenes(db, selected, config)
+                reconcile_scenes(db, selected, config, history=history)
             cache_stamp(db,selected,config)
         from .derived_cache import current
         store=current()

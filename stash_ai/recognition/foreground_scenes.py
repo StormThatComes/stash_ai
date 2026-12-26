@@ -116,7 +116,7 @@ def complete(rows):
                r['proof'].get('mask_cohort', {}).get('subjects') == len(rows) for r in rows)
 
 
-def reconcile(db, selected, config):
+def reconcile(db, selected, config, *, history=None):
     from .replay_intervention import omitted
     data = config.data['sapiensid']
     settings = data['identities']
@@ -164,4 +164,4 @@ def reconcile(db, selected, config):
         if incidents[new['id']] == incidents[old['id']] == 1:
             attach(db, new, pairs, config, stamp)
     from .foreground_fragments import recover
-    recover(db, scans, config, stamp, expected, limits, scores, guard, remaining, budget, available)
+    recover(db, scans, config, stamp, expected, limits, scores, guard, remaining, budget, available, history=history)
