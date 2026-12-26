@@ -1,5 +1,6 @@
 """Scene context may attach weak faces, never establish or bridge identities."""
 from stash_ai.recognition.decision_contexts import unpack
+import json
 import math
 
 import numpy as np
@@ -248,3 +249,31 @@ def test_local_merge_export_legacy_chain_and_redaction():
     assert record['witnesses_truncated'] and len(record['witnesses']) == 16
     assert record['independent_cues'] == 25 and 'private' not in str(record)
     assert local_merge_proof(proof, {})['target'] is None
+
+
+@pytest.mark.parametrize('variant', ['both', 'one', 'cut', 'strong'])
+def test_local_bonus_cannot_move_a_face_between_two_occupied_positions(tmp_path, variant):
+    config = setup(tmp_path)
+    with FaceDatabase(config.database) as state:
+        sid, _ = scan(state, config, '1', [A, A, A, A if variant == 'strong' else B], count=4)
+        db = state.connection
+        db.execute("""UPDATE observations SET seconds=cue*0.6,
+            quality=json_set(quality,'$.view_shot',min(2,cue),'$.transition_verified',json('true')),
+            geometry=json_set(geometry,'$[0]',CASE WHEN cue=3 THEN 480 ELSE 25 END,
+                              '$[1]',80,'$[2]',40,'$[3]',48) WHERE scan=?""", (sid,))
+        if variant == 'cut':
+            db.execute("UPDATE observations SET quality=json_set(quality,'$.view_shot',1) WHERE cue=3")
+        for cue, x in [(2, 479), (3, 26)]:
+            if variant == 'one' and cue == 3:
+                continue
+            row = dict(db.execute('SELECT * FROM observations WHERE scan=? AND cue=?', (sid, cue)).fetchone())
+            row.update(id=f'peer-{cue}', geometry=json.dumps([x, 81, 40, 48]), dimensions=0,
+                       embedding=None, rejected='face_visibility_unmeasurable')
+            db.execute('INSERT INTO observations VALUES (' + ','.join('?'*len(row)) + ')', tuple(row.values()))
+        db.commit()
+        rebuild_selected(state, [dict(scan=sid, scene='1')], config)
+        result = candidates(state, sid, config)
+        assert [r[0] for r in result[1:3]] == ['accepted', 'accepted']
+        assert result[3][0] == ('withheld' if variant == 'both' else 'accepted')
+        if variant == 'both':
+            assert result[3][2]['reason'] == 'occupied_face_positions'

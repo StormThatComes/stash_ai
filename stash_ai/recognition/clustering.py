@@ -301,6 +301,7 @@ def matching_policy(config):
     return policy_digest(config, f'matching-v{MATCHING_FORMAT}-assignment-guards-v1', lambda: {
         **_detail_admission(config.data),
         'face_entry_review': 2,
+        **({'occupied_face_positions': 1} if config.data['clustering']['same_scene_match_bonus'] else {}),
         **({'pixel_unit_format': 2} if config.data['clustering'].get('near_duplicate_pixel_rms') else {}),
         **({'final_view_bindings': 2} if config.data['clustering']['anchor_view_matching'] else {}),
         **({'local_query_confirmation': 1} if config.data['clustering']['anchor_view_matching']

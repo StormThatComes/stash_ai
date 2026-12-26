@@ -24,6 +24,7 @@ REASONS = {
     'candidate_group': ('anchor', 'Accepted with a candidate group after identity support resolution; '
                         'the record does not distinguish the seed from later group members.'),
     'known_identity': ('anchor', 'Matched an established identity in the strict matching or merged-observation recheck pass.'),
+    'occupied_face_positions': ('withheld', 'Both face positions remain occupied across adjacent frames. The same-scene bonus was withheld.'),
     'same_scene_identity': ('anchor-same-scene', 'Attached using the supported strict core in the same scene and local thresholds.'),
     'anchor_view_identity': ('anchor-view', 'Attached using a supported anchor-view prototype.'),
     'cross_scene_identity': ('anchor-cross-scene', 'Confirmed against an established identity using frozen cross-scene evidence.'),
