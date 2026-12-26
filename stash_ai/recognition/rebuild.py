@@ -429,7 +429,7 @@ def _apply(database, replay, selected, config, scope, namespace, mapping, finger
                 for row in tracked:
                     pass
             from .unresolved_pool import apply as apply_pool
-            pooled=apply_pool(database,replay,config,mapping)
+            pooled=apply_pool(database,replay,config,mapping,body_labels=labels)
             from .assignment_delta import enqueue
             for item in selected:
                 enqueue(db,scope,namespace,item,config,item['scene'] in changed,'selected_identity_rebuild')
@@ -462,7 +462,7 @@ def _apply(database, replay, selected, config, scope, namespace, mapping, finger
             # Refresh the post-commit dependency stamp even when the external
             # evidence itself did not change, so the next run remains a warm read.
             from .historical_references import context as external_context
-            state['fingerprint']=digest(dict(format=3,scans=selected,policy=policy,
+            state['fingerprint']=digest(dict(format=4,scans=selected,policy=policy,
                 external_references=external_context(db,selected,config,scope,namespace,cache=True)))
             rebuild_cache.save(db,scope,namespace,state)
         committed.advance()
@@ -552,7 +552,7 @@ def _rebuild_selected(database, selected, config, *, progress=None,excluded_view
     from .dependencies import read_only as read_only_dependencies
     with stage('Validate external identity dependencies'), read_only_dependencies():
         external_context = historical_references.context(db,selected,config,scope,namespace,cache=True)
-    fingerprint = digest({'format': 3, 'scans': selected, 'policy': matching_policy(config),
+    fingerprint = digest({'format': 4, 'scans': selected, 'policy': matching_policy(config),
                           'external_references': external_context})
     usage = ReferenceUsage(config.data['clustering']['max_reference_bytes'], progress)
     state = rebuild_cache.lookup(db,scope,namespace,fingerprint)
