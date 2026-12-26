@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v22-bounded-replay'
+GLOBAL_POLICY_VERSION = 'body-global-v23-edge-context'
 
 
 def key(selected,config):

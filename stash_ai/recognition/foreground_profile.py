@@ -55,7 +55,7 @@ def anchors(db, scans, config, seconds):
     """Use only temporally plausible faces. Never read a rejected body as a witness."""
     from .database import encoded
     cap = min(128, config.data['sapiensid']['global_matching']['max_references'])
-    rows = db.execute("""SELECT f.id,f.scan,f.cue,f.seconds,f.quality,f.embedding,f.dimensions,m.person
+    rows = db.execute("""SELECT f.id,f.scan,f.cue,f.seconds,f.geometry,f.quality,f.embedding,f.dimensions,m.person
         FROM observations f LEFT JOIN members m ON m.observation=f.id
         WHERE f.scan IN (SELECT value FROM json_each(?)) AND f.seconds BETWEEN ? AND ?
         AND f.rejected IS NULL AND f.embedding IS NOT NULL AND """

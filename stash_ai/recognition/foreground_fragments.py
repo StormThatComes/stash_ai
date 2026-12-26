@@ -189,7 +189,7 @@ def pair(first, second, settings, scores, guard):
     return scene, a, b
 
 
-def proposals(db, scans, fragments, config, expected, settings, scores, guard):
+def proposals(db, scans, fragments, config, expected, settings, scores, guard, remaining):
     from .foreground_profile import proposals as profile_plans
     yield from profile_plans(db, scans, fragments, config, settings, scores, guard)
     for first, second in combinations(fragments, 2):
@@ -201,8 +201,10 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard):
         scene, a, b = context
         from .foreground_partners import partners
         from .foreground_boundary import crossings
+        from .foreground_edges import extensions
         for reason, groups, proof in chain(returns(scene, a, b), partners(scene),
-                                           crossings(db, scene, a, b, expected)):
+                                           crossings(db, scene, a, b, expected),
+                                           extensions(db, scene, a, b, config, remaining)):
             plan = None
             if reason == 'mask_fragment_return':
                 matches = list(companions(scene, groups, proof))
@@ -237,7 +239,7 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
             r['selected'] = scan['selected']
         fragments.append((scan, rows, reservations(db, scan['id'], expected)))
     plans = []
-    for plan in proposals(db, scans, fragments, config, expected, settings, scores, guard):
+    for plan in proposals(db, scans, fragments, config, expected, settings, scores, guard, remaining):
         ids, owners, updates, _, proof = plan
         available -= len(owners)
         budget -= 1024 * (1 + len(ids)) + len(updates) * (2048 + len(encoded(proof).encode()))

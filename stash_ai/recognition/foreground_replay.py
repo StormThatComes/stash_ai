@@ -54,6 +54,35 @@ def profiles(db, scans, rows, config, settings):
             yield from nominated
 
 
+def endpoints(db, scans, rows, config, limits, room):
+    """Rebuild a frozen single-cue query only after a unique boundary check."""
+    from collections import defaultdict
+    from .foreground_edges import extensions
+    from .foreground_fragments import pair
+    from .masked_face_claims import reservations
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row['scan']].append(row)
+    frozen = [s for s in scans if not s['selected'] and s['total'] == 1 and
+              any(r['proof'].get('reason') == 'body_anchor_keypoint_rules' for r in groups[s['id']])]
+    if not frozen:
+        return
+    scores = Scores(config)
+    guard = FaceGuard(db, config, scores=scores)
+    def fragment(s):
+        return s, groups[s['id']], reservations(db, s['id'], contract(config))
+    current = [fragment(s) for s in scans if s['selected'] and len(groups[s['id']]) >= 3]
+    for scan in frozen:
+        query = fragment(scan)
+        matches = 0
+        for other in current:
+            context = pair(query, other, limits, scores, guard)
+            if context:
+                matches += sum(1 for _ in extensions(db, *context, config, room, frozen=True))
+        if matches == 1:
+            yield scan['id']
+
+
 def expand(db, selected, config):
     """Read candidate scan IDs only. Apply no labels and make no database writes."""
     from .replay_intervention import omitted
@@ -89,6 +118,7 @@ def expand(db, selected, config):
     limits = dict(local, **{k: max(local[k], match[k]) for k in (
         'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
     nominated.update(profiles(db, scans, rows, config, limits))
+    nominated.update(endpoints(db, scans, rows, config, limits, remaining))
     if not nominated or len(selected) + len(nominated) > options['max_scenes']:
         return selected
     extra = [dict(scene=s['scene'], scan=s['id']) for s in scans if s['id'] in nominated]
