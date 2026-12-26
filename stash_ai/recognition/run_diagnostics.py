@@ -79,3 +79,38 @@ def record(config, database, summary, run=None):
             k: profile[k] for k in ('environment', 'elapsed_seconds', 'sql', 'sql_fetch', 'body_reads', 'body_workers',
                                     'counts', 'stages', 'cpu') if k in profile}
     capture.run_diagnostics = result
+
+
+def body_assignment_counts(db, config, selected):
+    """Report only membership outcomes from this policy and selected scans."""
+    if not selected or not config.data['execution'].get('profile_rebuild'):
+        return {}
+    from .body_identity import enabled, policy
+    from .body_observations import contract
+    from .database import encoded
+    if not enabled(config):
+        return {}
+    # Rejected observations already have their own collection histogram.
+    # A missing or stale membership must not be reported as a withheld vote.
+    scans = encoded([s['scan'] for s in selected])
+    row = db.execute("""
+        WITH assignments AS (
+            SELECT m.status,
+                   CASE WHEN m.status='withheld' AND json_valid(m.proof)
+                        THEN json_extract(m.proof,'$.reason') END AS reason
+              FROM body_observations b
+              LEFT JOIN body_members m ON m.observation=b.id AND m.policy=?
+             WHERE b.scan IN (SELECT value FROM json_each(?))
+               AND b.contract=? AND b.rejected IS NULL
+        )
+        SELECT COUNT(*) FILTER (WHERE status='accepted'),
+               COUNT(*) FILTER (WHERE status='provisional'),
+               COUNT(*) FILTER (WHERE status='withheld'),
+               COUNT(*) FILTER (WHERE status IS NULL),
+               COUNT(*) FILTER (WHERE reason IN ('body_anchor_keypoint_rules','body_anchor_keypoint_rules_missing')),
+               COUNT(*) FILTER (WHERE reason='body_anchor_pixels')
+          FROM assignments
+    """, (policy(config), scans, contract(config))).fetchone()
+    return dict(zip(('body_members_accepted', 'body_members_provisional', 'body_members_withheld',
+                     'body_members_unassigned', 'body_withheld_keypoint_rules', 'body_withheld_pixels'),
+                    row, strict=True))
