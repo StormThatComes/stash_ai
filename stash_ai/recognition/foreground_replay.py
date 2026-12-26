@@ -119,6 +119,46 @@ def rebindings(db, scans, rows, config, limits):
                 break
 
 
+def layouts(db, scans, rows, config, limits):
+    """A later full layout may warrant one joint replay of an earlier query."""
+    from collections import defaultdict
+    from .foreground_fragments import pair, proposal
+    from .foreground_layout import matches
+    from .masked_face_claims import reservations
+    anchors = {r['scan'] for r in rows if r['selected'] and r['status'] == 'accepted'
+               and r['proof'].get('reason') == 'distinct_visible_subject'}
+    if not anchors:
+        return
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r['scan']].append(r)
+    scores = Scores(config)
+    guard = FaceGuard(db, config, scores=scores)
+    expected = contract(config)
+    sources = [(s, groups[s['id']], reservations(db, s['id'], expected)) for s in scans if s['id'] in anchors]
+    for scan in scans:
+        group = groups[scan['id']]
+        if (scan['selected'] or not group or any(r['status'] == 'accepted' or r['face_person']
+                or r['proof'].get('reason') not in ('indistinguishable_bodies', 'body_scene_core') for r in group)):
+            continue
+        if any(not writable(db, p, scan['id']) for p in {r['person'] for r in group if r['person']}):
+            continue
+        # Simulate the writable selection on copies only. Never copy the result
+        # into the run. The ordinary joint pass has to prove it again.
+        query = scan, [dict(r, selected=True) for r in group], reservations(db, scan['id'], expected)
+        candidates = set()
+        for source in sources:
+            ctx = pair(source, query, limits, scores, guard, ordered=True)
+            if not ctx or ctx[0].reserved:
+                continue
+            scene, left, right = ctx
+            for assignments, proof in matches(scene, left, right):
+                if proposal(db, scene, 'cohort_continuation', assignments, proof):
+                    candidates.add(source[0]['id'])
+        if len(candidates) == 1:
+            yield scan['id']
+
+
 def expand(db, selected, config):
     """Read candidate scan IDs only. Apply no labels and make no database writes."""
     from .replay_intervention import omitted
@@ -153,6 +193,7 @@ def expand(db, selected, config):
     nominated = {dormant[oid] for r in rows if r['selected'] for oid in witnesses(r) if oid in dormant}
     limits = dict(local, **{k: max(local[k], match[k]) for k in (
         'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
+    nominated.update(layouts(db, scans, rows, config, limits))
     nominated.update(rebindings(db, scans, rows, config, limits))
     nominated.update(profiles(db, scans, rows, config, limits))
     nominated.update(endpoints(db, scans, rows, config, limits, remaining))
