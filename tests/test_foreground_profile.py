@@ -47,7 +47,7 @@ def test_profile_support_is_one_peripheral_landmark_only(bad):
     assert bool(profile(row)) == (bad is None)
 
 
-@pytest.mark.parametrize('bad', [None, 'rival', 'owner', 'weak', 'time', 'repeated', 'query', 'veto', 'low_body'])
+@pytest.mark.parametrize('bad', [None, 'rival', 'owner', 'weak', 'time', 'repeated', 'query', 'veto', 'low_body', 'reset', 'tied'])
 def test_profile_needs_two_independent_agreeing_faces(bad):
     row = query()
     a, d = sample(0, person='p')
@@ -71,7 +71,11 @@ def test_profile_needs_two_independent_agreeing_faces(bad):
     guard = SimpleNamespace(floor=.3, allows=lambda *args: bad != 'veto')
     cfg = dict(recognition=dict(match_threshold=.25, ambiguity_margin=.02), clustering=dict(cohesion_threshold=.22))
     settings = dict(match_threshold=.36, cohesion_threshold=.31, scene_match_bonus=.09, min_appearance_distance=0)
+    if bad in ('reset', 'tied'):
+        row.update(cue=0, seconds=0., scan='second')
+        bank['a'].update(cue=0)
+        bank['b'].update(scan='second', cue=1, seconds=0. if bad == 'tied' else 1.)
     plans = list(support(row, a, bank, settings, scores, guard, cfg))
-    assert bool(plans) == (bad is None)
+    assert bool(plans) == (bad in (None, 'reset'))
     if plans:
         assert plans[0]['face_witnesses'] == ['a', 'b']

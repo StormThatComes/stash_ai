@@ -8,6 +8,7 @@ import math
 from collections import Counter
 
 from .body_identity import independent, quality
+from .foreground_clock import step
 from .foreground_identity import accept
 from .mask_usage import uses
 
@@ -83,7 +84,7 @@ def proposal(scene, start, end, regions, *, boundary=None, veto_only=False):
             verified = boundary(prev, r) if crosses and boundary else (
                 not crosses and quality(r).get('transition_verified'))
             if (not verified or quality(r).get('source_gap')
-                    or not 0 < r['seconds'] - prev['seconds'] <= 3
+                    or not step(prev, r, 3)
                     or math.dist(pos, t[0]) > .7 * min(scale, t[1]) or not .7 <= t[1] / scale <= 1.4):
                 return
         path.append((r, t))

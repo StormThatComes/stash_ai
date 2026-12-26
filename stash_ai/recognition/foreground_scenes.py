@@ -25,7 +25,8 @@ def candidates(db, selected, window):
     sql = """WITH shortlist(id) AS (
         SELECT id FROM (SELECT id FROM scans ORDER BY rowid DESC LIMIT 32)
         UNION SELECT value FROM json_each(?))
-        SELECT s.id,s.scope,s.namespace,s.scene,s.total,s.policy_sha
+        SELECT s.id,s.scope,s.namespace,s.scene,s.total,s.policy_sha,
+        CASE WHEN json_valid(s.manifest) THEN json_extract(s.manifest,'$.cues[0][0]') = 0 END AS local_clock
         FROM shortlist l JOIN scans s ON s.id=l.id
         JOIN scans first ON first.id=?
         WHERE s.scope=first.scope AND s.namespace=first.namespace AND s.policy_sha=first.policy_sha

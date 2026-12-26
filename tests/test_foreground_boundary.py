@@ -5,7 +5,7 @@ from tests.test_foreground_identity import crossing, change, sample
 from tests.test_foreground_partners import context
 
 
-@pytest.mark.parametrize('bad', [None, 'camera', 'unverified', 'missing', 'gap', 'duplicate', 'head', 'rival'])
+@pytest.mark.parametrize('bad', [None, 'reset', 'camera', 'unverified', 'missing', 'gap', 'duplicate', 'head', 'rival'])
 def test_boundary_path_requires_both_motion_and_context(monkeypatch, bad):
     items, record = crossing()
     for i in range(2):
@@ -21,6 +21,9 @@ def test_boundary_path_requires_both_motion_and_context(monkeypatch, bad):
         change(r, transition_verified=r['cue'] != 2, frame_signature='20' * 48)
         if r['cue'] >= 2:
             r['scene_offset'] = 2
+        if bad == 'reset':
+            r['local_clock'] = True
+            r['seconds'] = float(r['cue'] % 2)
     if bad == 'camera':
         change(items[2][0], frame_signature='f0' * 48)
     if bad == 'unverified':
@@ -40,7 +43,7 @@ def test_boundary_path_requires_both_motion_and_context(monkeypatch, bad):
     scene = context(items, 2)
     a, b = ([r for r, _ in items if r['scan'] == s] for s in ('left', 'right'))
     matches = list(boundary.crossings(None, scene, a, b, 'contract'))
-    if bad:
+    if bad not in (None, 'reset'):
         assert not matches
     else:
         (reason, ((owner, path), (separate, others)), proof), = matches

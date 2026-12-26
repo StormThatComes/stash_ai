@@ -4,6 +4,7 @@ from itertools import chain, combinations
 
 from .body_identity import independent, quality
 from .database import encoded
+from .foreground_clock import separate, step
 from .foreground_contact import consensus
 from .foreground_identity import Scene, accept
 from .foreground_motion import frame_distance
@@ -54,7 +55,7 @@ def bracket(scene, group):
     if bonus <= 0:
         return
     ordered = sorted(group, key=lambda r: r['cue'])
-    if any(x['seconds'] >= y['seconds'] for x, y in zip(ordered, ordered[1:])):
+    if any(not step(x, y, float('inf')) for x, y in zip(ordered, ordered[1:])):
         return
     for a, b in zip(ordered, ordered[1:]):
         if not 1 < b['cue'] - a['cue'] <= scene.settings.get('contact_max_hidden', 0) + 1:
@@ -63,7 +64,7 @@ def bracket(scene, group):
             for r in scene.by_cue.get(cue, ()):
                 if (r['proof'].get('reason') != 'unresolved_mask_singleton'
                         or not r['proof'].get('mask_pending', {}).get('upper_body_gap')
-                        or not a['seconds'] < r['seconds'] < b['seconds']
+                        or not step(a, r, 10) or not step(r, b, 10)
                         or not scene.eligible(r, allow_unbound=True) or scene.mask(r)['torso'] < 3
                         or len(independent([a, r, b], scene.settings)) != 3):
                     continue
@@ -89,7 +90,7 @@ def supported_context(a, b, extra):
     if not size or any(quality(r).get('frame_size') != size for r in a + b):
         return False
     adjacent = sorted(a + b + [query], key=lambda r: r['cue'])
-    return all(0 < right['seconds'] - left['seconds'] <= 10
+    return all(step(left, right, 10)
                for left, right in zip(adjacent, adjacent[1:]))
 
 
@@ -115,6 +116,11 @@ def returns(scene, first, second):
             if not owner or not (proof := clean_group(scene, group)):
                 continue
             extra = list(bracket(scene, group))
+            if separate(a[0], b[0]):
+                # No shared clock. A lookalike or matching background cannot
+                # establish the order. Demand the distinct interior query.
+                if len(extra) != 1 or proof['minimum'] < scene.floor + max(.12, 2 * scene.margin):
+                    continue
             if not supported_context(a, b, extra):
                 continue
             if len(extra) == 1:
@@ -174,8 +180,8 @@ def proposal(db, scene, reason, groups, proof):
         return ids, owners, updates, reason, proof
 
 
-def pair(first, second, settings, scores, guard):
-    left, right = sorted((first, second), key=lambda item: min(r['seconds'] for r in item[1]))
+def pair(first, second, settings, scores, guard, *, ordered=False):
+    left, right = (first, second) if ordered else sorted((first, second), key=lambda item: min(r['seconds'] for r in item[1]))
     a, b = left[1], right[1]
     offset = left[0]['total']
     if offset + right[0]['total'] > settings['contact_max_cues']:
@@ -215,19 +221,33 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
         from .foreground_edges import extensions
         from .foreground_static import stationary
         for reason, groups, proof in chain(stationary(db, scene, a, b, remaining),
-                                           returns(scene, a, b), partners(scene),
-                                           crossings(db, scene, a, b, expected),
                                            extensions(db, scene, a, b, config, remaining)):
-            plan = None
-            if reason == 'mask_fragment_return':
-                related = list(companions(scene, groups, proof))
-                if len(related) == 1:
-                    group, evidence = related[0]
-                    plan = proposal(db, scene, reason, groups + [group], dict(proof, companion=evidence))
-            if not plan:
-                plan = proposal(db, scene, reason, groups, proof)
-            if plan:
+            if (plan := proposal(db, scene, reason, groups, proof)):
                 yield plan
+
+        # Opposite directions compete under the same plan/owner vetoes. No
+        # evidence, timestamp or decision is carried from one to the other.
+        directions = [context]
+        if separate(a[0], b[0]):
+            other = (second, first) if a is first[1] else (first, second)
+            directions.append(pair(*other, settings, scores, guard, ordered=True))
+        for index, (scene, a, b) in enumerate(directions):
+            for reason, groups, proof in chain(returns(scene, a, b), partners(scene),
+                                               crossings(db, scene, a, b, expected)):
+                if index and reason == 'mask_partner_return':
+                    continue  # order independent
+                if len(directions) > 1:
+                    proof = dict(proof, independent_clocks=True)
+                plan = None
+                if reason == 'mask_fragment_return':
+                    related = list(companions(scene, groups, proof))
+                    if len(related) == 1:
+                        group, evidence = related[0]
+                        plan = proposal(db, scene, reason, groups + [group], dict(proof, companion=evidence))
+                if not plan:
+                    plan = proposal(db, scene, reason, groups, proof)
+                if plan:
+                    yield plan
 
 
 def recover(db, scans, config, stamp, expected, settings, scores, guard, remaining, budget, available):
@@ -249,6 +269,7 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
             return
         for r in rows:
             r['selected'] = scan['selected']
+            r['local_clock'] = scan.get('local_clock', False)
         fragments.append((scan, rows, reservations(db, scan['id'], expected)))
     plans = []
     for plan in proposals(db, scans, fragments, config, expected, settings, scores, guard, remaining):

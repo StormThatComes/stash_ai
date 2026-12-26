@@ -75,7 +75,9 @@ def support(query, root, bank, settings, scores, guard, cfg):
             or not evidence(root, paired_face=True) or len(independent([query, root], settings)) != 2):
         return
     a = bank[root['face']]
-    if a['person'] not in (None, root['person']) or not 0 < query['seconds'] - a['seconds'] <= 10:
+    reset = (query['scan'] != a['scan'] and a.get('cue') == query.get('cue') == 0
+             and a['seconds'] == query['seconds'] == 0)
+    if a['person'] not in (None, root['person']) or not (reset or 0 < query['seconds'] - a['seconds'] <= 10):
         return
     match = cfg['recognition']
     floor = max(match['match_threshold'], cfg['clustering']['cohesion_threshold'])
@@ -89,7 +91,8 @@ def support(query, root, bank, settings, scores, guard, cfg):
     if first < floor:
         return
     for b in bank.values():
-        if (b['id'] == a['id'] or not 0 < b['seconds'] - query['seconds'] <= 10
+        if (b['id'] == a['id'] or (reset and (b['scan'] != query['scan'] or not b.get('cue')))
+                or not 0 < b['seconds'] - query['seconds'] <= 10
                 or b['person'] not in (None, root['person']) or b['person'] != a['person']
                 or len({query['scan'], a['scan'], b['scan']}) > 2
                 or len({unit(a), unit(b), unit(dict(query, quality=query['face_quality']))}) < 3):

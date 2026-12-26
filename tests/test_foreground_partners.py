@@ -47,7 +47,7 @@ def test_partner_needs_two_modalities_and_separate_masks(bad):
         assert len({owner for owner, _ in pairs}) == 2
 
 
-@pytest.mark.parametrize('bad', [None, 'swap', 'rival', 'camera', 'unverified', 'same', 'delay'])
+@pytest.mark.parametrize('bad', [None, 'swap', 'rival', 'camera', 'unverified', 'same', 'delay', 'reset', 'frozen_clock'])
 def test_returning_partner_needs_distinct_independent_looks(bad):
     items = paired_turn()
     for r, d in items:
@@ -64,8 +64,11 @@ def test_returning_partner_needs_distinct_independent_looks(bad):
         change(items[0][0], frame_signature='90' * 48)
     if bad == 'delay':
         items[3][0]['seconds'] = 35
+    if bad in ('reset', 'frozen_clock'):
+        for r, _ in items:
+            r.update(local_clock=True, seconds=float(r['cue'] % 2) if bad == 'reset' else 0.)
     results = list(partners(context(items, 4 if bad == 'same' else 2)))
-    if bad:
+    if bad not in (None, 'reset'):
         assert not results
     else:
         (reason, pairs, proof), = results
