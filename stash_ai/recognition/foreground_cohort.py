@@ -18,6 +18,7 @@ def crowded(scene):
                    for group in groups.values() for r in group)):
         return
     dense = []
+    collisions = []
     for cue, group in groups.items():
         edges = 0
         rivals = set()
@@ -29,10 +30,18 @@ def crowded(scene):
         if len(rivals) != len(group):
             return  # do not discard an appearance that stands out
         n = len(group)
+        if n >= 3 and 2 * edges >= n:
+            collisions.append(cue)
         if n >= 3 and 3 * edges >= n * (n - 1):
             dense.append(cue)
     if len(dense) >= max(2, scene.settings['min_support']) and len(dense) * 2 >= len(groups):
         return sorted(dense)
+    # A missing crop can break the clique density test even when every
+    # visible person still has a simultaneous rival. Only use the fallback
+    # if this recurs in *every* frame. The complete-frame gate below still
+    # has to prove an actual layout before any new person can be accepted.
+    if len(collisions) == len(groups) and len(collisions) >= scene.settings['min_support']:
+        return sorted(collisions)
 
 
 def clear(row, scene):

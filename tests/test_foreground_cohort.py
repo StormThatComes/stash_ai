@@ -71,3 +71,22 @@ def test_no_birth_from_an_ambiguous_frame(case):
         if case == 'claim':
             d['contested_by'] = ['rival']
     assert all(not d.get('person') for d in trial(items, record=RECORD).values())
+
+
+@pytest.mark.parametrize('distinct_person', [False, True])
+def test_incomplete_frames_with_repeated_local_rivals_cannot_seed_aliases(distinct_person):
+    items = group(0, score=.1) + group(1, score=.1)
+    for r, d in items:
+        # Two confusable pairs. No one can establish an unambiguous layout
+        # while a detected fifth person has no usable observation.
+        i = int(r['id'][-1])
+        change(r, detected_people=5)
+        if not distinct_person or i >= 2:
+            r['scores'] = {f"{r['cue']}-{i ^ 1}": .8}
+        d.update(person=str(i), status='accepted', reason='body_scene_core', role='anchor')
+    decisions = trial(items, record=RECORD)
+    if distinct_person:
+        assert all(d['status'] == 'accepted' for d in decisions.values())
+    else:
+        assert all(d.get('person') is None and d['reason'] == 'indistinguishable_bodies'
+                   for d in decisions.values())
