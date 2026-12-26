@@ -153,3 +153,68 @@ def performer_coverage(records):
     return dict(scene_people=len(tracks), missed_scene_people=sum(not ids for ids in tracks.values()),
                 clean_scene_people=len(clean), recurring_people=len(repeated),
                 consistent_recurring_people=consistent)
+
+
+def performer_ledger(records, *, catalog=None):
+    """Report each reference person, including scenes without usable evidence.
+
+    Accept the same private projections as evaluate_identities, with optional
+    status and projection_conflict. A provisional UUID is never an assignment.
+    Supply a complete pre-run truth-to-ID catalog only when IDs are stable.
+    Without such a reference, novelty and return correctness are unknown.
+    """
+    from collections import Counter, defaultdict
+    if catalog is not None and (not isinstance(catalog, dict)
+            or any(not isinstance(s, str) or not s for pair in catalog.items() for s in pair)
+            or len(set(catalog.values())) != len(catalog)):
+        raise ValueError('Catalog requires a one-to-one pre-run mapping of reference labels to IDs.')
+    records = list(records)
+    evaluate_identities(records)  # Validate even IDs which will be suppressed.
+    projected, tracks, owners = [], defaultdict(lambda: defaultdict(list)), defaultdict(set)
+    for row in records:
+        status = row.get('status', 'accepted' if row['predicted'] is not None else 'unassigned')
+        if not isinstance(status, str) or not status or (status == 'accepted' and row['predicted'] is None):
+            raise ValueError('An accepted observation needs an identity and each status must be named.')
+        p = row['predicted'] if status == 'accepted' else None
+        item = dict(row, predicted=p, status=status)
+        projected.append(item)
+        tracks[item['truth']][item['scene']].append(item)
+        if p is not None:
+            owners[p].add(item['truth'])
+
+    result = {}
+    known = set((catalog or {}).values())
+    for truth, groups in sorted(tracks.items()):
+        scenes = {}
+        all_ids = set()
+        for scene, group in sorted(groups.items()):
+            ids = {r['predicted'] for r in group if r['predicted'] is not None}
+            all_ids.update(ids)
+            conflict = any(r.get('projection_conflict') for r in group)
+            mixed = any(len(owners[i]) > 1 for i in ids)
+            scenes[scene] = dict(counts=dict(Counter(r['status'] for r in group)), ids=sorted(ids),
+                                 conflict=conflict, mixed=mixed, clean=len(ids) == 1 and not (conflict or mixed))
+        parts = list(scenes.values())
+        if any(s['mixed'] or s['conflict'] for s in parts):
+            outcome = 'conflict'
+        elif not all_ids:
+            outcome = 'unassigned'
+        elif any(len(s['ids']) > 1 for s in parts):
+            outcome = 'split_in_scene'
+        elif len(all_ids) > 1:
+            outcome = 'split_across_scenes'
+        elif not all(s['clean'] for s in parts):
+            outcome = 'incomplete'
+        else:
+            outcome = 'consistent'
+        check = None
+        if catalog is not None:
+            check = 'unresolved'
+            if outcome == 'consistent':
+                person, = all_ids
+                if truth in catalog:
+                    check = 'return' if catalog[truth] == person else 'wrong_return'
+                else:
+                    check = 'existing_collision' if person in known else 'new'
+        result[truth] = dict(scenes=scenes, ids=sorted(all_ids), outcome=outcome, catalog=check)
+    return dict(coverage=performer_coverage(projected), people=result)

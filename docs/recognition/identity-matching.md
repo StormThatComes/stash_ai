@@ -1028,3 +1028,54 @@ and a second face visible on both sides of the cut. It measures the face
 against the stored mask pixels. Missing pixels, a face inside the query
 mask or conflicting identities prevent this attachment. The other face
 provides context and never supplies the target ID.
+
+## Short foreground fragments and conflicting positions
+
+The existing scene evidence mode, body-first tracking, deferred contact
+births and global matching settings control these checks. No extra review
+or tuning step is required. They operate on stored measurements, after
+detection. A local or global decision policy change invalidates the
+corresponding cached decisions.
+
+* A provisional faceless singleton has to match every core witness at
+  the stronger local match or cohesion floor. A good mean cannot compensate
+  for a contradictory view.
+* Two continuing occupied face positions veto a same-scene bonus. Rejected
+  detections provide only positional evidence. A contradictory anonymous
+  body core is withheld when both disjoint locations persist in adjacent
+  views with unique counterparts. Each counterpart needs box IoU and
+  appearance of at least 0.70 and a lead of at least 0.15 or twice the
+  configured ambiguity margin, whichever is larger. The peer never gains
+  a vote. Face assignments are independent.
+* A crowded return needs a complete reciprocal layout or at least two
+  simultaneous, distinctive correspondences. The supported subjects and
+  their verified motion are the only sources. A return cannot seed another.
+* A stationary return needs two to six full-torso views per side, one
+  accepted side, independent pixels, compatible camera context, verified
+  foreground IoU of at least 0.70 in **every** pair and appearance of at
+  least 0.70 and at least the match floor plus two margins. These are
+  conservative lower bounds for a stationary subject. Disjoint pixels,
+  missing masks and competing owners veto this path. Dynamic returns use
+  separate motion checks.
+* Equal VTT origins permit checking both possible directions. Within-scan
+  gaps, competing plans, face ownership, local support and camera checks
+  still apply. An independent appearance clique with close frame context
+  is counted once. Without close context require an extra interior query
+  and a minimum similarity at least 0.12 or two margins above the floor.
+  The bounded three-fragment turn requires four direct views, a separate
+  recurring partner, an ordered timeline, a single-cue fragment and at
+  most eight candidate fragments. These limits bound work, not the number
+  of performers in a scene.
+* The default selected scope leaves earlier unselected scans read-only.
+  A joint rebuild can use both fragments. Under the existing retained
+  scope, a newly confirmed linked face or one compatible complete layout
+  may nominate an earlier scan for one ordinary joint rebuild. The scene
+  allowlist, maximum scenes, contracts and reference budget still apply.
+  Nomination never transfers an ID. A previously published owner cannot
+  be reparented through these anonymous paths.
+
+Inspect and assignment reports share the reasons
+`occupied_face_positions`, `conflicting_body_positions` and
+`mask_stationary_return`. Withheld means that the evidence remains stored
+without an assignment. A provisional owner is not a confirmed match.
+Local auxiliary recovery supplies no global votes.
