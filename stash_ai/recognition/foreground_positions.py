@@ -27,6 +27,27 @@ def _occupant(scene, source, target, floor):
         return options[0]
 
 
+def _unreliable_jump(scene, a, b):
+    """A competing match disproves uniqueness, never establishes an owner."""
+    for r in (a, b):
+        m = scene.mask(r)
+        if (len(scene.by_cue[r['cue']]) < 3 or quality(r).get('source_gap') is not False
+                or not m['frame'] or m['pixels'] >= .10 * m['frame'][0] * m['frame'][1]):
+            return
+    left, right = sorted((_bounds(a), _bounds(b)))
+    if right[0] - left[2] < max(left[2] - left[0], right[2] - right[0]):
+        return
+    score = scene.score(a, b)
+    for x, y in ((a, b), (b, a)):
+        for peer in scene.by_cue[y['cue']]:
+            if (peer is y or not scene.mask(peer) or not _bounds(peer) or iou(_bounds(peer), _bounds(y))
+                    or len(independent([x, peer], scene.settings)) != 2):
+                continue
+            value = scene.score(x, peer)
+            if value >= max(scene.floor + .10, score + scene.margin):
+                return dict(witness_ids=[x['id'], y['id'], peer['id']], score=score, rival=value)
+
+
 def veto(scene):
     """Withdraw the unsupported core as a unit. Never retain a synthetic majority."""
     for owner, group in scene.groups.items():
@@ -49,7 +70,11 @@ def veto(scene):
             right = _occupant(scene, b, a, floor) if left else None
             if left and right:
                 proof = dict(witness_ids=[a['id'], left[0], b['id'], right[0]], minimum=min(left[1], right[1]))
-                for r in group:
-                    change(scene.decisions[r['id']], None, 'conflicting_body_positions',
-                           status='withheld', mask_positions=proof)
-                break
+                reason = 'conflicting_body_positions'
+            elif len(group) == 2 and (proof := _unreliable_jump(scene, a, b)):
+                reason = 'ambiguous_background_motion'
+            else:
+                continue
+            for r in group:
+                change(scene.decisions[r['id']], None, reason, status='withheld', mask_positions=proof)
+            break

@@ -4,6 +4,7 @@ from .decision_evidence import REASONS
 from .inspection_bank_checks import bank_checks
 
 FOREGROUND_PROOFS = {
+    'ambiguous_background_motion': 'mask_positions',
     'mask_core_query': 'mask_fragment',
     'conflicting_body_positions': 'mask_positions',
     'mask_companion_endpoints': 'mask_companion',
@@ -48,6 +49,7 @@ def foreground(proof):
 
 
 BODY_REASONS = {
+    'ambiguous_background_motion': 'A small body changes position and a separate visible person matches more closely.',
     'mask_core_query': 'One unassigned view agrees with a confirmed two-view body core and beats every visible rival.',
     'conflicting_body_positions': 'Both positions stay occupied. The proposed body track would switch people.',
     'mask_companion_endpoints': 'Repeated head views and a separate torso track rule out a swapped pairing.',
