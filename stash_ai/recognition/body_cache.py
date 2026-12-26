@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v33-group-replay'
+GLOBAL_POLICY_VERSION = 'body-global-v34-crowded-singleton'
 
 
 def key(selected,config):
