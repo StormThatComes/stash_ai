@@ -1,0 +1,53 @@
+import json
+import zlib
+
+import numpy as np
+import pytest
+
+from stash_ai.recognition.database import FaceDatabase
+from stash_ai.recognition.foreground_scenes import reconcile
+from tests.test_foreground_fragments import configured_cohort, fragment
+from tests.test_foreground_scenes import owners
+
+
+def measured(db, cfg, key, *, bad=None):
+    item, ids = fragment(db, cfg, key, 2, bad=bad)
+    for i, oid in enumerate(ids):
+        mask = np.zeros((120, 80), dtype=bool)
+        x = 40 if bad == 'disjoint' else i + 1
+        mask[:, x:x+36] = True
+        value = json.loads(db.execute('SELECT geometry FROM body_observations WHERE id=?', (oid,)).fetchone()[0])
+        bounds = [80, 80, 160, 200]
+        value.update(bounds=bounds)
+        value['pose_refinement'].update(bounds=bounds, mask_pixels=int(mask.sum()),
+                                        support_indices=[0, 1, 2, 5, 6, 11, 12])
+        db.execute('UPDATE body_observations SET geometry=? WHERE id=?', (json.dumps(value), oid))
+        payload = zlib.compress(np.packbits(mask).tobytes())
+        if bad != 'missing_mask':
+            db.execute('INSERT INTO body_quality_masks VALUES (?,?)',
+                       (oid, b'broken' if bad == 'corrupt' else payload))
+        db.execute("""UPDATE body_members SET status='accepted',
+                   proof=json_set(proof,'$.reason','mask_group_confirmed','$.status','accepted')
+                   WHERE observation=?""", (oid,))
+    return item, ids
+
+
+@pytest.mark.parametrize('bad', [None, 'frozen', 'disjoint', 'corrupt', 'missing_mask', 'camera',
+                                 'duplicate', 'occupied', 'contaminated', 'alias', 'third'])
+def test_equal_boxes_require_independent_actual_silhouettes(tmp_path, bad):
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, left = measured(db, cfg, '1', bad=bad if bad == 'duplicate' else None)
+        b, right = measured(db, cfg, '2', bad=bad)
+        selected = [b] if bad == 'frozen' else [a, b]
+        if bad == 'third':
+            selected.append(measured(db, cfg, '3')[0])
+        if bad == 'alias':
+            db.execute("UPDATE people SET performer='7' WHERE id IN ('1','2')")
+        db.commit()
+        reconcile(db, selected, cfg)
+        assert (owners(db, left) == owners(db, right)) == (bad in (None, 'frozen'))
+        if bad == 'frozen':
+            assert owners(db, left) == ['1', '1']
+        assert not db.execute('SELECT 1 FROM identity_merges').fetchone()
