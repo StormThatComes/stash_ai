@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v28-local-clocks'
+GLOBAL_POLICY_VERSION = 'body-global-v29-short-turns'
 
 
 def key(selected,config):
