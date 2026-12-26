@@ -283,8 +283,14 @@ def face(decisions, assignment, merges, target):
         links = references(proof, 'face')
         binding = payload.get('body_label_binding')
         if binding:
-            summary += ' Independent masked bodies confirmed reuse of an anonymous identity.'
-            data.update(body_binding_minimum=binding['minimum'], body_binding_margin=binding['margin'])
+            if binding.get('basis') == 'profile_face_witnesses':
+                summary += ' Both faces already supported this anonymous profile identity.'
+                data['body_binding_basis'] = binding['basis']
+                links.extend(dict(kind='face', observation=oid, label='Profile face witness')
+                             for oid in binding.get('face_witnesses', ()))
+            else:
+                summary += ' Independent masked bodies confirmed reuse of an anonymous identity.'
+                data.update(body_binding_minimum=binding['minimum'], body_binding_margin=binding['margin'])
             links.extend(references(binding, 'body'))
         variants.append(dict(reason=route, summary=summary, stage=proof.get('stage'),
                              final_reason=reason, policy=item['policy'], reference_role=payload.get('reference_role'),

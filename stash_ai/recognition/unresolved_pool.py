@@ -281,7 +281,7 @@ def resolve(database,replay,selected,config,history,bindings,early=()):
                 (group.identifier,mode,encoded(current_ids),encoded(proof)))
 
 
-def apply(database,replay,config,mapping):
+def apply(database,replay,config,mapping,*,body_labels=None):
     """Backfill still-unresolved raw witnesses atomically, preserving their origin."""
     if not replay.execute("SELECT 1 FROM sqlite_temp_master WHERE name='pool_promotions'").fetchone():
         return []
@@ -329,6 +329,8 @@ def apply(database,replay,config,mapping):
             payload.update(reason=reason,prior_reason=payload.get('reason'),provisional_pool=dict(candidate_proof),
                 identity_basis='frozen_unresolved_pool',policy=policy,reference_role='strict' if reason=='cross_scene_provisional' else 'attachment',
                 reference_selected=False)
+            if body_labels and promotion['source'] in body_labels:
+                payload['body_label_binding'] = body_labels[promotion['source']]
             payload['provisional_pool']['identity']=target
             candidate=str(uuid.uuid5(uuid.UUID(observation),policy))
             db.execute('DELETE FROM candidates WHERE id=?',(candidate,))
