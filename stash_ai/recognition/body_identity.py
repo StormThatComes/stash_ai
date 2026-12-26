@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v70-held-shot-claims'
+LOCAL_POLICY_VERSION = 'body-local-v71-mask-group'
 
 
 def defaults():
@@ -847,6 +847,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     if pairs is not None and settings.get('tracklet_matching'):
         from .paired_fragments import preserve
         preserve(pairs, decisions, independent, starts)
+    from .foreground_identity import reconcile as reconcile_masks
+    reconcile_masks(rows, decisions, settings, scores, guard, record)
     return record,rows,decisions
 
 
