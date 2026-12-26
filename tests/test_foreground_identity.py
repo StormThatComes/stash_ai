@@ -337,3 +337,35 @@ def test_occlusion_can_veto_the_wrong_highest_scoring_pair(bad):
         assert result['control']['reason'] == 'mask_separate_subject'
         assert result['control']['person'] == 'pair'
         assert result['r3']['previous_attempts'][-1]['person'] == 'pair'
+
+
+@pytest.mark.parametrize('keep', [None, 'normal', 'supported', 'face', 'accepted', 'reserved',
+                                  'group', 'protected', 'disabled'])
+def test_close_up_alone_does_not_create_an_extra_performer(keep):
+    r, d = lone(1)
+    items = [(r, d)]
+    g = json.loads(r['geometry'])
+    if keep != 'supported':
+        g['pose_refinement']['support_indices'] = [1, 5]
+    r['geometry'] = json.dumps(g)
+    if keep != 'normal':
+        change(r, contact_review=dict(signals=['incomplete_close_view']))
+    if keep == 'face':
+        r['_face_vector'] = .4
+    if keep == 'reserved':
+        r['face_person'] = 'known'
+    if keep == 'accepted':
+        d['status'] = 'accepted'
+    if keep == 'group':
+        items.append(lone(2))
+    if keep == 'protected':
+        record = dict(protected_turn_owners=['loose'])
+    else:
+        record = {}
+    trial(items, record=record, defer_contact_births=keep != 'disabled')
+    if keep:
+        assert d['person'] == 'loose'
+    else:
+        assert d['person'] is None and d['status'] == 'withheld'
+        assert d['reason'] == 'incomplete_mask_singleton'
+        assert d['previous_attempts'][-1]['person'] == 'loose'

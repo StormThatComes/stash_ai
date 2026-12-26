@@ -87,8 +87,11 @@ class Scene:
 
 def accept(decision, owner, reason, **proof):
     """Keep the original outcome and never give a recovered view a global vote."""
-    transition(decision, status='accepted', person=owner, role='auxiliary', reason=reason,
-               reference_scope='scene', **proof)
+    change(decision, owner, reason, status='accepted', reference_scope='scene', **proof)
+
+
+def change(decision, owner, reason, *, status, **proof):
+    transition(decision, status=status, person=owner, role='auxiliary', reason=reason, **proof)
     if 'track_blocker' in decision:
         decision['previous_attempts'][-1]['track_blocker'] = decision.pop('track_blocker')
     decision.pop('retry_when', None)
@@ -147,6 +150,7 @@ def reconcile(rows, decisions, settings, scores, guard, record):
     complement(scene)
     from .foreground_crossing import separate
     separate(scene, record.get("face_regions", {}))
+    suppress_partial(scene)
 
 
 def bridge(scene):
@@ -262,3 +266,36 @@ def continuity(scene):
         if len(choices) == 1:
             decision, proof = choices[0]
             accept(decision, owner, 'mask_core_continuity', mask_continuity=proof)
+
+
+def suppress_partial(scene):
+    """Do not publish an isolated close-up as a separate performer.
+
+    Apply last so stronger independent evidence or a confirmed face can
+    still disambiguate a crop. Keep the original scan for future rebuilds.
+    """
+    from .body_identity import quality
+
+    for owner, group in scene.groups.items():
+        if len(group) != 1 or owner in scene.protected:
+            continue
+        row, = group
+        d = scene.decisions[row['id']]
+        if (d.get('status') != 'provisional' or d.get('person') != owner
+                or d.get('reason') not in ('body_scene_core', 'contact_birth_pending')
+                or not scene.unclaimed(row) or row.get('_face_vector') is not None):
+            continue
+        q = quality(row)
+        review = q.get('contact_review') or {}
+        if 'incomplete_close_view' not in review.get('signals', ()):
+            continue
+        g = json.loads(row['geometry'])
+        ref = g.get('pose_refinement') or {}
+        if not ref.get('mask_valid') or ref.get('bounds') != g.get('bounds') or 'support_indices' not in ref:
+            continue
+        supported = set(ref['support_indices']) - set(review.get('peer_only_joints', ()))
+        torso = sorted(supported & {5, 6, 11, 12})
+        if len(torso) >= 3:
+            continue
+        change(d, None, 'incomplete_mask_singleton', status='withheld',
+               partial_mask=dict(torso=torso, supported_head=len(supported & set(range(5)))))
