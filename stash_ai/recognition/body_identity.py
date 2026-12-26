@@ -950,6 +950,8 @@ def rebuild(database,selected,config,result):
                 recheck_contacts(db, selected, config)
                 from .rear_recovery import recover as recover_rear
                 recover_rear(db,selected,config)
+                from .foreground_scenes import reconcile as reconcile_scenes
+                reconcile_scenes(db, selected, config)
             cache_stamp(db,selected,config)
         from .derived_cache import current
         store=current()
