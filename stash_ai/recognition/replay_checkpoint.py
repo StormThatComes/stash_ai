@@ -263,6 +263,18 @@ class _SelectionMiss(ValueError):
     """The last checkpoint belongs to a different selection of scenes."""
 
 
+class _ContextMiss(ValueError):
+    """A valid earlier generation describes different input data."""
+
+
+def _require_context(saved, current):
+    if saved != current:
+        if all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value)
+               for value in (saved, current)):
+            raise _ContextMiss
+        raise ValueError('Malformed checkpoint dependency fingerprint.')
+
+
 class Checkpoints:
     def __init__(self, database, selected, config, scope, namespace, *, phase=None, context=None):
         self.phase, self.phase_context = phase, context
@@ -372,6 +384,11 @@ class Checkpoints:
         self._restore_stage = 'ownership'
         try:
             return self._restore(replay)
+        except _ContextMiss:
+            # Even a successful run can change prior membership. Never import
+            # this generation. The earlier, independently keyed stage can resume.
+            count('checkpoint_context_misses')
+            return 0, 1
         except _SelectionMiss:
             # Each phase keeps just one current generation. Selecting another
             # batch is expected and cannot authorize importing any of its rows.
@@ -400,11 +417,18 @@ class Checkpoints:
             self._restore_stage = 'header'
             header = _header(checkpoint)
             self._restore_stage = 'dependencies'
-            cursor, clock = self._compatible(header)
+            try:
+                compatible = self._compatible(header)
+            except _ContextMiss:
+                # Check integrity even when the dependency catalogue changed.
+                compatible = None
             self._restore_stage = 'checksum'
             checksum = _checksum(checkpoint, header)
             if checksum != self.manifest['checksum'] or lease != _lease(path):
                 raise ValueError('Checkpoint integrity changed.')
+            if compatible is None:
+                raise _ContextMiss
+            cursor, clock = compatible
             # Populate only our reviewed in-memory schema. Any validation failure
             # rolls back grouping rows; freshly copied raw evidence stays intact.
             try:
@@ -455,18 +479,19 @@ class Checkpoints:
                        and isinstance(item.get('scene'), str) and item['scene'] for item in previous):
                 raise ValueError('Malformed checkpoint selection.')
             raise _SelectionMiss
-        if self.phase and header.get('phase_context') != self.phase_context:
+        if self.phase:
             self._restore_stage = 'phase'
-            raise ValueError('Late checkpoint dependencies changed.')
+            _require_context(header.get('phase_context'), self.phase_context)
         self._restore_stage = 'limits'
         limits = header.get('limits')
         if (not isinstance(limits, dict) or any(type(limits.get(k)) is not int or v < limits[k]
                 for k, v in rebuild_cache.resource_limits(self.config).items())):
             raise ValueError('Checkpoint admission limits were reduced.')
         self._restore_stage = 'inputs'
-        if header.get('inputs') != rebuild_cache.input_context(
-                self.database.connection, previous, self.scope, self.namespace,self.config):
-            raise ValueError('Checkpoint raw input catalogue changed.')
+        # With corroborated views, the catalogue includes the previous
+        # assignment evidence and can change on an otherwise identical rerun.
+        _require_context(header.get('inputs'), rebuild_cache.input_context(
+            self.database.connection, previous, self.scope, self.namespace, self.config))
         self._restore_stage = 'copresence'
         if not _single_signature_cues(self.database.connection, self.selected[len(previous):]):
             raise ValueError('Added scenes may change earlier co-presence decisions.')

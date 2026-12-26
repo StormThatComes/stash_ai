@@ -221,3 +221,60 @@ def test_face_decisions_match_cold_ready_checkpoint_and_solver(tmp_path, monkeyp
             rebuild.rebuild_selected(state, selected, resumed)
         assert state.face_rebuild_mode == 'partial'
         assert decisions(state.connection) == cold
+
+
+def test_changed_assignment_context_is_a_miss_without_reusing_stale_bindings(tmp_path, monkeypatch):
+    from stash_ai.recognition import replay_checkpoint as checkpoint
+    from stash_ai.recognition.config import digest
+    config = configured(setup(tmp_path))
+    with FaceDatabase(config.database) as state:
+        selected = selection(state, config, count=3)
+        rebuild.rebuild_selected(state, selected, config)
+        scope, ns = state.connection.execute('SELECT scope,namespace FROM scans LIMIT 1').fetchone()
+        counts = []
+        failures = []
+
+        class Report:
+            def optional(self, name, callback):
+                failures.append(name)
+
+        monkeypatch.setattr(checkpoint, 'count', counts.append)
+        monkeypatch.setattr(checkpoint, 'current_report', lambda: Report())
+        for phase in ('selected', 'ready'):
+            store = checkpoint.Checkpoints(state, selected, config, scope, ns,
+                                           phase=phase, context=digest(['new membership']))
+            assert store.manifest is not None
+            assert store.restore(None) == (0, 1)
+            assert store.restored_payload is None
+        assert counts == ['checkpoint_context_misses'] * 2
+        assert not failures
+        store.phase_context = 'malformed'
+        assert store.restore(None) == (0, 1)
+        assert failures == ['rebuild_checkpoint_reuse']
+
+
+@pytest.mark.parametrize('mode', ['snapshot', 'incremental'])
+def test_new_catalogue_invalidates_strict_checkpoint_and_damaged_state_still_warns(tmp_path, monkeypatch, mode):
+    import json
+    from stash_ai.recognition import replay_checkpoint as checkpoint
+    from stash_ai.recognition.checkpoint_delta import DeltaCheckpoints
+    from stash_ai.recognition.config import digest
+    config = configured(setup(tmp_path), rebuild_checkpoint_mode=mode)
+    cls = DeltaCheckpoints if mode == 'incremental' else checkpoint.Checkpoints
+    with FaceDatabase(config.database) as state:
+        selected = selection(state, config, count=3)
+        rebuild.rebuild_selected(state, selected, config)
+        scope, ns = state.connection.execute('SELECT scope,namespace FROM scans LIMIT 1').fetchone()
+        store = cls(state, selected, config, scope, ns)
+        assert store.manifest
+        counts = []
+        monkeypatch.setattr(checkpoint, 'count', counts.append)
+        monkeypatch.setattr(checkpoint.rebuild_cache, 'input_context', lambda *args: digest(['updated evidence']))
+        assert store.restore(None) == (0, 1)
+        assert counts == ['checkpoint_context_misses']
+        store.current.write_text(json.dumps(dict(store.manifest, checksum='0' * 64)))
+        store = cls(state, selected, config, scope, ns)
+        assert store.restore(None) == (0, 1)
+        assert 'checkpoint_rejections' in counts
+        stage = 'delta_checksum' if mode == 'incremental' else 'checksum'
+        assert 'checkpoint_rejected_' + stage in counts
