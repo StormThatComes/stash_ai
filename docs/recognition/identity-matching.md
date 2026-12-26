@@ -970,3 +970,45 @@ crops. The updated body collection contract recollects selected cues on the firs
 body path can query an independently face-rooted look as auxiliary evidence. Global joins require
 current independent face endpoints, bounded face nominations and revalidation of co-presence and
 original body witnesses. The merge proof records its source scans and a deterministic example.
+
+### Automatic recovery of masked body fragments
+
+The shipped settings enable this step in `recognition run`. The body plan uses
+`matching.body.identities` with `tracklet_matching`, `body_first_matching`
+and `defer_contact_births` enabled and `scene_bonus_mode: evidence`. The
+additional search across short scans requires `matching.body.global.enabled`
+and global `min_support` at most two. The fragment checks also require local
+`min_support` and `contact_birth_support` at most two. No manual labels or
+review decisions enter the match.
+
+* In a shot where several people look alike, a complete frame of separate
+  torsos can give each visible subject a local ID. A later sighting needs
+  unambiguous movement or a reciprocal match that beats simultaneous rivals.
+  With no suitable complete frame the run can withhold the entire group.
+* In close contact, the system tests separate mask support for the head
+  and torso. It checks alternatives including a swapped assignment. A
+  returning partner can establish who else was present. A strict face
+  assignment still needs independent face support. A questionable profile
+  may attach to a supported appearance without contributing another vote.
+* The extra search considers the last 32 scan records and explicitly selected
+  scans when the selection has at most 32 entries. It filters for current,
+  complete scans under the same policy and namespace. Each scan has at most
+  32 cues and fits `contact_max_cues`. A pair used to reconstruct a fragment
+  must fit that window together. The complete-frame pass considers up to
+  12 subjects and the fragment pass up to 64 eligible body rows per scan.
+  Ordinary global matching keeps its existing scope for larger scenes.
+* Each proposal uses the same fixed input. Competing claims, conflicting
+  faces, a reserved same-frame owner or a missing independent witness can
+  prevent recovery. When a plan exceeds the available capacity the system
+  discards that proposal batch. Only selected scans receive assignments.
+  Attachments carry `reference_scope: scene` and stay auxiliary. A later
+  automatic rebuild with both scenes selected can use evidence that was
+  unavailable when the first scene ran alone.
+
+In Inspect, compare the current reason with `previous_attempts`. For
+example, `indistinguishable_bodies` means the match could confuse two
+visible people. `mask_fragment_return` records a supported return and
+`mask_face_consensus` records agreement between strict faces despite edge
+contact. When comparing YAML settings, track assigned people and sightings
+on both sides of each cut alongside false splits and false merges. An
+unassigned sighting by itself cannot establish continuity.

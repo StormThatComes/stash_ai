@@ -75,3 +75,36 @@ def test_whole_frame_continuation(tmp_path, mode):
             assert not db.execute('SELECT 1 FROM identity_merges').fetchone()
             for r in db.execute("SELECT proof FROM body_members WHERE person IS NOT NULL"):
                 assert json.loads(r[0])['reference_scope'] == 'scene'
+
+
+@pytest.mark.parametrize('stage', [None, 'global_body_merge', 'hybrid', 'global_view_merge'])
+def test_private_replay_respects_only_requested_omission(tmp_path, stage):
+    from stash_ai.recognition.replay_intervention import trial
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, first = cohort(db, cfg, '1')
+        b, second = cohort(db, cfg, '2', offset=5, signature='21')
+        counts = {}
+        with trial(stage, counts):
+            rebuild(state, [a, b], cfg, {a['scan']: [], b['scan']: []})
+        assert counts['global_body_merge'] == 1
+        assert (owners(db, first) == owners(db, second)) == (stage != 'global_body_merge')
+
+
+@pytest.mark.parametrize('key', ['plan_bytes', 'reference_bytes', 'max_candidate_pairs'])
+def test_optional_match_abstains_as_one_group_if_capacity_is_insufficient(tmp_path, key):
+    from stash_ai.recognition.foreground_scenes import reconcile
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, first = cohort(db, cfg, '1')
+        b, second = cohort(db, cfg, '2', offset=5, signature='21')
+        from stash_ai.recognition.replay_intervention import trial
+        with trial('global_body_merge', {}):
+            rebuild(state, [a, b], cfg, {a['scan']: [], b['scan']: []})
+        previous = owners(db, first + second)
+        assert len(set(previous)) == 8
+        cfg.data['sapiensid']['execution'][key] = 1
+        reconcile(db, [a, b], cfg)
+        assert owners(db, first + second) == previous

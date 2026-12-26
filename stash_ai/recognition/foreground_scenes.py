@@ -37,6 +37,14 @@ def candidates(db, selected, window):
     return sorted(records, key=lambda r: (r['selected'], r['scene']))
 
 
+def cost(rows):
+    """Count retained bodies, paired face inputs and serialized decisions."""
+    return sum(3 * (len(r['embedding']) + len(r['face_embedding'] or b'')) + 8192
+               + sum(len((r[key] or '').encode()) for key in
+                     ('quality', 'geometry', 'linked_geometry', 'face_quality'))
+               + len(encoded(r['proof']).encode()) for r in rows)
+
+
 def snapshot(db, scan, stamp, expected, *, subjects=False, grouping=None):
     """Load retained, non-rejected evidence only. Check the entire frame on use."""
     query = """SELECT b.id,b.cue,b.scan,b.seconds,b.face,b.quality,b.geometry,b.embedding,
@@ -108,11 +116,11 @@ def complete(rows):
 
 
 def reconcile(db, selected, config):
-    from .replay_intervention import controlled
+    from .replay_intervention import omitted
     data = config.data['sapiensid']
     settings = data['identities']
     match = data['global_matching']
-    if not match['enabled'] or not active(settings) or controlled() or match['min_support'] > 2:
+    if not match['enabled'] or not active(settings) or omitted('global_body_merge') or match['min_support'] > 2:
         return
     scans = candidates(db, selected, settings['contact_max_cues'])
     if not scans:
@@ -124,7 +132,8 @@ def reconcile(db, selected, config):
         return float(scores.compare_query(a, [b])[0])
     def allows(a, b):
         return guard.allows(a, [b]) and guard.allows(b, [a])
-    limits = dict(settings, **{k: max(settings[k], match[k]) for k in ('match_threshold', 'cohesion_threshold')})
+    limits = dict(settings, **{k: max(settings[k], match[k]) for k in (
+        'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
     frames = []
     remaining = data['execution']['reference_bytes']
     for scan in reversed(scans):
@@ -132,20 +141,26 @@ def reconcile(db, selected, config):
             break
         rows = snapshot(db, scan, stamp, expected, subjects=True)
         if complete(rows):
-            remaining -= sum(3 * len(r['embedding']) + len(r['geometry']) + len(r['quality']) + 8192 for r in rows)
+            remaining -= cost(rows)
             if remaining < 0:
                 return
             frames.append((scan, rows))
     proposals = []
+    budget = data['execution']['plan_bytes']
+    available = data['execution']['max_candidate_pairs']
     for (old, first), (new, second) in combinations(reversed(frames), 2):
         if not new['selected']:
             continue
         pairs = align(second, first, limits, score, allows)
         if pairs:
+            budget -= sum(2048 + len(encoded(p).encode()) for _, _, p in pairs)
+            available -= len(pairs)
+            if budget < 0 or available < 0:
+                return  # A prefix cannot establish uniqueness.
             proposals.append((new, old, pairs))
     incidents = Counter(scan['id'] for new, old, _ in proposals for scan in (new, old))
     for new, old, pairs in proposals:
         if incidents[new['id']] == incidents[old['id']] == 1:
             attach(db, new, pairs, config, stamp)
     from .foreground_fragments import recover
-    recover(db, scans, config, stamp, expected, limits, scores, guard, remaining)
+    recover(db, scans, config, stamp, expected, limits, scores, guard, remaining, budget, available)

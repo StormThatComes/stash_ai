@@ -880,6 +880,8 @@ def rebuild(database,selected,config,result):
                 recover(database,selected,config)
                 from .merged_contacts import recheck as recheck_contacts
                 recheck_contacts(db, selected, config)
+                from .foreground_scenes import reconcile as reconcile_scenes
+                reconcile_scenes(db, selected, config)
                 cache_stamp(db,selected,config)
         database.body_rebuild_mode='warm' if enabled(config) else 'disabled'
         return results(db,selected,result) if getattr(database, 'collect_publication_results', True) else result
