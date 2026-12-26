@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v72-mask-bracket'
+LOCAL_POLICY_VERSION = 'body-local-v73-mask-continuity'
 
 
 def defaults():

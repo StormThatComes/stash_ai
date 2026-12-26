@@ -117,3 +117,38 @@ def test_unbound_face_may_query_but_never_override_measured_ownership():
         row.update(face_person=owner, _face_vector=object())
         trial([sample(0), sample(1), (row, d), sample(4)])
         assert d['person'] == ('loose' if owner else 'p')
+
+
+def separated(row, shot=1):
+    g = json.loads(row['geometry'])
+    g['pose_refinement']['separated'] = True
+    row['geometry'] = json.dumps(g)
+    change(row, view_shot=shot)
+
+
+@pytest.mark.parametrize('bad', [None, 'rival', 'weak', 'conflict', 'cut', 'mixed', 'miss', 'occupied'])
+def test_small_core_needs_a_bound_independent_and_uncontested_neighbour(bad):
+    items = [sample(0), sample(1), sample(2), sample(3, person='pending')]
+    refs = ['r0', 'r1']
+    for r, d in items[:2]:
+        d.update(status='accepted', role='anchor', reason='body_scene_core')
+    peer, previous = items[2]
+    previous.update(status='accepted', reason='body_core_attachment', witness_ids=refs)
+    current, d = items[3]
+    separated(current)
+    separated(peer, shot=2 if bad == 'cut' else 1)
+    d.update(reason='small_core_pending', candidate_owner='p', two_anchor_review={'independent': True},
+             small_core=dict(continuous=True, face_conflict=bad == 'conflict',
+                             scores=[.55, .28 if bad == 'weak' else .34]),
+             previous_attempts=[dict(reason='body_core_attachment', person='p', witness_ids=refs)])
+    if bad == 'mixed':
+        change(peer, query_only=True)
+    if bad == 'miss':
+        previous['witness_ids'] = ['r0', 'unknown']
+    if bad in ('occupied', 'rival'):
+        items.append(sample(3, person='p' if bad == 'occupied' else 'other',
+                            name='extra', score=.05 if bad == 'occupied' else .81))
+    trial(items)
+    assert d['person'] == ('p' if bad is None else 'pending')
+    if not bad:
+        assert d['role'] == 'auxiliary' and d['mask_continuity']['adjacent'] == 'r2'
