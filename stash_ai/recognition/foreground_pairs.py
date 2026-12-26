@@ -3,10 +3,11 @@ from collections import Counter, defaultdict
 import json
 
 from .body_identity import independent, quality, turn_feature
-from .foreground_identity import accept
+from .foreground_identity import accept, evidence
+from .contact_face_evidence import retained
 
 
-def leaders(scene, rows):
+def dominant(rows):
     """Consider only two dominant disjoint foregrounds. A tie is not a ranking."""
     if not 2 <= len(rows) <= 16:
         return
@@ -16,6 +17,14 @@ def leaders(scene, rows):
     a, b, *others = sorted(rows, key=area, reverse=True)
     if others and area(b) == area(others[0]):
         return
+    return a, b
+
+
+def leaders(scene, rows):
+    pair = dominant(rows)
+    if not pair:
+        return
+    a, b = pair
     for r in (a, b):
         mask = scene.mask(r)
         if not mask or not mask['frame'] or mask['head'] < 2:
@@ -116,3 +125,81 @@ def turns(scene):
         if all(used[r['id']] == 1 for r in members):
             for r in members:
                 accept(scene.decisions[r['id']], target, 'mask_pair_turn', mask_turn=proof)
+
+
+def edge_only(link):
+    """The face may be ignored only for a tiny border touch outside all landmarks."""
+    peers = link.get('peers', ())
+    contacts = [p for p in peers if p.get('reason') == 'peer_mask_contact']
+    return (link.get('reason') == 'peer_mask_contact' and len(contacts) == 1
+            and not any(p.get('competing_head') for p in peers)
+            and link.get('head_error', 1.) <= .15
+            and contacts[0].get('face_edge_only') and contacts[0].get('landmark_contact') is False
+            and contacts[0].get('pose_fraction') == 0 and contacts[0].get('face_fraction', 1.) < .01)
+
+
+def complement(scene):
+    """Use a repeated face AND body as a control for two unowned foregrounds.
+
+    A cut need not preserve motion. Require the second subject to win both
+    directions against every other observation, including the control.
+    """
+    settings = scene.settings
+    bonus = min(settings.get('scene_match_bonus') or 0., settings['match_threshold'] / 4)
+    if (bonus <= 0 or settings['contact_max_people'] < 2 or settings['contact_birth_support'] > 2
+            or settings['min_support'] > 2 or not turn_feature(settings, 'turn_recovery')):
+        return
+    pending = defaultdict(list)
+    for cue, rows in sorted(scene.by_cue.items()):
+        if not any(scene.decisions[r['id']].get('reason') == 'contact_birth_pending' for r in rows):
+            continue
+        pair = dominant(rows)
+        if not pair or any(not scene.unclaimed(r) or quality(r).get('mask_overlap_peak') != 0
+                           for r in pair):
+            continue
+        owners = [scene.decisions[r['id']].get('person') for r in pair]
+        if (not all(owners) or len(set(owners)) != 2 or set(owners) & scene.protected
+                or any(scene.decisions[r['id']].get('status') != 'provisional'
+                       or scene.decisions[r['id']].get('reason') != 'contact_birth_pending' for r in pair)):
+            continue
+        ranks = sorted((len(scene.groups[k]), k, r) for k, r in zip(owners, pair))
+        (n, key, row), (m, owner, partner) = ranks
+        if n != 1 or m != 2 or not retained(partner, quality(partner)).get('confirmed'):
+            continue
+        if partner.get('_face_vector') is None or not (
+                scene.eligible(row, allow_unbound=True) or edge_only(retained(row, quality(row)))):
+            continue
+        masks = scene.mask(row), evidence(partner, paired_face=True)
+        if any(not mask or mask['head'] < 4 or mask['torso'] < 4 or not mask['frame']
+               or mask['pixels'] < .05 * mask['frame'][0] * mask['frame'][1] for mask in masks):
+            continue
+        pending[owner].append((key, row, partner))
+
+    for owner, sightings in pending.items():
+        if len(sightings) != 2:
+            continue
+        (target, left, first), (other, right, second) = sightings
+        if (right['cue'] - left['cue'] > min(scene.window, settings['contact_max_hidden'] + 1)
+                or any((r['cue'], k) in scene.reserved for r in (left, right) for k in (target, other, owner))
+                or not any(scene.mask(r)['separated'] for r in (left, right))):
+            continue
+        pairs = [(left, right), (first, second)]
+        if any(len(independent([a, b], settings)) != 2 or not scene.guard.allows(a, [b])
+               or not scene.guard.allows(b, [a]) for a, b in pairs):
+            continue
+        face = scene.scores.face_similarity(first['_face_vector'], second['_face_vector'])
+        if face < scene.guard.floor + scene.margin:
+            continue
+        direct, control = [scene.score(a, b) for a, b in pairs]
+        if (direct + bonus < settings['cohesion_threshold'] or control < scene.floor + scene.margin
+                or (direct + control) / 2 < scene.floor + scene.margin):
+            continue
+        margins = [score - max(scene.rival(a, b), scene.rival(b, a))
+                   for (a, b), score in zip(pairs, (direct, control))]
+        if min(margins) < 2 * scene.margin:
+            continue
+        proof = dict(face=face, control=control, direct=direct, margin=min(margins),
+                     witness_ids=[left['id'], right['id'], first['id'], second['id']])
+        for pair, key in zip(pairs, (target, owner)):
+            for r in pair:
+                accept(scene.decisions[r['id']], key, 'mask_pair_confirmed', mask_pair=proof)
