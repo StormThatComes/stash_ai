@@ -77,3 +77,43 @@ def test_local_acceptance_requires_every_mask_and_no_competing_subject(bad):
         d['view_exclusion'] = {'reason': 'unstable'}
     result = trial(items)
     assert all(d['status'] == 'provisional' for d in result.values())
+
+
+def lone(cue, **kwargs):
+    r, d = sample(cue, person='loose', score=.29, **kwargs)
+    d.update(reason='body_scene_core', independent_support=1, role='anchor')
+    return r, d
+
+
+def test_isolated_view_between_independent_endpoints_can_only_attach():
+    items = [sample(0), sample(1), lone(3), sample(4)]
+    result = trial(items[::-1])
+    d = result['r3']
+    assert d['reason'] == 'mask_bracket_attachment' and d['person'] == 'p'
+    assert d['reference_scope'] == 'scene' and d['role'] == 'auxiliary'
+    assert d['mask_bracket']['witness_ids'] == ['r1', 'r4']
+    assert d['previous_attempts'][-1]['person'] == 'loose'
+
+
+@pytest.mark.parametrize('bad', ['outside', 'rival', 'weak', 'repeat', 'disabled', 'width'])
+def test_unproven_bracket_keeps_original_decision(bad):
+    row, d = lone(5 if bad == 'outside' else 3)
+    items = [sample(0), sample(1), (row, d), sample(4)]
+    if bad == 'rival':
+        items.append(sample(3, person='other', name='co-visible', score=.28))
+    if bad == 'weak':
+        row['scores'] = {'r1': .1, 'r4': .55}
+    if bad == 'repeat':
+        change(row, pixel_digest='r4')
+    if bad == 'width':
+        change(row, frame_size=[320, 240])
+    trial(items, scene_match_bonus=0 if bad == 'disabled' else .09)
+    assert d['person'] == 'loose' and d['reason'] == 'body_scene_core'
+
+
+def test_unbound_face_may_query_but_never_override_measured_ownership():
+    for owner in ('rival', None):
+        row, d = lone(3)
+        row.update(face_person=owner, _face_vector=object())
+        trial([sample(0), sample(1), (row, d), sample(4)])
+        assert d['person'] == ('loose' if owner else 'p')
