@@ -4,6 +4,8 @@ from .decision_evidence import REASONS
 from .inspection_bank_checks import bank_checks
 
 FOREGROUND_PROOFS = {
+    'mask_companion_endpoints': 'mask_companion',
+    'mask_companion_torso': 'mask_companion',
     'mask_torso_support': 'mask_torso',
     'mask_group_confirmed': 'mask_group',
     'mask_bracket_attachment': 'mask_bracket',
@@ -30,6 +32,8 @@ def foreground(proof):
 
 
 BODY_REASONS = {
+    'mask_companion_endpoints': 'Repeated head views and a separate torso track rule out a swapped pairing.',
+    'mask_companion_torso': 'Three mutually consistent torso masks separate this participant from the other person.',
     'mask_torso_support': 'A separated torso in an adjacent cue matches this mask well above all nearby alternatives.',
     'mask_group_confirmed': 'Independent masks consistently match one another and beat the other visible people.',
     'mask_bracket_attachment': 'Two independent observations on either side support the same person.',

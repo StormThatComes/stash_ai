@@ -161,8 +161,9 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     suppress_partial(scene)
     from .foreground_contact import recover
     recover(scene, roots or {})
-    from .foreground_occluded import occluded
+    from .foreground_occluded import companion, occluded
     occluded(scene, record)
+    companion(scene, record)
     from .foreground_assignment import assignment
     assignment(scene)
     torso_support(scene)

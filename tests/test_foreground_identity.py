@@ -654,3 +654,81 @@ def test_torso_query_needs_a_unique_high_match_and_three_torso_points(bad):
         assert p['person'] == d['person'] == 'loose'
         assert d['reason'] == p['reason'] == 'mask_torso_support'
         assert p['reference_scope'] == 'scene' and d['role'] == 'auxiliary'
+
+
+def sparse_pair():
+    from stash_ai.recognition.contact_face_evidence import VERSION
+    items = [sample(0), sample(2)] + [sample(i, person=None, name=f'b{i}') for i in range(3)]
+    for r, d in items:
+        change(r, mask_overlap_peak=0.)
+        r['score'] = .1
+        g = json.loads(r['geometry'])
+        ref = g['pose_refinement']
+        if d['person']:
+            ref.update(support_indices=[0, 1, 2, 5, 6, 11])
+        else:
+            d.update(status='withheld', reason='body_anchor_keypoint_rules')
+            ref.update(support_indices=[5, 6, 11, 12], mask_score=.9)
+            r['scores'] = dict(b0=.56, b1=.62, b2=.58)
+        if r['id'] == 'b2':
+            ref['foreign_prompt_hits'] = 1
+            review = json.loads(r['quality'])['quality']['contact_review']
+            review.update(signals=['joints_in_peer_mask'], peers=dict(complete=1, max_peer_core_hits=1))
+            change(r, contact_review=review, mask_overlap_peak=0.)
+        r['geometry'] = json.dumps(g)
+    a = items[0][0]
+    a.update(scores=dict(r2=.5), face='f', _face_vector=.6)
+    peer = dict(competing_head=False, landmark_contact=False, face_fraction=.15, pose_fraction=.12,
+                mask_available=True, reason='peer_mask_contact')
+    change(a, contact_face_evidence=dict(version=VERSION, face='f', reason='peer_mask_contact',
+                                          head_error=.05, head_points=[0, 1, 2], peers=[peer]))
+    return items
+
+
+@pytest.mark.parametrize('bad', [None, 'contact', 'head', 'face', 'rival', 'weak', 'repeat', 'gap', 'long',
+                                 'extra', 'missing', 'reserved', 'overlap', 'support', 'disabled', 'foreign'])
+def test_sparse_companion_requires_two_separate_uncontested_tracks(bad):
+    record = dict(scope='test', scene='1', namespace='test', input_sha='input')
+    items = sparse_pair()
+    a, _, first, mid, last = [r for r, _ in items]
+    if bad in ('contact', 'head'):
+        link = json.loads(a['quality'])['quality']['contact_face_evidence']
+        link['peers'][0]['competing_head' if bad == 'head' else 'landmark_contact'] = True
+        change(a, contact_face_evidence=link)
+    if bad == 'face':
+        first['face_person'] = 'bound'
+    if bad == 'rival':
+        a['scores']['b2'] = .45
+    if bad == 'weak':
+        first['scores']['b2'] = .4
+    if bad == 'repeat':
+        change(mid, pixel_digest='b0')
+    if bad == 'gap':
+        change(mid, source_gap=True)
+    if bad == 'long':
+        items[1][0]['seconds'] = 8.
+    if bad == 'extra':
+        items.append(sample(0, person='other', name='x'))
+    if bad == 'missing':
+        items.pop(3)
+    if bad == 'reserved':
+        record['masked_face_claims'] = [(0, 'p', 'f')]
+    if bad == 'overlap':
+        change(last, mask_overlap_peak=.1)
+    if bad == 'foreign':
+        g = json.loads(last['geometry'])
+        g['pose_refinement']['foreign_prompt_hits'] = 2
+        last['geometry'] = json.dumps(g)
+    result = trial(items[::-1], record=record, min_support=3 if bad == 'support' else 2,
+                   tracklet_matching=bad != 'disabled')
+    assert result['b2']['status'] == 'withheld' and not result['b2']['person']
+    if bad:
+        assert result['b0']['status'] == 'withheld' and result['r0']['status'] == 'provisional'
+    else:
+        identity = result['b1']['person']
+        assert result['b0']['person'] == identity and identity not in (None, 'p')
+        assert trial(sparse_pair(), record=record)['b0']['person'] == identity
+        assert result['r0']['person'] == result['r2']['person'] == 'p'
+        for key in ('r0', 'r2', 'b0', 'b1'):
+            assert result[key]['status'] == 'accepted' and result[key]['reference_scope'] == 'scene'
+            assert len(result[key]['mask_companion']['witness_ids']) == 5

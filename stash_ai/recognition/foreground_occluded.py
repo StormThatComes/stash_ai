@@ -5,7 +5,7 @@ import uuid
 
 from .body_identity import independent, quality
 from .body_origins import physical_key
-from .contact_face_evidence import retained
+from .contact_face_evidence import ownership_conflict, retained
 from .foreground_identity import accept
 from .mask_usage import uses
 
@@ -120,3 +120,111 @@ def occluded(scene, record):
             accept(scene.decisions[r['id']], owner, 'mask_repeated_pair', mask_repetition=proof)
         for r in path[:2]:
             accept(scene.decisions[r['id']], key, 'mask_occluded_torso', mask_repetition=proof)
+
+
+def companion(scene, record):
+    """Two returning head views can corroborate an independent three-torso track."""
+    cfg = scene.settings
+    if (cfg['min_support'] > 2 or cfg['contact_birth_support'] > 2 or cfg['contact_max_people'] < 2
+            or not all(k in record for k in ('scope', 'namespace', 'scene', 'input_sha'))):
+        return
+    for owner, group in scene.groups.items():
+        if len(group) != 2 or owner in scene.protected:
+            continue
+        a, b = sorted(group, key=lambda r: r['cue'])
+        if (not 2 <= b['cue'] - a['cue'] <= min(4, scene.window - 1, cfg['contact_max_hidden'] + 1)
+                or not 0 < b['seconds'] - a['seconds'] <= 5 or len(independent(group, cfg)) != 2
+                or not quality(a).get('frame_size') or quality(a)['frame_size'] != quality(b).get('frame_size')
+                or any(quality(r).get('source_gap') or scene.decisions[r['id']].get('reason') != 'contact_birth_pending'
+                       or scene.decisions[r['id']]['status'] != 'provisional'
+                       or not scene.unclaimed(r) or not scene.mask(r) or scene.mask(r)['head'] < 3
+                       or (r['cue'], owner) in scene.reserved or len(scene.by_cue[r['cue']]) != 2 for r in group)):
+            continue
+        if any(quality(r).get('mask_overlap_peak') != 0
+               or (quality(r).get('contact_review') or {}).get('unresolved_peer_overlap')
+               for end in (a, b) for r in scene.by_cue[end['cue']]):
+            continue
+        # A contact border can be ignored for a body comparison only. Face
+        # landmarks and competing heads remain absolute blockers.
+        def allowed(row):
+            proof = quality(row).get('contact_face_evidence') or {}
+            if not ownership_conflict(proof) and scene.eligible(row, allow_unbound=True):
+                return True
+            link = retained(row, quality(row))
+            peers = list(link.get('peers', ())) + list((link.get('upper_body') or {}).get('peers', ()))
+            touched = [p for p in peers if p.get('reason') == 'peer_mask_contact']
+            return (link.get('reason') == 'peer_mask_contact' and len(touched) == 1
+                    and not any(p.get('competing_head') or p.get('landmark_contact') for p in peers)
+                    and not link.get('competing_face') and touched[0].get('competing_head') is False
+                    and touched[0].get('mask_available') and set(link.get('head_points', ())) == {0, 1, 2}
+                    and link.get('head_error') is not None and link['head_error'] <= .1
+                    and touched[0].get('landmark_contact') is False
+                    and touched[0].get('face_fraction', 1.) < .2 and touched[0].get('pose_fraction', 1.) < .2)
+        if not (allowed(a) and allowed(b) and scene.guard.allows(a, [b]) and scene.guard.allows(b, [a])):
+            continue
+        left, right = [next(p for p in scene.by_cue[r['cue']] if p is not r) for r in (a, b)]
+
+        def partial(row):
+            d = scene.decisions[row['id']]
+            return (d.get('reason') == 'body_anchor_keypoint_rules' and d['status'] == 'withheld'
+                    and not d.get('person') and row.get('_face_vector') is None and scene.unclaimed(row)
+                    and not quality(row).get('source_gap')
+                    and quality(row).get('frame_size') == quality(a)['frame_size'])
+
+        def clean(row):
+            return (partial(row) and scene.mask(row) and scene.mask(row)['torso'] >= 3
+                    and not quality(row).get('mask_overlap_peak')
+                    and not (quality(row).get('contact_review') or {}).get('unresolved_peer_overlap'))
+
+        if not partial(left) or not partial(right) or not (clean(left) or clean(right)):
+            continue
+        if not all(clean(r) or limited_contact(r) for r in (left, right)):
+            continue
+        direct = scene.score(a, b)
+        if (direct < scene.floor + 2 * scene.margin
+                or direct - max(scene.rival(a, b), scene.rival(b, a)) < .15):
+            continue
+        choices = []
+        for cue in range(a['cue'] + 1, b['cue']):
+            visible = scene.by_cue.get(cue, ())
+            if len(visible) > 16:
+                continue
+            for row in visible:
+                if not a['seconds'] < row['seconds'] < b['seconds'] or not clean(row) or scene.mask(row)['torso'] != 4:
+                    continue
+                path = [left, row, right]
+                low = prove(scene, path, faces=False)
+                if low is not None and low >= scene.floor + .12:
+                    choices.append((path, low))
+        if len(choices) != 1:
+            continue
+        path, low = choices[0]
+        key = str(uuid.uuid5(uuid.NAMESPACE_URL, 'masked-track:' + physical_key(record, path[1])))
+        if key in scene.groups or key in scene.protected or any((r['cue'], key) in scene.reserved for r in path):
+            continue
+        proof = dict(minimum=low, score=direct, witness_ids=[r['id'] for r in [a, b, *path]])
+        for r in group:
+            accept(scene.decisions[r['id']], owner, 'mask_companion_endpoints', mask_companion=proof)
+        for r in path:
+            if clean(r):
+                accept(scene.decisions[r['id']], key, 'mask_companion_torso', mask_companion=proof)
+
+
+def limited_contact(row):
+    """A partial silhouette may corroborate motion but cannot become a member."""
+    q = quality(row)
+    pose = json.loads(row['geometry'])
+    ref = pose.get('pose_refinement') or {}
+    review = q.get('contact_review') or {}
+    stages = review.get('stages') or {}
+    ids = set(ref.get('support_indices', ())) - set(review.get('peer_only_joints', ()))
+    return (uses(pose, 'contact_confirmation') and not row.get('rejected') and not q.get('query_only')
+            and not q.get('collection_failures') and ref.get('mask_valid') and not ref.get('mask_conflict')
+            and pose.get('bounds') and ref.get('mask_pixels')
+            and ref.get('bounds') == pose.get('bounds') and (ref.get('mask_score') or 0.) >= .85
+            and ref.get('foreign_prompt_hits') == 1 and len(ids & {5, 6, 11, 12}) >= 3
+            and stages.get('validated') and stages.get('final_mask') and q.get('mask_overlap_peak') == 0
+            and not review.get('unresolved_peer_overlap') and not review.get('peer_head_hits')
+            and (review.get('peers') or {}).get('complete') == 1
+            and (review.get('peers') or {}).get('max_peer_core_hits', 0) <= 1
+            and set(review.get('signals', ())) == {'joints_in_peer_mask'} and review.get('risk') != 'corroborated')
