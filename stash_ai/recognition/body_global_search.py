@@ -531,7 +531,7 @@ def exact_pairs(pairs,bank,config,evidence,*,compact=False,trace_focus=None):
                 yield (a,b,'face'),first['faces'],second['faces'],'face'
     remaining = [min(100_000, evidence.limit)] if trace_focus else [0]
     def finish(a, b, source, values, indices):
-        result = _pair_result(a,b,bank,config,**values)
+        result = _pair_result(a,b,bank,config,evidence=evidence,**values)
         if trace_focus and a in trace_focus and b in trace_focus:
             from .body_domain_audit import global_minimum
             left, right = bank[a]['refs'],bank[b]['refs']
@@ -585,7 +585,29 @@ def _crowded_singleton(bank):
     return count >= 3 and 8 * w * h <= size[0] * size[1]
 
 
-def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked):
+def _crowd_rivals(evidence, first, second):
+    """Check both cues, including viable alternatives outside the anchor bank."""
+    if evidence is None or any(len(side['refs']) != 1 for side in (first, second)):
+        return None
+    peak = -1.
+    for source, target in ((first, second), (second, first)):
+        # Keep the query on the scan/contract/cue index. Peers never vote.
+        peers = evidence.db.execute("""
+            SELECT p.id, json_extract(p.quality,'$.quality.embedding_foreground') AS embedding_foreground
+            FROM body_observations b JOIN body_observations p
+              ON p.scan=b.scan AND p.contract=b.contract AND p.cue=b.cue AND p.id<>b.id
+            WHERE b.id=? AND p.rejected IS NULL AND p.embedding IS NOT NULL
+            ORDER BY p.id LIMIT 17""", (target['refs'][0]['id'],)).fetchall()
+        if not 1 <= len(peers) <= 16:
+            return None
+        for peer in peers:
+            score, _ = evidence.compare(source['refs'], [peer])
+            peak = max(peak, score)
+    return peak
+
+
+def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked,evidence=None):
+    rival = None
     first,second=bank[a],bank[b];settings=config.data['sapiensid']['global_matching']
     blockers=[]
     if mean is not None and mean<settings['match_threshold']:blockers.append('body_similarity')
@@ -600,8 +622,11 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked):
             floor = max(local['cohesion_threshold'], local['match_threshold'])
             if (minimum < local['match_threshold'] + .15 and first['support'] == second['support']
                     and _crowded_singleton(first) and _crowded_singleton(second)):
-                # Match the existing faceless foreground singleton margin.
-                floor = max(floor, local['match_threshold'] + .15)
+                margin = max(.15, 2 * local['ambiguity_margin'])
+                if minimum >= max(floor, local['match_threshold'] + .10) and not blockers:
+                    rival = _crowd_rivals(evidence, first, second)
+                if rival is None or minimum - rival < margin:
+                    floor = max(floor, local['match_threshold'] + .15)
             if mean < local['match_threshold'] or minimum < floor:
                 blockers.append('weak_singleton_pair')
         witnesses=independent(first['witnesses']+second['witnesses'],local)
@@ -621,5 +646,6 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked):
         blockers.append('historical_body_policy_requires_rebuild')
     if face_min is not None and face_min<config.data['sapiensid']['matching']['face_floor']:blockers.append('face_contradiction')
     return dict(people=[a,b],score=mean,minimum=minimum,face_minimum=face_min,
+        **({} if rival is None else dict(crowd_rival_maximum=rival)),
         support=[first['support'],second['support']],face_evidence='compared' if face_min is not None else 'unavailable',
         blockers=blockers)

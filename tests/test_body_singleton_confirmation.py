@@ -85,3 +85,33 @@ def test_two_small_crowded_singletons_need_independent_support(tmp_path, bad, si
         assert bool(db.execute('SELECT 1 FROM identity_merges').fetchone()) is accepted
         if not accepted:
             assert 'weak_singleton_pair' in report(db, config, 'scope', 'ns')['pairs'][0]['blockers']
+
+
+@pytest.mark.parametrize('cosine,rival,confirmed', [
+    (.48, 'separate', True), (.44, 'separate', False),
+    (.48, 'close', False), (.48, 'absent', False)])
+def test_crowd_pair_requires_reciprocal_separation(tmp_path, cosine, rival, confirmed):
+    config = configured(tmp_path)
+    config.data['sapiensid']['identities'].update(
+        min_support=2, attach_min_support=1, match_threshold=.36, cohesion_threshold=.31)
+    config.data['sapiensid']['global_matching'].update(
+        min_support=2, match_threshold=.14, cohesion_threshold=.03)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        a, left = scene(db, config, '1', vectors=[[1, 0], [0, 0, 1]], times=[0, 0])
+        views = [[cosine, math.sqrt(1 - cosine ** 2)]]
+        if rival != 'absent':
+            views.append([.4, 0, 0, math.sqrt(.84)] if rival == 'close' else [0, 0, 0, 1])
+        b, right = scene(db, config, '2', vectors=views, times=[0] * len(views))
+        db.execute("""UPDATE body_observations SET quality=json_set(quality,
+            '$.quality.frame_size',json_array(800,600),'$.quality.width',100,
+            '$.quality.height',400,'$.quality.detected_people',4)""")
+        db.commit()
+        for order in ([a, b], [b, a]):
+            rebuild(state, order, config, {s['scan']: [] for s in order})
+            people = dict(db.execute("SELECT observation,person FROM body_members WHERE status='accepted'"))
+            if confirmed:
+                assert set(people) == {left[0], right[0]}
+                assert people[left[0]] == people[right[0]]
+            else:
+                assert not people

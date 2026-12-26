@@ -58,7 +58,7 @@ def pairs(candidates,bank,config,evidence):
             face=contradiction(evidence,first['faces'],second['faces'],config.data['sapiensid']['matching']['face_floor'],'face')
             face_bound=face is not None
             if face is None:face=evidence.compare(first['faces'],second['faces'],'face')[1]
-        result=_pair_result(a,b,bank,config,mean=mean,minimum=minimum,face_min=face,core_blocked=blocked)
+        result=_pair_result(a,b,bank,config,mean=mean,minimum=minimum,face_min=face,core_blocked=blocked,evidence=evidence)
         if bounded:result['minimum_is_upper_bound']=True
         if face_bound:result['face_minimum_is_upper_bound']=True
         yield result

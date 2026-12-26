@@ -1108,3 +1108,13 @@ describe a small subject in a crowd, where a fragment cut can remove all
 local rival context. They do not limit the number of people. Missing
 dimensions never establish this condition. A failed comparison retains
 the `weak_singleton_pair` blocker, leaving independent face evidence intact.
+
+For a small crowded pair between 0.10 and 0.15 above the local threshold,
+check the strongest measured alternative in each direction. Both reference
+sets must be singletons. Each opposite cue must supply one to sixteen
+other unrejected body embeddings in the same scan and contract. The pair
+must lead every alternative by at least 0.15 and twice the configured
+ambiguity margin. Missing comparisons retain the stricter floor. The
+global pair report includes `crowd_rival_maximum` when measured. Peers
+are veto evidence only and cannot cast a vote or change owner here.
+Both verification paths charge the normal witness budget.
