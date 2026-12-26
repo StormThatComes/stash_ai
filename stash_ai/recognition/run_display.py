@@ -37,6 +37,9 @@ class RunDisplay:
             work += [f'{kind}={self.scans[kind]}' for kind in ('fresh', 'resumed', 'reused') if self.scans[kind]]
             work.append(f'VTT complete={c["vtt_complete"]}/{self.selected} face_cues={c["face_cues"]} '
                         f'pose_cues={c["pose_cues"]} backfilled={c["pose_backfilled"]}')
+        if c['body_cues_evaluated']:
+            work.append(f'body cues={c["body_cues_evaluated"]} empty={c["body_cues_empty"]} '
+                        f'all rejected={c["body_cues_all_rejected"]} with accepted body={c["body_cues_accepted"]}')
         if self.prefetch and self.prefetch.taken:
             work.append('prefetch ' + self.prefetch.line())
         if c['publication_selected']:

@@ -579,8 +579,10 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
                     retain(database.connection, scan)
                     counts['scenes_reused' if reused else 'scenes_scanned'] += 1
                     from .rejection_summary import summary as rejection_summary
-                    details = Counter()
-                    rejected=rejection_summary(database.connection,scan,config,body_details=details)
+                    details, cue_counts = Counter(), Counter()
+                    rejected = rejection_summary(database.connection, scan, config, body_details=details,
+                                                 body_cue_counts=cue_counts)
+                    counts.update(cue_counts)
                     display.body_rejection_details.update(details)
                     counts['observations_rejected']+=sum(rejected['face'].values())
                     counts['face_observations_rejected']+=sum(rejected['face'].values())
@@ -589,7 +591,7 @@ def _scan_scenes(database, config, scope, model_namespace, ordered, inputs, back
                     for kind,reasons in rejected.items():rejection_totals[kind].update(reasons)
                     database.progress(run,'detection',dict(scene=identifier,scan=scan,
                         rejected=rejected['face'],body_rejected=rejected['body'],body_rejection_details=dict(details),
-                        person_evidence_unavailable=rejected['person_evidence_unavailable'],reused=reused))
+                        body_cue_counts=dict(cue_counts), person_evidence_unavailable=rejected['person_evidence_unavailable'],reused=reused))
                     for kind,reasons in rejected.items():
                         if reasons:
                             report.optional('recognition_quality',report.detail,
