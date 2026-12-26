@@ -57,7 +57,7 @@ def turns(scene, sightings, bonus):
                            for r in (x, y))
                 or not all(scene.eligible(r, allow_unbound=True) for r in (a, b))
                 or any(r['proof'].get('reason') not in ('contact_birth_pending', 'unresolved_mask_singleton',
-                        'body_scene_core', 'mask_torso_support') for r in (a, b))):
+                        'body_scene_core', 'mask_torso_support', 'mask_pair_turn') for r in (a, b))):
             continue
         masks = [scene.mask(r) for r in (a, b, x, y)]
         if (any(not m or not m['frame'] or m['head'] < 2 or
@@ -84,7 +84,15 @@ def turns(scene, sightings, bonus):
             continue
         proof = dict(direct=direct, control=partner, swap=swap, local=[earlier[1], later[1]],
                      witness_ids=[r['id'] for r in actors + [x, y]])
-        yield 'mask_partner_turn', [(target(actors), actors), (target([x, y]), [x, y])], proof
+        groups = [(target(actors), actors)]
+        if (not y['selected'] and y.get('face_person') and y['face_person'] != y['person']
+                and y['status'] == 'provisional' and not x['person']):
+            # The frozen partner is a visual control only. Never transfer its
+            # disputed identity to the selected, unowned observation.
+            proof['control_only'] = True
+        else:
+            groups.append((target([x, y]), [x, y]))
+        yield 'mask_partner_turn', groups, proof
 
 
 def partners(scene):

@@ -64,6 +64,29 @@ def local_peer(scene, row):
         return choices[0]
 
 
+def recurring_face(scene, left, right, owner):
+    """Check for a third independent person across a truncated turn."""
+    if left['cue'] != 0 or not 0 < right['seconds'] - left['seconds'] <= 6:
+        return
+    from .foreground_motion import frame_distance
+    if frame_distance(left, right) > 16:
+        return
+    def faces(row):
+        for other in scene.by_cue[row['cue']]:
+            person = other.get('face_person')
+            d = scene.decisions[other['id']]
+            if (person and person != owner and person == d.get('person')
+                    and d['status'] == 'accepted' and other.get('_face_vector') is not None
+                    and retained(other, quality(other)).get('confirmed')):
+                yield other
+    for a in faces(left):
+        for b in faces(right):
+            if (a['face_person'] == b['face_person'] and len(independent([a, b], scene.settings)) == 2
+                    and scene.scores.face_similarity(a['_face_vector'], b['_face_vector']) >= scene.guard.floor + .2
+                    and scene.score(a, b) >= scene.floor + .15):
+                return [a['id'], b['id']]
+
+
 def turns(scene):
     """Resolve two strongly supported looks across a turn with a stable partner."""
     settings = scene.settings
@@ -105,19 +128,29 @@ def turns(scene):
                     or direct <= max(swap) or partner + direct - sum(swap) < 2 * scene.margin):
                 continue
             before, after = local_peer(scene, left), local_peer(scene, right)
-            if not before or not after:
+            control = []
+            if not after:
                 continue
-            members = [before[0], left, right, after[0]]
+            if not before:
+                if (settings['min_support'] > 3 or settings['contact_birth_support'] > 3
+                        or len(scene.groups[a]) != 1 or after[1] < scene.floor + .15
+                        or partner - max(scene.rival(first, second), scene.rival(second, first)) < 2 * scene.margin):
+                    continue
+                control = recurring_face(scene, left, right, owner)
+                if not control:
+                    continue
+            members = ([before[0]] if before else []) + [left, right, after[0]]
             ids = {r['id'] for r in members}
             target = a if len(scene.groups[a]) > 1 else b
-            if (len({r['cue'] for r in members}) != 4 or len(independent(members, settings)) != 4
+            if (len({r['cue'] for r in members}) != len(members) or len(independent(members, settings)) != len(members)
                     or not all(r['id'] in ids for k in (a, b) for r in scene.groups[k])
                     or any((r['cue'], k) in scene.reserved for k in (a, b) for r in members)
                     or any(not scene.guard.allows(r, [other for other in members if other is not r])
                            for r in members)):
                 continue
             proof = dict(partner=owner, partner_score=partner, direct=direct, swap=swap,
-                         local=[before[1], after[1]], witness_ids=[first['id'], second['id']])
+                         local=([before[1]] if before else []) + [after[1]],
+                         witness_ids=[first['id'], second['id'], *control])
             proposals.append((target, members, proof))
     # No order-dependent chaining through a shared sighting.
     used = Counter(r['id'] for _, members, _ in proposals for r in members)
