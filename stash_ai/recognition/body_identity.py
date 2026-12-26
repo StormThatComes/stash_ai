@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v85-companions'
+LOCAL_POLICY_VERSION = 'body-local-v86-verified-occupancy'
 
 
 def defaults():
@@ -456,7 +456,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     record['face_regions'] = {}
     record['gap_boxes'] = blockers(db,scan,expected,face_regions=record['face_regions'])
     from .foreground_identity import active as foreground_active
-    if foreground_active(settings):
+    if foreground_active(settings) and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='body_quality_masks'").fetchone():
         from .foreground_occupancy import split_masks, unsupported_heads
         room = config.data['sapiensid']['execution']['reference_bytes'] - cost
         record['unsupported_heads'] = unsupported_heads(db, rows, record['face_regions'], room)

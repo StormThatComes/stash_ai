@@ -372,7 +372,7 @@ def test_close_up_alone_does_not_create_an_extra_performer(keep):
 
 
 @pytest.mark.parametrize('bad', [None, 'outside', 'corrupt', 'owned', 'hip', 'eyes', 'missing',
-                                 'room', 'disabled', 'anchor', 'partial'])
+                                 'room', 'disabled', 'anchor', 'partial', 'stale', 'no_count', 'text', 'bounds'])
 def test_unexplained_head_uses_real_mask_intersection_without_dropping_anchors(bad):
     import sqlite3
     import zlib
@@ -387,7 +387,11 @@ def test_unexplained_head_uses_real_mask_intersection_without_dropping_anchors(b
     if bad in ('hip', 'eyes'):
         ids.append(11 if bad == 'hip' else 1)
     bounds = [80, 90, 144, 154]
-    ref = dict(bounds=bounds, mask_valid=True, support_indices=ids)
+    if bad == 'bounds':
+        bounds[0] = 80.5
+    ref = dict(bounds=bounds, mask_valid=True, support_indices=ids, mask_pixels=700 if bad == 'stale' else 2048)
+    if bad == 'no_count':
+        ref.pop('mask_pixels')
     row['geometry'] = json.dumps(dict(bounds=bounds, pose_refinement=ref,
                                       mask_usage=dict(contact_confirmation=bad != 'disabled')))
     change(row, detected_people=1)
@@ -396,6 +400,8 @@ def test_unexplained_head_uses_real_mask_intersection_without_dropping_anchors(b
         db.execute('CREATE TABLE body_quality_masks (observation TEXT,mask BLOB)')
         if bad != 'missing':
             data = zlib.compress(b'\xff' * 256 + b'\x00' * 256)
+            if bad == 'text':
+                data = 'invalid'
             db.execute('INSERT INTO body_quality_masks VALUES (?,?)', ('r0', data[:4] if bad == 'corrupt' else data))
         y = 122 if bad == 'outside' else 110 if bad == 'partial' else 90
         proof = unsupported_heads(db, [row], {0: [[80, y, 110, y+30]]}, 10 if bad == 'room' else 16384)

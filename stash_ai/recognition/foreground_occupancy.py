@@ -6,6 +6,16 @@ from .mask_usage import uses
 from .retained_body_masks import mask_pixels
 
 
+def _measured_crop(pose, ref):
+    bounds = ref.get('bounds')
+    if (not isinstance(bounds, list) or len(bounds) != 4 or bounds != pose.get('bounds')
+            or any(type(n) is not int for n in bounds)):
+        return False
+    x, y, r, b = bounds
+    count = ref.get('mask_pixels')
+    return x < r and y < b and type(count) is int and 0 < count <= (r-x) * (b-y)
+
+
 def unsupported_heads(db, rows, regions, room):
     """Check only lone, partial silhouettes with an unexplained face detection."""
     if not regions or room <= 0:
@@ -22,7 +32,7 @@ def unsupported_heads(db, rows, regions, room):
         ref = pose.get('pose_refinement') or {}
         indices = set(ref.get('support_indices', ()))
         if (not uses(pose, 'contact_confirmation') or not ref.get('mask_valid')
-                or ref.get('bounds') != pose.get('bounds') or not pose.get('bounds')
+                or not _measured_crop(pose, ref)
                 or not {5, 6} <= indices or indices & {0, 1, 2, 11, 12}):
             continue
         x, y, right, bottom = pose['bounds']
@@ -30,14 +40,11 @@ def unsupported_heads(db, rows, regions, room):
         size = width * height
         if size <= 0 or size * 2 > room:
             continue
-        packed = db.execute('SELECT mask FROM body_quality_masks WHERE observation=?',
-                            (row['id'],)).fetchone()
-        if not packed or not packed[0]:
+        decoded = _read_mask(db, (row, ref, None))
+        if decoded is None:
             continue
-        try:
-            bits = mask_pixels(packed[0], width, height)
-        except (ValueError, zlib.error):
-            continue
+        _, bits = decoded
+        del decoded
         try:
             for l, t, r, b in boxes:
                 x1, y1, x2, y2 = round(l) - x, round(t) - y, round(r) - x, round(b) - y
@@ -66,11 +73,14 @@ def withhold(scene, occupied):
 
 def _read_mask(db, item):
     row, ref, _ = item
-    packed = db.execute('SELECT mask FROM body_quality_masks WHERE observation=?',
-                        (row['id'],)).fetchone()
+    x, y, r, b = ref['bounds']
+    # Bound the compressed input before materializing a blob in Python. The
+    # stored format is a zlib stream over one bit per crop pixel.
+    size = ((r - x) * (b - y) + 7) // 8
+    packed = db.execute("SELECT mask FROM body_quality_masks WHERE observation=? "
+                        "AND typeof(mask)='blob' AND length(mask)<=?", (row['id'], size * 2 + 64)).fetchone()
     if not packed or not packed[0]:
         return
-    x, y, r, b = ref['bounds']
     try:
         bits = mask_pixels(packed[0], r - x, b - y)
     except (ValueError, zlib.error):
@@ -124,8 +134,7 @@ def split_masks(db, rows, room):
         ref = pose.get('pose_refinement') or {}
         indices = set(ref.get('support_indices', ()))
         if (not uses(pose, 'contact_confirmation') or not ref.get('mask_valid') or ref.get('mask_conflict')
-                or ref.get('bounds') != pose.get('bounds') or not pose.get('bounds')
-                or not ref.get('mask_pixels') or (ref.get('mask_score') or 0.) < .75
+                or not _measured_crop(pose, ref) or (ref.get('mask_score') or 0.) < .75
                 or ref.get('foreign_prompt_hits') or not indices & {5, 6} or not indices & {11, 12}
                 or q.get('collection_failures') or q.get('query_only') or row.get('rejected')):
             continue
