@@ -1099,3 +1099,12 @@ leads by the ambiguity margin and exceeds the match floor by at least
 In retained mode a unique accepted reference can also nominate a frozen
 provisional stationary group or a complete provisional core query. The same
 evidence must pass again inside the joint rebuild.
+
+When both sides have only one independent body witness, no face
+comparison, at least three detections each and boxes covering at most one
+eighth of their respective frames, require the existing foreground
+singleton margin of 0.15 above the local match threshold. These conditions
+describe a small subject in a crowd, where a fragment cut can remove all
+local rival context. They do not limit the number of people. Missing
+dimensions never establish this condition. A failed comparison retains
+the `weak_singleton_pair` blocker, leaving independent face evidence intact.

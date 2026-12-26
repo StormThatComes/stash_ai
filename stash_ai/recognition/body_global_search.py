@@ -569,6 +569,22 @@ def exact_pairs(pairs,bank,config,evidence,*,compact=False,trace_focus=None):
         yield finish(*current,source,summary,indices)
 
 
+def _crowded_singleton(bank):
+    """Only apply the extra margin to measured small boxes in crowded views."""
+    from .body_identity import quality
+    if bank['support'] != 1 or not bank['witnesses']:
+        return False
+    q = quality(bank['witnesses'][0])
+    size = q.get('frame_size')
+    if not isinstance(size, (list, tuple)) or len(size) != 2:
+        return False
+    w, h = q.get('width'), q.get('height')
+    count = q.get('detected_people')
+    if not all(type(v) in (int, float) and v > 0 for v in (w, h, count, *size)):
+        return False
+    return count >= 3 and 8 * w * h <= size[0] * size[1]
+
+
 def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked):
     first,second=bank[a],bank[b];settings=config.data['sapiensid']['global_matching']
     blockers=[]
@@ -580,11 +596,14 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked):
         # Never let the pooled sample count stand in for support on the
         # singleton side. Without a face, every core view must independently
         # match the one new crop. Metadata-only planning has no scores yet.
-        if (mean is not None and face_min is None and
-                min(first['support'], second['support']) == 1 and
-                (mean < local['match_threshold'] or
-                 minimum < max(local['cohesion_threshold'], local['match_threshold']))):
-            blockers.append('weak_singleton_pair')
+        if mean is not None and face_min is None and min(first['support'], second['support']) == 1:
+            floor = max(local['cohesion_threshold'], local['match_threshold'])
+            if (minimum < local['match_threshold'] + .15 and first['support'] == second['support']
+                    and _crowded_singleton(first) and _crowded_singleton(second)):
+                # Match the existing faceless foreground singleton margin.
+                floor = max(floor, local['match_threshold'] + .15)
+            if mean < local['match_threshold'] or minimum < floor:
+                blockers.append('weak_singleton_pair')
         witnesses=independent(first['witnesses']+second['witnesses'],local)
         if (len({r['scan'] for r in witnesses})<2 or
                 len(witnesses)<max(local['min_support'],settings['min_support']) or

@@ -57,3 +57,31 @@ def test_one_unconfirmed_view_needs_support_from_every_core_witness(tmp_path, co
             assert (members[ids[0]]['person'] == members[single]['person']) is success
             if not success:
                 assert 'weak_singleton_pair' in report(db, config, 'scope', 'ns')['pairs'][0]['blockers']
+
+
+@pytest.mark.parametrize('bad,similarity,accepted', [
+    (None, .45, False), (None, .68, True), ('large', .45, True),
+    ('uncrowded', .45, True), ('unknown', .45, True)])
+def test_two_small_crowded_singletons_need_independent_support(tmp_path, bad, similarity, accepted):
+    config = configured(tmp_path)
+    config.data['sapiensid']['identities'].update(
+        min_support=2, attach_min_support=1, match_threshold=.36, cohesion_threshold=.31)
+    config.data['sapiensid']['global_matching'].update(
+        min_support=2, match_threshold=.14, cohesion_threshold=.03)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        a, _ = scene(db, config, '1', vectors=[[1, 0]])
+        b, _ = scene(db, config, '2', vectors=[[similarity, math.sqrt(1 - similarity**2)]])
+        db.execute("""UPDATE body_observations SET quality=json_set(quality,
+            '$.quality.frame_size',json_array(800,600),'$.quality.width',100,
+            '$.quality.height',400,'$.quality.detected_people',6)""")
+        if bad:
+            field, value = {'large': ('width', 400), 'uncrowded': ('detected_people', 2),
+                            'unknown': ('frame_size', None)}[bad]
+            db.execute("UPDATE body_observations SET quality=json_set(quality,?,?) WHERE scan=?",
+                       ('$.quality.' + field, value, a['scan']))
+        db.commit()
+        rebuild(state, [a, b], config, {a['scan']: [], b['scan']: []})
+        assert bool(db.execute('SELECT 1 FROM identity_merges').fetchone()) is accepted
+        if not accepted:
+            assert 'weak_singleton_pair' in report(db, config, 'scope', 'ns')['pairs'][0]['blockers']
