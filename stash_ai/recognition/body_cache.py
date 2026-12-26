@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v29-short-turns'
+GLOBAL_POLICY_VERSION = 'body-global-v30-vtt-origins'
 
 
 def key(selected,config):

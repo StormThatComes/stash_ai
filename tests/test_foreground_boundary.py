@@ -22,7 +22,7 @@ def test_boundary_path_requires_both_motion_and_context(monkeypatch, bad):
         if r['cue'] >= 2:
             r['scene_offset'] = 2
         if bad == 'reset':
-            r['local_clock'] = True
+            r['clock_origin'] = 0.
             r['seconds'] = float(r['cue'] % 2)
     if bad == 'camera':
         change(items[2][0], frame_signature='f0' * 48)

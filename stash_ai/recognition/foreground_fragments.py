@@ -121,7 +121,12 @@ def returns(scene, first, second):
             if not owner or not (proof := clean_group(scene, group)):
                 continue
             extra = list(bracket(scene, group))
-            if separate(a[0], b[0]):
+            if separate(a[0], b[0]) and supported_context(a, b, []):
+                # The complete clique and camera already suffice, in either
+                # order. Do not invent a temporal bracket for an extra row.
+                proof['order_independent'] = True
+                extra = []
+            elif separate(a[0], b[0]):
                 # No shared clock. A lookalike or matching background cannot
                 # establish the order. Demand the distinct interior query.
                 if len(extra) != 1 or proof['minimum'] < scene.floor + max(.12, 2 * scene.margin):
@@ -215,7 +220,8 @@ def short_turns(db, fragments, settings, scores, guard):
     def start(part):
         return min(r['seconds'] for r in part[1])
     for triple in combinations(sorted(fragments, key=start), 3):
-        if (not any(f[0]['selected'] for f in triple) or any(f[0].get('local_clock') for f in triple)
+        if (not any(f[0]['selected'] for f in triple)
+                or any(separate(a[1][0], b[1][0]) for a, b in combinations(triple, 2))
                 or not any(f[0]['total'] == 1 for f in triple)
                 or any(not 0 < start(b) - max(r['seconds'] for r in a[1]) <= 3
                        for a, b in zip(triple, triple[1:]))):
@@ -271,7 +277,7 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
         for index, (scene, a, b) in enumerate(directions):
             for reason, groups, proof in chain(returns(scene, a, b), partners(scene),
                                                crossings(db, scene, a, b, expected)):
-                if index and reason == 'mask_partner_return':
+                if index and (reason == 'mask_partner_return' or proof.get('order_independent')):
                     continue  # order independent
                 if len(directions) > 1:
                     proof = dict(proof, independent_clocks=True)
@@ -306,7 +312,7 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
             return
         for r in rows:
             r['selected'] = scan['selected']
-            r['local_clock'] = scan.get('local_clock', False)
+            r['clock_origin'] = scan.get('clock_origin')
         fragments.append((scan, rows, reservations(db, scan['id'], expected)))
     plans = []
     for plan in proposals(db, scans, fragments, config, expected, settings, scores, guard, remaining):

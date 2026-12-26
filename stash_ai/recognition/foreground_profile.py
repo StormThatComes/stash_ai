@@ -76,7 +76,7 @@ def support(query, root, bank, settings, scores, guard, cfg):
         return
     a = bank[root['face']]
     reset = (query['scan'] != a['scan'] and a.get('cue') == query.get('cue') == 0
-             and a['seconds'] == query['seconds'] == 0)
+             and a['seconds'] == query['seconds'] >= 0)
     if a['person'] not in (None, root['person']) or not (reset or 0 < query['seconds'] - a['seconds'] <= 10):
         return
     match = cfg['recognition']
