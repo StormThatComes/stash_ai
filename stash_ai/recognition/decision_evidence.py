@@ -39,7 +39,7 @@ REASONS = {
 # Retain numeric evidence and observation pointers, excluding arbitrary future
 # payloads, URLs, image data, vectors, installation tokens and run configuration.
 DECISION_FIELDS = (
-    'hybrid_merge', 'hybrid_query', 'body_merge_origin', 'face_comparison', 'compared_references',
+    'hybrid_merge', 'hybrid_query', 'body_label_binding', 'body_merge_origin', 'face_comparison', 'compared_references',
     'final_recovery',
     'strict_appearance',
     'pose_recovery',
