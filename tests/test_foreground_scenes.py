@@ -1,0 +1,77 @@
+import json
+
+import pytest
+
+from stash_ai.recognition.body_identity import rebuild
+from stash_ai.recognition.database import FaceDatabase
+from tests.test_foreground_cohort import group
+from tests.test_foreground_identity import change
+from tests.test_recognition_body_global import configured, scene
+
+
+def configured_cohort(tmp_path):
+    cfg = configured(tmp_path)
+    cfg.data['sapiensid']['identities'].update(
+        min_support=2, match_threshold=.36, cohesion_threshold=.315, ambiguity_margin=.01,
+        defer_contact_births=True, tracklet_matching=True, body_first_matching=True, scene_bonus_mode='evidence')
+    cfg.data['sapiensid']['global_matching'].update(
+        min_support=2, match_threshold=.32, cohesion_threshold=.3)
+    return cfg
+
+
+def cohort(db, cfg, key, *, offset=0, signature='20'):
+    item, ids = scene(db, cfg, key, vectors=[[1, 0]] * 8, times=[0] * 4 + [1] * 4)
+    for oid, (r, _) in zip(ids, group(0, offset=offset) + group(1, offset=offset)):
+        change(r, pixel_digest=oid, sharpness=100., frame_signature=signature * 48)
+        db.execute('UPDATE body_observations SET geometry=?,quality=? WHERE id=?',
+                   (r['geometry'], r['quality'], oid))
+    db.commit()
+    return item, ids[:4]
+
+
+def owners(db, ids):
+    return [db.execute('SELECT person FROM body_members WHERE observation=?', (oid,)).fetchone()[0]
+            for oid in ids]
+
+
+@pytest.mark.parametrize('mode', ['batch', 'reverse', 'sequential', 'disabled', 'background', 'motion',
+                                  'third', 'obsolete', 'unrelated', 'support'])
+def test_whole_frame_continuation(tmp_path, mode):
+    cfg = configured_cohort(tmp_path)
+    if mode == 'disabled':
+        cfg.data['sapiensid']['global_matching']['enabled'] = False
+    if mode == 'support':
+        cfg.data['sapiensid']['global_matching']['min_support'] = 3
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, first = cohort(db, cfg, '1')
+        b, second = cohort(db, cfg, '2', offset=60 if mode == 'motion' else 5,
+                           signature='50' if mode == 'background' else '21')
+        batch = [a, b]
+        if mode == 'third':
+            batch.append(cohort(db, cfg, '3')[0])
+        if mode == 'reverse':
+            batch.reverse()
+        if mode in ('sequential', 'obsolete', 'unrelated'):
+            rebuild(state, [a], cfg, {a['scan']: []})
+            frozen = list(map(tuple, db.execute('SELECT * FROM body_members ORDER BY observation')))
+            if mode == 'obsolete':
+                db.execute("INSERT INTO scans SELECT 'later',scope,scene,namespace,'later',policy_sha,"
+                           "manifest,coverage,total,0,'partial' FROM scans WHERE id=?", (a['scan'],))
+            if mode == 'unrelated':
+                db.execute("UPDATE scans SET scope='foreign' WHERE id=?", (a['scan'],))
+            db.commit()
+            batch = [b]
+        for _ in range(2):
+            rebuild(state, batch, cfg, {item['scan']: [] for item in batch})
+            expected = mode in ('batch', 'reverse', 'sequential')
+            left, right = owners(db, first), owners(db, second)
+            assert all(left + right) and len(set(left)) == len(set(right)) == 4
+            assert (left == right) == expected
+            if len(batch) == 1:
+                assert frozen == list(map(tuple, db.execute(
+                    'SELECT m.* FROM body_members m JOIN body_observations b ON b.id=m.observation '
+                    'WHERE b.scan=? ORDER BY observation', (a['scan'],))))
+            assert not db.execute('SELECT 1 FROM identity_merges').fetchone()
+            for r in db.execute("SELECT proof FROM body_members WHERE person IS NOT NULL"):
+                assert json.loads(r[0])['reference_scope'] == 'scene'
