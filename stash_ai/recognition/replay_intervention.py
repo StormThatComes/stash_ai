@@ -45,6 +45,12 @@ def controlled():
     return _active.get() is not None
 
 
+def omitted(stage):
+    """Consult a prior stage decision without counting its continuation twice."""
+    value = _active.get()
+    return value is not None and stage in value[0]
+
+
 def allow(stage):
     value = _active.get()
     if value is None:

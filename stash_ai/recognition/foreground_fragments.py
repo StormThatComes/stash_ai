@@ -7,7 +7,7 @@ from .database import encoded
 from .foreground_contact import consensus
 from .foreground_identity import Scene, accept
 from .foreground_motion import frame_distance
-from .foreground_scenes import snapshot, writable
+from .foreground_scenes import cost, snapshot, writable
 from .masked_face_claims import reservations
 
 
@@ -189,30 +189,9 @@ def pair(first, second, settings, scores, guard):
     return scene, a, b
 
 
-def recover(db, scans, config, stamp, expected, settings, scores, guard, remaining):
-    if settings['min_support'] > 2 or settings['contact_birth_support'] > 2:
-        return
-    fragments = []
-    for scan in reversed(scans):
-        if not scan['selected'] and not fragments:
-            return
-        rows = snapshot(db, scan, stamp, expected, grouping=guard.grouping)
-        if (not rows or any(r['proof'].get('mask_cohort') for r in rows)
-                or not any(quality(r).get('contact_review') for r in rows)):
-            continue
-        if not any(r['status'] == 'provisional' or r['proof'].get('reason') in (
-                'incomplete_mask_singleton', 'unresolved_mask_singleton', 'mask_global_confirmation',
-                'mask_torso_support', 'unconfirmed_contact_face', 'body_anchor_keypoint_rules', 'body_scene_core') for r in rows):
-            continue
-        remaining -= sum(3 * len(r['embedding']) + len(r['geometry']) + len(r['quality']) +
-                         len(encoded(r['proof'])) + 8192 for r in rows)
-        if remaining < 0:
-            return
-        for r in rows:
-            r['selected'] = scan['selected']
-        fragments.append((scan, rows, reservations(db, scan['id'], expected)))
+def proposals(db, scans, fragments, config, expected, settings, scores, guard):
     from .foreground_profile import proposals as profile_plans
-    plans = list(profile_plans(db, scans, fragments, config, settings, scores, guard))
+    yield from profile_plans(db, scans, fragments, config, settings, scores, guard)
     for first, second in combinations(fragments, 2):
         if not first[0]['selected']:
             break
@@ -233,7 +212,38 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
             if not plan:
                 plan = proposal(db, scene, reason, groups, proof)
             if plan:
-                plans.append(plan)
+                yield plan
+
+
+def recover(db, scans, config, stamp, expected, settings, scores, guard, remaining, budget, available):
+    if settings['min_support'] > 2 or settings['contact_birth_support'] > 2:
+        return
+    fragments = []
+    for scan in reversed(scans):
+        if not scan['selected'] and not fragments:
+            return
+        rows = snapshot(db, scan, stamp, expected, grouping=guard.grouping)
+        if (not rows or any(r['proof'].get('mask_cohort') for r in rows)
+                or not any(quality(r).get('contact_review') for r in rows)):
+            continue
+        if not any(r['status'] == 'provisional' or r['proof'].get('reason') in (
+                'incomplete_mask_singleton', 'unresolved_mask_singleton', 'mask_global_confirmation',
+                'mask_torso_support', 'unconfirmed_contact_face', 'body_anchor_keypoint_rules', 'body_scene_core') for r in rows):
+            continue
+        remaining -= cost(rows)
+        if remaining < 0:
+            return
+        for r in rows:
+            r['selected'] = scan['selected']
+        fragments.append((scan, rows, reservations(db, scan['id'], expected)))
+    plans = []
+    for plan in proposals(db, scans, fragments, config, expected, settings, scores, guard):
+        ids, owners, updates, _, proof = plan
+        available -= len(owners)
+        budget -= 1024 * (1 + len(ids)) + len(updates) * (2048 + len(encoded(proof).encode()))
+        if budget < 0 or available < 0:
+            return  # Never resolve ambiguity using just a prefix of proposals.
+        plans.append(plan)
     used = Counter(oid for ids, _, _, _, _ in plans for oid in ids)
     claimed = Counter(owner for _, owners, _, _, _ in plans for owner in owners)
     changed = set()

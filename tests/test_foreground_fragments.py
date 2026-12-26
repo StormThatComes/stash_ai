@@ -35,11 +35,13 @@ def fragment(db, cfg, key, count, *, bad=None):
 
 
 @pytest.mark.parametrize('bad', [None, 'stale', 'occupied', 'contaminated', 'duplicate', 'competing',
-                                 'too_few', 'disabled', 'budget', 'both', 'camera', 'size', 'missing'])
+                                 'too_few', 'disabled', 'budget', 'plan', 'both', 'camera', 'size', 'missing'])
 def test_attachment_needs_unique_independent_views_without_aliasing(tmp_path, bad):
     cfg = configured_cohort(tmp_path)
     if bad == 'budget':
         cfg.data['sapiensid']['execution']['reference_bytes'] = 1
+    if bad == 'plan':
+        cfg.data['sapiensid']['execution']['plan_bytes'] = 1
     if bad == 'disabled':
         cfg.data['sapiensid']['global_matching']['enabled'] = False
     with FaceDatabase(cfg.database) as state:
