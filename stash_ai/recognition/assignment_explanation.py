@@ -3,7 +3,48 @@ from .body_attempts import terminal as terminal_body_proof
 from .decision_evidence import REASONS
 from .inspection_bank_checks import bank_checks
 
+FOREGROUND_PROOFS = {
+    'mask_group_confirmed': 'mask_group',
+    'mask_bracket_attachment': 'mask_bracket',
+    'mask_core_continuity': 'mask_continuity',
+    'mask_pair_turn': 'mask_turn',
+    'mask_pair_confirmed': 'mask_pair',
+    'mask_separate_subject': 'mask_path',
+    'mask_occlusion_path': 'mask_path',
+    'incomplete_mask_singleton': 'partial_mask',
+    'mask_face_consensus': 'mask_faces',
+    'mask_multiple_foregrounds': 'mask_split',
+    'mask_repeated_pair': 'mask_repetition',
+    'mask_occluded_torso': 'mask_repetition',
+    'mask_pair_assignment': 'mask_assignment',
+    'mask_supported_companion': 'mask_assignment',
+    'mask_global_confirmation': None,
+    'mask_unexplained_head': None,
+}
+
+
+def foreground(proof):
+    key = FOREGROUND_PROOFS.get(proof.get('reason'))
+    return proof[key] if key and isinstance(proof.get(key), dict) else {}
+
+
 BODY_REASONS = {
+    'mask_group_confirmed': 'Independent masks consistently match one another and beat the other visible people.',
+    'mask_bracket_attachment': 'Two independent observations on either side support the same person.',
+    'mask_core_continuity': 'A separate neighbouring mask and both original anchors agree.',
+    'mask_pair_turn': 'A recurring partner and independent observations on both sides confirm the turn.',
+    'mask_pair_confirmed': 'The recurring partner matches by face and body. Both assignments beat a swap.',
+    'mask_separate_subject': 'A second head remains visible beside the moving body during the occlusion.',
+    'mask_occlusion_path': 'Continuous torso motion and independent body matches contradict a proposed swap.',
+    'incomplete_mask_singleton': 'This isolated close-up lacks a usable face and enough torso points for a new identity.',
+    'mask_unexplained_head': 'The partial silhouette covers a face that the measured pose cannot explain.',
+    'mask_face_consensus': 'Repeated face matches and all facial landmarks confirm ownership despite mask contact.',
+    'mask_multiple_foregrounds': 'Two separate silhouettes in a nearby frame cover most of this mask.',
+    'mask_repeated_pair': 'Repeated face and body matches distinguish this person from an occluded companion.',
+    'mask_occluded_torso': 'Independent torso matches separate this person from a recurring face track.',
+    'mask_pair_assignment': 'Both simultaneous assignments agree with an independent four-view companion track.',
+    'mask_supported_companion': 'All four views are mutually consistent and beat the simultaneous alternatives.',
+    'mask_global_confirmation': 'Independent observations from another scene confirmed this provisional body group.',
     'contact_birth_pending': 'Waiting for independent evidence outside contact before establishing this body group.',
     'body_owner_unconfirmed': 'This uncertain crop or weak unopposed match lacks two independent measured endpoints.',
     'unconfirmed_contact_face': 'The overlapping body/face link lacks independent ownership confirmation or has conflicting evidence.',
@@ -78,6 +119,11 @@ def references(proof, kind, linked_face=None):
         for address in item.get('support_ids', ()):
             add(address, 'View support')
     if kind == 'body':
+        local = foreground(proof)
+        for oid in local.get('witness_ids', ()):
+            add(oid, 'Mask comparison')
+        add(local.get('adjacent'), 'Neighbouring mask')
+        add(local.get('competitor'), 'Separate participant')
         for field, label in (('view_roots', 'View root'), ('view_witnesses', 'View witness')):
             for address in proof.get(field) or ():
                 add(address, label)
@@ -201,6 +247,12 @@ def terminal_body_evidence(proof, linked_face=None):
         metrics.pop('edge_margin', None)
     if proof.get('reason') == 'contact_birth_pending':
         metrics.update(clean_counts(proof.get('contact_birth')))
+    for key, value in foreground(proof).items():
+        if type(value) in (float, int, bool):
+            metrics['mask_' + key] = value
+        elif isinstance(value, (tuple, list)) and all(type(v) in (int, float) for v in value):
+            for i, measurement in enumerate(value, 1):
+                metrics[f'mask_{key}_{i}'] = measurement
     return metrics, references(proof, 'body', linked_face)
 
 
@@ -220,7 +272,8 @@ def body(proof, *, linked_face, role, status, policy, current, merges, target):
     proof = terminal_body_proof(proof)
     reason = proof.get('reason')
     metrics, refs = terminal_body_evidence(proof, linked_face)
-    metrics = {k: metrics[k] for k in BODY_MEASUREMENTS if k in metrics}
+    metrics = {k: v for k, v in metrics.items() if k in BODY_MEASUREMENTS
+               or reason in FOREGROUND_PROOFS and (k.startswith('mask_') or k == 'unexplained_face_fraction')}
     summary = BODY_REASONS.get(proof.get('route'), BODY_REASONS.get(reason))
     reference_role = None
     if 'scene_anchor_check' in proof:
@@ -233,6 +286,10 @@ def body(proof, *, linked_face, role, status, policy, current, merges, target):
             reference_role = 'auxiliary'
             blocker = proof['scene_anchor_check'].replace('_', ' ')
             summary = f'The body followed its same-scene face assignment. Local body anchor check: {blocker}.'
+    if reason in FOREGROUND_PROOFS:
+        summary = BODY_REASONS[reason]
+        if proof.get('reference_scope') == 'scene':
+            reference_role = 'scene-local auxiliary'
     sources = [link['source'] for key in ('global_merge','hybrid_merge')
                if isinstance(link := proof.get(key), dict) and link.get('source')]
     paths = [(src, merge_path(src, merges, target)) for src in sources]
