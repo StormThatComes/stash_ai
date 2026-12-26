@@ -312,6 +312,11 @@ def _execute(args, config, *, services, display):
                         if rebuilt is not None:
                             _publish_rebuilt_scenes(database, client, report, config, scope, model_namespace,
                                                     selected, rebuilt, ready, counts, key, run, ui)
+                    if selected and (not services.publish_results or rebuilt is not None):
+                        from .run_diagnostics import body_assignment_counts
+                        def profile_body_assignments():
+                            counts.update(body_assignment_counts(database.connection, config, selected))
+                        report.optional('recognition_body_assignment_counts', profile_body_assignments)
                 with ui.phase('Recognition performer selection', errors=lambda: counts['metadata_failed']):
                     def blocked_metadata(person, error):
                         counts['metadata_failed'] += 1

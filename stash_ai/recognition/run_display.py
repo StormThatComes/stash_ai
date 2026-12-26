@@ -40,6 +40,10 @@ class RunDisplay:
         if c['body_cues_evaluated']:
             work.append(f'body cues={c["body_cues_evaluated"]} empty={c["body_cues_empty"]} '
                         f'all rejected={c["body_cues_all_rejected"]} with accepted body={c["body_cues_accepted"]}')
+        if 'body_members_accepted' in c:
+            work.append(f'body assignments accepted={c["body_members_accepted"]} '
+                        f'provisional={c["body_members_provisional"]} withheld={c["body_members_withheld"]} '
+                        f'unassigned={c["body_members_unassigned"]}')
         if self.prefetch and self.prefetch.taken:
             work.append('prefetch ' + self.prefetch.line())
         if c['publication_selected']:
