@@ -157,10 +157,11 @@ def proposal(db, scene, reason, groups, proof):
                 # An anonymous local plan is still inside the transaction. It
                 # may follow a frozen ID only as a complete, unowned group.
                 local = (r['status'] == 'accepted' and r['proof'].get('reason') in (
-                    'body_scene_core', 'body_core_attachment', 'mask_torso_support')
+                    'body_scene_core', 'body_core_attachment', 'mask_torso_support', 'mask_group_confirmed')
                     and not r.get('face_person') and r.get('_face_vector') is None
                     and not r['proof'].get('global_merge')
-                    and any(x['person'] == owner and not x['selected'] for x in rows))
+                    and (reason == 'mask_stationary_return' or
+                         any(x['person'] == owner and not x['selected'] for x in rows)))
                 if (not r['selected'] or not (r['status'] == 'provisional' or local)
                         or any(x['id'] not in ids for x in scene.groups[previous])
                         or not writable(db, previous, r['scan'])):
@@ -212,7 +213,9 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
         from .foreground_partners import partners
         from .foreground_boundary import crossings
         from .foreground_edges import extensions
-        for reason, groups, proof in chain(returns(scene, a, b), partners(scene),
+        from .foreground_static import stationary
+        for reason, groups, proof in chain(stationary(db, scene, a, b, remaining),
+                                           returns(scene, a, b), partners(scene),
                                            crossings(db, scene, a, b, expected),
                                            extensions(db, scene, a, b, config, remaining)):
             plan = None
@@ -239,7 +242,7 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
             continue
         if not any(r['status'] == 'provisional' or r['proof'].get('mask_cohort') or r['proof'].get('reason') in (
                 'incomplete_mask_singleton', 'unresolved_mask_singleton', 'mask_global_confirmation',
-                'mask_torso_support', 'unconfirmed_contact_face', 'body_anchor_keypoint_rules', 'body_scene_core') for r in rows):
+                'mask_torso_support', 'mask_group_confirmed', 'unconfirmed_contact_face', 'body_anchor_keypoint_rules', 'body_scene_core') for r in rows):
             continue
         remaining -= cost(rows)
         if remaining < 0:
