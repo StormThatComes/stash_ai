@@ -143,7 +143,7 @@ def active(settings):
             and settings.get('body_first_matching') and settings.get('scene_bonus_mode') == 'evidence')
 
 
-def reconcile(rows, decisions, settings, scores, guard, record):
+def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     if not active(settings):
         return
     from .foreground_occupancy import withhold
@@ -158,6 +158,8 @@ def reconcile(rows, decisions, settings, scores, guard, record):
     from .foreground_crossing import separate
     separate(scene, record.get("face_regions", {}))
     suppress_partial(scene)
+    from .foreground_contact import recover
+    recover(scene, roots or {})
 
 
 def bridge(scene):
