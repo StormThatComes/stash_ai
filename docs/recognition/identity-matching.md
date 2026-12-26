@@ -1079,3 +1079,13 @@ Inspect and assignment reports share the reasons
 `mask_stationary_return`. Withheld means that the evidence remains stored
 without an assignment. A provisional owner is not a confirmed match.
 Local auxiliary recovery supplies no global votes.
+
+A provisional singleton that fails the global floor can still be checked
+as a scene-only auxiliary against two accepted views. This requires three
+independent foreground masks with at least four head and three torso points,
+no clipping or mask overlap, at least ten percent of frame area each, and
+two successive intervals of at most ten seconds on one timeline. Every
+comparison must clear cohesion and beat the visible alternatives by twice
+the ambiguity margin. Two comparisons and the mean must clear the match
+floor by a margin and the strongest edge by at least 0.10. This path never
+creates a global alias. Inspect shows the proof as `mask_core_query`.
