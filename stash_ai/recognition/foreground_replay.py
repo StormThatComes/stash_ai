@@ -203,6 +203,24 @@ def masked_groups(db, scans, rows, config, limits, room):
             yield scan['id']
 
 
+def pending_companions(rows):
+    """The two accepted witnesses may have an unresolved neighbour in each scan."""
+    frozen = {r['id']: r for r in rows if not r['selected'] and r['status'] == 'accepted'}
+    pending = {r['scan'] for r in rows if r['person'] and r['status'] == 'provisional'
+               and r['proof'].get('reason') == 'body_scene_core'}
+    for query in rows:
+        if (not query['selected'] or query['scan'] not in pending or not query['person']
+                or query['proof'].get('reason') != 'mask_core_query'):
+            continue
+        ids = set(witnesses(query))
+        if len(ids) != 3 or query['id'] not in ids:
+            continue
+        peers = [frozen[i] for i in ids if i in frozen]
+        if (len(peers) == 2 and peers[0]['scan'] in pending
+                and all(r['scan'] == peers[0]['scan'] and r['person'] == query['person'] for r in peers)):
+            yield peers[0]['scan']
+
+
 def expand(db, selected, config):
     """Read candidate scan IDs only. Apply no labels and make no database writes."""
     from .replay_intervention import omitted
@@ -237,6 +255,7 @@ def expand(db, selected, config):
     nominated = {dormant[oid] for r in rows if r['selected'] for oid in witnesses(r) if oid in dormant}
     limits = dict(local, **{k: max(local[k], match[k]) for k in (
         'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
+    nominated.update(pending_companions(rows))
     nominated.update(masked_groups(db, scans, rows, config, limits, remaining))
     nominated.update(layouts(db, scans, rows, config, limits))
     nominated.update(rebindings(db, scans, rows, config, limits))
