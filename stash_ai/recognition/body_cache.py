@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v30-vtt-origins'
+GLOBAL_POLICY_VERSION = 'body-global-v31-layout-replay'
 
 
 def key(selected,config):

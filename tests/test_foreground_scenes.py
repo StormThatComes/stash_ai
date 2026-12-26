@@ -130,3 +130,33 @@ def test_unconfirmed_single_frame_needs_a_complete_reciprocal_layout(tmp_path, b
         rebuild(state, selected, cfg, {s['scan']: [] for s in selected})
         assert (owners(db, first) == owners(db, second)) == (bad is None)
         assert not db.execute("SELECT 1 FROM identity_merges").fetchone()
+
+
+@pytest.mark.parametrize('bad', [None, 'selected', 'limit', 'camera', 'missing', 'unrelated'])
+def test_layout_can_nominate_an_earlier_query_but_never_write_it(tmp_path, bad):
+    from stash_ai.recognition.foreground_replay import expand
+    cfg = configured_cohort(tmp_path)
+    cfg.data['sapiensid']['consolidation'].update(scope='selected' if bad == 'selected' else 'retained')
+    if bad == 'limit':
+        cfg.data['sapiensid']['consolidation']['max_scenes'] = 1
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        b, second = scene(db, cfg, '2', vectors=[[1, 0]] * 4, times=[0]*4)
+        for oid, (r, _) in zip(second, group(0, offset=4)):
+            change(r, pixel_digest=oid, sharpness=100.,
+                   frame_signature=('60' if bad == 'camera' else '20') * 48,
+                   detected_people=6 if bad == 'unrelated' else 4)
+            db.execute('UPDATE body_observations SET geometry=?,quality=? WHERE id=?',
+                       (r['geometry'], r['quality'], oid))
+        db.commit()
+        rebuild(state, [b], cfg, {b['scan']: []})
+        a, first = cohort(db, cfg, '1')
+        rebuild(state, [a], cfg, {a['scan']: []})
+        if bad == 'missing':
+            db.execute('DELETE FROM body_cues WHERE scan=?', (b['scan'],))
+        before = db.total_changes
+        assert expand(db, [a], cfg) == ([a] if bad else [a, b])
+        assert db.total_changes == before
+        if not bad:
+            rebuild(state, [a, b], cfg, {s['scan']: [] for s in (a, b)})
+            assert all(owners(db, first)) and owners(db, first) == owners(db, second)
