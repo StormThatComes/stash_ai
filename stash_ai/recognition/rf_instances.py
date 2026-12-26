@@ -173,12 +173,27 @@ def owned_mask(target, others, settings):
 
 def condition(rgb, target, others, settings):
     """Never use a rival rectangle to erase a person. Keep uncertain contact at background gain."""
+    import cv2
+
+    # A byte lookup table gives the same float32 ties-to-even rounding as
+    # scaling every channel, without two full RGB float32 intermediates.
+    values = np.arange(256, dtype=np.float32)
+
+    def attenuate(gain):
+        table = np.rint(values * np.float32(gain)).astype(np.uint8)
+        return cv2.LUT(rgb, table)
+
+    others = tuple(others)
     own = owned_mask(target, others, settings)
-    gain = np.full(own.shape, settings['rf_background'], np.float32)
-    for peer in others:
-        gain[peer.mask & ~target.mask] = settings['rf_rival']
-    gain[own] = 1.0
-    return np.rint(rgb * gain[..., None]).astype(np.uint8)
+    result = attenuate(settings['rf_background'])
+    if others:
+        rivals = np.zeros(own.shape, dtype=bool)
+        for peer in others:
+            rivals |= peer.mask
+        rivals[target.mask] = False
+        cv2.copyTo(attenuate(settings['rf_rival']), rivals.view(np.uint8), result)
+    cv2.copyTo(rgb, own.view(np.uint8), result)
+    return result
 
 
 def roi_for(bounds, size, fraction):

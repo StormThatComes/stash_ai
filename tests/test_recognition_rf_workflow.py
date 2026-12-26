@@ -374,3 +374,23 @@ def test_profile_file_and_tuner_validation():
     settings = updated.data['sapiensid']['pose']['refinement']
     assert settings['rf_mask_first'] and settings['rf_min_joints'] == 9
     assert settings['rf_rotation'] == 'all'
+
+
+@pytest.mark.parametrize('background,rival', [(0.75, 0.15), (0.5, 0.05), (1., 0.), (0.123456, 0.98765)])
+@pytest.mark.parametrize('soft', [True, False])
+def test_condition_preserves_float32_rounding_and_overlap_precedence(background, rival, soft):
+    # Every byte value in every region, including a non-contiguous source.
+    rgb = np.broadcast_to(np.arange(256, dtype=np.uint8)[None, :, None], (5, 256, 3))[:, ::-1]
+    def proposal(i, pattern, value):
+        plane = np.tile(np.array(pattern, dtype=bool)[:, None], (1, 256))
+        plane.flags.writeable = False
+        return rf.Proposal(i, plane, .9, np.full(plane.shape, value, np.uint8))
+    target = proposal(1, [0, 1, 0, 1, 1], 230)
+    peers = [proposal(2, [0, 0, 1, 1, 0], 225), proposal(3, [0, 0, 1, 0, 1], 80)]
+    options = dict(defaults(), rf_background=background, rf_rival=rival, rf_soft_masks=soft)
+    gains = np.array([background, 1., rival, background if soft else 1., 1.], dtype=np.float32)
+    expected = np.rint(rgb * gains[:, None, None]).astype(np.uint8)
+    np.testing.assert_array_equal(rf.condition(rgb, target, peers, options), expected)
+    gains[2:4] = [background, 1.]
+    expected = np.rint(rgb * gains[:, None, None]).astype(np.uint8)
+    np.testing.assert_array_equal(rf.condition(rgb, target, [], options), expected)
