@@ -163,6 +163,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     recover(scene, roots or {})
     from .foreground_occluded import occluded
     occluded(scene, record)
+    from .foreground_returns import nominate
+    nominate(scene)
 
 
 def bridge(scene):

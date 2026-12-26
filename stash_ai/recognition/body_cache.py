@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v13-singleton-floor'
+GLOBAL_POLICY_VERSION = 'body-global-v14-foreground-queries'
 
 
 def key(selected,config):

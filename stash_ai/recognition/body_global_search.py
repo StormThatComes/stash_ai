@@ -591,6 +591,11 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked):
                 min(first['support'],second['support'])<local['attach_min_support']):
             blockers.append('independent_support')
     elif min(first['support'],second['support'])<settings['min_support']:blockers.append('independent_support')
+    if first.get('foreground_query') or second.get('foreground_query'):
+        from .foreground_returns import blocker
+        veto = blocker(first, second, config, mean, minimum, face_min)
+        if veto:
+            blockers.append(veto)
     if not first['cues'].isdisjoint(second['cues']):blockers.append('person_copresence')
     if first['missing_original'] or second['missing_original']:blockers.append('missing_original_body_witness')
     if first.get('stale_policy') or second.get('stale_policy'):

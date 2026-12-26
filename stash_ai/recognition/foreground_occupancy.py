@@ -57,8 +57,9 @@ def withhold(scene, occupied):
     from .foreground_identity import change
     for oid, fraction in occupied.items():
         d = scene.decisions.get(oid, {})
-        if (d.get('reason') == 'body_core_attachment' and d.get('role') == 'auxiliary'
-                and d.get('status') == 'accepted' and d.get('person') not in scene.protected):
+        if (d.get('role') == 'auxiliary' and d.get('person') not in scene.protected
+                and (d.get('reason'), d.get('status')) in (('body_core_attachment', 'accepted'),
+                                                           ('anonymous_body_track', 'provisional'))):
             change(d, None, 'mask_unexplained_head', status='withheld',
                    unexplained_face_fraction=fraction)
 
