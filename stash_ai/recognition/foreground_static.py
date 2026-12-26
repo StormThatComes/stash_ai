@@ -67,7 +67,8 @@ def stationary(db, scene, first, second, room):
                 continue
             # Keep the frozen side. Otherwise prefer the stronger anchor bank.
             def order(rows):
-                return (rows[0]['selected'], not any(r['proof'].get('global_merge') for r in rows),
+                return (rows[0]['selected'], not all(r['status'] == 'accepted' for r in rows),
+                        not any(r['proof'].get('global_merge') for r in rows),
                         -sum(r['role'] == 'anchor' for r in rows),
                         -len(rows), sorted(quality(r)['pixel_digest'] for r in rows))
             root = min((a, b), key=order)

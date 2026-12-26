@@ -159,6 +159,50 @@ def layouts(db, scans, rows, config, limits):
             yield scan['id']
 
 
+def masked_groups(db, scans, rows, config, limits, room):
+    """Check incoming anchors against frozen provisional queries on copies."""
+    from collections import defaultdict
+    from itertools import chain
+    from .foreground_fragments import pair, proposal
+    from .foreground_static import stationary
+    from .foreground_triad import triads
+    from .masked_face_claims import reservations
+    queries = {r['scan'] for r in rows if not r['selected'] and r['status'] == 'provisional'
+               and r['proof'].get('reason') in ('body_scene_core', 'contact_birth_pending')}
+    if not queries:
+        return
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r['scan']].append(r)
+    scores = Scores(config)
+    guard = FaceGuard(db, config, scores=scores)
+    expected = contract(config)
+
+    def fragment(s):
+        return (s, [dict(r, selected=True, clock_origin=s.get('clock_origin')) for r in groups[s['id']]],
+                reservations(db, s['id'], expected))
+
+    sources = [fragment(s) for s in scans if s['selected'] and
+               any(r['status'] == 'accepted' and r['person'] and not r['face_person'] for r in groups[s['id']])]
+    for scan in scans:
+        if scan['id'] not in queries:
+            continue
+        query = fragment(scan)
+        matches = set()
+        for source in sources:
+            ctx = pair(source, query, limits, scores, guard)
+            if not ctx:
+                continue
+            scene, left, right = ctx
+            for reason, assignments, proof in chain(triads(scene), stationary(db, scene, left, right, room)):
+                plan = proposal(db, scene, reason, assignments, proof)
+                if plan and all(r['scan'] == scan['id'] and r['status'] == 'provisional'
+                                for _, r in plan[2]):
+                    matches.add(source[0]['id'])
+        if len(matches) == 1:
+            yield scan['id']
+
+
 def expand(db, selected, config):
     """Read candidate scan IDs only. Apply no labels and make no database writes."""
     from .replay_intervention import omitted
@@ -193,6 +237,7 @@ def expand(db, selected, config):
     nominated = {dormant[oid] for r in rows if r['selected'] for oid in witnesses(r) if oid in dormant}
     limits = dict(local, **{k: max(local[k], match[k]) for k in (
         'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
+    nominated.update(masked_groups(db, scans, rows, config, limits, remaining))
     nominated.update(layouts(db, scans, rows, config, limits))
     nominated.update(rebindings(db, scans, rows, config, limits))
     nominated.update(profiles(db, scans, rows, config, limits))
