@@ -87,3 +87,18 @@ def test_contact_collection_version_keeps_prior_vetoes_and_unaffected_keys():
     keys=bodies.compatible_contracts(cfg)
     assert live==keys[0] and prior!=live and prior in keys[1:]
     assert bodies.contract(cfg)==live
+
+
+def test_mixed_peer_head_hits_round_trip_in_body_quality():
+    from stash_ai.recognition.database import encoded
+
+    person = dict(bounds=[10, 10, 20, 20], keypoints=[])
+    # Both points are valid for the peer. The second lies exactly on the
+    # excluded right/bottom boundary of the reviewed person's local mask.
+    masks = {id(person): (np.ones((10, 10), dtype=bool), 100)}
+    for outside in ([20, 13], [14, 20], [9, 14], [13, 9]):
+        peer = dict(bounds=[0, 0, 32, 32], keypoints=[[11, 12], outside])
+        review = audit.describe(person, [person, peer], masks, {}, {}, False)
+        payload = encoded(dict(quality=dict(contact_review=review)))
+        assert json.loads(payload)['quality']['contact_review']['peer_head_hits'] == 1
+        assert type(review['peer_head_hits']) is int
