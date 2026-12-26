@@ -40,6 +40,7 @@ def _fingerprint(db, scope, namespace):
         'observations': ('scan IN ('+scan+')', scoped),
         'person_evidence': ('observation IN ('+observations+')', scoped),
         'body_observations': ('scan IN ('+scan+')', scoped),
+        'body_quality_masks': (f'observation IN ({bodies})', scoped),
         'body_cues': ('scan IN ('+scan+')', scoped),
         'people': ('id IN ('+people+')', scoped),
         'members': (f'observation IN ({observations}) AND person IN ({people})', scoped*2),
@@ -83,7 +84,8 @@ def _fingerprint(db, scope, namespace):
             # Keep original insertion ordering visible without rereading vector/quality payloads.
             columns = ['observation', 'contract'] if table == 'person_evidence' else ['id']
         where,args=rules[table]
-        for row in db.execute(f'SELECT {",".join(columns)} FROM {table} WHERE {where} ORDER BY rowid',args):
+        order = 'observation' if table == 'body_quality_masks' else 'rowid'
+        for row in db.execute(f'SELECT {",".join(columns)} FROM {table} WHERE {where} ORDER BY {order}',args):
             add('row')
             for value in row:
                 add(value)

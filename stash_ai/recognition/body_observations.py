@@ -347,6 +347,12 @@ def copy_evidence(source,target,scan,*,donor=None):
               source.execute('SELECT id,scan,cue,seconds,contract,face,geometry,quality,rejected,embedding,NULL '
                              'FROM body_observations WHERE scan=?',(scan,)))
     target.executemany('INSERT OR REPLACE INTO body_observations VALUES (?,?,?,?,?,?,?,?,?,?,?)',bodies)
+    # Mask ownership checks need the exact crop-local silhouette. Stream
+    # compressed bits for the selected scan only. Keep RGB crops out of trials.
+    if source.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='body_quality_masks'").fetchone():
+        target.executemany('INSERT OR REPLACE INTO body_quality_masks VALUES (?,?)', source.execute(
+            'SELECT m.observation,m.mask FROM body_observations b '
+            'JOIN body_quality_masks m ON m.observation=b.id WHERE b.scan=?', (scan,)))
     from .paired_vtt import copy as copy_pairs
     copy_pairs(source, target, scan)
     target.executemany('INSERT OR REPLACE INTO body_cues VALUES (?,?,?)',
