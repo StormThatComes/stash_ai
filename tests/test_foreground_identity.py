@@ -513,3 +513,67 @@ def test_mask_split_is_a_veto_only_and_uses_crop_coordinates(bad):
         assert result['r1']['mask_split']['mask_fraction'] == [.5, .5]
         assert result['r1']['person'] is None
     assert result['left']['status'] == result['right']['status'] == 'provisional'
+
+
+def obscured_pair():
+    from stash_ai.recognition.contact_face_evidence import VERSION
+    items = []
+    for i in range(3):
+        torso, t = sample(i, person=None)
+        head, h = sample(i, person='other', name=f'b{i}')
+        for r in (torso, head):
+            separated(r, 0)
+            change(r, transition_verified=bool(i), mask_overlap_peak=0.)
+            g = json.loads(r['geometry'])
+            g['pose_refinement'].update(mask_score=.95, support_indices=[5, 6, 11])
+            r['geometry'] = json.dumps(g)
+            r['score'] = .05
+            r['scores'] = {r['id'][0] + str(j): .77 for j in range(3)}
+        t.update(status='withheld', reason='body_anchor_keypoint_rules')
+        if not i:
+            h.update(person=None, status='withheld', reason='body_anchor_keypoint_rules')
+        head.update(_face_vector=.72, face='f'+str(i))
+        change(head, contact_face_evidence=dict(face=head['face'], version=VERSION, confirmed=True,
+                                               head_error=.07, head_points=[0, 1, 2]))
+        items.extend(((torso, t), (head, h)))
+    return items
+
+
+@pytest.mark.parametrize('bad', [None, 'rival', 'unmeasured', 'cut', 'long', 'prompts', 'repeat',
+                                 'overlap', 'face', 'control', 'occupied'])
+def test_occluded_person_needs_three_cues_and_a_verified_second_person(bad):
+    record = dict(scope='test', scene='3', namespace='test', input_sha='input')
+    items = obscured_pair()
+    row = items[2][0]
+    if bad == 'rival':
+        row['scores']['b2'] = .8
+    if bad == 'unmeasured':
+        change(items[1][0], contact_face_evidence={})
+    if bad == 'cut':
+        change(row, view_shot=1)
+    if bad == 'long':
+        row['seconds'] = 8.
+    if bad == 'prompts':
+        g = json.loads(row['geometry'])
+        g['pose_refinement']['foreign_prompt_hits'] = 1
+        row['geometry'] = json.dumps(g)
+    if bad == 'repeat':
+        change(row, pixel_digest='r0')
+    if bad == 'overlap':
+        change(row, mask_overlap_peak=.1)
+    if bad == 'face':
+        row['face_person'] = 'bound'
+    if bad == 'control':
+        items[1][0]['_face_vector'] = .32
+    if bad == 'occupied':
+        record['masked_face_claims'] = [(1, 'other', 'missing')]
+    result = trial(items[::-1], record=record)
+    if bad:
+        assert result['r1']['status'] == 'withheld' and result['b1']['status'] == 'provisional'
+    else:
+        identity = result['r1']['person']
+        assert identity == result['r2']['person'] and identity not in (None, 'other')
+        assert identity == trial(obscured_pair(), record=record)['r1']['person']
+        assert result['r0']['status'] == result['b0']['status'] == 'withheld'
+        for key in ('r1', 'r2', 'b1', 'b2'):
+            assert result[key]['status'] == 'accepted' and result[key]['reference_scope'] == 'scene'
