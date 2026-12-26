@@ -47,6 +47,7 @@ class Scene:
         self.groups = defaultdict(list)
         self.decisions = decisions
         self.reserved = {(cue, owner) for cue, owner, _ in (record.get('masked_face_claims') or ())}
+        self.protected = set(record.get("protected_turn_owners") or ())
         self.masks = {}
         for row in rows:
             self.by_cue[row['cue']].append(row)
@@ -137,6 +138,8 @@ def reconcile(rows, decisions, settings, scores, guard, record):
     confirm(scene)
     bridge(scene)
     continuity(scene)
+    from .foreground_pairs import turns
+    turns(scene)
 
 
 def bridge(scene):

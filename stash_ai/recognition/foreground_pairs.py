@@ -1,0 +1,118 @@
+"""Resolve a change of view with two measured subjects, never a fixed cast size."""
+from collections import Counter, defaultdict
+import json
+
+from .body_identity import independent, quality, turn_feature
+from .foreground_identity import accept
+
+
+def leaders(scene, rows):
+    """Consider only two dominant disjoint foregrounds. A tie is not a ranking."""
+    if not 2 <= len(rows) <= 16:
+        return
+    def area(r):
+        ref = json.loads(r.get('geometry') or '{}').get('pose_refinement') or {}
+        return ref.get('mask_pixels') or 0
+    a, b, *others = sorted(rows, key=area, reverse=True)
+    if others and area(b) == area(others[0]):
+        return
+    for r in (a, b):
+        mask = scene.mask(r)
+        if not mask or not mask['frame'] or mask['head'] < 2:
+            return
+        w, h = mask['frame']
+        if (mask['pixels'] < .05 * w * h or quality(r).get('mask_overlap_peak') != 0
+                or scene.decisions[r['id']].get('view_exclusion')):
+            return
+    if not (scene.mask(a)['separated'] or scene.mask(b)['separated']):
+        return
+    return a, b
+
+
+def local_peer(scene, row):
+    """A second independent view must beat every alternative in both cues."""
+    d = scene.decisions[row['id']]
+    shot = scene.mask(row)['shot']
+    if shot is None:
+        return
+    choices = []
+    for offset in (-1, 1):
+        peers = scene.by_cue.get(row['cue'] + offset, ())
+        if len(peers) > 16:
+            return
+        for other in peers:
+            p = scene.decisions[other['id']]
+            if (not scene.eligible(other, allow_unbound=True) or scene.mask(other)['shot'] != shot
+                    or not (p['person'] == d['person'] or
+                            p['status'] == 'withheld' and p.get('reason') == 'body_anchor_keypoint_rules')
+                    or scene.mask(other)['torso'] < 3 or not scene.guard.allows(other, [row])):
+                continue
+            value = scene.score(row, other)
+            if (value >= scene.floor + scene.margin
+                    and value - max(scene.rival(row, other), scene.rival(other, row)) >= scene.margin):
+                choices.append((other, value))
+    if len(choices) == 1:
+        return choices[0]
+
+
+def turns(scene):
+    """Resolve two strongly supported looks across a turn with a stable partner."""
+    settings = scene.settings
+    bonus = min(settings.get('scene_match_bonus') or 0., settings['match_threshold'] / 4)
+    if (bonus <= 0 or not turn_feature(settings, 'turn_recovery')
+            or settings['min_support'] > 4 or settings['contact_birth_support'] > 4
+            or settings['contact_max_people'] < 2):
+        return
+    paired = defaultdict(list)
+    for cue, rows in sorted(scene.by_cue.items()):
+        if not any(scene.decisions[r['id']]['status'] == 'provisional' for r in rows):
+            continue
+        pair = leaders(scene, rows)
+        if not pair:
+            continue
+        for row, partner in (pair, pair[::-1]):
+            d, p = (scene.decisions[r['id']] for r in (row, partner))
+            if (p['status'] == 'accepted' and p['person'] and d['status'] == 'provisional'
+                    and p.get('reference_scope') != 'scene' and d['person'] and d['person'] != p['person']
+                    and d.get('reason') in ('body_scene_core', 'contact_birth_pending')
+                    and scene.eligible(row, allow_unbound=True)):
+                paired[p['person']].append((row, partner))
+
+    proposals = []
+    for owner, sightings in paired.items():
+        for (left, first), (right, second) in zip(sightings, sightings[1:]):
+            if right['cue'] - left['cue'] > min(scene.window, settings.get('contact_max_hidden', 0) + 1):
+                continue
+            a, b = [scene.decisions[r['id']]['person'] for r in (left, right)]
+            if (a == b or {a, b} & scene.protected or sorted([len(scene.groups[a]), len(scene.groups[b])]) != [1, 2]
+                    or scene.mask(left)['shot'] == scene.mask(right)['shot']
+                    or not any(r.get('face_person') for r in (first, second))
+                    or len(independent([first, second], settings)) != 2):
+                continue
+            partner = scene.score(first, second)
+            direct = scene.score(left, right)
+            swap = [scene.score(left, second), scene.score(right, first)]
+            if (partner < scene.floor + scene.margin or direct + bonus < settings['cohesion_threshold']
+                    or direct <= max(swap) or partner + direct - sum(swap) < 2 * scene.margin):
+                continue
+            before, after = local_peer(scene, left), local_peer(scene, right)
+            if not before or not after:
+                continue
+            members = [before[0], left, right, after[0]]
+            ids = {r['id'] for r in members}
+            target = a if len(scene.groups[a]) > 1 else b
+            if (len({r['cue'] for r in members}) != 4 or len(independent(members, settings)) != 4
+                    or not all(r['id'] in ids for k in (a, b) for r in scene.groups[k])
+                    or any((r['cue'], k) in scene.reserved for k in (a, b) for r in members)
+                    or any(not scene.guard.allows(r, [other for other in members if other is not r])
+                           for r in members)):
+                continue
+            proof = dict(partner=owner, partner_score=partner, direct=direct, swap=swap,
+                         local=[before[1], after[1]], witness_ids=[first['id'], second['id']])
+            proposals.append((target, members, proof))
+    # No order-dependent chaining through a shared sighting.
+    used = Counter(r['id'] for _, members, _ in proposals for r in members)
+    for target, members, proof in proposals:
+        if all(used[r['id']] == 1 for r in members):
+            for r in members:
+                accept(scene.decisions[r['id']], target, 'mask_pair_turn', mask_turn=proof)
