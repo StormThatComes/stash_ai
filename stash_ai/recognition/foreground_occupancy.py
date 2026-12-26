@@ -59,12 +59,35 @@ def unsupported_heads(db, rows, regions, room):
     return found
 
 
+def _supported_elsewhere_in_scan(scene, oid, decision):
+    """The suspect attachment is expendable only with two surviving local anchors."""
+    owner = decision.get('person')
+    if not owner or (decision.get('reason'), decision.get('status')) != ('body_core_attachment', 'accepted'):
+        return False
+    group = scene.groups.get(owner, ())
+    current = next((r for r in group if r['id'] == oid), None)
+    if not current:
+        return False
+    witnesses = set(decision.get('witness_ids') or ())
+    cues = set()
+    for r in group:
+        d = scene.decisions[r['id']]
+        if (r['id'] in witnesses and r['scan'] == current['scan'] and r['cue'] != current['cue']
+                and d.get('person') == owner and d.get('status') == 'accepted'
+                and d.get('reason') == 'body_scene_core' and d.get('role') == 'anchor'):
+            cues.add(r['cue'])
+            if len(cues) >= 2:
+                return True
+    return False
+
+
 def withhold(scene, occupied):
     """Withdraw only the suspect auxiliary, preserving anchors and face claims."""
     from .foreground_identity import change
     for oid, fraction in occupied.items():
         d = scene.decisions.get(oid, {})
-        if (d.get('role') == 'auxiliary' and d.get('person') not in scene.protected
+        if (d.get('role') == 'auxiliary'
+                and (d.get('person') not in scene.protected or _supported_elsewhere_in_scan(scene, oid, d))
                 and (d.get('reason'), d.get('status')) in (('body_core_attachment', 'accepted'),
                                                            ('anonymous_body_track', 'provisional'))):
             change(d, None, 'mask_unexplained_head', status='withheld',
