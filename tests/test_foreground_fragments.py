@@ -62,3 +62,60 @@ def test_attachment_needs_unique_independent_views_without_aliasing(tmp_path, ba
         if bad != 'both':
             assert db.execute('SELECT status FROM body_members WHERE observation=?', (ids[0],)).fetchone()[0] == 'provisional'
         assert db.execute('SELECT COUNT(*) FROM identity_merges').fetchone()[0] == 0
+
+
+def contact(db, cfg, item, peer, *, bad=None):
+    import numpy as np
+    from stash_ai.recognition.contact_face_evidence import VERSION
+    from tests.helpers.recognition import FACE
+    scan = item['scan']
+    oid, face = 'body-' + scan, 'face-' + scan
+    fields = dict(pose_deviation=0., pixels=128, sharpness=150., query_only=bad == 'query')
+    db.execute("INSERT INTO observations VALUES (?,?,?,0,'vtt',?,?,?,NULL,2,?,NULL)",
+               (face, scan, int(bad == 'cue'), encoded(FACE.box), encoded(FACE.row), encoded(fields),
+                np.array([0, 1] if bad == 'weak' else [1, 0], dtype='<f4').tobytes()))
+    db.execute("INSERT INTO members VALUES (?,'known')", (face,))
+    row, d = sample(0, person=None, name=oid)
+    pose = json.loads(row['geometry'])
+    pose['pose_refinement'].update(mask_score=.8, support_indices=[0, 1, 2, 6])
+    claim = dict(observation=peer if bad != 'unknown' else 'missing', competing_head=False,
+                 landmark_contact=bad == 'landmark', face_fraction=.11, pose_fraction=.15,
+                 reason='peer_mask_contact')
+    checks = dict.fromkeys(('head', 'shoulders', 'faces', 'face_landmark_mask'), 'confirmed')
+    upper = dict(face_landmark_mask_support=1., peers=[claim], checks=checks)
+    link = dict(face=face, version=VERSION, reason='peer_mask_contact',
+                head_error=.07, head_points=[0, 1, 2], upper_body=upper)
+    change(row, contact_face_evidence=link, mask_overlap_peak=0.)
+    vector = np.zeros(4096, dtype='<f4')
+    vector[1] = 1.
+    db.execute("""INSERT INTO body_observations SELECT ?,scan,cue,seconds,contract,?,?,?,NULL,?,NULL
+                  FROM body_observations WHERE id=?""",
+               (oid, face, encoded(pose), row['quality'], vector.tobytes(), peer))
+    d.update(status='withheld', reason='unconfirmed_contact_face')
+    db.execute("INSERT INTO body_members VALUES (?,NULL,'auxiliary','withheld',?,?)",
+               (oid, policy(cfg), encoded(d)))
+    return oid
+
+
+@pytest.mark.parametrize('bad', [None, 'frozen', 'query', 'unknown', 'cue', 'weak', 'landmark', 'stale'])
+def test_contact_consensus_across_split_needs_independent_strict_faces_and_peer(tmp_path, bad):
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        db.execute("INSERT INTO people VALUES ('known','scope','ns',1,NULL,'token')")
+        a, ids = fragment(db, cfg, '1', 2, bad=bad)
+        b, (other,) = fragment(db, cfg, '2', 1)
+        faces = [contact(db, cfg, a, ids[0]), contact(db, cfg, b, other, bad=bad)]
+        db.commit()
+        reconcile(db, [b] if bad == 'frozen' else [a, b], cfg)
+        for oid in faces:
+            member = db.execute('SELECT * FROM body_members WHERE observation=?', (oid,)).fetchone()
+            proof = json.loads(member['proof'])
+            if bad is None or bad == 'frozen' and oid == faces[1]:
+                assert member['person'] == 'known' and member['status'] == 'accepted'
+                assert proof['reference_scope'] == 'scene' and proof['reason'] == 'mask_face_consensus'
+                assert proof['mask_faces']['witness_ids'] == sorted(faces)
+                assert proof['previous_attempts'][-1]['reason'] == 'unconfirmed_contact_face'
+            else:
+                assert member['person'] is None and member['status'] == 'withheld'
+        assert db.execute('SELECT COUNT(*) FROM identity_merges').fetchone()[0] == 0
