@@ -33,3 +33,30 @@ def test_twin_persistent_positions_disprove_anonymous_core_without_promoting_pee
         assert result[name]['reason'] == ('body_scene_core' if bad else 'conflicting_body_positions')
         assert result[name]['person'] == ('p' if bad else None)
     assert result['y']['status'] == 'withheld'
+
+
+@pytest.mark.parametrize('bad', [None, 'near', 'different_shot', 'large', 'weak', 'gap', 'not_crowded'])
+def test_fleeting_small_core_cannot_beat_a_stronger_visible_rival(bad):
+    items = []
+    for cue, name, left, owner in [(0, 'a', 10, 'p'), (0, 'x', 200, None), (0, 'z', 320, None),
+                                   (1, 'b', 450, 'p'), (1, 'y', 140, None), (1, 'w', 240, None)]:
+        row, d = sample(cue, person=owner, name=name, score=.4)
+        pos = 160 if bad == 'near' and left == 450 else left
+        bounds = [pos, 50, pos + 110, 450]
+        pose = json.loads(row['geometry'])
+        pose['pose_refinement']['mask_pixels'] = 34000 if bad == 'large' else 15000
+        pose['bounds'] = pose['pose_refinement']['bounds'] = bounds
+        row.update(geometry=json.dumps(pose), scores={'y': .41 if bad == 'weak' else .58} if name == 'a' else {})
+        change(row, frame_signature='20' * 48, source_gap=bad == 'gap',
+               view_shot=cue if bad == 'different_shot' else 0)
+        if owner:
+            d.update(reason='body_scene_core', role='anchor', status='accepted')
+        else:
+            d.update(reason='body_anchor_keypoint_rules', status='withheld')
+        if bad != 'not_crowded' or name not in ('z', 'w'):
+            items.append((row, d))
+    result = trial(items)
+    for name in ('a', 'b'):
+        assert result[name]['reason'] == ('body_scene_core' if bad else 'ambiguous_background_motion')
+        assert result[name]['person'] == ('p' if bad else None)
+    assert result['y']['status'] == 'withheld'

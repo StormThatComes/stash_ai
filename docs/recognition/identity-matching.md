@@ -1089,3 +1089,13 @@ comparison must clear cohesion and beat the visible alternatives by twice
 the ambiguity margin. Two comparisons and the mean must clear the match
 floor by a margin and the strongest edge by at least 0.10. This path never
 creates a global alias. Inspect shows the proof as `mask_core_query`.
+
+For a two-view anonymous core, the occupied-position check also withholds
+`ambiguous_background_motion` if both foregrounds cover under ten percent
+of the frame, both frames are crowded and a jump leaves more than a full
+body width between the boxes. It requires a separate masked rival that
+leads by the ambiguity margin and exceeds the match floor by at least
+0.10. This is negative evidence only. No identity is assigned to the rival.
+In retained mode a unique accepted reference can also nominate a frozen
+provisional stationary group or a complete provisional core query. The same
+evidence must pass again inside the joint rebuild.
