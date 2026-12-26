@@ -138,3 +138,5 @@ def reconcile(db, selected, config):
     for new, old, pairs in proposals:
         if incidents[new['id']] == incidents[old['id']] == 1:
             attach(db, new, pairs, config, stamp)
+    from .foreground_fragments import recover
+    recover(db, scans, config, stamp, expected, limits, scores, guard, remaining)
