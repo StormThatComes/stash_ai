@@ -100,7 +100,9 @@ def _banks(db,config,scope,namespace):
     expected=contract(config);settings=config.data['sapiensid']['identities']
     limit=config.data['sapiensid']['execution']['reference_bytes']
     where=("s.scope=? AND s.namespace=? AND s.status='complete' AND b.contract IN (SELECT value FROM json_each(?)) AND b.rejected IS NULL "
-           "AND m.status IN ('accepted','provisional') AND "+global_body_anchor_sql()+" AND "+current_scan())
+           "AND m.status IN ('accepted','provisional') AND ("+global_body_anchor_sql()+
+           " OR (m.status='provisional' AND m.role='auxiliary' AND json_extract(m.proof,'$.foreground_query')=1 "
+           "AND json_extract(m.proof,'$.reference_scope') IS NULL)) AND "+current_scan())
     compatible = compatible_contracts(config)
     compatible_json = encoded(compatible)
     args = (scope, namespace, compatible_json)
@@ -120,7 +122,7 @@ def _banks(db,config,scope,namespace):
     for person,aliases in owners.items():
         def source_rows():
             predicate, parameter = owner_filter(aliases)
-            for raw in db.execute('SELECT b.id,b.scan,b.cue,b.quality,m.policy,m.status,length(b.embedding) AS bytes'+source+
+            for raw in db.execute('SELECT b.id,b.scan,b.cue,b.quality,m.policy,m.status,m.role,length(b.embedding) AS bytes'+source+
                 'WHERE '+where+f' AND {predicate} ORDER BY b.scan,b.cue,b.id',(*args,parameter)):
                 if raw['bytes']!=16384:raise ValueError('Invalid retained person embedding.')
                 yield dict(raw)
@@ -134,6 +136,8 @@ def _banks(db,config,scope,namespace):
         bank=dict(refs=[references[r['id']] for r in selected],cores=[core],missing_original=False,
             support=len(witnesses),faces=[],face_ids=[],cues=page_cues(),witnesses=witnesses,
             provisional=all(r['status']=='provisional' for r in rows),stale_policy=any(r['policy']!=expected_policy for r in rows))
+        if any(r['role'] == 'auxiliary' for r in rows):
+            bank['foreground_query'] = True
         # Hash the ordered identifiers incrementally, matching digest(list(ids)).
         import hashlib
         signature=hashlib.sha256();signature.update(b'[')

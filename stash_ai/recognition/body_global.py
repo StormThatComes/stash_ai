@@ -182,6 +182,9 @@ def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False,trace_mo
                 decision=dict(people=people,outcome='blocked' if blockers else 'merge',blockers=blockers,
                     nearest_rival=nearest,cores={p:[r['id'] for core in bank[p]['cores'] for r in core] for p in people},
                     **proof_fields(bank, people, limit, plan_bytes))
+                queries = [p for p in people if bank[p].get('foreground_query')]
+                if queries:
+                    decision['foreground_queries'] = queries
                 links = [dict(people=[a,b], **pairs[a,b]['link_review']) for a in people for b in people
                          if a < b and (pairs.get((a,b)) or {}).get('link_review')]
                 if links:
@@ -277,6 +280,9 @@ def reconcile(database,selected,config):
                        (scope,namespace,encoded(sorted(people))))
         rows=list(db.execute('SELECT p.id,p.created,EXISTS(SELECT 1 FROM members WHERE person=p.id) AS has_face FROM people p '
             'WHERE p.id IN (SELECT value FROM json_each(?)) ORDER BY has_face DESC,p.created,p.id',(encoded(people),)))
+        queries = decision.get('foreground_queries', ())
+        if queries:
+            rows.sort(key=lambda r: r['id'] in queries)
         target=rows[0]['id']
         provisional=bool(db.execute("SELECT 1 FROM body_members WHERE status='provisional' AND person IN (SELECT value FROM json_each(?)) LIMIT 1",(encoded(people),)).fetchone())
         proof=dict(decision,complete_body_witnesses=True,body_witness_format=2,provisional_confirmation=provisional,route='body_global',scenes=sorted(scenes,key=int),contract=contract(config),policy=policy(config))
@@ -299,6 +305,9 @@ def reconcile(database,selected,config):
                 "'reference_selected',json_extract(payload,'$.reference_selected')))),"
                 "'$.prior_reason',json_extract(payload,'$.reason'),'$.reason','body_global_identity',"
                 "'$.reference_role','attachment','$.reference_selected',json('false')) WHERE person=?",(target,source))
+        if queries:
+            from .foreground_returns import record_confirmation
+            record_confirmation(db, target)
         # Cross-scene proof can confirm individually provisional scene cores.
         db.execute("UPDATE body_members SET status='accepted' WHERE person=? AND status='provisional'",(target,))
         applied[tuple(people)] = target
