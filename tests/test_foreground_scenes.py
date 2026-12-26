@@ -108,3 +108,25 @@ def test_optional_match_abstains_as_one_group_if_capacity_is_insufficient(tmp_pa
         cfg.data['sapiensid']['execution'][key] = 1
         reconcile(db, [a, b], cfg)
         assert owners(db, first + second) == previous
+
+
+@pytest.mark.parametrize('bad', [None, 'rival', 'background', 'partial'])
+def test_unconfirmed_single_frame_needs_a_complete_reciprocal_layout(tmp_path, bad):
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, first = cohort(db, cfg, '1')
+        b, second = scene(db, cfg, '2', vectors=[[1, 0]] * 4, times=[0]*4)
+        for oid, (r, _) in zip(second, group(0, offset=35 if bad == 'rival' else 4)):
+            change(r, pixel_digest=oid, sharpness=100.,
+                   frame_signature=('60' if bad == 'background' else '20') * 48,
+                   detected_people=5 if bad == 'partial' else 4)
+            db.execute('UPDATE body_observations SET geometry=?,quality=? WHERE id=?',
+                       (r['geometry'], r['quality'], oid))
+        selected = [a, b]
+        if bad == 'rival':
+            selected.append(cohort(db, cfg, '3', offset=70)[0])
+        db.commit()
+        rebuild(state, selected, cfg, {s['scan']: [] for s in selected})
+        assert (owners(db, first) == owners(db, second)) == (bad is None)
+        assert not db.execute("SELECT 1 FROM identity_merges").fetchone()

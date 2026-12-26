@@ -191,7 +191,9 @@ def pair(first, second, settings, scores, guard):
 
 def proposals(db, scans, fragments, config, expected, settings, scores, guard, remaining):
     from .foreground_profile import proposals as profile_plans
-    yield from profile_plans(db, scans, fragments, config, settings, scores, guard)
+    from .foreground_layout import matches
+    ordinary = [f for f in fragments if not any(r['proof'].get('mask_cohort') for r in f[1])]
+    yield from profile_plans(db, scans, ordinary, config, settings, scores, guard)
     for first, second in combinations(fragments, 2):
         if not first[0]['selected']:
             break
@@ -199,6 +201,14 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
         if not context:
             continue
         scene, a, b = context
+        if any(r['proof'].get('mask_cohort') for r in chain(a, b)):
+            if not scene.reserved:
+                for source, query in ((a, b), (b, a)):
+                    for groups, proof in matches(scene, source, query):
+                        plan = proposal(db, scene, 'cohort_continuation', groups, proof)
+                        if plan:
+                            yield plan
+            continue
         from .foreground_partners import partners
         from .foreground_boundary import crossings
         from .foreground_edges import extensions
@@ -225,10 +235,9 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
         if not scan['selected'] and not fragments:
             return
         rows = snapshot(db, scan, stamp, expected, grouping=guard.grouping)
-        if (not rows or any(r['proof'].get('mask_cohort') for r in rows)
-                or not any(quality(r).get('contact_review') for r in rows)):
+        if not rows or not any(quality(r).get('contact_review') or r['proof'].get('mask_cohort') for r in rows):
             continue
-        if not any(r['status'] == 'provisional' or r['proof'].get('reason') in (
+        if not any(r['status'] == 'provisional' or r['proof'].get('mask_cohort') or r['proof'].get('reason') in (
                 'incomplete_mask_singleton', 'unresolved_mask_singleton', 'mask_global_confirmation',
                 'mask_torso_support', 'unconfirmed_contact_face', 'body_anchor_keypoint_rules', 'body_scene_core') for r in rows):
             continue
@@ -255,7 +264,9 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
         for owner, r in updates:
             d = r['proof']
             companion = proof.get('companion')
-            if companion and r['id'] in companion['witness_ids']:
+            if reason == 'cohort_continuation':
+                accept(d, owner, reason, mask_continuation=proof)
+            elif companion and r['id'] in companion['witness_ids']:
                 accept(d, owner, 'mask_face_consensus', mask_faces=companion, mask_fragment=proof)
             else:
                 accept(d, owner, reason, mask_fragment=proof)
