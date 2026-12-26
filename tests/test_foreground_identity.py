@@ -22,7 +22,7 @@ def sample(cue, *, person='p', name=None, score=.8):
     return r, d
 
 
-def trial(items, **overrides):
+def trial(items, *, record=None, **overrides):
     cfg = dict(defaults(), defer_contact_births=True, tracklet_matching=True, body_first_matching=True,
                scene_bonus_mode='evidence', scene_match_bonus=.09, min_support=2, min_appearance_distance=0,
                match_threshold=.36, cohesion_threshold=.315, ambiguity_margin=.01)
@@ -35,7 +35,7 @@ def trial(items, **overrides):
             row['id'], min(row['score'], other['score'])))
         return value, value
     scores = SimpleNamespace(compare_query=compare, face_similarity=lambda a, b: min(a, b))
-    reconcile(rows, decisions, cfg, scores, SimpleNamespace(allows=lambda *args: True, floor=.3), {})
+    reconcile(rows, decisions, cfg, scores, SimpleNamespace(allows=lambda *args: True, floor=.3), record or {})
     return decisions
 
 
@@ -265,3 +265,75 @@ def test_joint_pair_requires_distinct_foregrounds_and_a_verified_double_match(ba
         assert result['b1']['person'] == 'control'
         assert all(d['reason'] == 'mask_pair_confirmed' and d['reference_scope'] == 'scene'
                    for d in result.values())
+
+
+def crossing():
+    items = [sample(0, person='solo'), sample(1, person=None), sample(2, person=None),
+             sample(3, person='pair'), sample(1, person='pair', name='control')]
+    for r, d in items:
+        separated(r, 0)
+        change(r, mask_overlap_peak=0., transition_verified=True)
+        g = json.loads(r['geometry'])
+        x = 485 if r['id'] == 'control' else 150 + r['cue'] * 25
+        g['keypoints'] = [[x, 240]] * 17
+        ref = g['pose_refinement']
+        ref.update(support_indices=[0, 1, 2, 5, 6, 11], mask_score=.85)
+        if not d['person']:
+            d.update(status='withheld', reason='body_anchor_keypoint_rules')
+            ref.update(support_indices=[5, 11, 12], foreign_prompt_hits=int(r['cue'] == 2))
+        r['geometry'] = json.dumps(g)
+    items[4][0].update(linked_geometry='[455,175,60,60]', face_rejected='face_visibility_unmeasurable',
+                       scores={'r2': .52, 'r3': .76})
+    items[1][0]['scores'] = dict(r2=.77, r3=.41)
+    items[2][0]['scores'] = dict(r3=.54)
+    items[0][0]['scores'] = dict(r3=.17)
+    regions = {i: [[450, 160, 510, 225]] for i in (0, 2, 3)}
+    return items, dict(face_regions=regions)
+
+
+@pytest.mark.parametrize('bad', [None, 'cut', 'long', 'jump', 'no_other_head', 'crowd', 'motion',
+                                 'root', 'claim', 'mixed', 'weak', 'support', 'repeat', 'gap', 'face'])
+def test_occlusion_can_veto_the_wrong_highest_scoring_pair(bad):
+    items, record = crossing()
+    mid = items[2][0]
+    if bad == 'cut':
+        change(mid, view_shot=2)
+    if bad == 'long':
+        items[3][0]['seconds'] = 7.
+    if bad == 'jump':
+        g = json.loads(mid['geometry'])
+        g['keypoints'] = [[400, 240]] * 17
+        mid['geometry'] = json.dumps(g)
+    if bad == 'no_other_head':
+        record['face_regions'].pop(3)
+    if bad == 'crowd':
+        items.append(sample(2, person='outside', name='extra'))
+        record['face_regions'][2].append([490, 170, 550, 240])
+    if bad == 'motion':
+        change(mid, transition_verified=False)
+    if bad == 'root':
+        record['protected_turn_owners'] = ['pair']
+    if bad == 'claim':
+        record['masked_face_claims'] = [(1, 'solo', 'existing')]
+    if bad == 'mixed':
+        change(mid, query_only=True)
+    if bad == 'weak':
+        mid['scores']['r3'] = .32
+    if bad == 'repeat':
+        change(mid, pixel_digest='r3')
+    if bad == 'gap':
+        change(mid, source_gap=True)
+    if bad == 'face':
+        mid['face_person'] = 'elsewhere'
+    result = trial(items[::-1], record=record, min_support=3 if bad == 'support' else 2)
+    if bad:
+        assert result['r3']['person'] == 'pair' and result['r1']['status'] == 'withheld'
+    else:
+        for i in (0, 1, 3):
+            assert result[f'r{i}']['person'] == 'solo'
+            assert result[f'r{i}']['reason'] == 'mask_occlusion_path'
+            assert result[f'r{i}']['reference_scope'] == 'scene'
+        assert result['r2']['status'] == 'withheld'
+        assert result['control']['reason'] == 'mask_separate_subject'
+        assert result['control']['person'] == 'pair'
+        assert result['r3']['previous_attempts'][-1]['person'] == 'pair'

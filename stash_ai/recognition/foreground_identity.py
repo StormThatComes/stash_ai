@@ -145,6 +145,8 @@ def reconcile(rows, decisions, settings, scores, guard, record):
     from .foreground_pairs import complement, turns
     turns(scene)
     complement(scene)
+    from .foreground_crossing import separate
+    separate(scene, record.get("face_regions", {}))
 
 
 def bridge(scene):
