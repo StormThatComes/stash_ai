@@ -184,22 +184,32 @@ def complement(scene):
                 or not any(scene.mask(r)['separated'] for r in (left, right))):
             continue
         pairs = [(left, right), (first, second)]
-        if any(len(independent([a, b], settings)) != 2 or not scene.guard.allows(a, [b])
-               or not scene.guard.allows(b, [a]) for a, b in pairs):
+        proof = pair_evidence(scene, pairs, bonus)
+        if not proof:
             continue
-        face = scene.scores.face_similarity(first['_face_vector'], second['_face_vector'])
-        if face < scene.guard.floor + scene.margin:
-            continue
-        direct, control = [scene.score(a, b) for a, b in pairs]
-        if (direct + bonus < settings['cohesion_threshold'] or control < scene.floor + scene.margin
-                or (direct + control) / 2 < scene.floor + scene.margin):
-            continue
-        margins = [score - max(scene.rival(a, b), scene.rival(b, a))
-                   for (a, b), score in zip(pairs, (direct, control))]
-        if min(margins) < 2 * scene.margin:
-            continue
-        proof = dict(face=face, control=control, direct=direct, margin=min(margins),
-                     witness_ids=[left['id'], right['id'], first['id'], second['id']])
         for pair, key in zip(pairs, (target, owner)):
             for r in pair:
                 accept(scene.decisions[r['id']], key, 'mask_pair_confirmed', mask_pair=proof)
+
+
+def pair_evidence(scene, pairs, bonus):
+    """Test both assignments and the swapped hypothesis in either context."""
+    settings = scene.settings
+    (left, right), (first, second) = pairs
+    if any(len(independent([a, b], settings)) != 2 or not scene.guard.allows(a, [b])
+           or not scene.guard.allows(b, [a]) for a, b in pairs):
+        return
+    face = scene.scores.face_similarity(first['_face_vector'], second['_face_vector'])
+    if face < scene.guard.floor + scene.margin:
+        return
+    direct, control = [scene.score(a, b) for a, b in pairs]
+    if (direct + bonus < settings['cohesion_threshold'] or control < scene.floor + scene.margin
+            or (direct + control) / 2 < scene.floor + scene.margin):
+        return
+    margins = [score - max(scene.rival(a, b), scene.rival(b, a))
+               for (a, b), score in zip(pairs, (direct, control))]
+    if min(margins) < 2 * scene.margin:
+        return
+    proof = dict(face=face, control=control, direct=direct, margin=min(margins),
+                 witness_ids=[left['id'], right['id'], first['id'], second['id']])
+    return proof
