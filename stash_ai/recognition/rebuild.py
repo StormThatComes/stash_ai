@@ -492,6 +492,7 @@ def _rebuild_generation(database, selected, config, *, progress=None):
         from .reference_registry import InvalidatedSourceViews
         from .consolidation_queue import expand
         selected=expand(database.connection,selected,config)
+        checked_contacts = False
         while True:
             from .body_aliases import prepare_replay
             prepare_replay(database,selected,config)
@@ -513,6 +514,10 @@ def _rebuild_generation(database, selected, config, *, progress=None):
                 database.last_rebuild_selection = [dict(item) for item in selected]
                 result = rebuild_bodies(database,selected,config,result)
                 expanded = expand(database.connection,selected,config)
+                if not checked_contacts and len(expanded) == len(selected):
+                    from .foreground_replay import expand as include_contacts
+                    expanded = include_contacts(database.connection, selected, config)
+                    checked_contacts = True
                 if len(expanded)==len(selected):
                     return result
                 require_complete(database.connection,*first,selected=expanded)

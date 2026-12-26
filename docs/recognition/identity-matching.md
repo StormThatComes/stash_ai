@@ -1012,3 +1012,12 @@ visible people. `mask_fragment_return` records a supported return and
 contact. When comparing YAML settings, track assigned people and sightings
 on both sides of each cut alongside false splits and false merges. An
 unassigned sighting by itself cannot establish continuity.
+
+For incremental runs, `matching.consolidation.scope: selected` keeps previously
+scanned scenes read-only. With `matching.consolidation.scope: retained` a
+direct mask witness or a corroborated profile can nominate a previously
+unresolved scan for one joint rebuild. The run checks the current scan head,
+body contract, scene allowlist and `max_scenes` before expanding. It computes
+the face and body assignments again in the rebuild transaction. Stored scores
+and IDs cannot force a merge. Publication to Stash remains restricted to the
+original selection.

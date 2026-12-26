@@ -1,0 +1,95 @@
+"""Nominate an earlier masked fragment for one ordinary retained-scope rebuild."""
+from .body_guards import FaceGuard
+from .body_identity import Scores, enabled, policy
+from .body_observations import contract
+from .foreground_identity import active
+from .foreground_profile import anchors, profile, support
+from .foreground_scenes import candidates, cost, snapshot
+
+
+def witnesses(row):
+    """Only direct observations used by a completed assignment can nominate."""
+    if row['status'] != 'accepted' or row['role'] != 'auxiliary':
+        return ()
+    proof = row['proof']
+    group = proof.get('mask_fragment')
+    if not group or proof.get('reference_scope') != 'scene':
+        return ()
+    return (*group.get('witness_ids', ()), *group.get('companion', {}).get('witness_ids', ()))
+
+
+def profiles(db, scans, rows, config, settings):
+    """Two face views can justify replaying a frozen provisional body.
+
+    Do not transfer a stale provisional owner. The joint rebuild will compute
+    both the face partition and body owners from the original observations.
+    """
+    cfg = config.data
+    if (cfg['clustering']['auxiliary_min_support'] > 2 or cfg['recognition']['min_identity_support'] > 2
+            or not settings.get('scene_match_bonus')):
+        return
+    roots = [r for r in rows if r.get('face_person') and r.get('person') and r.get('face')
+             and (r['status'], r['proof'].get('reason')) in (
+                 ('accepted', 'measured_face_association'), ('provisional', 'contact_birth_pending'))]
+    totals = {s['id']: s['total'] for s in scans}
+    if not roots:
+        return
+    scores = Scores(config)
+    guard = FaceGuard(db, config, scores=scores)
+    for query in rows:
+        if profile(query) is None:
+            continue
+        bank = anchors(db, scans, config, query['seconds'])
+        nominated = set()
+        for root in roots:
+            if (root['selected'] == query['selected'] or root['face'] not in bank
+                    or totals[root['scan']] + totals[query['scan']] > settings['contact_max_cues']):
+                continue
+            if root['status'] == 'accepted' and root['face_person'] != root['person']:
+                continue
+            face = dict(root, person=root['face_person'])
+            if any(support(query, face, bank, settings, scores, guard, cfg)):
+                nominated.add(root['scan'] if query['selected'] else query['scan'])
+        if len(nominated) == 1:
+            yield from nominated
+
+
+def expand(db, selected, config):
+    """Read candidate scan IDs only. Apply no labels and make no database writes."""
+    from .replay_intervention import omitted
+    data = config.data['sapiensid']
+    options = data['consolidation']
+    if (not selected or options['scope'] != 'retained' or len(selected) >= options['max_scenes']
+            or len(selected) > 32 or not enabled(config) or omitted('global_body_merge')):
+        return selected
+    local, match = data['identities'], data['global_matching']
+    if (not active(local) or not match['enabled']
+            or max(match['min_support'], local['min_support'], local['contact_birth_support']) > 2):
+        return selected
+    allowed = set(options['scene_ids'])
+    stamp, expected = policy(config), contract(config)
+    scans = [s for s in candidates(db, selected, local['contact_max_cues'])
+             if s['selected'] or not allowed or s['scene'] in allowed]
+    if not any(not s['selected'] for s in scans):
+        return selected
+    remaining = data['execution']['reference_bytes']
+    rows = []
+    for scan in scans:
+        count = db.execute('SELECT COUNT(*) FROM body_cues WHERE scan=? AND contract=?',
+                           (scan['id'], expected)).fetchone()[0]
+        if count != scan['total']:
+            continue
+        group = snapshot(db, scan, stamp, expected)
+        remaining -= cost(group)
+        if remaining < 0:
+            return selected
+        rows.extend(dict(r, selected=scan['selected']) for r in group)
+    dormant = {r['id']: r['scan'] for r in rows if not r['selected'] and r['status'] != 'accepted'}
+    nominated = {dormant[oid] for r in rows if r['selected'] for oid in witnesses(r) if oid in dormant}
+    limits = dict(local, **{k: max(local[k], match[k]) for k in (
+        'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
+    nominated.update(profiles(db, scans, rows, config, limits))
+    if not nominated or len(selected) + len(nominated) > options['max_scenes']:
+        return selected
+    extra = [dict(scene=s['scene'], scan=s['id']) for s in scans if s['id'] in nominated]
+    return sorted([*selected, *extra], key=lambda s: (int(s['scene']), s['scan']))

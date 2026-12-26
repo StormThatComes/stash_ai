@@ -1,0 +1,91 @@
+"""One automatic retained replay, never an update based on a remembered ID."""
+import pytest
+
+from stash_ai.recognition.database import FaceDatabase
+from stash_ai.recognition.foreground_replay import expand
+from stash_ai.recognition.foreground_scenes import reconcile
+from tests.test_foreground_fragments import configured_cohort, fragment
+
+
+@pytest.mark.parametrize('case', ['retained', 'selected', 'limit', 'allow', 'deny', 'obsolete',
+                                  'missing', 'changed', 'accepted', 'other_scope', 'disabled', 'budget'])
+def test_retained_contact_nominates_only_current_permitted_incomplete_members(tmp_path, case):
+    cfg = configured_cohort(tmp_path)
+    cfg.data['sapiensid']['consolidation'].update(scope='retained')
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, ids = fragment(db, cfg, '1', 2)
+        b, _ = fragment(db, cfg, '2', 1)
+        db.commit()
+        reconcile(db, [b], cfg)
+        options = cfg.data['sapiensid']['consolidation']
+        if case == 'selected':
+            options['scope'] = 'selected'
+        if case == 'limit':
+            options['max_scenes'] = 1
+        if case in ('allow', 'deny'):
+            options['scene_ids'] = ['1' if case == 'allow' else '3']
+        if case == 'obsolete':
+            db.execute("INSERT INTO scans SELECT 'later',scope,scene,namespace,'later',policy_sha,"
+                       "manifest,coverage,total,0,'partial' FROM scans WHERE id=?", (a['scan'],))
+        if case == 'missing':
+            db.execute("DELETE FROM body_cues WHERE scan=?", (a['scan'],))
+        if case == 'changed':
+            db.executemany("UPDATE body_members SET policy='old' WHERE observation=?", [(i,) for i in ids])
+        if case == 'accepted':
+            db.executemany("UPDATE body_members SET status='accepted' WHERE observation=?", [(i,) for i in ids])
+        if case == 'other_scope':
+            db.execute("UPDATE scans SET scope='foreign' WHERE id=?", (a['scan'],))
+        if case == 'disabled':
+            cfg.data['sapiensid']['global_matching']['enabled'] = False
+        if case == 'budget':
+            cfg.data['sapiensid']['execution']['reference_bytes'] = 1
+        before = db.total_changes
+        expected = [a, b] if case in ('retained', 'allow') else [b]
+        assert expand(db, [b], cfg) == expected
+        assert expand(db, [a, b], cfg) == [a, b]
+        assert db.total_changes == before
+
+
+def test_rebuild_uses_a_joint_plan_once_and_keeps_stash_out_of_the_replay(tmp_path, monkeypatch):
+    from stash_ai.recognition import foreground_replay
+    from stash_ai.recognition.rebuild import rebuild_selected
+    cfg = configured_cohort(tmp_path)
+    cfg.data['sapiensid']['consolidation'].update(scope='retained')
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, _ = fragment(db, cfg, '1', 2)
+        b, _ = fragment(db, cfg, '2', 1)
+        db.commit()
+        calls = []
+        def suggest(db, selected, config):
+            calls.append(selected)
+            return [a, b]
+        monkeypatch.setattr(foreground_replay, 'expand', suggest)
+        rebuild_selected(state, [b], cfg)
+        assert calls == [[b]]
+        assert state.last_rebuild_selection == [a, b]
+        assert db.execute('SELECT COUNT(*) FROM publications').fetchone()[0] == 0
+
+
+@pytest.mark.parametrize('bad', [None, 'long', 'unrelated', 'competing', 'accepted', 'same', 'disabled'])
+def test_profile_can_nominate_but_cannot_overwrite_a_frozen_owner(tmp_path, monkeypatch, bad):
+    from stash_ai.recognition import foreground_replay as replay
+    cfg = configured_cohort(tmp_path)
+    local = dict(cfg.data['sapiensid']['identities'], scene_match_bonus=.09, contact_max_cues=8)
+    if bad == 'disabled':
+        local['scene_match_bonus'] = 0.
+    scans = [dict(id=i, total=6 if bad == 'long' else 3) for i in ('a', 'b', 'c')]
+    root = dict(id='seed', scan='a', face_person='current', person='frozen', face='head',
+                proof=dict(reason='contact_birth_pending'), status='provisional', selected=bad == 'same')
+    if bad == 'accepted':
+        root.update(status='accepted', proof=dict(reason='measured_face_association'))
+    q = dict(id='query', scan='b', selected=True, seconds=2.)
+    rows = [root, q]
+    if bad == 'competing':
+        rows.append(dict(root, id='alt', scan='c'))
+    monkeypatch.setattr(replay, 'profile', lambda row: 1. if row is q else None)
+    monkeypatch.setattr(replay, 'anchors', lambda *args: {'head': {}})
+    monkeypatch.setattr(replay, 'support', lambda q, r, *args: [bad != 'unrelated' and r['person'] == 'current'])
+    assert list(replay.profiles(None, scans, rows, cfg, local)) == ([] if bad else ['a'])
+    assert root['person'] == 'frozen'
