@@ -116,3 +116,53 @@ def test_new_face_binding_only_nominates_an_anonymous_core(tmp_path, monkeypatch
     before = stale.copy()
     assert list(replay.rebindings(None, scans, rows, cfg, local)) == ([] if bad else ['a'])
     assert stale == before
+
+
+@pytest.mark.parametrize('bad', [None, 'other', 'missing', 'single', 'done', 'different', 'weak'])
+def test_mask_query_can_revisit_a_pending_companion_but_not_its_owner(bad):
+    from stash_ai.recognition import foreground_replay as replay
+    def row(oid, scan, person, status='accepted'):
+        return dict(id=oid, scan=scan, person=person, selected=scan == 'b', role='anchor',
+                    status=status, proof={'reason': 'body_scene_core'})
+    a, b, q = row('1', 'a', 'core'), row('2', 'a', 'core'), row('3', 'b', 'core')
+    q.update(role='auxiliary', proof=dict(reason='mask_core_query', reference_scope='scene',
+             mask_fragment=dict(witness_ids=['1', '2', '3'])))
+    old, new = row('4', 'a', 'old', 'provisional'), row('5', 'b', 'new', 'provisional')
+    if bad == 'other':
+        q['proof']['reason'] = 'another_reason'
+    if bad == 'missing':
+        old['scan'] = 'elsewhere'
+    if bad == 'single':
+        q['proof']['mask_fragment']['witness_ids'] = ['1', '3']
+    if bad == 'done':
+        new['status'] = 'accepted'
+    if bad == 'different':
+        b['person'] = 'unrelated'
+    if bad == 'weak':
+        old['proof']['reason'] = 'contact_birth_pending'
+    assert set(replay.pending_companions([a, b, q, old, new])) == (set() if bad else {'a'})
+
+
+def test_retained_reopens_both_pending_subjects_after_a_local_query(tmp_path):
+    from stash_ai.recognition.database import encoded
+
+    cfg = configured_cohort(tmp_path)
+    cfg.data['sapiensid']['consolidation'].update(scope='retained')
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, (one, two, old) = fragment(db, cfg, '1', 3)
+        b, (query, new) = fragment(db, cfg, '2', 2)
+        db.execute("UPDATE body_members SET proof=?", (encoded(dict(reason='body_scene_core')),))
+        db.execute("UPDATE body_members SET status='accepted',role='anchor' WHERE observation IN (?,?)",
+                   (one, two))
+        proof = dict(reason='mask_core_query', reference_scope='scene',
+                     mask_fragment=dict(witness_ids=[one, two, query]))
+        db.execute("UPDATE body_members SET person='1',status='accepted',proof=? WHERE observation=?",
+                   (encoded(proof), query))
+        db.execute("UPDATE body_members SET person='2' WHERE observation=?", (old,))
+        db.commit()
+        before = db.total_changes
+        assert expand(db, [b], cfg) == [a, b]
+        cfg.data['sapiensid']['consolidation']['scope'] = 'selected'
+        assert expand(db, [b], cfg) == [b]
+        assert db.total_changes == before

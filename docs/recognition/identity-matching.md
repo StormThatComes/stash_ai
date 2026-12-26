@@ -1118,3 +1118,10 @@ ambiguity margin. Missing comparisons retain the stricter floor. The
 global pair report includes `crowd_rival_maximum` when measured. Peers
 are veto evidence only and cannot cast a vote or change owner here.
 Both verification paths charge the normal witness budget.
+
+When the two accepted witnesses of a local mask query belong to one
+earlier scan and the same owner, both scans may still contain provisional
+body cores for another performer. In retained scope, nominate that scan
+for one ordinary joint rebuild. The completed match identifies a dependency
+only. It never gives the pending cores a shared identity. Selected scope,
+scene restrictions, resource limits and the one-retry boundary still apply.
