@@ -276,6 +276,8 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
         from .foreground_triad import triads
         from .foreground_assignment import across
         from .foreground_occluded import cut_plans
+        from .foreground_pair_control import plans as controlled
+        yield from controlled(db, scene)
         yield from cut_plans(db, scene)
         from .foreground_pixel_cut import matches as pixels
         for reason, groups, proof in chain(pixels(db, scene, a, b, remaining), across(scene),

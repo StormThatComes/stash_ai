@@ -1209,3 +1209,12 @@ from the two retained frame signatures. A pair with one valid face link
 must pass the stricter isolated head and silhouette test. No evidence is
 attached on a shared clock origin, a missing bitmap or a frozen selection.
 The retained planner may nominate the full input for one ordinary rebuild.
+
+### Independent controls for a split contact group
+
+`mask_controlled_return` uses the pair evidence rules at a short ordered cut.
+Additionally require a third independent partial view that beats all its
+rivals and a different returning subject with an accepted, consistent body
+core at both ends. Only the two supported views receive local assignments.
+The partial view stays withheld and all five observations participate in
+the conflict check. A missing or ambiguous control leaves the pair unresolved.
