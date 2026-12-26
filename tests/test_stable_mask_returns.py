@@ -51,3 +51,30 @@ def test_equal_boxes_require_independent_actual_silhouettes(tmp_path, bad):
         if bad == 'frozen':
             assert owners(db, left) == ['1', '1']
         assert not db.execute('SELECT 1 FROM identity_merges').fetchone()
+
+
+@pytest.mark.parametrize('bad', [None, 'selected', 'alias', 'disjoint', 'corrupt', 'budget', 'accepted'])
+def test_frozen_queries_need_an_accepted_target_and_replay_permission(tmp_path, bad):
+    from stash_ai.recognition.foreground_replay import expand
+    cfg = configured_cohort(tmp_path)
+    cfg.data['sapiensid']['consolidation']['scope'] = 'selected' if bad == 'selected' else 'retained'
+    if bad == 'budget':
+        cfg.data['sapiensid']['execution']['reference_bytes'] = 1
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, left = measured(db, cfg, '1')
+        b, right = measured(db, cfg, '2', bad=bad)
+        if bad != 'accepted':
+            db.execute("""UPDATE body_members SET status='provisional',
+                       proof=json_set(proof,'$.reason','contact_birth_pending','$.status','provisional')
+                       WHERE person='2'""")
+        if bad == 'alias':
+            db.execute("UPDATE people SET performer='7' WHERE id='2'")
+        db.commit()
+        before = db.total_changes
+        assert expand(db, [a], cfg) == ([a] if bad else [a, b])
+        assert db.total_changes == before
+        assert owners(db, right) == ['2', '2']
+        if not bad:
+            reconcile(db, [a, b], cfg)
+            assert owners(db, left) == owners(db, right) == ['1', '1']
