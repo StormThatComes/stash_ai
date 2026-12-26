@@ -311,7 +311,7 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
                     yield plan
 
 
-def recover(db, scans, config, stamp, expected, settings, scores, guard, remaining, budget, available):
+def recover(db, scans, config, stamp, expected, settings, scores, guard, remaining, budget, available, *, history=None):
     if settings['min_support'] > 2 or settings['contact_birth_support'] > 2:
         return
     fragments = []
@@ -353,8 +353,17 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
             db.execute("INSERT OR IGNORE INTO people VALUES (?,?,?,?,?,?)",
                        (key, scans[0]['scope'], scans[0]['namespace'], time.time(), None,
                         f'stash-ai-recognition:{read_installation(db)}:{key}'))
+        label = None
+        if reason == 'mask_stationary_return' and history:
+            from .foreground_lineage import retain
+            label = retain(db, history, ids, updates, stamp, {s['id'] for s in scans if s['selected']})
+            if label:
+                changed.add(label[1])
         for owner, r in updates:
             d = r['proof']
+            if label:
+                d['retained_body_label'] = True
+                owner = label[0]
             companion = proof.get('companion')
             if reason == 'cohort_continuation':
                 accept(d, owner, reason, mask_continuation=proof)
