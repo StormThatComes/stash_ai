@@ -263,7 +263,8 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
         from .foreground_boundary import crossings
         from .foreground_edges import extensions
         from .foreground_static import stationary
-        for reason, groups, proof in chain(stationary(db, scene, a, b, remaining),
+        from .foreground_triad import triads
+        for reason, groups, proof in chain(triads(scene), stationary(db, scene, a, b, remaining),
                                            extensions(db, scene, a, b, config, remaining)):
             if (plan := proposal(db, scene, reason, groups, proof)):
                 yield plan
