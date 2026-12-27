@@ -110,6 +110,8 @@ def quality_record(quality):
     if isinstance(quality.get('collection_failures'), list):
         result['collection_failures'] = [code(c) for c in quality['collection_failures'][:16]
                                          if code(c) and c.startswith('person_')]
+    if quality.get('rf_torso_crop_blocker') == 'rival_limb':
+        result['rf_torso_crop_blocker'] = 'rival_limb'
     if quality.get('rf_torso_crop') in ('missing_hip_region', 'missing_shoulder_region'):
         result['rf_torso_crop'] = quality['rf_torso_crop']
     if quality.get('rf_overflow_pose') in ('recovered', 'unsupported'):

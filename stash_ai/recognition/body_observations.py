@@ -108,7 +108,7 @@ def compatible_contracts(config):
         with previous_frame_ownership(2):
             prior.extend(_contact_contracts(config))
     if mask.get('rf_soft_masks') and mask.get('rf_local_retry') and mask.get('mode') == 'all':
-        for revision in (3, 4, 5, 6, 7, 8, 9):
+        for revision in (3, 4, 5, 6, 7, 8, 9, 10):
             with previous_frame_ownership(revision):
                 prior.extend(_contact_contracts(config))
     if mask.get('rf_soft_masks') and mask.get('rf_sam_fallback'):

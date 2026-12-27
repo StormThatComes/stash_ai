@@ -111,6 +111,8 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
     result = dict(primary=primary, subreason=reason, flags=flags)
     refinement = geometry.get('pose_refinement') if isinstance(geometry, dict) else None
     if isinstance(refinement, dict):
+        if refinement.get('rf_torso_crop_blocker') == 'rival_limb':
+            result['rf_torso_crop_blocker'] = 'rival_limb'
         if isinstance(crop := refinement.get('rf_torso_crop'), dict):
             result['rf_torso_crop'] = crop.get('prior')
         pose = refinement.get('rf_pose')
