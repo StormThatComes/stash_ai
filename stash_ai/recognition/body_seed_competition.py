@@ -90,3 +90,48 @@ def protect_occupied(proposals, by_cue, lookup, decisions, settings):
                     and d.get('minimum', -1.) >= max(.7, mean + gap)):
                 proposals.pop(oid)
                 break
+
+
+def shared_core(group, decisions, lookup, settings, scores):
+    """Keep an accepted scene query only if it beats a weak claim on every common anchor."""
+    import json
+    import math
+    from .rf_instances import iou
+
+    if len(group) != 2 or not permissive(settings):
+        return
+    by_reason = {decisions[row['id']]['reason']: row for row in group}
+    query = by_reason.get('scene_body_attachment')
+    peer = by_reason.get('body_core_attachment')
+    if not query or not peer:
+        return
+    a, b = decisions[query['id']], decisions[peer['id']]
+    gap = max(.2, 2 * settings['ambiguity_margin'])
+    if (any(d.get('status') != 'accepted' or d.get('role') != 'auxiliary' for d in (a, b))
+            or not a.get('score', -1.) >= max(.7, a.get('runner', 1.) + gap)
+            or not b.get('minimum', 1.) < WEAK_COSINE):
+        return
+    ids = b.get('witness_ids') or ()
+    subset = set(a.get('witness_ids') or ())
+    if (not 3 <= len(ids) <= 8 or b.get('reference_count') != len(ids)
+            or len(subset) < 2 or not subset.issubset(ids)):
+        return
+    refs = [lookup.get(k) for k in ids]
+    if any(not r or r['scan'] != query['scan'] or r['cue'] == query['cue']
+           or decisions[k].get('reason') != 'body_scene_core'
+           or decisions[k].get('role') != 'anchor' or decisions[k].get('status') != 'accepted'
+           or decisions[k].get('person') != a['person'] for k, r in zip(ids, refs)):
+        return
+    if any(r.get('_vector') is None or r.get('_face_vector') is not None
+           or r.get('face_person') or not evidence(r) for r in [*group, *refs]):
+        return
+    if (iou(*(json.loads(r['geometry'])['bounds'] for r in group))
+            or any(len(independent([r, *refs], settings)) != len(refs) + 1 for r in group)):
+        return
+    direct = [body_similarity(scores, query, ref) for ref in refs]
+    rival = [body_similarity(scores, peer, ref) for ref in refs]
+    if (not all(math.isfinite(x) for x in direct + rival)
+            or min(direct) < max(.7, max(rival) + gap)):
+        return
+    return query['id'], dict(minimum=min(direct), maximum_rival=max(rival),
+                             required_margin=gap, witness_ids=list(ids))

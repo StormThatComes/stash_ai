@@ -155,7 +155,8 @@ MEASUREMENTS = ('score', 'face_score', 'peer_score', 'peer_threshold', 'peer_mar
                 'track_floor', 'threshold', 'match_threshold', 'cohesion_threshold', 'ambiguity_margin',
                 'required_margin', 'independent_support', 'anchor_support', 'rival_score', 'runner', 'rival',
                 'signal', 'rival_scope', 'rival_cluster', 'perspective', 'required_support', 'reference_count', 'certified_floor', 'face_threshold')
-BODY_MEASUREMENTS = (*MEASUREMENTS, 'retained_body_label', 'clean_support', 'required_clean_support', 'missing_clean_support', 'attachment_blocker', 'candidate_owner', 'view_score', 'view_runner', 'view_rival', 'edge_margin')
+BODY_MEASUREMENTS = (*MEASUREMENTS, 'claim_minimum', 'claim_maximum_rival', 'claim_required_margin',
+                     'retained_body_label', 'clean_support', 'required_clean_support', 'missing_clean_support', 'attachment_blocker', 'candidate_owner', 'view_score', 'view_runner', 'view_rival', 'edge_margin')
 
 
 def references(proof, kind, linked_face=None):
@@ -335,7 +336,16 @@ def terminal_body_evidence(proof, linked_face=None):
         elif isinstance(value, (tuple, list)) and all(type(v) in (int, float) for v in value):
             for i, measurement in enumerate(value, 1):
                 metrics[f'mask_{key}_{i}'] = measurement
-    return metrics, references(proof, 'body', linked_face)
+    links = references(proof, 'body', linked_face)
+    check = proof.get('claim_check')
+    if isinstance(check, dict):
+        for key in ('minimum', 'maximum_rival', 'required_margin'):
+            if type(check.get(key)) in (int, float):
+                metrics['claim_' + key] = check[key]
+        links.extend(dict(kind='body', observation=oid, label='Common core witness')
+                     for oid in check.get('witness_ids', ()) if isinstance(oid, str)
+                     and not any(r.get('observation') == oid for r in links))
+    return metrics, links
 
 
 def clean_counts(record):
