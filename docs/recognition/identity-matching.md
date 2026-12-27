@@ -1090,6 +1090,18 @@ the ambiguity margin. Two comparisons and the mean must clear the match
 floor by a margin and the strongest edge by at least 0.10. This path never
 creates a global alias. Inspect shows the proof as `mask_core_query`.
 
+A query-only RF detection can raise box crowding on a previously visible
+performer even when their foregrounds are disjoint. A pending two-view
+pair can use `mask_group_confirmed` when the recovered box explains the
+peak, the remaining boxes and ownership checks are clear, and both saved
+masks and head locations pass the separation check. The second view must
+be clean. The independent pair must beat the match floor by one margin
+and every visible alternative by two. Inspect links the withheld peer
+separately from the witnesses. Both views stay scene-local auxiliaries.
+A later singleton can use this pair only with the same direct proof on
+both views, the peer still withheld and all three comparisons above.
+The singleton cannot extend this proof to another query.
+
 For a two-view anonymous core, the occupied-position check also withholds
 `ambiguous_background_motion` if both foregrounds cover under ten percent
 of the frame, both frames are crowded and a jump leaves more than a full

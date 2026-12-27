@@ -182,6 +182,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     confirm_pair(scene)
     from .foreground_rear import confirm as confirm_rear
     confirm_rear(scene)
+    from .foreground_cut_contact import confirm_separated
+    confirm_separated(scene, record.get('separated_peers'))
     from .foreground_positions import occupants, veto
     veto(scene)
     occupants(scene, record)

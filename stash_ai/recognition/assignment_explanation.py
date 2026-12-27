@@ -195,6 +195,7 @@ def references(proof, kind, linked_face=None):
             add(oid, 'Mask comparison')
         add(local.get('adjacent'), 'Neighbouring mask')
         add(local.get('competitor'), 'Separate participant')
+        add(local.get('excluded_peer'), 'Disjoint recovered mask (excluded)')
         for field, label in (('view_roots', 'View root'), ('view_witnesses', 'View witness')):
             for address in proof.get(field) or ():
                 add(address, label)
