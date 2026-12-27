@@ -260,6 +260,9 @@ class Replay:
     def predict_record(self, details, points, negative):
         from .rf_workflow import extract
 
+        if details.get('rf_torso_crop'):
+            from .rf_torso_crop import replay
+            return replay(self.workflow, self.image, details)
         if details.get('rf_sam'):
             return self.workflow.prompted(self.image, points, negative)
         if 'rf_pose' not in details:

@@ -391,6 +391,7 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
     blocked = set()
     conflicts = set()
     rejected = set()
+    reserved_crops = set()
     adaptive = settings.get('adaptive_decoder_retries', False)
     leaks, tried, exhausted = {}, {}, set()
     packed_bytes = 0
@@ -448,6 +449,13 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                         next(supplied)
                     if attempt > 1 and not record.get('rf_retry_conflict'):
                         from .refinement_budget import budget
+                        if missing_region and i not in conflicts and i not in candidates:
+                            from .rf_torso_crop import fixed_miss
+                            if fixed_miss(image, i, record, bounds, cores, points, missing_region):
+                                if budget(image, settings).admit('rf_torso_crop', record=record):
+                                    reserved_crops.add(i)
+                                exhausted.add(i)
+                                continue
                         if not budget(image, settings).admit('sam_decoder', record=record):
                             exhausted.add(i)
                             continue
@@ -592,6 +600,9 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                            (adaptive and records[i]['mask_attempts'] < settings.get('max_decoder_attempts',3)) or
                            (not adaptive and len(records[i]['prompt_indices']) < len(available)))]
 
+    if rejected and not conflicts and not blocked and len(bounds) > 1:
+        from .rf_torso_crop import recover
+        recover(image, bounds, points, cores, jobs, records, evidence, valid, rejected, candidates, packed_bytes, reserved_crops)
     if settings.get('rf_negative_enabled'):
         if not blocked and not rejected:
             _withdraw_correction(candidates, records, conflicts, evidence, cores, points)

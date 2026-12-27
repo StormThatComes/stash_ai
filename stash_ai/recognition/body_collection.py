@@ -308,6 +308,8 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             measured['query_only'] = True
         if ambiguous and separated:
             measured['query_only'] = True
+        if crop := refinement.get('rf_torso_crop'):
+            measured['rf_torso_crop'] = crop['prior']
         if retry := (refinement.get('rf_mask_first_bypass') or {}).get('pose_retry'):
             measured['rf_overflow_pose'] = retry
         if 'rf_pose' in refinement:

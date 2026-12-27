@@ -221,3 +221,19 @@ quality and identity checks still apply. Inspect and the fragmentation export
 show the excluded COCO indices in `disputed_torso` and the opposite count
 in `opposing_prompts_removed`. The point remains disputed for contact review.
 The pose and collection keys change. Raw instance proposals remain reusable.
+
+### A measured torso outside the selected instance
+
+In RF mask-first, all-person, soft-mask mode with local retry, prompt recovery
+and masked KIM measurement, a final missing hip or shoulder region can trigger
+one tight detector crop. This is a quality-mask retry on the same VTT cue.
+It requires four independent pose points including three torso joints, a
+unique global assignment, the recovery score floor and all original points
+inside the cleaned instance. Existing ownership, negative prompts and the
+shared retry and storage budgets still apply. An unchanged reserved query
+which cannot possibly reach the omitted region can spend its next decoder
+retry on this crop. A full-frame peer exclusion consumes another job. Any
+remaining intersection prevents recovery. The crop is never a new person
+or a second identity witness. The Inspect overlay and fragmentation export
+show the prior rejection as `rf_torso_crop`. Backfill checks the exact mask
+digest after resolving full-frame peers independently of local query IDs.
