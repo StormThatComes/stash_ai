@@ -1232,3 +1232,13 @@ tentative assignments cannot authorize label reuse. The stronger bank keeps
 its anchor roles. Its original local label remains in the physical origins
 so a future rebuild still has to re-establish the match independently.
 Inspect and exported decisions flag this outcome as `retained_body_label`.
+
+### Retained owner with a contaminated auxiliary
+
+An accepted group elsewhere can protect a local owner during a rebuild.
+This must not override a measured `mask_unexplained_head` veto on an auxiliary
+body attachment supported by two surviving local core anchors in different
+cues. Withhold only that attachment, retaining the score and original witnesses
+in its previous attempt. Leave the anchors, the unlinked face, and the other
+scan untouched. Missing pixels and insufficient local support do not activate
+this exception to owner protection.
