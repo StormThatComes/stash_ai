@@ -117,6 +117,8 @@ def quality_record(quality):
             first_rejection=code(rf.get('first_rejection')), kim_retry_skip=code(rf.get('kim_retry_skip')),
             **numbers(rf, ('matched','fallback','replacement','mask_valid','foreground','attempts','mask_score')))
         projection = result['rf_quality']
+        if rf.get('contact_split') == 'exclusive_pose':
+            projection['contact_split'] = 'exclusive_pose'
         if isinstance(joints := rf.get('disputed_torso'), list):
             projection['disputed_torso'] = [k for k in joints if type(k) is int and k in (5, 6, 11, 12)][:2]
         projection.update(numbers(rf, ('opposing_prompts_removed',)))
