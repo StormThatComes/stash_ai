@@ -88,6 +88,7 @@ def trace(details, foreground, kim):
              'verify_alternative' if rejection == 'weak_recovery_mask' else
              'local_instance' if stage == 'no_valid_proposal' else None)
     return dict(proposal=target, selected_instance=chosen, assignment_margin=pose.get('margin'),
+                wrist_crop_angle=pose.get('wrist_crop_angle'), withheld_ankle=pose.get('withheld_ankle'),
                 composite_query=pose.get('composite_query'),
                 unassigned_query=pose.get('unassigned_query'), remeasured_head_roll=pose.get('remeasured_head_roll'),
                 exclusive_mask_peers=len(details.get('rf_exclusive_peers') or ()),

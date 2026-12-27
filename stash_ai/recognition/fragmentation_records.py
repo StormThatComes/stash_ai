@@ -121,6 +121,10 @@ def quality_record(quality):
             first_rejection=code(rf.get('first_rejection')), kim_retry_skip=code(rf.get('kim_retry_skip')),
             **numbers(rf, ('matched','fallback','replacement','mask_valid','foreground','attempts','mask_score')))
         projection = result['rf_quality']
+        if rf.get('wrist_crop_angle') in (90, 270):
+            projection['wrist_crop_angle'] = rf['wrist_crop_angle']
+            if rf.get('withheld_ankle') in (15, 16):
+                projection['withheld_ankle'] = rf['withheld_ankle']
         if type(rf.get('composite_query')) is int:
             projection['composite_query'] = rf['composite_query']
         if type(rf.get('unassigned_query')) is int:

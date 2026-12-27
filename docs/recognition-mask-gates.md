@@ -105,3 +105,28 @@ and query IDs remain intact. Inspect and the diagnostic export record
 `composite_query` for the newly matched boxes. The ordinary pose, mask,
 quality and identity checks still apply. The collection contract changes
 only where this retry is active. No extra detector or segmenter is loaded.
+
+## A hand across another person's leg
+
+With mask-first RF, soft ownership, prompt recovery, local retry and
+adaptive or targeted pose rotation, one disputed shoulder can trigger one
+additional segmentation of the padded pair. This is limited to two boxes
+and two matched proposals in mask-only mode. The forearm must cross from its
+own mask onto the peer near a measured knee and ankle. The wrist must be in
+the detector box and pass presence, visibility and flip checks. Its score
+is never raised. Proximity is measured relative to the mean of the forearm
+and shin lengths in this cue.
+
+The local crop follows the sideways pose angle already chosen for the arm.
+No full-frame search or extra pose pass is made. The retry consumes a job
+from the shared budget. Both local instances must improve their RF scores,
+pass the global assignment margin and retain at least 85% of each outline
+in both directions. The disputed endpoints must change sides in the same
+connected region. All other trusted joints must retain exclusive support.
+The uncertain ankle is excluded, never reassigned. Both masks must pass
+ordinary validation together. A failed trial preserves the initial result.
+
+Inspect and the quality report expose the local angle and excluded ankle as
+`wrist_crop_angle` and `withheld_ankle`. Replay uses the crop, rotation and
+local query IDs together. The updated pose contract prevents direct reuse
+of old collection decisions. Historical measurements remain rival evidence.

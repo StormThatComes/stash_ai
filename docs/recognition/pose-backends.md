@@ -1018,6 +1018,11 @@ when available, independently located joints. Each box can remain unmatched.
 that edge. Unresolved pairs can trigger one padded local segmentation retry
 (`rf_local_retry`, `rf_roi_padding`). The crop must add distinct matches without
 losing existing ones. Detector boxes keep their original coordinates.
+For an already matched pair with a disputed shoulder and wrist over a
+peer's leg, a single local crop can instead verify the boundary along the
+selected sideways pose orientation. This requires adaptive or targeted
+pose rotation and local retry. It does not enable full-frame segmentation
+rotation. See [the ownership checks](../recognition-mask-gates.md).
 
 For a matched person the first crop preserves foreground brightness, dims
 background to `rf_background`, and dims exclusive rival pixels to `rf_rival`.

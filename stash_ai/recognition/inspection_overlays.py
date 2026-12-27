@@ -81,6 +81,11 @@ def read(db, config, selector, kind, address):
         if crop := (body.get('pose_refinement') or {}).get('rf_torso_crop'):
             notes.append(f"RF torso crop · recovered after {crop.get('prior')}")
         pose = (body.get('pose_refinement') or {}).get('rf_pose') or {}
+        if pose.get('wrist_crop_angle') in (90, 270):
+            notes.append(f"RF wrist contact · local crop at {pose['wrist_crop_angle']}°")
+            if pose.get('withheld_ankle') in (15, 16):
+                from .pose_anchor_rules import POINTS
+                notes.append('Disputed joint excluded · ' + POINTS[pose['withheld_ankle']])
         if type(pose.get('composite_query')) is int:
             notes.append(f"Excluded composite RF query {pose['composite_query']} from initial assignment")
         if type(pose.get('unassigned_query')) is int:
