@@ -87,3 +87,21 @@ def test_inspect_names_the_actual_common_anchor_comparisons():
     assert metrics['claim_maximum_rival'] == .13
     assert metrics['claim_required_margin'] == .2
     assert sorted(r['observation'] for r in refs) == ['a','b','c','d']
+
+
+@pytest.mark.parametrize('reason', ['scene_body_attachment', 'body_copresence_conflict'])
+def test_final_inspect_trace_keeps_only_recorded_competition_bounds(reason):
+    from stash_ai.recognition.assignment_explanation import body
+    accepted = reason == 'scene_body_attachment'
+    proof = dict(reason=reason, witness_ids=['a', 'b'])
+    options = dict(linked_face=None, role='auxiliary' if accepted else None,
+                   status='accepted' if accepted else 'withheld',
+                   policy='recorded', current=True, merges={}, target='p' if accepted else None)
+    old = body(proof, **options)['decisions'][0]
+    assert 'claim_minimum' not in old['metrics']
+    proof['claim_check'] = dict(minimum=.92, maximum_rival=.13, required_margin=.2,
+                                witness_ids=['a', 'b', 'c', 'd'], unrelated=19)
+    final = body(proof, **options)['decisions'][0]
+    assert {k: v for k, v in final['metrics'].items() if k.startswith('claim_')} == {
+        'claim_minimum': .92, 'claim_maximum_rival': .13, 'claim_required_margin': .2}
+    assert sorted(r['observation'] for r in final['references']) == ['a', 'b', 'c', 'd']
