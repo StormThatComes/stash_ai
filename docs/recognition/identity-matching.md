@@ -1359,3 +1359,26 @@ The alternative cannot gain membership from this check. A withheld body
 counts as unresolved even when its performer is represented elsewhere.
 Matching format 75 rebuilds decisions with the new rule. Image features
 and model contracts are unchanged.
+
+### Anonymous competition with permissive body settings
+
+Body-first evidence mode adds an exclusion check when both local match
+and cohesion thresholds are below the existing weak-cosine band (0.13).
+This protects a pair of distinguishable bodies from swapping while the
+anonymous cores are still being built. Earlier strong evidence can otherwise
+make a second simultaneous candidate invisible to the next roster pass.
+
+Both pairings must be measurable from validated masks. The opposite pairing
+must score at least 0.70 with a lead of at least 0.20 and twice the configured
+margin. Both people also need unique independent support in a third cue.
+These are the existing strong torso-pair appearance criteria. The additional
+search uses the contact window as a comparison budget. Exceeding it keeps
+ordinary matching for all observations. All competitors come from measured
+views. No ordering or coordinate continuity across cues is assumed.
+
+A late body-only roster proposal also yields to an occupied slot where
+the existing attachment has at least two references and its minimum clears
+the same score and lead checks against the proposal. This prevents a weaker
+query from withdrawing both participants. Neither check assigns the
+alternative directly. The original matching and copresence rules decide
+the remaining claims. Matching format 76 refreshes decisions only.

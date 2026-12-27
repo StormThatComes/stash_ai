@@ -308,6 +308,8 @@ def attach_with_scene_support(rows, groups, seeds, decisions, config, scores, gu
         else:
             proposals.update(resolved)
     # Preserve a provisional fragment as a unit until every member agrees.
+    from .body_seed_competition import protect_occupied
+    protect_occupied(proposals, by_cue, lookup, decisions, settings)
     for ids in components.values():
         if any(i not in proposals for i in ids) or len({proposals[i][1] for i in ids})!=1:
             allowed = set()

@@ -619,16 +619,19 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         remaining=order(remaining,settings,scores,guard,decisions)
     elif settings.get('body_first_matching'):
         remaining=paired_order(remaining,settings,scores,guard)
+    from .body_seed_competition import competition
+    permits = competition(remaining, settings, scores)
+
     for row in remaining:
         if not anchor(row,settings):weak.append(row);continue
         # With one possible owner there is no rival ordering to approximate.
         # A lower bound above both gates proves the same complete-link decision.
-        if (len(groups)==1 and not copresent([row],groups[0]) and guard.allows(row,groups[0])
+        if (len(groups)==1 and not copresent([row],groups[0]) and guard.allows(row,groups[0]) and (not permits or permits(row,groups[0]))
                 and scores.certifies(row,groups[0],max(settings['match_threshold'],settings['cohesion_threshold']))):
             groups[0].append(row);continue
         ranked=[]
         for index,group in enumerate(groups):
-            if copresent([row],group):
+            if copresent([row],group) or (permits and not permits(row,group)):
                 continue
             mean,minimum=scores.compare([row],group)
             if guard.allows(row,group):ranked.append((mean,minimum,index))
@@ -711,14 +714,14 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     # Weak observations may attach to frozen accepted cores but never train them.
     banks=[(decisions[g[0]['id']]['person'],g) for g in groups if decisions[g[0]['id']]['status']=='accepted']
     for row in weak:
-        if (len(banks)==1 and not copresent([row],banks[0][1]) and guard.allows(row,banks[0][1])
+        if (len(banks)==1 and not copresent([row],banks[0][1]) and guard.allows(row,banks[0][1]) and (not permits or permits(row,banks[0][1]))
                 and scores.certifies(row,banks[0][1],max(settings['match_threshold'],settings['cohesion_threshold']))):
             decisions[row['id']]=dict(person=banks[0][0],status='accepted',role='auxiliary',reason='body_core_attachment',
                 certified_floor=max(settings['match_threshold'], settings['cohesion_threshold']),
                 reference_count=len(banks[0][1]), witness_ids=[w['id'] for w in banks[0][1][:8]])
             continue
         ranked=sorted([(scores.compare([row],g),p,g) for p,g in banks
-            if not copresent([row],g) and guard.allows(row,g)],key=lambda x:(-x[0][0],x[1]))
+            if not copresent([row],g) and guard.allows(row,g) and (not permits or permits(row,g))],key=lambda x:(-x[0][0],x[1]))
         best=ranked[0] if ranked else None;runner=ranked[1][0][0] if len(ranked)>1 else -1.
         good=best and best[0][0]>=settings['match_threshold'] and best[0][1]>=settings['cohesion_threshold'] and best[0][0]-runner>=settings['ambiguity_margin']
         decisions[row['id']]=dict(person=best[1] if good else None,status='accepted' if good else 'withheld',role='auxiliary',
