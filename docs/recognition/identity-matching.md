@@ -1340,3 +1340,22 @@ covers provisional cross-scene matching, historical retries, unresolved
 queries of known pairs and joint face claims. The losing alternatives stay
 in competition. The matching policy changes, the embedding contract stays
 the same.
+
+### Competition within unresolved contact groups
+
+A person may appear in a mask even when the observation is ineligible as a
+gallery anchor. After local confirmation, a pending body-only group checks
+each member against the other members and the separate people in their
+respective cues. A member is withheld with `pending_body_competition` only
+when every independent supporting view contains a stronger alternative.
+The comparison uses the existing scene floor and foreground margin. Overlap
+requires two distinct measured torsos in that cue. Repeated pixels, protected
+owners, accepted identities and linked face anchors are excluded. There is
+no cross-frame motion check.
+
+Inspect and the assignment report retain the previous outcome, paired
+observation IDs, original scores, alternative scores and the smallest lead.
+The alternative cannot gain membership from this check. A withheld body
+counts as unresolved even when its performer is represented elsewhere.
+Matching format 75 rebuilds decisions with the new rule. Image features
+and model contracts are unchanged.

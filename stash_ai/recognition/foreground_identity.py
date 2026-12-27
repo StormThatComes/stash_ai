@@ -174,7 +174,7 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     confirm_pixels(scene, record.get("pair_pixels"))
     from .foreground_torso_pixels import confirm as confirm_torsos
     confirm_torsos(scene, record.get("torso_pixels"))
-    from .foreground_pending import defer
+    from .foreground_pending import defer, contest
     defer(scene)
     from .foreground_returns import nominate
     nominate(scene)
@@ -182,6 +182,7 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     confirm_pair(scene)
     from .foreground_positions import veto
     veto(scene)
+    contest(scene)
 
 
 def bridge(scene):
