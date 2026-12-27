@@ -21,3 +21,7 @@ When the isolated retry excluded another RF query, the recovered pose must be va
 ### Off-mask shoulder
 
 Under the exclusive foreground policy, a single measured shoulder outside the assigned mask and all matched peers can trigger one budgeted pose retry. The elbow, both hips and at least `rf_min_joints` original points must already be on exclusive pixels. Require all of them again within the configured limb tolerance and a new measured shoulder on the person. Replace only that joint and its confidence metadata. The normal shoulder and whole-mask gates still apply. Inspect and the quality report record `remeasured_shoulder` by COCO index.
+
+### Retained pixel pairs in a longer provisional group
+
+A unique independently measured pair may still qualify for scene-only `mask_pixel_pair` support when another separated observation with a rejected face joins the same provisional owner. The extra rows must be unclaimed, independent and free of ownership conflicts. They supply no votes. Ambiguous pairs, repeated evidence, conflicting claims and multiple scans remain ineligible. Only the two measured witness IDs are promoted. No extra face or body becomes a global reference.

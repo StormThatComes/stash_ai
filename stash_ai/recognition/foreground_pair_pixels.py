@@ -106,8 +106,18 @@ def confirm(scene, pixels):
             or not cfg.get('scene_match_bonus') or scene.window < 2):
         return
     for owner, group in scene.groups.items():
-        if len(group) != 2 or owner in scene.protected:
+        if not 2 <= len(group) <= scene.window or owner in scene.protected:
             continue
+        if len(group) > 2:
+            # Do not let a new, face-rejected view invalidate a measured pair.
+            # It may veto the pair but must never become its third witness.
+            pair = [r for r in group if _candidate(r)]
+            if (len(pair) != 2 or len({r['scan'] for r in group}) != 1
+                    or len(independent(group, cfg)) != len(group)):
+                continue
+            if any(not _pending_view(scene, owner, r) for r in group if not _candidate(r)):
+                continue
+            group = pair
         a,b = sorted(group, key=lambda r:r['cue'])
         proof = pixels.get(a['id'])
         if (not proof or proof['witness_ids'] != [a['id'],b['id']] or len(independent(group,cfg)) != 2
@@ -129,3 +139,17 @@ def confirm(scene, pixels):
         if score >= scene.floor + max(.2, 2*scene.margin) and gap >= max(.15, 2*scene.margin):
             for d in decisions:
                 accept(d, owner, 'mask_pixel_pair', mask_pixels_pair=dict(proof, score=score, margin=gap))
+
+
+def _pending_view(scene, owner, row):
+    d = scene.decisions[row['id']]
+    q = quality(row)
+    review = q.get('contact_review') or {}
+    return (d.get('status') == 'provisional' and d.get('person') == owner
+            and d.get('reason') == 'contact_birth_pending' and row.get('face') and row.get('face_rejected')
+            and row.get('_face_vector') is None and scene.eligible(row) and scene.mask(row)['separated']
+            and (row['cue'], owner) not in scene.reserved and len(scene.by_cue[row['cue']]) <= 16
+            and q.get('source_gap') is False and q.get('pixel_digest')
+            and not review.get('signals') and not review.get('unresolved_peer_overlap')
+            and not review.get('peer_head_hits') and not review.get('peer_only_joints')
+            and not (review.get('peers') or {}).get('max_peer_core_hits'))

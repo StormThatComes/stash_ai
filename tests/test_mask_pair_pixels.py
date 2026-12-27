@@ -75,3 +75,55 @@ def test_local_support_does_not_promote_the_rejected_face(bad):
                 assert result[oid]['mask_pixels_pair']['iou'] == 1.
                 assert result[oid]['role'] == 'auxiliary'
         assert r['face_rejected'] == 'visibility'
+
+
+@pytest.mark.parametrize('bad', [None, 'rival', 'second_face', 'conflict', 'same_cue', 'same_pixels',
+                                 'different_scan', 'gap', 'reserved', 'pending_owner', 'no_mask'])
+def test_one_verified_pair_is_stable_when_an_ambiguous_view_arrives(bad):
+    from stash_ai.recognition.foreground_pair_pixels import collect, confirm
+    from stash_ai.recognition.foreground_identity import Scene
+    from stash_ai.recognition.body_identity import defaults
+    from types import SimpleNamespace
+    with closing(sqlite3.connect(':memory:')) as db:
+        items, regions = retained_pair(db)
+        extra, pending = sample(2)
+        pose = json.loads(extra['geometry'])
+        pose['pose_refinement']['separated'] = True
+        extra.update(face='blurred',face_rejected='face_blurred',geometry=json.dumps(pose))
+        change(extra, source_gap=False)
+        items.insert(0,(extra, pending))
+        if bad=='second_face':
+            extra.update(_face_vector=.6,face_rejected=None)
+        if bad=='same_cue':
+            extra['cue'] = 1
+        if bad=='same_pixels':
+            change(extra, pixel_digest='r0')
+        if bad=='different_scan':
+            extra['scan']='elsewhere'
+        if bad=='conflict':
+            pending['contested_by']=['other']
+        if bad=='pending_owner':
+            pending['reason']='unverified'
+        if bad=='gap':
+            change(extra, source_gap=True)
+        if bad=='no_mask':
+            change(extra, contact_review={})
+        if bad=='rival':
+            items.append(sample(1, name='competitor',person='q'))
+        record = {'masked_face_claims': [(2,'p','f')]} if bad=='reserved' else {}
+        rows = [r for r,d in items]
+        pixels = collect(db,rows,regions,1_000_000)
+        decisions = {r['id']:d for r,d in items}
+        settings = dict(defaults(), scene_match_bonus=.09, min_support=2, min_appearance_distance=0,
+                        contact_birth_support=2, match_threshold=.36, cohesion_threshold=.315, ambiguity_margin=.01)
+        scores = SimpleNamespace(compare_query=lambda r, others:[.72]*len(others))
+        scene = Scene(rows, decisions, settings, scores, None, record)
+        confirm(scene, pixels)
+        assert pending['status']=='provisional'
+        for key in ('r0','r1'):
+            if bad:
+                assert decisions[key]['status']=='provisional'
+            else:
+                assert decisions[key]['reason']=='mask_pixel_pair'
+                assert decisions[key]['mask_pixels_pair']['witness_ids']==['r0','r1']
+                assert decisions[key]['reference_scope']=='scene'
