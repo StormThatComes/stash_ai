@@ -72,3 +72,16 @@ the explicit selection. An overlapping selection can now use all 64
 existing positions. Above this bound the recent window is retained intact.
 This limits supplementary pair and triplet searches, never the number of
 people in a scene. Retained label protection uses the same upper bound.
+
+When measuring an extra contact body removes the only clean anchor of a
+short cut, foreground reconciliation may recheck the complete anonymous
+group. It needs one crowded view, an unassigned query-only recovered peer
+with disjoint stored pixels and at least two independent clean views,
+including the configured clean-support count. Each view needs separate
+head and torso evidence. All body comparisons must clear cohesion and
+double the usual rival margin. Every direct contact comparison and the
+mean must clear the match floor plus margin. A reset clock, missing mask,
+peer torso dispute, frozen scan or usable face prevents this fallback.
+Only selected provisional rows can participate. The ordinary
+`mask_fragment_return` proof records the clean count, witness IDs, scores
+and excluded peer. Assignments are auxiliary and cannot train a bank.
