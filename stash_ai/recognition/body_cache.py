@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v46-common-witnesses'
+GLOBAL_POLICY_VERSION = 'body-global-v47-disputed-singleton'
 
 
 def key(selected,config):

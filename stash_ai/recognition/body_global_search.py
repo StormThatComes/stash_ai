@@ -569,7 +569,7 @@ def exact_pairs(pairs,bank,config,evidence,*,compact=False,trace_focus=None):
         yield finish(*current,source,summary,indices)
 
 
-def _crowded_singleton(bank):
+def _crowded_singleton(bank, *, small_only=False):
     """Only apply the extra margin to measured small boxes in crowded views."""
     from .body_identity import quality
     if bank['support'] != 1 or not bank['witnesses']:
@@ -582,7 +582,23 @@ def _crowded_singleton(bank):
     count = q.get('detected_people')
     if not all(type(v) in (int, float) and v > 0 for v in (w, h, count, *size)):
         return False
-    return count >= 3 and 8 * w * h <= size[0] * size[1]
+    return (small_only or count >= 3) and 8 * w * h <= size[0] * size[1]
+
+
+def _crowd_check(first, second):
+    from .body_identity import quality
+    if not all(_crowded_singleton(side, small_only=True) for side in (first, second)):
+        return False
+    crowded = [s for s in (first, second) if _crowded_singleton(s)]
+    if len(crowded) == 2:
+        return True
+    # A quiet partner cue cannot disprove a shoulder or hip assigned to
+    # a neighbouring mask in the only view on the crowded side.
+    for side in crowded:
+        review = quality(side['witnesses'][0]).get('contact_review') or {}
+        if any(type(k) is int and k in (5,6,11,12) for k in (review.get('peer_only_joints') or ())):
+            return True
+    return False
 
 
 def _crowd_rivals(evidence, first, second):
@@ -621,7 +637,7 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked,evidence=N
         if mean is not None and face_min is None and min(first['support'], second['support']) == 1:
             floor = max(local['cohesion_threshold'], local['match_threshold'])
             if (minimum < local['match_threshold'] + .15 and first['support'] == second['support']
-                    and _crowded_singleton(first) and _crowded_singleton(second)):
+                    and _crowd_check(first, second)):
                 margin = max(.15, 2 * local['ambiguity_margin'])
                 if minimum >= max(floor, local['match_threshold'] + .10) and not blockers:
                     rival = _crowd_rivals(evidence, first, second)

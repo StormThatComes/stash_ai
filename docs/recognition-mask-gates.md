@@ -59,3 +59,10 @@ tolerance. Body joints are unchanged. The face supplies a rotation angle
 only. A second view cannot add an identity vote or create a reference.
 Inspect and the fragmentation export record the signed angle in
 `remeasured_head_roll`.
+
+When two provisional body banks each have only a small single witness and
+no face comparison, a measured shoulder or hip in a rival mask on a crowded
+side requires the same reciprocal separation as two crowded views. The
+existing strong-match escape and `weak_singleton_pair` reason remain in
+effect. An isolated wrist, an unmeasured limb or crowding alone on just
+one side does not activate this extension.
