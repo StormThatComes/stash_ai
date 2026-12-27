@@ -69,9 +69,13 @@ existing strong-match escape and `weak_singleton_pair` reason remain in
 effect. An isolated wrist, an unmeasured limb or crowding alone on just
 one side does not activate this extension.
 
-Short-scene reconciliation counts the union of the 32 recent scans and
-the explicit selection. An overlapping selection can now use all 64
-existing positions. Above this bound the recent window is retained intact.
+Short-scene reconciliation keeps up to 32 recent scans outside the
+explicit selection, within the same 64 positions. For example, an import
+of 26 new scans can still check 32 earlier scans. For larger selections
+the recent window of 32 including selected scans must fit alongside the
+entire selection. Otherwise only that recent window is used. Status,
+current-head and policy checks still apply after selecting candidates.
+Unselected scans remain read-only under `selected`.
 This limits supplementary pair and triplet searches, never the number of
 people in a scene. Retained label protection uses the same upper bound.
 

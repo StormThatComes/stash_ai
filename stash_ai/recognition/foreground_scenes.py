@@ -32,9 +32,13 @@ def candidates(db, selected, window):
         recent = {r[0] for r in db.execute('SELECT id FROM scans ORDER BY rowid DESC LIMIT 32')}
         if len(recent | chosen) > MAX_SHORTLIST:
             ids = []
-    sql = """WITH shortlist(id) AS (
-        SELECT id FROM (SELECT id FROM scans ORDER BY rowid DESC LIMIT 32)
-        UNION SELECT value FROM json_each(?))
+    # Do not let the current import consume the history slots as well.
+    # Skipping at most len(ids) rows still visits at most MAX_SHORTLIST rows.
+    history = min(32, MAX_SHORTLIST - len(ids))
+    sql = """WITH chosen(id) AS (SELECT value FROM json_each(?)), shortlist(id) AS (
+        SELECT id FROM (SELECT id FROM scans WHERE id NOT IN (SELECT id FROM chosen)
+                        ORDER BY rowid DESC LIMIT ?)
+        UNION ALL SELECT id FROM chosen)
         SELECT s.id,s.scope,s.namespace,s.scene,s.total,s.policy_sha,
         CASE WHEN json_valid(s.manifest) THEN json_extract(s.manifest,'$.cues[0][0]') END AS clock_origin
         FROM shortlist l JOIN scans s ON s.id=l.id
@@ -42,7 +46,7 @@ def candidates(db, selected, window):
         WHERE s.scope=first.scope AND s.namespace=first.namespace AND s.policy_sha=first.policy_sha
         AND s.status='complete' AND s.total=s.cursor AND s.total BETWEEN 1 AND ? AND """ + predicate()
     records = [dict(r, selected=r['id'] in chosen) for r in db.execute(sql, (
-        encoded(ids), selected[0]['scan'], min(32, window)))]
+        encoded(ids), history, selected[0]['scan'], min(32, window)))]
     if not any(r['selected'] for r in records):
         return []
     return sorted(records, key=lambda r: (r['selected'], r['scene']))
