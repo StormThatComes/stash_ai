@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v95-pair-evidence'
+LOCAL_POLICY_VERSION = 'body-local-v96-mask-pixels'
 
 
 def defaults():
@@ -462,6 +462,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         room = config.data['sapiensid']['execution']['reference_bytes'] - cost
         record['unsupported_heads'] = unsupported_heads(db, rows, record['face_regions'], room)
         record['split_masks'] = split_masks(db, rows, room)
+        from .foreground_pair_pixels import collect
+        record['pair_pixels'] = collect(db, rows, record['face_regions'], room)
     record['occupied_cues'] = sorted(record['gap_boxes'])
     motion = db.execute('SELECT value FROM metadata WHERE key=?',('cue-continuity:'+scan,)).fetchone()
     record['motion'] = motion[0] if motion else ''

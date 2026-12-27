@@ -172,6 +172,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     torso_support(scene)
     from .foreground_pair_evidence import confirm as confirm_pair
     confirm_pair(scene)
+    from .foreground_pair_pixels import confirm as confirm_pixels
+    confirm_pixels(scene, record.get("pair_pixels"))
     from .foreground_pending import defer
     defer(scene)
     from .foreground_returns import nominate
