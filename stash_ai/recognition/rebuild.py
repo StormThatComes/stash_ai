@@ -480,6 +480,25 @@ def rebuild_selected(database, selected, config, *, progress=None):
         return _rebuild_generation(database, selected, config, progress=progress)
 
 
+def _replay_boundary(database, selected, boundary, config, first, result, collect_results):
+    """Run the body stage on current evidence after all face nominations settle."""
+    from .body_aliases import prepare_replay
+    from .body_identity import rebuild
+    from .incomplete_rivals import require_complete
+
+    # An ordinary nomination may have added some of the same scenes or
+    # consumed the spare slots. Never replay a truncated crossing.
+    items = {s['scan']: s for s in [*boundary, *selected]}
+    if not len(selected) < len(items) <= config.data['sapiensid']['consolidation']['max_scenes']:
+        return result
+    full = sorted(items.values(), key=lambda s: (int(s['scene']), s['scan']))
+    require_complete(database.connection, *first, selected=full)
+    prepare_replay(database, full, config)
+    database.last_rebuild_selection = full
+    faces = _results(database.connection, full, config) if collect_results else {}
+    return rebuild(database, full, config, faces)
+
+
 def _rebuild_generation(database, selected, config, *, progress=None):
     database.face_rebuild_mode='cold'
     database.body_rebuild_mode='disabled'
@@ -499,6 +518,7 @@ def _rebuild_generation(database, selected, config, *, progress=None):
         from .consolidation_queue import expand
         selected=expand(database.connection,selected,config)
         checked_contacts = False
+        boundary = []
         while True:
             from .body_aliases import prepare_replay
             prepare_replay(database,selected,config)
@@ -521,9 +541,11 @@ def _rebuild_generation(database, selected, config, *, progress=None):
                 result = rebuild_bodies(database,selected,config,result)
                 expanded = expand(database.connection,selected,config)
                 if not checked_contacts and len(expanded) == len(selected):
-                    from .foreground_replay import BodySelection, expand as include_contacts
+                    from .foreground_replay import BoundarySelection, BodySelection, expand as include_contacts
                     expanded = include_contacts(database.connection, selected, config)
                     checked_contacts = True
+                    if isinstance(expanded, BoundarySelection):
+                        boundary, expanded = expanded.boundary, expanded.faces
                     if isinstance(expanded, BodySelection):
                         from .foreground_replay import recheck
                         require_complete(database.connection, *first, selected=expanded)
@@ -535,6 +557,8 @@ def _rebuild_generation(database, selected, config, *, progress=None):
                                                     _results(database.connection, expanded, config))
                         return result
                 if len(expanded)==len(selected):
+                    if boundary:
+                        return _replay_boundary(database, selected, boundary, config, first, result, collect_results)
                     return result
                 require_complete(database.connection,*first,selected=expanded)
             selected=expanded

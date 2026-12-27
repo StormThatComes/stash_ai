@@ -221,6 +221,15 @@ def pending_companions(rows):
             yield peers[0]['scan']
 
 
+class BoundarySelection(list):
+    """Only the masked path asks to replay these scenes, never their faces."""
+
+    def __init__(self, items, boundary):
+        super().__init__(items)
+        self.boundary = [s for s in items if s['scan'] in boundary]
+        self.faces = [s for s in items if s['scan'] not in boundary]
+
+
 class BodySelection(list):
     """Writable scans for direct body checks, with the current face partition frozen."""
 
@@ -256,7 +265,11 @@ def expand(db, selected, config):
             return selected
         rows.extend(dict(r, selected=scan['selected']) for r in group)
     dormant = {r['id']: r['scan'] for r in rows if not r['selected'] and r['status'] != 'accepted'}
-    nominated = {dormant[oid] for r in rows if r['selected'] for oid in witnesses(r) if oid in dormant}
+    nominated, boundary = set(), set()
+    for r in rows:
+        if r['selected']:
+            target = boundary if r['proof'].get('reason') == 'mask_boundary_path' else nominated
+            target.update(dormant[oid] for oid in witnesses(r) if oid in dormant)
     limits = dict(local, **{k: max(local[k], match[k]) for k in (
         'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
     nominated.update(pending_companions(rows))
@@ -272,6 +285,9 @@ def expand(db, selected, config):
     nominated.update(endpoints(db, scans, rows, config, limits, remaining))
     # A legacy rebuild still takes precedence. Do not silently include
     # additional scans in its face partition for an auxiliary body check.
+    # An independent nomination still requests the regular joint rebuild.
+    boundary -= nominated
+    nominated.update(boundary)
     direct = not nominated and bool(body_only)
     if direct:
         nominated = body_only
@@ -279,6 +295,8 @@ def expand(db, selected, config):
         return selected
     extra = [dict(scene=s['scene'], scan=s['id']) for s in scans if s['id'] in nominated]
     items = sorted([*selected, *extra], key=lambda s: (int(s['scene']), s['scan']))
+    if boundary:
+        return BoundarySelection(items, boundary)
     return BodySelection(items) if direct else items
 
 

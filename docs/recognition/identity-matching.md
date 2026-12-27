@@ -1022,6 +1022,14 @@ the face and body assignments again in the rebuild transaction. Stored scores
 and IDs cannot force a merge. Publication to Stash remains restricted to the
 original selection.
 
+When a retained scan is requested solely as evidence for a
+`mask_boundary_path`, the run recomputes body assignments from the measured
+scans with the ordinary face partition intact. This prevents a second face
+replay from discarding independent face pairs resolved during the import.
+An independent nomination for the same scan still requests the regular
+joint rebuild. If other nominations exhaust the scene budget, the
+supplementary crossing is skipped as a whole.
+
 A one-cue clip can contribute an auxiliary endpoint (`mask_edge_support`).
 The run checks the adjacent body and its alternatives, the original group
 and a second face visible on both sides of the cut. It measures the face

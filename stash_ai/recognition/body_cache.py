@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v50-distinct-history'
+GLOBAL_POLICY_VERSION = 'body-global-v51-boundary-bodies'
 
 
 def key(selected,config):
