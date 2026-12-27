@@ -1140,3 +1140,16 @@ scans, 64 retained bodies per scan and 32 pooled view groups. If these checks
 fail the ordinary face result stands. No historical body member is edited.
 Inspect and exported decisions retain the body witness IDs, minimum score and
 margin under `body_label_binding` on the new face group.
+
+### Two independent contact masks in one scene
+
+`mask_pair_evidence` confirms only an existing two-cue provisional owner.
+Both masks need a supported head and torso, compatible scale, no competing
+claim, a reciprocal lead over all rivals and at least one separated view.
+Body-only support requires adjacent observations within three seconds with no
+unverified overlap. Two confirmed, consistent face links can support a change
+of shot and tolerate small background boxes. Missing overlap metadata alone
+never certifies a clean mask. The proof records both witnesses, similarity,
+margin and whether faces contributed. The two observations remain auxiliary
+and cannot serve as new global references. The previous provisional outcome
+is retained. No changes are made to image generation or face membership.
