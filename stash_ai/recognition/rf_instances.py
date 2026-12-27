@@ -158,6 +158,14 @@ def separate(matches):
     return {i: p for i, p in matches.items() if all(j == i or shared(p, q) <= 0.15 for j, q in matches.items())}
 
 
+def exclusive_mask(target, others):
+    """The pose was measured after discarding every shared pixel."""
+    mask = target.mask.copy()
+    for peer in others:
+        mask[peer.mask] = False
+    return mask
+
+
 def owned_mask(target, others, settings):
     mask = target.mask.copy()
     if settings['rf_soft_masks']:

@@ -129,6 +129,8 @@ def quality_record(quality):
             projection['remeasured_shoulder'] = rf['remeasured_shoulder']
         if rf.get('contact_split') == 'exclusive_pose':
             projection['contact_split'] = 'exclusive_pose'
+            if type(n := rf.get('exclusive_mask_peers')) is int and n > 0:
+                projection['exclusive_mask_peers'] = n
         if isinstance(joints := rf.get('disputed_torso'), list):
             projection['disputed_torso'] = [k for k in joints if type(k) is int and k in (5, 6, 11, 12)][:2]
         projection.update(numbers(rf, ('opposing_prompts_removed',)))

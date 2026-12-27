@@ -71,3 +71,64 @@ def test_legacy_pair_is_only_a_rival():
         prior = contract(cfg)
     assert prior != contract(cfg)
     assert prior in compatible_contracts(cfg)[1:]
+
+
+def _confident_overlap(monkeypatch, prefer):
+    from stash_ai.recognition import rf_instances as rf, rf_workflow
+    raw = [rf.Proposal(query, mask(l, r), score,
+                       np.full((100, 160), 255 if query == prefer else 130, np.uint8))
+           for query, l, r, score in [(31, 20, 70, .99), (44, 60, 110, .65)]]
+    monkeypatch.setattr(rf_workflow, 'extract', lambda *_: raw)
+    return raw
+
+
+@pytest.mark.parametrize('prefer', [31, 44])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_confident_shared_pixels_never_reenter_copied_pose_pair(monkeypatch, prefer, reverse):
+    from stash_ai.recognition.rf_selection import Replay
+    raw = _confident_overlap(monkeypatch, prefer)
+    rows, _ = contact(reverse=reverse)
+    flow = pipeline()
+    for row, own, rival in zip(rows, raw, reversed(raw)):
+        expected = own.mask & ~rival.mask
+        assert row['mask_valid'] and row['mask_pixels'] == expected.sum()
+        assert row['rf_exclusive_peers'] == [rival.query]
+        replay = Replay(flow, None)
+        assert np.array_equal(replay.predict_record(row, [], [])[0], expected)
+        assert replay.predict_record(dict(row, rf_peers=[]), [], []) is None
+        assert replay.predict_record(dict(row, rf_roi=[0, 0, 160, 100]), [], []) is None
+    assert raw[0].mask[50, 65] and raw[1].mask[50, 65]
+
+
+def test_legacy_pose_only_marker_keeps_soft_replay(monkeypatch):
+    from stash_ai.recognition.rf_selection import Replay
+    _confident_overlap(monkeypatch, 31)
+    row = dict(mask_instance=31, rf_peers=[44], rf_pose=dict(contact_split='exclusive_pose', query=31))
+    assert Replay(pipeline(), None).predict_record(row, [], [])[0][50, 65]
+
+
+def test_exclusive_mask_revision_preserves_preceding_gallery_as_rival():
+    cfg = SimpleNamespace(data=defaults())
+    pose = cfg.data['sapiensid']['pose']
+    pose.update(backend='pmpose', detector='rfdetr_xl')
+    pose['refinement'].update(enabled=True, backend='rfdetr_seg_large', rf_mask_first=True, mode='all')
+    with rules.previous_frame_ownership(11):
+        prior = contract(cfg)
+    assert prior != contract(cfg) and prior in compatible_contracts(cfg)[1:]
+    pose['refinement']['rf_soft_masks'] = False
+    with rules.previous_frame_ownership(11):
+        old = contract(cfg)
+    assert old == contract(cfg)
+
+
+def test_report_distinguishes_mask_exclusion_from_pose_only(monkeypatch):
+    from stash_ai.recognition.fragmentation_records import quality_record
+    from stash_ai.recognition.rf_mask_lifecycle import trace
+    _confident_overlap(monkeypatch, 31)
+    row = contact()[0][0]
+    def report():
+        return quality_record(dict(rf_quality=trace(row, None, None)))['rf_quality']
+    assert report()['exclusive_mask_peers'] == 1
+    row.pop('rf_exclusive_peers')
+    assert report()['contact_split'] == 'exclusive_pose'
+    assert 'exclusive_mask_peers' not in report()

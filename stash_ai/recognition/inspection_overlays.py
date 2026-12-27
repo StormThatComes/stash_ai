@@ -90,6 +90,8 @@ def read(db, config, selector, kind, address):
             notes.append('Remeasured on exclusive RF foreground · ' + POINTS[pose['remeasured_shoulder']])
         if pose.get('contact_split') == 'exclusive_pose':
             notes.append('Two poses measured on exclusive RF foreground')
+            if excluded := (body.get('pose_refinement') or {}).get('rf_exclusive_peers'):
+                notes.append(f'Excluded shared mask pixels · {len(excluded)} RF peers')
         if pose.get('disputed_torso'):
             from .pose_anchor_rules import POINTS
             names = [POINTS[k] for k in pose['disputed_torso'] if type(k) is int and k in (5, 6, 11, 12)]
