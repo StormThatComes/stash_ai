@@ -10,7 +10,7 @@ from stash_ai.recognition.config import defaults
 from tests.test_recognition_rf_workflow import pipeline, mask, BOX, pose_points
 
 
-def exercise(monkeypatch, *, score=.96, gap=False, change=False, original=False, **options):
+def exercise(monkeypatch, *, score=.96, gap=False, change=False, original=False, peer_left=80, **options):
     source = mask()
     if not original:
         source[54:] = False
@@ -34,7 +34,7 @@ def exercise(monkeypatch, *, score=.96, gap=False, change=False, original=False,
         return [rf_instances.Proposal(7,bits,score)]
     monkeypatch.setattr(rf_workflow,'extract',crop)
     with Image.new('RGB',(160,100)) as image:
-        records = flow.predict(image,[BOX,[80,10,120,90]])[3]
+        records = flow.predict(image,[BOX,[peer_left,10,120,90]])[3]
         assert records[1]['mask_valid'] and records[1]['mask_instance']==7
         r = records[0]
         if r.get('rf_torso_crop'):
@@ -120,3 +120,66 @@ def test_only_spend_a_redundant_attempt_on_an_unreachable_region():
         assert retry()
         record['mask_instance'] = 7
         assert not retry()
+
+
+def test_recovery_must_not_use_another_persons_elbow_as_a_hip(monkeypatch):
+    from tests.test_recognition_pose_refinement import prediction
+
+    class Crossing:
+        batch_size = 1
+
+        def predict_many(self, frames):
+            for _, boxes in frames:
+                pts = []
+                for box in boxes:
+                    xy = pose_points()
+                    if box[0] != BOX[0]:
+                        xy[:, 0] += 60
+                        xy[7] = [46, 60]
+                    pts.append(xy)
+                yield prediction(pts)
+
+    r, calls = exercise(monkeypatch, pose=Crossing(), peer_left=41)
+    assert calls == [BOX]
+    assert not r.get('mask_valid') and not r.get('rf_torso_crop')
+    assert r['reason'] == 'missing_hip_region'
+    assert r['rf_torso_crop_blocker'] == 'rival_limb'
+
+
+@pytest.mark.parametrize('joint,near,valid_root,expected', [
+    (7, True, True, True), (8, True, True, True), (13, True, True, True),
+    (14, True, True, True), (8, False, True, False), (7, True, False, False)])
+def test_supported_peer_chain_only(joint, near, valid_root, expected):
+    from stash_ai.recognition.rf_torso_crop import contested
+
+    points = np.stack([pose_points(),pose_points()+[60,0]])
+    valid = np.ones((2,17),dtype=bool)
+    points[1,joint] = [46 if near else 52,60]
+    valid[1,joint-2] = valid_root
+    settings = rules.defaults()
+    args = (mask(), points, valid, [1], BOX)
+    assert contested(*args, points[0,[11,12]], settings) is expected
+    assert not contested(*args, points[0,[5,6]], settings)
+    valid[1,joint] = False
+    assert not contested(*args, points[0,[11,12]], settings)
+
+
+def test_crop_veto_is_reported_without_replacing_the_original_reason():
+    from stash_ai.recognition.fragmentation_records import quality_record
+    from stash_ai.recognition.body_diagnostics import diagnosis
+    data = dict(rf_torso_crop_blocker='rival_limb')
+    assert quality_record(data)['rf_torso_crop_blocker'] == 'rival_limb'
+    assert 'rf_torso_crop_blocker' not in quality_record(dict(rf_torso_crop_blocker='unknown'))
+    geom = dict(pose_refinement=data)
+    assert diagnosis(None, {}, geom, linked=False)['rf_torso_crop_blocker'] == 'rival_limb'
+
+
+def test_pre_veto_contract_is_historical_only():
+    cfg = SimpleNamespace(data=defaults())
+    pose = cfg.data['sapiensid']['pose']
+    pose.update(backend='pmpose', detector='rfdetr_xl')
+    pose['refinement'].update(enabled=True, backend='rfdetr_seg_large', rf_mask_first=True,
+                              recover_prompt_points=True,mode='all')
+    with rules.previous_frame_ownership(10):
+        old = contract(cfg)
+    assert old != contract(cfg) and old in compatible_contracts(cfg)[1:]

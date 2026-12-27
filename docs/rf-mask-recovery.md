@@ -237,3 +237,13 @@ remaining intersection prevents recovery. The crop is never a new person
 or a second identity witness. The Inspect overlay and fragmentation export
 show the prior rejection as `rf_torso_crop`. Backfill checks the exact mask
 digest after resolving full-frame peers independently of local query IDs.
+
+A crop that covers a missing torso region can also include another person's
+arm or leg. When a measured elbow or knee enters the cleaned mask from a
+measured shoulder or hip outside it, the nearby torso joint is disputed.
+The existing limb peer distance and pixel floor set the tolerance in the
+detector box. Only the crop retry is vetoed. The original mask rejection
+is preserved alongside `rf_torso_crop_blocker=rival_limb` in diagnostics,
+Inspect and the fragmentation export. This does not reject the face or
+transfer the joint to another person. Refresh derived pose and body data
+before comparing. Full-frame RF proposals are still reusable.

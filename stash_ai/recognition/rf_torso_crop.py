@@ -71,6 +71,26 @@ def fixed_miss(image, i, record, bounds, cores, points, region):
             and bool(support.intersection(region))
             and not inside(owner.mask, points[i, sorted(support.intersection(region))]).any())
 
+def contested(mask, points, valid, peers, box, recovered, settings):
+    """A missing torso joint can reappear when a crop includes a rival limb."""
+    if valid is None or not len(recovered):
+        return False
+    l, t, right, bottom = box
+    radius = max(settings['limb_peer_min_pixels'],
+                 settings['limb_peer_distance_fraction'] * np.hypot(right-l, bottom-t))
+    for j in peers:
+        for tip in (7, 8, 13, 14):
+            root = tip - 2
+            if not (valid[j, root] and valid[j, tip]):
+                continue
+            start, end = points[j, [root, tip]]
+            if (np.linalg.norm(start-end) > radius
+                    and np.linalg.norm(recovered-end, axis=1).min() <= radius
+                    and inside(mask, [start, end]).tolist() == [False, True]):
+                return True
+    return False
+
+
 def recover(image, bounds, points, cores, jobs, records, evidence, valid, failed, candidates, packed, reserved):
     from .mask_candidates import _assessment, _pack, shared_masks, TORSO_REGIONS
     from .pose_refinement_config import additional_instance
@@ -141,6 +161,11 @@ def recover(image, bounds, points, cores, jobs, records, evidence, valid, failed
         if (reason or not inside(clean, required).all() or not inside(clean, positive).all()
                 or inside(clean, negative).any() or inside(clean, foreign).any()
                 or any(inside(clean, points[j, cores[j]]).any() for j in peers)):
+            continue
+        region = sorted(observed.intersection(TORSO_REGIONS[r['reason']]))
+        if contested(clean, points, valid, peers, roi, points[i, region], s):
+            r['rf_torso_crop_blocker'] = 'rival_limb'
+            pipeline_count('rf_torso_crop_rival_limb')
             continue
         edits.update(mask_instance=int(target.query),
                      rf_torso_crop=dict(roi=roi, excluded=excluded, digest=digest(raw), prior=r['reason']))
