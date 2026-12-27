@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v43-retained-face-scope'
+GLOBAL_POLICY_VERSION = 'body-global-v44-distinct-occupants'
 
 
 def key(selected,config):

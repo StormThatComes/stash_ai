@@ -1420,3 +1420,26 @@ The reciprocal two-face exception to a co-presence veto is available only
 with strict appearance matching, where the independent tight-gallery check
 also protects subsequent matches. Other policies retain the original veto.
 Matching format 78 refreshes assignments without changing inference data.
+
+### Recovering two occupants after a rejected switch
+
+A simultaneous alternative at each end still vetoes a proposed identity
+switch. The veto by itself supplies no positive match. In a single scan,
+`mask_distinct_occupants` can recover **both** alternatives as separate
+scene-only auxiliary groups. This requires two independent cues within
+the existing short-cut checks, the four exact witnesses to the veto,
+two unclaimed counterparts held for missing anchor keypoints, and
+reciprocal body comparisons ahead of every simultaneous rival.
+Each silhouette needs measured shoulders inside its stored bitmap,
+one separate rejected head region above and between those shoulders,
+and no contact flags. The two masks of each person must overlap by at
+least 0.70 IoU. The appearance floor is at least 0.70 and the lead at
+least 0.15, with the stricter configured guards still in force.
+
+A rejected detection can only constrain geometry. It never supplies a
+face vote or enters the gallery. Both recoveries fail together when any
+check is inconclusive, input pixels repeat, stored masks are missing or
+the comparison cannot be measured within the workspace. Other members
+of the vetoed core stay withheld. Inspect and the report retain the
+previous veto and each new group's own witnesses, similarity, lead and
+mask overlap. Existing representations remain compatible.

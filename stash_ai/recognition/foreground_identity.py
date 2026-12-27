@@ -180,8 +180,9 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     nominate(scene)
     from .foreground_pair_evidence import confirm as confirm_pair
     confirm_pair(scene)
-    from .foreground_positions import veto
+    from .foreground_positions import occupants, veto
     veto(scene)
+    occupants(scene, record)
     contest(scene)
 
 

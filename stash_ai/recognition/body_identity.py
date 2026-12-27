@@ -466,6 +466,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         record['pair_pixels'] = collect(db, rows, record['face_regions'], room)
         from .foreground_torso_pixels import collect as torso_pairs
         record['torso_pixels'] = torso_pairs(db, rows, record['face_regions'], room)
+        from .foreground_positions import collect as occupants
+        record['occupant_pairs'] = occupants(db, rows, room)
     record['occupied_cues'] = sorted(record['gap_boxes'])
     motion = db.execute('SELECT value FROM metadata WHERE key=?',('cue-continuity:'+scan,)).fetchone()
     record['motion'] = motion[0] if motion else ''
