@@ -12,6 +12,10 @@ from .foreground_motion import align
 from .scan_heads import predicate
 
 
+# The original union held at most 32 recent and 32 selected scans.
+MAX_SHORTLIST = 64
+
+
 def candidates(db, selected, window):
     """Bound the extra recovery pass independently of library size.
 
@@ -21,7 +25,13 @@ def candidates(db, selected, window):
     if not selected:
         return []
     chosen = {item['scan'] for item in selected}
-    ids = list(chosen) if len(chosen) <= 32 else []
+    ids = list(chosen) if len(chosen) <= MAX_SHORTLIST else []
+    if len(ids) > 32:
+        # Count a scan in both sets once. Never displace a recent rival or
+        # choose an arbitrary prefix of an oversized explicit selection.
+        recent = {r[0] for r in db.execute('SELECT id FROM scans ORDER BY rowid DESC LIMIT 32')}
+        if len(recent | chosen) > MAX_SHORTLIST:
+            ids = []
     sql = """WITH shortlist(id) AS (
         SELECT id FROM (SELECT id FROM scans ORDER BY rowid DESC LIMIT 32)
         UNION SELECT value FROM json_each(?))
