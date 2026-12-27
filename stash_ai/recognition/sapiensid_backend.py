@@ -259,6 +259,21 @@ class SapiensIDFaces(YuNetDetector):
     def _people(self, bounds, scores, points, confidences, probabilities=None, refinements=None, deduplication=None):
         import numpy as np
         settings = self.config.data['sapiensid']['pose']
+        extra = bool(refinements and 'rf_additional_score' in refinements[-1])
+        if extra:
+            from .pose_refinement_config import additional_instance
+            last = refinements[-1]
+            score = last['rf_additional_score']
+            policy = settings['refinement']
+            query = last.get('mask_instance')
+            if (not additional_instance(policy) or len(refinements) != len(bounds)+1 or len(bounds)<2
+                    or len(refinements)>min(policy['rf_max_instances'], settings['max_people_per_frame'])
+                    or not policy['min_mask_score'] <= score <= 1 or not last.get('mask_valid')
+                    or type(query) is not int or query < 0
+                    or last.get('rf_pose',{}).get('unassigned_query') != query):
+                raise ValueError('Unexpected RF additional instance.')
+            bounds = [*bounds, last['detector_bounds']]
+            scores = [*scores, score]
         local = bool(refinements and 'rf_local_score' in refinements[0])
         if local:
             from .rf_contact import sources
@@ -288,8 +303,10 @@ class SapiensIDFaces(YuNetDetector):
                 raise ValueError('Unexpected PMPose deduplication selection metadata.')
             if 'audit' in deduplication:
                 for row, score in zip(deduplication['audit']['detections'], scores):
-                    score_key = 'segmentation_score' if (recovered and not adaptive) or (local and row['detector_index'] < 2) else 'detector_score'
-                    row[score_key] = float(score)
+                    i = row['detector_index']
+                    segment = ((recovered and not adaptive) or (local and i < 2)
+                               or (extra and i == len(bounds)-1))
+                    row['segmentation_score' if segment else 'detector_score'] = float(score)
             bounds, scores = [bounds[i] for i in kept], [scores[i] for i in kept]
         if (points.shape != (len(bounds),17,2) or confidences.shape != (len(bounds),17)
                 or any(not np.isfinite(a).all() for a in (points,confidences))
@@ -340,6 +357,8 @@ class SapiensIDFaces(YuNetDetector):
                     details['score_source'] = 'rf_segmentation'
                 if recovered:
                     details['score_source'] = 'rf_detector' if adaptive else 'rf_segmentation'
+                if extra and index == len(refinements)-1:
+                    details['score_source'] = 'rf_segmentation'
                 if 'rf_seed' in refinements[index]:
                     details['mask_usage'] = refinements[index]['mask_usage']
             from .joint_evidence import states

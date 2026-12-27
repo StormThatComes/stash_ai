@@ -116,6 +116,8 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
             for field in ('disputed_torso', 'opposing_prompts_removed', 'contact_split', 'remeasured_shoulder'):
                 if pose.get(field):
                     result[field] = pose[field]
+        if isinstance(pose, dict) and type(pose.get('unassigned_query')) is int:
+            result['unassigned_query'] = pose['unassigned_query']
         limit = refinement.get('rf_mask_first_bypass')
         if isinstance(limit, dict) and limit.get('reason') in ('pixel_limit', 'instance_limit', 'both_limits'):
             result['rf_mask_first_bypass'] = limit
