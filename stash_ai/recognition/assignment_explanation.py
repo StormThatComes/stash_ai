@@ -266,10 +266,16 @@ def face(decisions, assignment, merges, target):
             summary = 'This observation started the candidate group, which subsequently met the identity support requirement.'
         elif route == 'candidate_group' and proof.get('stage') == 'match':
             summary = 'This observation matched the existing candidate group before its support was resolved.'
+        links = references(proof, 'face')
+        binding = payload.get('body_label_binding')
+        if binding:
+            summary += ' Independent masked bodies confirmed reuse of an anonymous identity.'
+            data.update(body_binding_minimum=binding['minimum'], body_binding_margin=binding['margin'])
+            links.extend(references(binding, 'body'))
         variants.append(dict(reason=route, summary=summary, stage=proof.get('stage'),
                              final_reason=reason, policy=item['policy'], reference_role=payload.get('reference_role'),
                              reference_selected=payload.get('reference_selected'), metrics=data,
-                             references=references(proof, 'face'), merge_source=source if source != target else None,
+                             references=links, merge_source=source if source != target else None,
                              merges=path))
     return dict(evidence_status=assignment['evidence_status'], status='accepted',
                 role=assignment['role'], decisions=variants)

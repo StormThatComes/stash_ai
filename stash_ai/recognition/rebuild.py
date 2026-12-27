@@ -107,7 +107,7 @@ def _apply_members(db, replay, mapping, changed=None):
         yield from batch
 
 
-def _mapped_candidates(replay, mapping, policy, context, representative_ids=()):
+def _mapped_candidates(replay, mapping, policy, context, representative_ids=(), body_labels=None):
     from functools import lru_cache
 
     @lru_cache(maxsize=8)
@@ -131,6 +131,8 @@ def _mapped_candidates(replay, mapping, policy, context, representative_ids=()):
 
     for row in replay.execute('SELECT * FROM candidates WHERE policy=?', (policy,)):
         payload = json.loads(row['payload'])
+        if body_labels and row['person'] in body_labels:
+            payload['body_label_binding'] = body_labels[row['person']]
         origin = payload.pop('first_merge_source', None)
         if origin:
             chain = replay_merges(origin)
@@ -375,6 +377,10 @@ def _apply(database, replay, selected, config, scope, namespace, mapping, finger
     usage = usage or ReferenceUsage(config.data['clustering']['max_reference_bytes'], progress)
     with work('Apply rebuilt identities', 1, unit='transaction', position=0) as committed:
         with db:
+            from .pooled_body_label import bindings
+            labels = bindings(db, replay, selected, config, mapping)
+            if labels:
+                mapping = {g: labels[g]['owner'] if g in labels else p for g,p in mapping.items()}
             from .reference_registry import apply as apply_registry
             registry_changed=apply_registry(database,history,config) if history is not None else False
             with tracking(
@@ -412,7 +418,7 @@ def _apply(database, replay, selected, config, scope, namespace, mapping, finger
                 for row in tracked:
                     pass
             with tracking(
-                apply_candidates(db,_mapped_candidates(replay,mapping,policy,''),changed),
+                apply_candidates(db,_mapped_candidates(replay,mapping,policy,'',body_labels=labels),changed),
                 'Save rebuilt candidates',
                 unit='candidate',
                 total=lambda: replay.execute(
@@ -456,7 +462,7 @@ def _apply(database, replay, selected, config, scope, namespace, mapping, finger
             # Refresh the post-commit dependency stamp even when the external
             # evidence itself did not change, so the next run remains a warm read.
             from .historical_references import context as external_context
-            state['fingerprint']=digest(dict(format=2,scans=selected,policy=policy,
+            state['fingerprint']=digest(dict(format=3,scans=selected,policy=policy,
                 external_references=external_context(db,selected,config,scope,namespace,cache=True)))
             rebuild_cache.save(db,scope,namespace,state)
         committed.advance()
@@ -546,7 +552,7 @@ def _rebuild_selected(database, selected, config, *, progress=None,excluded_view
     from .dependencies import read_only as read_only_dependencies
     with stage('Validate external identity dependencies'), read_only_dependencies():
         external_context = historical_references.context(db,selected,config,scope,namespace,cache=True)
-    fingerprint = digest({'format': 2, 'scans': selected, 'policy': matching_policy(config),
+    fingerprint = digest({'format': 3, 'scans': selected, 'policy': matching_policy(config),
                           'external_references': external_context})
     usage = ReferenceUsage(config.data['clustering']['max_reference_bytes'], progress)
     state = rebuild_cache.lookup(db,scope,namespace,fingerprint)
