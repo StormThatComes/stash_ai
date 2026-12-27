@@ -25,3 +25,7 @@ Under the exclusive foreground policy, a single measured shoulder outside the as
 ### Retained pixel pairs in a longer provisional group
 
 A unique independently measured pair may still qualify for scene-only `mask_pixel_pair` support when another separated observation with a rejected face joins the same provisional owner. The extra rows must be unclaimed, independent and free of ownership conflicts. They supply no votes. Ambiguous pairs, repeated evidence, conflicting claims and multiple scans remain ineligible. Only the two measured witness IDs are promoted. No extra face or body becomes a global reference.
+
+### One unassigned silhouette in a multi-person frame
+
+With mask-first, all-person, soft local retries and mask-only refinement, there can be one unused RF instance after every original detection was assigned. Only consider this path within both limits and outside alternative contact, keypoint, temporal and reranking workflows. Require the expanded assignment to preserve every original owner. Remove peer pixels, remeasure the remaining majority and require a supported head and torso or upper body. Keep ordinary duplicate checks, mask validation and quality gates. Preserve detector scores and label the additional score as segmentation confidence. The extra view is query-only, with the existing `contact_pose_recovered` restriction. Inspect and the quality report include `unassigned_query`. There is at most one extra pose job per eligible cue and no additional segmentation forward.

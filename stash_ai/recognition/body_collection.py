@@ -313,7 +313,7 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         if 'rf_pose' in refinement:
             from .rf_single_box import protect
             protect(refinement,measured)
-        if refinement.get('contact_pose_recovered'):
+        if refinement.get('contact_pose_recovered') or 'rf_additional_score' in refinement:
             measured.update(query_only=True,query_only_reason='contact_pose_recovered')
         if person.get('future_torso_retry'):
             measured.update(query_only=True,query_only_reason='future_torso_retry')

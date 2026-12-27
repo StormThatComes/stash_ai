@@ -285,7 +285,12 @@ class Replay:
         if target is None or any(k not in self.pool for k in rivals):
             return None
         peers = [self.pool[k] for k in rivals]
-        mask = instances.owned_mask(target, peers, self.workflow.settings)
+        if details['rf_pose'].get('unassigned_query') == target.query:
+            mask = target.mask.copy()
+            for peer in peers:
+                mask[peer.mask] = False
+        else:
+            mask = instances.owned_mask(target, peers, self.workflow.settings)
         if 'rf_face_digest' in details:
             from .rf_face_retry import digest
             if digest(mask) != details['rf_face_digest']:

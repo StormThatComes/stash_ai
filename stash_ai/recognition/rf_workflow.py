@@ -219,6 +219,11 @@ class Workflow:
                             stack.callback(delattr, image, '_rf_exclusions')
                             stack.callback(delattr, image, '_rf_overflow')
                 rows = self.pipeline.predict_many(window)
+                from .pose_refinement_config import additional_instance
+                if active and additional_instance(self.settings):
+                    from . import rf_unassigned
+                    rows = [rf_unassigned.recover(self, image, row)
+                            for (image, _), row in zip(window, rows, strict=True)]
                 if self.settings.get('rf_recover_pair'):
                     from .rf_pair_recovery import recover
                     rows = [recover(self, image, bounds, row)
@@ -242,7 +247,7 @@ class Workflow:
                             if retry := record.pop('rf_overflow_pose', None):
                                 record['rf_mask_first_bypass']['pose_retry'] = retry
                     if len(row) > 3 and row[3] and ('rf_recovered_score' in row[3][0]
-                            or 'rf_local_score' in row[3][0]
+                            or 'rf_local_score' in row[3][0] or 'rf_additional_score' in row[3][-1]
                             or row[3][0].get('rf_limb_check', {}).get('result') == 'recovered'):
                         from .pose_deduplication_audit import selected_retry
                         selected_retry(image, row)
