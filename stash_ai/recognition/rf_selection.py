@@ -15,7 +15,16 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
         inspect(state, prediction, bounds)
     retry(state,prediction)
     from .rf_torso_prompts import resolve
-    prediction = resolve(state, prediction, bounds)
+    resolved = resolve(state, prediction, bounds)
+    if resolved is not prediction and defer is None:
+        from .rf_wrist_crop import retry as wrist_retry
+        revised = wrist_retry(state, owner, bounds, resolved, _select)
+        if revised is not None:
+            return revised
+    return _select(state, owner, image, bounds, resolved, defer=defer)
+
+
+def _select(state, owner, image, bounds, prediction, *, defer=None):
     plan = owner._plan(bounds, prediction, image)
     _, records, cores, jobs = plan
     if len(jobs)>1 and hasattr(state,'contact_points'):
