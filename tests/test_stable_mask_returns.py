@@ -109,3 +109,40 @@ def test_no_truncated_explicit_prefix_or_unbounded_search(tmp_path):
         for order in [selected,selected[::-1]]:
             chosen = candidates(db,order,12)
             assert {r['id'] for r in chosen} == {s['scan'] for s in selected[-32:]}
+
+
+@pytest.mark.parametrize('bad', [None, 'disjoint', 'third'])
+def test_first_batch_is_still_checked_when_second_batch_fills_recent_window(tmp_path, bad):
+    from tests.test_recognition_body_global import scene
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        old, left = measured(db, cfg, '1')
+        if bad == 'third':
+            measured(db, cfg, '3')
+        current, right = measured(db, cfg, '2', bad=bad)
+        rest = [scene(db, cfg, str(i), vectors=[[0, 1]])[0] for i in range(10, 41)]
+        db.commit()
+        before = list(map(tuple, db.execute(
+            "SELECT * FROM body_members WHERE observation IN (?,?) ORDER BY observation", left)))
+        reconcile(db, [current, *rest], cfg)
+        assert before == list(map(tuple, db.execute(
+            "SELECT * FROM body_members WHERE observation IN (?,?) ORDER BY observation", left)))
+        assert (owners(db, left) == owners(db, right)) == (bad is None)
+        assert not db.execute('SELECT 1 FROM identity_merges').fetchone()
+
+
+@pytest.mark.parametrize('count', [1, 26, 32, 33, 48, 64])
+def test_recent_coverage_is_distinct_and_bounded(tmp_path, count):
+    from stash_ai.recognition.foreground_scenes import candidates
+    from tests.test_recognition_body_global import scene
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        all_scans = [scene(db, cfg, str(i), vectors=[[0, 1]])[0] for i in range(1, 73)]
+        chosen = all_scans[-count:]
+        for selection in (chosen, chosen[::-1]):
+            actual = candidates(db, selection, 12)
+            assert len(actual) == min(count + 32, 64)
+            assert {r['id'] for r in actual} == {v['scan'] for v in all_scans[-len(actual):]}
+            assert {r['id'] for r in actual if r['selected']} == {v['scan'] for v in chosen}
