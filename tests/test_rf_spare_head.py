@@ -78,4 +78,12 @@ def test_remeasurement_policy_invalidates_only_affected_collection_contracts():
         settings.update(rf_rotation=mode)
         with previous_frame_ownership(8):
             prior = contract(settings)
-        assert (prior != contract(settings)) == (mode in ('targeted', 'adaptive'))
+        # Isolate the head retry from the later, rotation-independent
+        # exclusive mask revision. Keep checking the live setting as well.
+        with previous_frame_ownership(9):
+            head_retry = contract(settings)
+        enabled = mode in ('targeted', 'adaptive')
+        assert (prior != head_retry) == enabled
+        current = contract(settings)
+        assert ('rf_unassigned_head' in current) == enabled
+        assert prior['rf_exclusive_pair'] == 1 and current['rf_exclusive_pair'] == 2
