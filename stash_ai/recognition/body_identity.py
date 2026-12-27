@@ -74,6 +74,7 @@ def local_policy(config):
     inputs.append('held-shot-claim-trials-v1')
     inputs.append('unique-pixel-pair-v2')
     inputs.append('rear-mask-witness-v1')
+    inputs.append('separated-recovered-peer-v1')
     return digest(inputs)
 
 
@@ -470,6 +471,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         record['torso_pixels'] = torso_pairs(db, rows, record['face_regions'], room)
         from .foreground_positions import collect as occupants
         record['occupant_pairs'] = occupants(db, rows, room)
+        from .foreground_cut_contact import collect_separated
+        record['separated_peers'] = collect_separated(db, rows, room)
     record['occupied_cues'] = sorted(record['gap_boxes'])
     motion = db.execute('SELECT value FROM metadata WHERE key=?',('cue-continuity:'+scan,)).fetchone()
     record['motion'] = motion[0] if motion else ''

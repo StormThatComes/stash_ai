@@ -7,7 +7,7 @@ from .foreground_clock import separate, step
 
 def _complete(scene, row):
     q = quality(row)
-    if (row['proof'].get('reason') != 'body_scene_core' or not scene.eligible(row)
+    if (not scene.eligible(row)
             or q.get('border_edges') != 0 or q.get('mask_overlap_peak') != 0
             or q.get('source_gap') is not False):
         return False
@@ -16,11 +16,34 @@ def _complete(scene, row):
             and m['pixels'] >= .10 * m['frame'][0] * m['frame'][1])
 
 
+def _direct_pair(scene, group):
+    """The excluded box must still be a withheld query in the same scan."""
+    left, right = group
+    proof = left['proof'].get('mask_group') or {}
+    peer_id = proof.get('excluded_peer')
+    if (not peer_id or left['scan'] != right['scan']
+            or proof.get('witness_ids') != sorted(r['id'] for r in group)
+            or any(r['proof'].get('reason') != 'mask_group_confirmed'
+                   or r['proof'].get('reference_scope') != 'scene' or r.get('role') != 'auxiliary'
+                   or r['proof'].get('mask_group') != proof for r in group)):
+        return False
+    return any(p['id'] == peer_id and p['scan'] == r['scan']
+               and p['status'] == 'withheld' and not p['person'] and not p.get('face_person')
+               and quality(p).get('query_only')
+               and quality(p).get('query_only_reason') == 'contact_pose_recovered'
+               for r in group for p in scene.by_cue[r['cue']])
+
+
 def triads(scene):
     """Check all three edges. This cannot merge two accepted owners."""
     roots, queries = [], []
     for owner, group in scene.groups.items():
-        if len(group) not in (1, 2) or not all(_complete(scene, r) for r in group):
+        if len(group) not in (1, 2):
+            continue
+        if not (all(r['proof'].get('reason') == 'body_scene_core' for r in group)
+                or len(group) == 2 and _direct_pair(scene, group)):
+            continue
+        if not all(_complete(scene, r) for r in group):
             continue
         if len(group) == 2 and all(r['status'] == 'accepted' for r in group):
             roots.append((owner, group))
