@@ -203,3 +203,21 @@ proposed masks. A red cross marks a negative prompt, a white ring a
 positive prompt. The ownership phase reports rejection and budget
 decisions. Navigation reads the bounded CPU snapshot without loading
 weights or running detection again. Switching cues clears the preview.
+
+### Occluded torso prompts
+
+With mask-first RF, local retry, soft ownership and prompt recovery enabled,
+a shoulder or hip that falls exclusively on another reserved silhouette can
+invalidate two otherwise distinct people. Before validation, ignore the
+displaced measurement on both sides. Keep its original coordinates for
+diagnostics and set its confidence to zero. Never give it to the other person.
+
+Both reservations must meet the stronger recovery floor. Require bilateral
+shoulders and hips and a head on the uncontested side, and a hip with head
+support or both hips and knees on the occluded side. A contested head, a
+whole pair of shoulders or hips, competing owners, local mixed pools, negative
+mask correction and reranking keep the original vetoes. All remaining mask,
+quality and identity checks still apply. Inspect and the fragmentation export
+show the excluded COCO indices in `disputed_torso` and the opposite count
+in `opposing_prompts_removed`. The point remains disputed for contact review.
+The pose and collection keys change. Raw instance proposals remain reusable.

@@ -111,6 +111,11 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
     result = dict(primary=primary, subreason=reason, flags=flags)
     refinement = geometry.get('pose_refinement') if isinstance(geometry, dict) else None
     if isinstance(refinement, dict):
+        pose = refinement.get('rf_pose')
+        if isinstance(pose, dict):
+            for field in ('disputed_torso', 'opposing_prompts_removed'):
+                if pose.get(field):
+                    result[field] = pose[field]
         limit = refinement.get('rf_mask_first_bypass')
         if isinstance(limit, dict) and limit.get('reason') in ('pixel_limit', 'instance_limit', 'both_limits'):
             result['rf_mask_first_bypass'] = limit

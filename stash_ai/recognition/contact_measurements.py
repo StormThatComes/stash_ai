@@ -86,7 +86,7 @@ def describe(person, people, masks, quality, settings, linked, *, faces=()):
     own = masks.get(id(person))
     x, y, u, v = person['bounds']
     peers = Counter()
-    disputed = set()
+    disputed = set(trace.get('disputed_torso') or ())
     points = person.get('keypoints', ())
     outside = {i:p for i,p in enumerate(points[:17]) if own is not None
                and x <= p[0] < u and y <= p[1] < v and not _inside(p, person['bounds'], own)}

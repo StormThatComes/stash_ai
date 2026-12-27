@@ -76,6 +76,13 @@ def read(db, config, selector, kind, address):
         counts = (body.get('pose_refinement') or {}).get('prompt_rejections')
         if counts:
             notes.append('SAM core exclusions: ' + ', '.join(f'{key} {value}' for key,value in counts.items()))
+        pose = (body.get('pose_refinement') or {}).get('rf_pose') or {}
+        if pose.get('disputed_torso'):
+            from .pose_anchor_rules import POINTS
+            names = [POINTS[k] for k in pose['disputed_torso'] if type(k) is int and k in (5, 6, 11, 12)]
+            notes.append('Excluded torso prompts on another person · ' + ', '.join(names))
+        if pose.get('opposing_prompts_removed'):
+            notes.append(f"Excluded opposing prompts · {pose['opposing_prompts_removed']}")
         body_shape = dict(kind='body', id=address, selected=True, geometry=body)
         review = (quality.get('quality') or {}).get('contact_review') or {}
         if isinstance(review, dict) and isinstance(review.get('peer_only_joints'),list):
