@@ -76,6 +76,8 @@ def read(db, config, selector, kind, address):
         counts = (body.get('pose_refinement') or {}).get('prompt_rejections')
         if counts:
             notes.append('SAM core exclusions: ' + ', '.join(f'{key} {value}' for key,value in counts.items()))
+        if crop := (body.get('pose_refinement') or {}).get('rf_torso_crop'):
+            notes.append(f"RF torso crop · recovered after {crop.get('prior')}")
         pose = (body.get('pose_refinement') or {}).get('rf_pose') or {}
         if type(pose.get('unassigned_query')) is int:
             notes.append(f"Additional RF instance · query {pose['unassigned_query']}")

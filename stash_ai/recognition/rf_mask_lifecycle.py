@@ -83,7 +83,7 @@ def trace(details, foreground, kim):
     retained = bool(details.get('mask_valid') and chosen is not None
                     and chosen == ranking.get('selected') and not details.get('rf_sam')
                     and not details.get('rf_roi')) if ranking else None
-    rejection = pose.get('first_rejection') or details.get('reason')
+    rejection = pose.get('first_rejection') or (details.get('rf_torso_crop') or {}).get('prior') or details.get('reason')
     route = ('independent_pose_required' if rejection == 'no_reliable_prompts' else
              'verify_alternative' if rejection == 'weak_recovery_mask' else
              'local_instance' if stage == 'no_valid_proposal' else None)
@@ -100,7 +100,7 @@ def trace(details, foreground, kim):
                 chosen is not None and chosen!=target, mask_valid=bool(details.get('mask_valid')),
                 foreground=foreground is not None, attempts=details.get('mask_attempts',0),
                 recovery_check=pose.get('recovery_check') or details.get('recovery_check'),
-                kim_retry_skip=pose.get('kim_retry_skip'), mask_score=details.get('mask_score'), first_rejection=pose.get('first_rejection'))
+                kim_retry_skip=pose.get('kim_retry_skip'), mask_score=details.get('mask_score'), first_rejection=pose.get('first_rejection') or (details.get('rf_torso_crop') or {}).get('prior'))
 
 
 def retry_weak(state, index, positive, record, check):
