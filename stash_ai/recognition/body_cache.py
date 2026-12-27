@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v40-stationary-label'
+GLOBAL_POLICY_VERSION = 'body-global-v41-repeated-upper-body'
 
 
 def key(selected,config):
