@@ -148,8 +148,12 @@ def nominate(db, scans, rows, config, limits, room, *, body_only=None):
     groups = defaultdict(list)
     for r in rows:
         groups[r['scan']].append(r)
-    if not 2 <= len(groups) <= 8 or not any(
-            r['selected'] and r['status'] in ('provisional','withheld') for r in rows):
+    if not 2 <= len(groups) <= 8:
+        return
+    from .foreground_repetition import prior_view
+    ordinary = any(r['selected'] and r['status'] in ('provisional', 'withheld') for r in rows)
+    if not ordinary and not (any(r['selected'] and prior_view(r) for r in rows)
+                             and any(not r['selected'] and r['status'] == 'provisional' for r in rows)):
         return
     fragments = [(s, [dict(r, selected=True, clock_origin=s.get('clock_origin')) for r in groups[s['id']]],
                   reservations(db, s['id'], contract(config))) for s in scans if groups.get(s['id'])]
@@ -162,6 +166,11 @@ def nominate(db, scans, rows, config, limits, room, *, body_only=None):
         # This is a read-only simulation of a joint rebuild. The scan flag
         # and the witness flags must agree, including for the dormant side.
         replay = [(dict(scan, selected=True), group, claims) for scan, group, claims in fragments]
+        if not ordinary:
+            # A fully accepted side can only nominate an extension of its
+            # original group. It cannot reopen the face partition.
+            yield from repeated(db, replay, limits, scores, guard, room)
+            return
         yield from bodies(db, replay, limits, scores, guard, room)
         yield from repeated(db, replay, limits, scores, guard, room)
         for a,b in combinations(fragments, 2):
@@ -180,6 +189,9 @@ def nominate(db, scans, rows, config, limits, room, *, body_only=None):
     candidates = defaultdict(set)
     origin = {r['id']: r['scan'] for r in rows}
     for witnesses, _, _, reason, _ in plans():
+        if not ordinary and not any(r['selected'] and r['id'] in witnesses and prior_view(r)
+                                    and r['proof']['reason'] == reason for r in rows):
+            continue
         sources = {origin[oid] for oid in witnesses}
         if sources & chosen and sources - chosen:
             candidates[frozenset(sources)].add(reason)

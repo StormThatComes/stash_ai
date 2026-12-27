@@ -27,6 +27,8 @@ def resolve(db, row, group, config):
     if group.known or len(group.samples) != 1 or len(group.sample_ids) != 1:
         return
     settings, grouping = config.data['recognition'], config.data['clustering']
+    if not grouping.get('strict_appearance_matching'):
+        return
     anchor = anchor_sql('o', grouping)
     seed = db.execute('SELECT cue FROM observations WHERE id=? AND scan=? AND rejected IS NULL',
                       (group.sample_ids[0], row['scan'])).fetchone()
