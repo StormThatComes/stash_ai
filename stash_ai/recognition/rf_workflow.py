@@ -366,7 +366,10 @@ class Frame:
             else:
                 pool = extract(self.workflow, image, roi)
             matches, margins = instances.match(self.bounds, pool, s, faces_for(image), evidence)
-            return pool, instances.separate(matches), margins
+            distinct = instances.separate(matches)
+            if roi is None:
+                self.contested = {i: p for i, p in matches.items() if i not in distinct}
+            return pool, distinct, margins
 
         self.pool, self.matches, self.margins = match(None)
         for i, trace in enumerate(self.trace):
@@ -426,6 +429,8 @@ class Frame:
                 and not hasattr(self, 'retry_budget')):
             from .rf_seg_rotation import retry_contact
             retry_contact(self, evidence)
+        if self.roi or self.local_rois or self.seg_angle:
+            self.contested = {}
         self.independent = set(self.matches) & self.active if s['rf_mask_dedup'] else set()
         pipeline_count('rf_distinct_matches', len(self.matches))
 
@@ -478,6 +483,9 @@ class Frame:
     def plan(self, frames, raw, requests):
         searches = []
         prediction = combine(raw)
+        from .rf_exclusive_pose import resolve
+        if resolve(self, raw, prediction):
+            prediction = combine(raw)
         phases.pose(self.image, 'RF first pass · conditioned poses', self.bounds, prediction, reset=True)
         self.contact_window = self.adjacent(prediction)
         temporal = self.contact_window if self.settings['rf_temporal_limbs'] else ([], None)
@@ -488,6 +496,9 @@ class Frame:
             if i not in self.active:
                 continue
             target, rivals = self.matches.get(i), self.others(i)
+            if self.trace[i].get('contact_split') == 'exclusive_pose':
+                self.trace[i]['angle'] = 0
+                continue
             if self.copied_core(prediction, i, box):
                 self.trace[i]['copied_core'] = True
             if self.workflow.refined.mask_usage['keypoint_filtering'] and target:
