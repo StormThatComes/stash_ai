@@ -535,7 +535,8 @@ class Frame:
             limbs = self.trace[i].get('limb_angles', {})
             detail = ''.join(f' · {name} {source}°' for name, source in limbs.items())
             phases.pose(self.image, f'RF selected D{i} · {angle}°{detail}', [box], raw[i], indices=[i])
-        prediction = combine(raw)
+        from .rf_exclusive_pose import remeasure_shoulder
+        prediction = remeasure_shoulder(self, pose, combine(raw))
         if self.settings.get('rf_contact_temporal'):
             from .rf_contact_temporal import measure
             measure(self, prediction, self.contact_window)

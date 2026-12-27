@@ -77,6 +77,9 @@ def read(db, config, selector, kind, address):
         if counts:
             notes.append('SAM core exclusions: ' + ', '.join(f'{key} {value}' for key,value in counts.items()))
         pose = (body.get('pose_refinement') or {}).get('rf_pose') or {}
+        if pose.get('remeasured_shoulder') in (5, 6):
+            from .pose_anchor_rules import POINTS
+            notes.append('Remeasured on exclusive RF foreground · ' + POINTS[pose['remeasured_shoulder']])
         if pose.get('contact_split') == 'exclusive_pose':
             notes.append('Two poses measured on exclusive RF foreground')
         if pose.get('disputed_torso'):
