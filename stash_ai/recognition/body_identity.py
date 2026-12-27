@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v96-mask-pixels'
+LOCAL_POLICY_VERSION = 'body-local-v97-torso-pixels'
 
 
 def defaults():
@@ -464,6 +464,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         record['split_masks'] = split_masks(db, rows, room)
         from .foreground_pair_pixels import collect
         record['pair_pixels'] = collect(db, rows, record['face_regions'], room)
+        from .foreground_torso_pixels import collect as torso_pairs
+        record['torso_pixels'] = torso_pairs(db, rows, record['face_regions'], room)
     record['occupied_cues'] = sorted(record['gap_boxes'])
     motion = db.execute('SELECT value FROM metadata WHERE key=?',('cue-continuity:'+scan,)).fetchone()
     record['motion'] = motion[0] if motion else ''

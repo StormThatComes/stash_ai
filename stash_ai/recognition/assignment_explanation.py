@@ -4,6 +4,7 @@ from .decision_evidence import REASONS
 from .inspection_bank_checks import bank_checks
 
 FOREGROUND_PROOFS = {
+    'mask_torso_pixels': 'mask_pixels_pair',
     'mask_pixel_pair': 'mask_pixels_pair',
     'mask_pair_evidence': 'mask_pair',
     'ambiguous_background_motion': 'mask_positions',
@@ -61,6 +62,7 @@ BODY_REASONS = {
     'mask_stationary_return': 'Repeated silhouettes match in position, measured foreground pixels and appearance, ahead of all visible rivals.',
     'mask_pair_evidence': 'Two independent foreground masks agree above all visible rivals. This evidence stays within the scene.',
     'mask_pixel_pair': 'Two matching silhouettes each contain one supported head. Only the valid face link corroborates the local body pair.',
+    'mask_torso_pixels': 'Two consecutive torso masks agree in position and appearance with no competing head or body assignment.',
     'mask_torso_support': 'A separated torso in an adjacent cue matches this mask well above all nearby alternatives.',
     'mask_group_confirmed': 'Independent masks consistently match one another and beat the other visible people.',
     'distinct_visible_subject': 'Simultaneous separate torsos establish distinct subjects in this scene only.',

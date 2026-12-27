@@ -174,6 +174,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     confirm_pair(scene)
     from .foreground_pair_pixels import confirm as confirm_pixels
     confirm_pixels(scene, record.get("pair_pixels"))
+    from .foreground_torso_pixels import confirm as confirm_torsos
+    confirm_torsos(scene, record.get("torso_pixels"))
     from .foreground_pending import defer
     defer(scene)
     from .foreground_returns import nominate
