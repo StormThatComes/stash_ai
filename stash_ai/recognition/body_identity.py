@@ -73,6 +73,7 @@ def local_policy(config):
     inputs.append('unstable-single-witness-v1')
     inputs.append('held-shot-claim-trials-v1')
     inputs.append('unique-pixel-pair-v2')
+    inputs.append('rear-mask-witness-v1')
     return digest(inputs)
 
 

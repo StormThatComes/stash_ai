@@ -36,3 +36,14 @@ IDs outside the capped retry pool. The window splits the refinement queue
 allowance equally across images and caps each share at 32 MiB for these
 planes (including up to 16 MiB of soft masks). A different encoder,
 changed pixels or an oversized result falls back to fresh inference.
+
+A provisional back view with a full torso can be corroborated by a different
+cue which failed the anchor keypoint rules. Each view needs separately measured
+ears, both shoulders, hip support, an independent pixel digest and a disjoint
+high-confidence mask. Both must lack a face and show no contact warnings.
+The existing two-mask score, margin, size and time gates apply. Both cues
+must include a competing subject. Another plausible owner, repeated pixels,
+multiple proposals or a reserved slot veto the pair. This uses no predicted
+motion or position. Inspect and reports keep the original decisions under
+`previous_attempts` and record `mask_pair_evidence` with `rear_witness`.
+Both members are scene-only auxiliary observations, ineligible as global anchors.
