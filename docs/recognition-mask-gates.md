@@ -47,3 +47,15 @@ multiple proposals or a reserved slot veto the pair. This uses no predicted
 motion or position. Inspect and reports keep the original decisions under
 `previous_attempts` and record `mask_pair_evidence` with `rear_witness`.
 Both members are scene-only auxiliary observations, ineligible as global anchors.
+
+For an additional RF silhouette in adaptive or targeted rotation mode, a
+single tilted face can direct one further pose measurement within the cue's
+retry allowance. The original nose and both eyes must already lie inside
+that face on exclusive foreground, with none meeting the alignment tolerance.
+The eye line must be closer to vertical than horizontal and the five face
+landmarks must lie on exclusive pixels. The replacement needs all three
+fresh pose points to agree with their respective landmarks under the original
+tolerance. Body joints are unchanged. The face supplies a rotation angle
+only. A second view cannot add an identity vote or create a reference.
+Inspect and the fragmentation export record the signed angle in
+`remeasured_head_roll`.

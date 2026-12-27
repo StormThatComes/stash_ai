@@ -88,7 +88,7 @@ def trace(details, foreground, kim):
              'verify_alternative' if rejection == 'weak_recovery_mask' else
              'local_instance' if stage == 'no_valid_proposal' else None)
     return dict(proposal=target, selected_instance=chosen, assignment_margin=pose.get('margin'),
-                unassigned_query=pose.get('unassigned_query'),
+                unassigned_query=pose.get('unassigned_query'), remeasured_head_roll=pose.get('remeasured_head_roll'),
                 contact_split=pose.get('contact_split'), remeasured_shoulder=pose.get('remeasured_shoulder'),
                 disputed_torso=pose.get('disputed_torso'), opposing_prompts_removed=pose.get('opposing_prompts_removed'),
                 initial_assignment=pose.get('initial_assignment'), retry_route=route,

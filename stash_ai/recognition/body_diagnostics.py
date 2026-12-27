@@ -113,7 +113,7 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
     if isinstance(refinement, dict):
         pose = refinement.get('rf_pose')
         if isinstance(pose, dict):
-            for field in ('disputed_torso', 'opposing_prompts_removed', 'contact_split', 'remeasured_shoulder'):
+            for field in ('disputed_torso', 'opposing_prompts_removed', 'contact_split', 'remeasured_shoulder', 'remeasured_head_roll'):
                 if pose.get(field):
                     result[field] = pose[field]
         if isinstance(pose, dict) and type(pose.get('unassigned_query')) is int:
