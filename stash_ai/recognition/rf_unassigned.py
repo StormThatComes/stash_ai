@@ -8,6 +8,7 @@ from .profiling import pipeline_count
 from .prompt_recovery import eligible, faces_for
 from .refinement_budget import budget
 
+
 class _Exclusive:
     def __init__(self, target, mask):
         self.target, self.mask = target, mask
@@ -90,6 +91,7 @@ def recover(workflow, image, original):
 
     # Existing people supply negatives and duplicate checks, never become
     # refinement jobs again. The new detection gets no dedup exemption.
+    trial, head_angle = remeasure_head(state, mask, boxes[-1], trial)
     combined = combine([original, trial])
     n = len(state.bounds)
     if len(original) > 4:
@@ -110,6 +112,8 @@ def recover(workflow, image, original):
     record.update(rf_pose=dict(query=int(target.query), margin=float(margin),
                               unassigned_query=int(target.query)),
                   rf_peers=sorted(int(p.query) for p in state.matches.values()))
+    if head_angle is not None:
+        record['rf_pose']['remeasured_head_roll'] = head_angle
     selected = owner.candidates(image, boxes, combined, plan, None, decoder=_Exclusive(target, mask))
     revised = owner.refine(image, boxes, combined, plan=plan, selected=selected)
     if (not record.get('mask_valid') or not record.get('overlap_mask')
@@ -119,3 +123,62 @@ def recover(workflow, image, original):
     updated = (*revised[:3], [*original[3],record])
     pipeline_count('rf_unassigned_recovered')
     return (*updated,report) if len(original) > 4 else updated
+
+
+def remeasure_head(state, mask, box, original):
+    """Retry a rolled, uniquely enclosed head. Keep the original measured torso."""
+    import math
+    from .face_pose_points import head_match
+    from .person_association import head_error_limit
+    from .rf_rotation import rotated
+
+    s = state.settings
+    unchanged = original, None
+    if s.get('rf_rotation') not in ('adaptive', 'targeted'):
+        return unchanged
+    faces = faces_for(state.image)
+    if not faces or not eligible(*original, [box], s)[0][0,:3].all():
+        return unchanged
+    head = original[0][0,:3]
+    if not inside(mask, head).all():
+        return unchanged
+    choices = []
+    for face in faces:
+        x,y,w,h = face.box
+        if w > 0 and h > 0 and ((head >= [x,y]) & (head < [x+w,y+h])).all():
+            choices.append(face)
+    if len(choices) != 1:
+        return unchanged
+    face, = choices
+    landmarks = np.asarray(face.landmarks, dtype=float)
+    if (landmarks.shape != (5,2) or not np.isfinite(landmarks).all()
+            or not inside(mask, landmarks).all()):
+        return unchanged
+    dx,dy = landmarks[1]-landmarks[0]
+    if abs(dy) <= abs(dx) or abs(dy) < 1:
+        return unchanged
+    limit = head_error_limit(state.workflow.config)
+    before, error, _ = head_match(face, dict(enumerate(head)), limit)
+    if error is None or before:
+        return unchanged
+    if not budget(state.image, s).admit('rf_unassigned_head'):
+        return unchanged
+    angle = round(math.degrees(math.atan2(dy,dx)))
+    with state.image.convert('RGB') as view:
+        with Image.fromarray(~mask) as padding:
+            view.paste('white', mask=padding)
+        measured = rotated(state.workflow.refined.pose, view, box, angle)
+    new = measured[0][0,:3]
+    if not eligible(*measured, [box], s)[0][0,:3].all() or not inside(mask, new).all():
+        return unchanged
+    after, _, independent = head_match(face, dict(enumerate(new)), limit)
+    if len(after) != 3 or not independent:
+        return unchanged
+    xy, scores, meta = original
+    result = xy.copy(), scores.copy(), {k:v.copy() for k,v in meta.items()}
+    for previous, trial in zip(result[:2], measured[:2]):
+        previous[0,:3] = trial[0,:3]
+    for k, array in result[2].items():
+        array[0,:3] = measured[2][k][0,:3]
+    pipeline_count('rf_unassigned_head_remeasured')
+    return result, angle

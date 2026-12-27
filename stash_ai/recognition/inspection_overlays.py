@@ -79,6 +79,8 @@ def read(db, config, selector, kind, address):
         pose = (body.get('pose_refinement') or {}).get('rf_pose') or {}
         if type(pose.get('unassigned_query')) is int:
             notes.append(f"Additional RF instance · query {pose['unassigned_query']}")
+        if type(pose.get('remeasured_head_roll')) is int:
+            notes.append(f"Remeasured head on exclusive mask · {pose['remeasured_head_roll']}°")
         if pose.get('remeasured_shoulder') in (5, 6):
             from .pose_anchor_rules import POINTS
             notes.append('Remeasured on exclusive RF foreground · ' + POINTS[pose['remeasured_shoulder']])

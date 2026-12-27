@@ -119,6 +119,8 @@ def quality_record(quality):
         projection = result['rf_quality']
         if type(rf.get('unassigned_query')) is int:
             projection['unassigned_query'] = rf['unassigned_query']
+        if type(rf.get('remeasured_head_roll')) is int:
+            projection['remeasured_head_roll'] = rf['remeasured_head_roll']
         if rf.get('remeasured_shoulder') in (5, 6):
             projection['remeasured_shoulder'] = rf['remeasured_shoulder']
         if rf.get('contact_split') == 'exclusive_pose':
