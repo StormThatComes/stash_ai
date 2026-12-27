@@ -168,6 +168,15 @@ def verify(db, scene, group, room):
                     face_score=min(faces), face_witness_ids=[r['id'] for r in verified])
 
 
+def prior_view(row):
+    """Allow an accepted-only scan to reach the complete group check."""
+    proof = row.get('proof') or {}
+    return (row.get('status') == 'accepted' and row.get('role') == 'auxiliary'
+            and proof.get('reference_scope') == 'scene' and not proof.get('global_merge')
+            and proof.get('reason') in ('mask_repeated_upper_body', 'mask_shoulder_support')
+            and row['id'] in (proof.get('mask_fragment') or {}).get('witness_ids', ()))
+
+
 def plans(db, fragments, settings, scores, guard, room):
     """Compete whole provisional groups, including the case of one uncut scan."""
     # A busy shoulder search must not consume the face plan's candidate budget.
@@ -191,8 +200,7 @@ def _plans(db, fragments, settings, scores, guard, room, predicate, reason):
             pending = all(r['status'] == 'provisional' and r['proof'].get('reason') in
                           ('body_scene_core', 'contact_birth_pending') for r in group)
             ids = {r['id'] for r in group}
-            prior = all(r['status'] == 'accepted' and r['role'] == 'auxiliary'
-                        and r['proof'].get('reference_scope') == 'scene'
+            prior = all(prior_view(r)
                         and r['proof'].get('reason') == reason
                         and set((r['proof'].get('mask_fragment') or {}).get('witness_ids', ())) == ids for r in group)
             if (len(group) <= 6 and (pending or prior)

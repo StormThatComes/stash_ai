@@ -70,11 +70,13 @@ def test_separated_reciprocal_faces_do_not_veto_the_first_anchor(tmp_path):
         assert all(people.get(ids[j]) != people[ids[i]] for j in (1-i, 3-i))
 
 
-@pytest.mark.parametrize('bad', [None, 'known', 'duplicate', 'same_time', 'overlap', 'missing', 'near',
+@pytest.mark.parametrize('bad', [None, 'non_strict', 'known', 'duplicate', 'same_time', 'overlap', 'missing', 'near',
                                  'rejected', 'weak', 'auxiliary', 'multiple', 'other_scan'])
 def test_proof_requires_two_independent_pairs_in_one_scan(tmp_path, bad):
     from stash_ai.recognition.face_peer_pairs import resolve
     cfg = configuration(tmp_path)
+    if bad == 'non_strict':
+        cfg.data['clustering']['strict_appearance_matching'] = False
     with FaceDatabase(cfg.database) as state:
         _, ids = fixture(state, cfg, bad)
         db = state.connection

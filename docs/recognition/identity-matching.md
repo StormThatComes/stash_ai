@@ -1406,3 +1406,17 @@ These checks apply only to the same short shot. They do not predict motion
 or transfer position between recordings. Accepted bodies are auxiliary
 scene evidence. Rebuilding with matching format 77 refreshes decisions
 without changing embeddings or invalidating the underlying measurements.
+
+### Scope of automatic recovery
+
+A retained rebuild checks an otherwise fully accepted scan for a complete
+scene-only repeated mask group when another scan still has a pending view.
+This works in either selection order. The original owner and exact witness
+set must pass the full checks again. A new accepted-only nomination is
+limited to the repeated body group with frozen face membership. Selected
+scope still cannot rewrite the retained side.
+
+The reciprocal two-face exception to a co-presence veto is available only
+with strict appearance matching, where the independent tight-gallery check
+also protects subsequent matches. Other policies retain the original veto.
+Matching format 78 refreshes assignments without changing inference data.

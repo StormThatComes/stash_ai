@@ -251,11 +251,15 @@ def short_turns(db, fragments, settings, scores, guard):
 def proposals(db, scans, fragments, config, expected, settings, scores, guard, remaining):
     from .foreground_profile import proposals as profile_plans
     from .foreground_layout import matches
-    ordinary = [f for f in fragments if not any(r['proof'].get('mask_cohort') for r in f[1])]
     from .foreground_repetition import plans as repeated
     from .foreground_body_pair import plans as bodies
+    repeatable = [f for f in fragments if not any(r['proof'].get('mask_cohort') for r in f[1])]
+    # An otherwise dormant scan only participates in an extension of a
+    # repeated group. Keep all other cross-scan proposals unchanged.
+    fragments = [f for f in fragments if not f[0].get('repeat_only')]
+    ordinary = [f for f in repeatable if not f[0].get('repeat_only')]
     yield from bodies(db, ordinary, settings, scores, guard, remaining)
-    yield from repeated(db, ordinary, settings, scores, guard, remaining)
+    yield from repeated(db, repeatable, settings, scores, guard, remaining)
     yield from short_turns(db, ordinary, settings, scores, guard)
     yield from profile_plans(db, scans, ordinary, config, settings, scores, guard)
     for first, second in combinations(fragments, 2):
@@ -318,6 +322,7 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
 def recover(db, scans, config, stamp, expected, settings, scores, guard, remaining, budget, available, *, history=None, direct=None, selected=None):
     if settings['min_support'] > 2 or settings['contact_birth_support'] > 2:
         return
+    from .foreground_repetition import prior_view
     fragments = []
     for scan in reversed(scans):
         if not scan['selected'] and not fragments:
@@ -328,7 +333,9 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
         if not any(r['status'] == 'provisional' or r['proof'].get('mask_cohort') or r['proof'].get('reason') in (
                 'incomplete_mask_singleton', 'unresolved_mask_singleton', 'mask_global_confirmation',
                 'mask_torso_support', 'mask_group_confirmed', 'unconfirmed_contact_face', 'body_anchor_keypoint_rules', 'body_scene_core') for r in rows):
-            continue
+            if not scan['selected'] or not any(prior_view(r) for r in rows):
+                continue
+            scan = dict(scan, repeat_only=True)
         remaining -= cost(rows)
         if remaining < 0:
             return
