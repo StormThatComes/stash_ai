@@ -29,3 +29,10 @@ A unique independently measured pair may still qualify for scene-only `mask_pixe
 ### One unassigned silhouette in a multi-person frame
 
 With mask-first, all-person, soft local retries and mask-only refinement, there can be one unused RF instance after every original detection was assigned. Only consider this path within both limits and outside alternative contact, keypoint, temporal and reranking workflows. Require the expanded assignment to preserve every original owner. Remove peer pixels, remeasure the remaining majority and require a supported head and torso or upper body. Keep ordinary duplicate checks, mask validation and quality gates. Preserve detector scores and label the additional score as segmentation confidence. The extra view is query-only, with the existing `contact_pose_recovered` restriction. Inspect and the quality report include `unassigned_query`. There is at most one extra pose job per eligible cue and no additional segmentation forward.
+
+When the instance-count retry and the ordinary decoder need the same RF forward,
+they can share one complete CPU result within that window. This retains query
+IDs outside the capped retry pool. The window splits the refinement queue
+allowance equally across images and caps each share at 32 MiB for these
+planes (including up to 16 MiB of soft masks). A different encoder,
+changed pixels or an oversized result falls back to fresh inference.
