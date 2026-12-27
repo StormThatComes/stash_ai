@@ -78,3 +78,34 @@ def test_frozen_queries_need_an_accepted_target_and_replay_permission(tmp_path, 
         if not bad:
             reconcile(db, [a, b], cfg)
             assert owners(db, left) == owners(db, right) == ['1', '1']
+
+
+@pytest.mark.parametrize('reverse',[False,True])
+def test_older_explicit_scans_survive_overlapping_recent_window(tmp_path,reverse):
+    from stash_ai.recognition.foreground_scenes import candidates
+    from tests.test_recognition_body_global import scene
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        a, left = measured(db,cfg,'1')
+        b, right = measured(db,cfg,'2')
+        others = [scene(db,cfg,str(i),vectors=[[0,1]])[0] for i in range(3,53)]
+        selected = [a,b,*others]
+        if reverse:
+            selected.reverse()
+        db.commit()
+        assert {r['id'] for r in candidates(db,selected,12)} == {s['scan'] for s in selected}
+        reconcile(db,selected,cfg)
+        assert owners(db,left)==owners(db,right)
+
+
+def test_no_truncated_explicit_prefix_or_unbounded_search(tmp_path):
+    from stash_ai.recognition.foreground_scenes import candidates
+    from tests.test_recognition_body_global import scene
+    cfg = configured_cohort(tmp_path)
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        selected = [scene(db,cfg,str(i),vectors=[[0,1]])[0] for i in range(1,66)]
+        for order in [selected,selected[::-1]]:
+            chosen = candidates(db,order,12)
+            assert {r['id'] for r in chosen} == {s['scan'] for s in selected[-32:]}

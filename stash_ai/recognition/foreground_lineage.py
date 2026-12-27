@@ -1,14 +1,14 @@
 """Preserve labels after a complete stationary match, never as identity evidence."""
 from .body_identity import policy
 from .database import encoded
-from .foreground_scenes import writable
+from .foreground_scenes import MAX_SHORTLIST, writable
 
 
 def capture(db, selected, config):
     """Snapshot labels before a retained rebuild can overwrite either local plan."""
     data = config.data['sapiensid']
     if (data['consolidation']['scope'] != 'retained' or not data['global_matching']['enabled']
-            or not 2 <= len(selected) <= 32):
+            or not 2 <= len(selected) <= MAX_SHORTLIST):
         return {}
     budget = data['execution']['reference_bytes']
     stamp = policy(config)

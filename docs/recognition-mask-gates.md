@@ -66,3 +66,9 @@ side requires the same reciprocal separation as two crowded views. The
 existing strong-match escape and `weak_singleton_pair` reason remain in
 effect. An isolated wrist, an unmeasured limb or crowding alone on just
 one side does not activate this extension.
+
+Short-scene reconciliation counts the union of the 32 recent scans and
+the explicit selection. An overlapping selection can now use all 64
+existing positions. Above this bound the recent window is retained intact.
+This limits supplementary pair and triplet searches, never the number of
+people in a scene. Retained label protection uses the same upper bound.

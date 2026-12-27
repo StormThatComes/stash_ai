@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v47-disputed-singleton'
+GLOBAL_POLICY_VERSION = 'body-global-v48-shortlist-union'
 
 
 def key(selected,config):
