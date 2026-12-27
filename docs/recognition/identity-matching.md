@@ -1459,3 +1459,24 @@ required. They cannot establish a match on their own. No unselected
 scan can be rewritten. Inspect exposes both pairs, their overlap,
 similarity, margin and witnesses. Matching format 80 and body policy 45
 refresh the assignment decisions. The inference cache is compatible.
+
+### Comparing simultaneous claims on the same core
+
+With both body comparison floors in the weak cosine range, a scene
+attachment and an ordinary auxiliary attachment can claim the same
+person in one cue. The normal response is to withdraw both. A narrow
+exception keeps the scene attachment when its measured mask and its
+competitor are disjoint, neither has a usable face and both were already
+accepted against the same anonymous core. The core attachment must
+have a weak minimum. All of its witnesses must be available, independent
+and undisputed anchors in other cues. At least two must also be witnesses
+to the scene claim. A truncated bank or a third claimant blocks recovery.
+
+Both bodies are compared to those same anchors again. The minimum
+similarity of the scene claim must be at least 0.70 and beat the best
+alternative by 0.20 or twice the configured margin, whichever is larger.
+The competitor remains withheld for `body_copresence_conflict`. Inspect
+and exported evidence include the common witnesses and the measured
+limits. This never introduces a new owner or trains a gallery. The stock
+body profile bypasses this check. Assignment format 81 and body policy 46
+invalidate previous decisions, leaving the measured inputs compatible.

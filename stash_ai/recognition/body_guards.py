@@ -130,6 +130,7 @@ def resolve_claims(rows, decisions, config, *, scores=None):
             claims[decision['person'], row['scan'], row['cue']].append(row)
     threshold = max(config.data['recognition']['match_threshold'],
                     config.data['recognition']['cooccurrence_merge_threshold'])
+    lookup = None
     for group in claims.values():
         conflict = False
         for index, first in enumerate(group):
@@ -140,9 +141,23 @@ def resolve_claims(rows, decisions, config, *, scores=None):
                 if a is None or b is None or len(a) != len(b) or scores.face_similarity(a,b) < threshold:
                     conflict = True
         if conflict:
+            retained = None
+            if len(group) == 2 and all(r.get('_face_vector') is None for r in group):
+                from .body_seed_competition import permissive, shared_core
+                settings = config.data.get('sapiensid', {}).get('identities', {})
+                if permissive(settings):
+                    if lookup is None:
+                        # A witness disputed in its own cue must never decide another conflict.
+                        lookup = {g[0]['id']: g[0] for g in claims.values() if len(g) == 1}
+                    retained = shared_core(group, decisions, lookup, settings, scores)
             for row in group:
                 decision = decisions[row['id']]
+                if retained and row['id'] == retained[0]:
+                    decision['claim_check'] = retained[1]
+                    continue
                 if decision['reason'] != 'measured_face_association':
                     transition(decision, person=None, status='withheld', reason='body_copresence_conflict')
+                    if retained:
+                        decision['claim_check'] = retained[1]
                     decision.pop('rooted_view', None)
                     decision.pop('rooted_track', None)

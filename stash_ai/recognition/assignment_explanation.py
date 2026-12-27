@@ -335,7 +335,16 @@ def terminal_body_evidence(proof, linked_face=None):
         elif isinstance(value, (tuple, list)) and all(type(v) in (int, float) for v in value):
             for i, measurement in enumerate(value, 1):
                 metrics[f'mask_{key}_{i}'] = measurement
-    return metrics, references(proof, 'body', linked_face)
+    links = references(proof, 'body', linked_face)
+    check = proof.get('claim_check')
+    if isinstance(check, dict):
+        for key in ('minimum', 'maximum_rival', 'required_margin'):
+            if type(check.get(key)) in (int, float):
+                metrics['claim_' + key] = check[key]
+        links.extend(dict(kind='body', observation=oid, label='Common core witness')
+                     for oid in check.get('witness_ids', ()) if isinstance(oid, str)
+                     and not any(r.get('observation') == oid for r in links))
+    return metrics, links
 
 
 def clean_counts(record):
