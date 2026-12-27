@@ -145,11 +145,23 @@ def occluded(scene, record):
 
 def companion(scene, record):
     """Two returning head views can corroborate an independent three-torso track."""
-    cfg = scene.settings
-    if (cfg['min_support'] > 2 or cfg['contact_birth_support'] > 2 or cfg['contact_max_people'] < 2
-            or not all(k in record for k in ('scope', 'namespace', 'scene', 'input_sha'))):
+    if not all(k in record for k in ('scope', 'namespace', 'scene', 'input_sha')):
         return
-    for owner, group in scene.groups.items():
+    for owner, group, path, members, proof in _companions(scene, scene.groups.items()):
+        key = str(uuid.uuid5(uuid.NAMESPACE_URL, 'masked-track:' + physical_key(record, path[1])))
+        if key in scene.groups or key in scene.protected or any((r['cue'], key) in scene.reserved for r in path):
+            continue
+        for r in group:
+            accept(scene.decisions[r['id']], owner, 'mask_companion_endpoints', mask_companion=proof)
+        for r in members:
+            accept(scene.decisions[r['id']], key, 'mask_companion_torso', mask_companion=proof)
+
+
+def _companions(scene, pairs):
+    cfg = scene.settings
+    if cfg['min_support'] > 2 or cfg['contact_birth_support'] > 2 or cfg['contact_max_people'] < 2:
+        return
+    for owner, group in pairs:
         if len(group) != 2 or owner in scene.protected:
             continue
         a, b = sorted(group, key=lambda r: r['cue'])
@@ -220,15 +232,31 @@ def companion(scene, record):
         if len(choices) != 1:
             continue
         path, low = choices[0]
-        key = str(uuid.uuid5(uuid.NAMESPACE_URL, 'masked-track:' + physical_key(record, path[1])))
-        if key in scene.groups or key in scene.protected or any((r['cue'], key) in scene.reserved for r in path):
-            continue
         proof = dict(minimum=low, score=direct, witness_ids=[r['id'] for r in [a, b, *path]])
-        for r in group:
-            accept(scene.decisions[r['id']], owner, 'mask_companion_endpoints', mask_companion=proof)
-        for r in path:
-            if clean(r):
-                accept(scene.decisions[r['id']], key, 'mask_companion_torso', mask_companion=proof)
+        yield owner, [a, b], path, [r for r in path if clean(r)], proof
+
+
+def _split_companions(scene):
+    """Propose two singletons only on an ordered clock, never by elimination."""
+    from .foreground_clock import separate
+    from .foreground_motion import frame_distance
+    if not 3 <= len(scene.by_cue) <= 8:
+        return
+    singletons = [g[0] for p, g in scene.groups.items() if p not in scene.protected and len(g) == 1
+                  and g[0]['selected'] and g[0]['proof'].get('reason') == 'contact_birth_pending']
+    def pairs():
+        for a, b in combinations(sorted(singletons, key=lambda x: x['cue']), 2):
+            if (a['scan'] != b['scan'] and not separate(a, b) and frame_distance(a, b) <= 16
+                    and a['person'] and b['person']):
+                yield a['person'], [a, b]
+    for owner, group, path, members, proof in _companions(scene, pairs()):
+        rows = group + path
+        scans = {r['scan'] for r in rows}
+        if (len(scans) not in (2, 3) or not all(r['selected'] for r in rows)
+                or len(members) < 2 or any(separate(x, y) for x, y in combinations(rows, 2))
+                or any(x['seconds'] != y['seconds'] for x, y in zip(group, path[::2]))):
+            continue
+        yield owner, group, path, members, dict(proof, scans=len(scans))
 
 
 def limited_contact(row):
@@ -273,8 +301,13 @@ def cut_plans(db, scene):
     """Reserve a stable label for the masked companion, without writing it yet."""
     from .foreground_fragments import proposal
     from .foreground_scenes import writable
-    for owner, path, controls, proof in cut_paths(scene):
-        first = path[0]
+    def candidates():
+        for owner, path, controls, proof in cut_paths(scene):
+            yield 'mask_occlusion_return', owner, controls[:2], path, path[:2], path[0], proof
+        for owner, group, path, members, proof in _split_companions(scene):
+            yield 'mask_companion_return', owner, group, path, members, path[1], proof
+
+    for reason, owner, controls, path, members, first, proof in candidates():
         record = db.execute('SELECT * FROM scans WHERE id=?', (first['scan'],)).fetchone()
         local = dict(first, cue=first['cue'] - first.get('scene_offset', 0))
         key = str(uuid.uuid5(uuid.NAMESPACE_URL, 'masked-track:' + physical_key(record, local)))
@@ -285,8 +318,8 @@ def cut_plans(db, scene):
                 not writable(db, key, first['scan']) or
                 db.execute('SELECT 1 FROM body_members WHERE person=?', (key,)).fetchone()):
             continue
-        groups = [(owner, controls[:2]), (key, path[:2])]
-        plan = proposal(db, scene, 'mask_occlusion_return', groups, dict(proof, companion_id=key))
+        groups = [(owner, controls), (key, members)]
+        plan = proposal(db, scene, reason, groups, dict(proof, companion_id=key))
         if plan:
-            # The third pair corroborates the path but receives no membership.
+            # Reserve corroborating views even when they receive no membership.
             yield (set(proof['witness_ids']), *plan[1:])

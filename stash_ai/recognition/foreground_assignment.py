@@ -168,7 +168,7 @@ def nominate(db, scans, rows, config, limits, room):
                     if plan := proposal(db, ctx[0], reason, assignments, proof):
                         yield plan
         for plan in short_turns(db, fragments, limits, scores, guard):
-            if plan[3] in ('mask_assignment_return','mask_occlusion_return'):
+            if plan[3] in ('mask_assignment_return', 'mask_occlusion_return', 'mask_companion_return'):
                 yield plan
     candidates = []
     origin = {r['id']: r['scan'] for r in rows}

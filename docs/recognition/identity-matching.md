@@ -1181,6 +1181,15 @@ are auxiliary and do not vote for further global attachments.
 
 ### Continuous occlusion at a scan boundary
 
+`mask_companion_return` uses the sparse companion check across an ordered
+scan boundary. Two unclaimed head views must win against all competitors,
+while a separate torso must independently match in all three pairwise
+comparisons. The scans must be writable and the endpoint frame signatures
+must agree within the existing camera tolerance. Repeated clock origins,
+competing assignments and contradictory face ownership prevent recovery.
+A torso with limited contact can corroborate a match without receiving
+membership. The two labels are auxiliary and cannot seed the gallery.
+
 `mask_occlusion_return` checks two distinct subjects in three consecutive
 views. A new scan has no measured transition into its first cue. At that
 boundary require an ordered short time interval, matching resolution and
