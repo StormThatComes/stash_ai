@@ -455,7 +455,12 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                     if callable(getattr(instance_source, 'select', None)):
                         variants, assessed, count_evaluated = instance_source.select(i, assess, positive, negative, record)
                     else:
-                        variants, assessed, count_evaluated = select_instances(instance_source, assess, positive, negative)
+                        source = instance_source
+                        if exclusion := getattr(image, '_rf_exclusions', {}).get(i):
+                            from .rf_overflow import Exclusive
+                            source = Exclusive(source, *exclusion)
+                            record['rf_overflow_peers'] = exclusion[1]
+                        variants, assessed, count_evaluated = select_instances(source, assess, positive, negative)
                     record['mask_candidates_evaluated'] = count_evaluated
                     if attempt > 1:
                         record['retry_mask_choices'] = len(variants)

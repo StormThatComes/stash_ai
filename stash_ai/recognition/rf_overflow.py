@@ -67,5 +67,35 @@ def remeasure(workflow, image, boxes, original):
         for k, values in result[2].items():
             values[i] = trial[2][k][0]
         trace[i] = 'recovered'
+        excluded = sorted(int(p.query) for j, p in matched.items() if j != i and np.any(p.mask & target.mask))
+        if excluded:
+            image._rf_exclusions[i] = (int(target.query), excluded)
         pipeline_count('rf_overflow_recovered')
     return result, trace
+
+
+def exclusive_mask(source, query, peers):
+    """Use the pose view's exact peer exclusion during validation and backfill."""
+    selected = source.predict_instance(query)
+    if selected is None:
+        return None
+    mask, score = selected
+    mask = mask.copy()
+    for peer in peers:
+        other = source.predict_instance(peer)
+        if other is None or peer == query:
+            return None
+        mask[other[0]] = False
+    return mask, score
+
+
+class Exclusive:
+    """Never substitute a rival proposal for a remeasured pose."""
+    def __init__(self, source, query, peers):
+        self.source, self.size = source, source.size
+        self.query, self.peers = query, peers
+
+    def iter_instances(self):
+        variant = exclusive_mask(self.source, self.query, self.peers)
+        if variant is not None:
+            yield self.query, variant

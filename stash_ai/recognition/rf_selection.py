@@ -264,6 +264,9 @@ class Replay:
             return self.workflow.prompted(self.image, points, negative)
         if 'rf_pose' not in details:
             with self.workflow.refined.segmenter.frame(self.image) as source:
+                if peers := details.get('rf_overflow_peers'):
+                    from .rf_overflow import exclusive_mask
+                    return exclusive_mask(source, details.get('mask_instance'), peers)
                 return source.predict_instance(details.get('mask_instance'))
         local = details.get('rf_contact_roi')
         roi = local or details.get('rf_roi')

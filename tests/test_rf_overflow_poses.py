@@ -10,8 +10,8 @@ from stash_ai.recognition.config import defaults
 from tests.test_recognition_rf_workflow import pipeline, prediction, pose_points, mask
 
 
-def crowded(*, score=.98, learned=True, original=False, displaced=None, **options):
-    a, b = mask(), mask(60, 110)
+def crowded(*, score=.98, shared=0, learned=True, original=False, displaced=None, **options):
+    a, b = mask(), mask(60-shared, 110)
     boxes = [[20, 10, 78, 90], [48, 10, 110, 90], [120, 10, 159, 90]]
     first = pose_points()
     second = first + [50, 0]
@@ -37,6 +37,15 @@ def crowded(*, score=.98, learned=True, original=False, displaced=None, **option
     with Image.new('RGB', (160, 100)) as image:
         result = workflow.predict(image, boxes)
         assert not hasattr(image, '_rf_overflow')
+        assert not hasattr(image, '_rf_exclusions')
+        if shared:
+            row = result[3][1]
+            assert row['mask_valid'] and row['mask_instance'] == 44
+            with workflow.mask_frame(image) as replay:
+                rebuilt, _ = replay.predict_record(row, [], [])
+                assert not (rebuilt & a).any()
+                assert np.array_equal(rebuilt, b & ~a)
+                assert replay.predict_record(dict(row, rf_overflow_peers=[999]), [], []) is None
     if displaced is not None:
         assert result[1][1, displaced] == 0
     assert not raw[1][1].any() or original
@@ -94,3 +103,21 @@ def test_retry_diagnostics_report_the_measurement_only():
     from stash_ai.recognition.fragmentation_records import quality_record
     assert quality_record(dict(rf_overflow_pose='unsupported'))['rf_overflow_pose'] == 'unsupported'
     assert 'rf_overflow_pose' not in quality_record(dict(rf_overflow_pose='arbitrary'))
+
+
+def test_overflow_mask_keeps_the_same_exclusion_as_its_pose():
+    rows, _ = crowded(shared=5)
+    assert rows[1]['rf_overflow_peers'] == [31]
+    assert 'rf_overflow_peers' not in rows[0]
+    assert rows[0]['mask_instance'] == 31
+
+
+def test_pre_exclusion_contract_only_supplies_rivals():
+    cfg = SimpleNamespace(data=defaults())
+    pose = cfg.data['sapiensid']['pose']
+    pose.update(backend='pmpose', detector='rfdetr_xl')
+    pose['refinement'].update(enabled=True, backend='rfdetr_seg_large', rf_mask_first=True, mode='all')
+    with rules.previous_frame_ownership(5):
+        prior = contract(cfg)
+    assert prior != contract(cfg)
+    assert prior in compatible_contracts(cfg)[1:]

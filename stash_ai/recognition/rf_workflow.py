@@ -215,6 +215,8 @@ class Workflow:
                     for (image, _), skipped in zip(window, fallback, strict=True):
                         if skipped and skipped['reason'] == 'instance_limit':
                             image._rf_overflow = self
+                            image._rf_exclusions = {}
+                            stack.callback(delattr, image, '_rf_exclusions')
                             stack.callback(delattr, image, '_rf_overflow')
                 rows = self.pipeline.predict_many(window)
                 if self.settings.get('rf_recover_pair'):
