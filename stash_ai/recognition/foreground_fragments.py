@@ -6,6 +6,7 @@ from .body_identity import independent, quality
 from .database import encoded
 from .foreground_clock import separate, step
 from .foreground_contact import consensus
+from .foreground_cut_contact import cut_contact
 from .foreground_identity import Scene, accept
 from .foreground_motion import frame_distance
 from .foreground_scenes import cost, snapshot, writable
@@ -94,7 +95,7 @@ def supported_context(a, b, extra):
                for left, right in zip(adjacent, adjacent[1:]))
 
 
-def returns(scene, first, second):
+def returns(scene, first, second, *, db=None, room=0):
     def groups(rows):
         by_owner = defaultdict(list)
         for r in rows:
@@ -110,6 +111,11 @@ def returns(scene, first, second):
                     'body_scene_core', 'body_core_attachment', 'body_confirmed_core_attachment', 'mask_global_confirmation',
                     'incomplete_mask_singleton') and not r['proof'].get('reference_scope') for r in group):
                 yield group
+    if db is not None:
+        from .foreground_cut_contact import pending_splits
+        for group in pending_splits(scene,first,second):
+            if check := cut_contact(db,scene,group,room):
+                yield 'mask_fragment_return', [(target(group), group)], check
     for a in groups(first):
         for b in groups(second):
             group = a + b
@@ -118,7 +124,11 @@ def returns(scene, first, second):
                     or any(r.get('face_person') or r.get('_face_vector') is not None for r in group)):
                 continue
             owner = target(group)
-            if not owner or not (proof := clean_group(scene, group)):
+            if not owner:
+                continue
+            if not (proof := clean_group(scene, group)):
+                if check := cut_contact(db, scene, group, room):
+                    yield 'mask_fragment_return', [(owner, group)], check
                 continue
             extra = list(bracket(scene, group))
             if separate(a[0], b[0]) and supported_context(a, b, []):
@@ -301,7 +311,7 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
             other = (second, first) if a is first[1] else (first, second)
             directions.append(pair(*other, settings, scores, guard, ordered=True))
         for index, (scene, a, b) in enumerate(directions):
-            for reason, groups, proof in chain(returns(scene, a, b), partners(scene),
+            for reason, groups, proof in chain(returns(scene, a, b, db=db, room=remaining), partners(scene),
                                                crossings(db, scene, a, b, expected)):
                 if index and (reason == 'mask_partner_return' or proof.get('order_independent')):
                     continue  # order independent
