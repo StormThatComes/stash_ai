@@ -370,7 +370,7 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
                 continue
         if any(used[x] > 1 for x in ids) or any(claimed[x] > 1 for x in owners):
             continue
-        if reason in ('mask_occlusion_return', 'mask_companion_return'):
+        if reason in ('mask_occlusion_return', 'mask_companion_return', 'mask_occupant_return'):
             from .database import read_installation
             import time
             key = proof['companion_id']

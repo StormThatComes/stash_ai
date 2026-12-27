@@ -12,7 +12,7 @@ from tests.test_foreground_identity import change, sample, trial
 
 @pytest.mark.parametrize('bad', [
     None, 'reverse', 'claimed', 'foreign', 'repeat', 'rival', 'unmeasured', 'moved', 'gap', 'ambiguous',
-    'contact', 'other_face', 'pose', 'budget', 'linked', 'nonfinite', 'support', 'disabled', 'occupied',
+    'contact', 'other_face', 'pose', 'budget', 'linked', 'nonfinite', 'support', 'disabled', 'occupied', 'present', 'weak_present', 'overlap', 'overlap_reverse',
 ])
 def test_recover_two_occupants_only_with_independent_person_evidence(bad):
     record = dict(scope='test', namespace='test', scene='1', input_sha='input')
@@ -20,8 +20,11 @@ def test_recover_two_occupants_only_with_independent_person_evidence(bad):
     with closing(sqlite3.connect(':memory:')) as db:
         db.execute('CREATE TABLE body_quality_masks(observation TEXT PRIMARY KEY,mask BLOB)')
         db.execute('CREATE TABLE observations(scan TEXT,cue INTEGER,id TEXT,geometry TEXT,rejected TEXT)')
-        for cue, name, x, owner in [(0, 'a', 10, 'p'), (0, 'x', 440, None),
-                                     (1, 'b', 440, 'p'), (1, 'y', 10, None)]:
+        people = [(0, 'a', 10, 'p'), (0, 'x', 440, None),
+                                     (1, 'b', 440, 'p'), (1, 'y', 10, None)]
+        if bad in ('overlap', 'overlap_reverse'):
+            people.extend([(1,'e',230,'q'),(2,'z',10,'q'),(2,'f',230,None)])
+        for cue, name, x, owner in people:
             row, d = sample(cue, person=owner, name=name, score=.4)
             bounds = [x, 50, x+140, 450]
             shoulders = [[x+22, 185], [x+108, 187]]
@@ -34,6 +37,8 @@ def test_recover_two_occupants_only_with_independent_person_evidence(bad):
                        {'y': .89} if name == 'a' else {})
             change(row, source_gap=bad == 'gap' and name == 'x', mask_overlap_peak=0.,
                    frame_signature='11'*48, view_shot=0)
+            if name in ('e','z'):
+                row['scores'] = {'f': .87} if name == 'e' else {'y': .91}
             if owner:
                 row.update(face='f'+name, face_rejected='face_visibility_unmeasurable')
                 d.update(reason='body_scene_core', role='anchor', status='accepted')
@@ -73,14 +78,24 @@ def test_recover_two_occupants_only_with_independent_person_evidence(bad):
             row, d = sample(0, person=None, name='third', score=.1)
             row['face'] = 'fx'
             items.append((row,d))
-        if bad == 'reverse':
+        if bad in ('present', 'weak_present'):
+            value = .99 if bad == 'present' else .2
+            for i in (3,4):
+                row, d = sample(i, person='other', name='old'+str(i), score=.1)
+                row.update(scores={'a':value, 'y':value, 'old3':.98})
+                d.update(reason='body_scene_core', role='anchor', status='accepted')
+                items.append((row,d))
+        if bad in ('reverse','overlap_reverse'):
             items.reverse()
         from stash_ai.recognition import foreground_positions
         record['occupant_pairs'] = foreground_positions.collect(
             db, [r for r, _ in items], 1 if bad == 'budget' else 2**21)
         result = trial(items, record=record, min_support=3 if bad == 'support' else 2,
                        scene_match_bonus=0 if bad == 'disabled' else .09)
-    if bad not in (None, 'reverse'):
+    if bad in ('present','weak_present'):
+        for k in ('old3','old4'):
+            assert result.pop(k)['person'] == 'other'
+    if bad not in (None, 'reverse', 'weak_present'):
         assert not any(d.get('reason') == 'mask_distinct_occupants' for d in result.values())
         return
     assert {d['reason'] for d in result.values()} == {'mask_distinct_occupants'}
