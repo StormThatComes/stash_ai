@@ -34,6 +34,8 @@ def stages(detail):
             note = (f"Ordinary pose path. Detector boxes {limit.get('boxes')}, "
                     f"configured instances {limit.get('configured_instances')}, "
                     f"full-frame capacity {limit.get('capacity')}.")
+            if retry := limit.get('pose_retry'):
+                note += f' Isolated pose retry: {retry}.'
             children.append(dict(label='RF mask first', status='review', value=limit.get('reason'), note=note))
         if budget := diagnosis.get('retry_budget'):
             used = budget.get('used')

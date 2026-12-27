@@ -107,6 +107,9 @@ def compatible_contracts(config):
     if mask.get('rf_soft_masks') and mask.get('rf_local_retry') and mask.get('recover_prompt_points'):
         with previous_frame_ownership(2):
             prior.extend(_contact_contracts(config))
+    if mask.get('rf_soft_masks') and mask.get('rf_local_retry') and mask.get('mode') == 'all':
+        with previous_frame_ownership(3):
+            prior.extend(_contact_contracts(config))
     if mask.get('rf_soft_masks') and mask.get('rf_sam_fallback'):
         with previous_frame_ownership(1):
             prior.append(contract(config))

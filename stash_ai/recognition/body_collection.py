@@ -281,6 +281,8 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             measured['overlap_peer_observation'] = identifier(scan, cue, peer, expected)
         ambiguous=associated is None and any(index in candidates for candidates in choices)
         refinement = person.get('pose_refinement', {})
+        if retry := (refinement.get('rf_mask_first_bypass') or {}).get('pose_retry'):
+            measured['rf_overflow_pose'] = retry
         if 'rf_pose' in refinement:
             from .rf_mask_lifecycle import trace
             measured['rf_quality'] = trace(refinement, masks[id(person)],
@@ -308,6 +310,8 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             measured['query_only'] = True
         if ambiguous and separated:
             measured['query_only'] = True
+        if retry := (refinement.get('rf_mask_first_bypass') or {}).get('pose_retry'):
+            measured['rf_overflow_pose'] = retry
         if 'rf_pose' in refinement:
             from .rf_single_box import protect
             protect(refinement,measured)

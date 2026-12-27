@@ -20,6 +20,20 @@ def refine_many(owner, frames, predictions):
         for (image, bounds), original, result in zip(frames, predictions, results):
             owner.finish_maskless(image, bounds, original, result[:3], result[3])
         return results
+    if any(hasattr(image, '_rf_overflow') for image, _ in frames):
+        from .rf_overflow import remeasure
+        rows = [remeasure(image._rf_overflow, image, bounds, prediction)
+                if hasattr(image, '_rf_overflow') else (prediction, {})
+                for (image, bounds), prediction in zip(frames, predictions)]
+        results = _ordinary(owner, frames, [r[0] for r in rows])
+        for result, (_, trace) in zip(results, rows, strict=True):
+            for i, reason in trace.items():
+                result[3][i]['rf_overflow_pose'] = reason
+        return results
+    return _ordinary(owner, frames, predictions)
+
+
+def _ordinary(owner, frames, predictions):
     if not callable(getattr(owner.segmenter, 'predict_frames', None)):
         return [owner.refine(image, bounds, prediction) for (image,bounds),prediction in zip(frames,predictions)]
     results, window, charge = [], [], 0
