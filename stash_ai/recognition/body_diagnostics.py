@@ -117,6 +117,8 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
             result['rf_torso_crop'] = crop.get('prior')
         pose = refinement.get('rf_pose')
         if isinstance(pose, dict):
+            if type(pose.get('composite_query')) is int:
+                result['composite_query'] = pose['composite_query']
             for field in ('disputed_torso', 'opposing_prompts_removed', 'contact_split', 'remeasured_shoulder', 'remeasured_head_roll'):
                 if pose.get(field):
                     result[field] = pose[field]

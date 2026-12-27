@@ -6,6 +6,8 @@ import numpy as np
 
 from .profiling import pipeline_stage
 
+MAX_SHARED = .15
+
 
 @dataclass
 class Proposal:
@@ -155,7 +157,7 @@ def shared(one, two):
 
 def separate(matches):
     """Only independent raw silhouettes may prevent duplicate suppression."""
-    return {i: p for i, p in matches.items() if all(j == i or shared(p, q) <= 0.15 for j, q in matches.items())}
+    return {i: p for i, p in matches.items() if all(j == i or shared(p, q) <= MAX_SHARED for j, q in matches.items())}
 
 
 def exclusive_mask(target, others):

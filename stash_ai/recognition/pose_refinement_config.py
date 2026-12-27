@@ -9,7 +9,7 @@ _rf_pipeline = ContextVar('rf_pipeline', default=4)
 _ownership = ContextVar('rf_negative_ownership', default='connected-limbs-v3')
 
 
-_frame_ownership = ContextVar('rf_frame_ownership', default=12)
+_frame_ownership = ContextVar('rf_frame_ownership', default=13)
 
 
 @contextmanager
@@ -214,6 +214,8 @@ def contract(settings, *, generic=False):
                     if _frame_ownership.get() >= 8:
                         if additional_instance(settings):
                             active['rf_unassigned'] = 1
+                            if _frame_ownership.get() >= 13:
+                                active['rf_composite_assignment'] = 1
                             if _frame_ownership.get() >= 10 and settings.get('recover_prompt_points'):
                                 active['rf_torso_crop'] = 2 if _frame_ownership.get() >= 11 else 1
                             if _frame_ownership.get() >= 9 and settings.get('rf_rotation') in ('adaptive','targeted'):

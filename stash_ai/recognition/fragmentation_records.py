@@ -121,6 +121,8 @@ def quality_record(quality):
             first_rejection=code(rf.get('first_rejection')), kim_retry_skip=code(rf.get('kim_retry_skip')),
             **numbers(rf, ('matched','fallback','replacement','mask_valid','foreground','attempts','mask_score')))
         projection = result['rf_quality']
+        if type(rf.get('composite_query')) is int:
+            projection['composite_query'] = rf['composite_query']
         if type(rf.get('unassigned_query')) is int:
             projection['unassigned_query'] = rf['unassigned_query']
         if type(rf.get('remeasured_head_roll')) is int:
