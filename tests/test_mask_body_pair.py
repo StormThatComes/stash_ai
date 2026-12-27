@@ -76,7 +76,8 @@ def test_two_masked_torsos_keep_rejected_faces_out_of_the_gallery(bad):
         assert all(r['status'] == 'provisional' for r in pair)
 
 
-@pytest.mark.parametrize('route', ['legacy', 'mask_body_pair', 'mask_repeated_upper_body', 'mask_companion_return'])
+@pytest.mark.parametrize('route', ['legacy', 'mask_body_pair', 'mask_shoulder_support',
+                                   'mask_repeated_upper_body', 'mask_companion_return'])
 def test_retained_nomination_simulates_both_scans_and_deduplicates_requests(monkeypatch, route):
     from stash_ai.recognition import foreground_assignment as assignment
     from stash_ai.recognition import foreground_body_pair, foreground_repetition

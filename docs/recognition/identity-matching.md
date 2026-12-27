@@ -1382,3 +1382,27 @@ the same score and lead checks against the proposal. This prevents a weaker
 query from withdrawing both participants. Neither check assigns the
 alternative directly. The original matching and copresence rules decide
 the remaining claims. Matching format 76 refreshes decisions only.
+
+### Repeated shoulders with incomplete face visibility
+
+`mask_shoulder_support` admits only an entire provisional body group or its
+fully checked extension. It uses three to six independent cues with both
+shoulders, ordered clocks and a measured gap no longer than three seconds.
+It rejects changes of view, missing mask pixels, competing heads, occupied
+owners and other face regions reaching 15% occupancy in the mask.
+One linked head must have consistent landmarks and shoulders but lack
+confirmed mask continuity. The other heads must have failed visibility
+measurement. They restrict the region only. No face is promoted or used
+as an identity vote.
+
+All body pairs must score at least 0.50 with a lead of at least 0.20 over
+both sets of simultaneous rivals. One pair must reach 0.70. The mean must
+reach 0.55 and exceed the stricter configured body floor by at least 0.20.
+Tighter matching settings still apply. The actual masks must agree at least
+0.70 IoU across every pair, with at least 80% of each linked head region
+inside its own mask. Both shoulder pixels must lie inside in all but one
+view and one shoulder pixel is required even in that view.
+These checks apply only to the same short shot. They do not predict motion
+or transfer position between recordings. Accepted bodies are auxiliary
+scene evidence. Rebuilding with matching format 77 refreshes decisions
+without changing embeddings or invalidating the underlying measurements.
