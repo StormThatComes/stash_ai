@@ -166,3 +166,36 @@ def test_retained_reopens_both_pending_subjects_after_a_local_query(tmp_path):
         cfg.data['sapiensid']['consolidation']['scope'] = 'selected'
         assert expand(db, [b], cfg) == [b]
         assert db.total_changes == before
+
+
+@pytest.mark.parametrize('changed,collect', [(True, True), (False, True), (True, False)])
+def test_retained_body_request_never_repartitions_the_faces(tmp_path, monkeypatch, changed, collect):
+    from stash_ai.recognition import foreground_replay, hybrid_merge
+    from stash_ai.recognition.rebuild import rebuild_selected
+    cfg = configured_cohort(tmp_path)
+    cfg.data['sapiensid']['consolidation'].update(scope='retained')
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        state.collect_publication_results = collect
+        a, _ = fragment(db, cfg, '1', 2)
+        b, _ = fragment(db, cfg, '2', 1)
+        db.commit()
+        calls = []
+        rebuild = hybrid_merge.rebuild
+        def track(database, selected, *args):
+            calls.append(('faces', selected))
+            return rebuild(database, selected, *args)
+        def suggest(db, selected, config):
+            return foreground_replay.BodySelection([a, b])
+        def verify(db, selected, expanded, config):
+            calls.append(('bodies', selected, expanded))
+            return changed
+        monkeypatch.setattr(hybrid_merge, 'rebuild', track)
+        monkeypatch.setattr(foreground_replay, 'expand', suggest)
+        monkeypatch.setattr(foreground_replay, 'recheck', verify)
+        result = rebuild_selected(state, [b], cfg)
+        assert calls == [('faces', [b]), ('bodies', [b], [a, b])]
+        assert state.last_rebuild_selection == ([a, b] if changed else [b])
+        if collect:
+            assert set(result) == {s['scan'] for s in state.last_rebuild_selection}
+        assert db.execute('SELECT COUNT(*) FROM publications').fetchone()[0] == 0

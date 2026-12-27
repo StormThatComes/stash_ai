@@ -315,7 +315,7 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
                     yield plan
 
 
-def recover(db, scans, config, stamp, expected, settings, scores, guard, remaining, budget, available, *, history=None):
+def recover(db, scans, config, stamp, expected, settings, scores, guard, remaining, budget, available, *, history=None, direct=None, selected=None):
     if settings['min_support'] > 2 or settings['contact_birth_support'] > 2:
         return
     fragments = []
@@ -344,10 +344,23 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
         if budget < 0 or available < 0:
             return  # Never resolve ambiguity using just a prefix of proposals.
         plans.append(plan)
+    from .foreground_assignment import BODY_ONLY
+    # Changing a provisional owner advances its version. Preserve any already
+    # valid consolidation nomination until the normal full replay consumes it.
+    defer = False
+    if selected and any(p[3] in BODY_ONLY for p in plans):
+        from .consolidation_queue import expand
+        defer = len(expand(db, selected, config)) > len(selected)
     used = Counter(oid for ids, _, _, _, _ in plans for oid in ids)
     claimed = Counter(owner for _, owners, _, _, _ in plans for owner in owners)
     changed = set()
     for ids, owners, updates, reason, proof in plans:
+        if defer and reason in BODY_ONLY:
+            continue
+        if direct is not None:
+            scans_used = {r['scan'] for _, rows, _ in fragments for r in rows if r['id'] in ids}
+            if reason not in BODY_ONLY or not (scans_used & direct and scans_used - direct):
+                continue
         if any(used[x] > 1 for x in ids) or any(claimed[x] > 1 for x in owners):
             continue
         if reason in ('mask_occlusion_return', 'mask_companion_return'):
@@ -384,3 +397,4 @@ def recover(db, scans, config, stamp, expected, settings, scores, guard, remaini
         if scan['id'] in changed:
             enqueue(db, scan['scope'], scan['namespace'], dict(scan=scan['id'], scene=scan['scene']),
                     config, True, 'mask_fragment_recovery')
+    return changed

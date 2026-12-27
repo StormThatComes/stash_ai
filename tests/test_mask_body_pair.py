@@ -76,7 +76,8 @@ def test_two_masked_torsos_keep_rejected_faces_out_of_the_gallery(bad):
         assert all(r['status'] == 'provisional' for r in pair)
 
 
-def test_retained_nomination_simulates_both_scans_and_deduplicates_requests(monkeypatch):
+@pytest.mark.parametrize('route', ['legacy', 'mask_body_pair', 'mask_repeated_upper_body', 'mask_companion_return'])
+def test_retained_nomination_simulates_both_scans_and_deduplicates_requests(monkeypatch, route):
     from stash_ai.recognition import foreground_assignment as assignment
     from stash_ai.recognition import foreground_body_pair, foreground_repetition
     from stash_ai.recognition import body_identity, body_guards, body_observations, masked_face_claims
@@ -89,9 +90,13 @@ def test_retained_nomination_simulates_both_scans_and_deduplicates_requests(monk
     monkeypatch.setattr(masked_face_claims, 'reservations', lambda *args: ())
     def nominate(db, fragments, *args):
         if all(scan['selected'] and group[0]['selected'] for scan, group, _ in fragments):
-            yield {'0', '1'}, set(), [], 'proof', {}
+            yield {'0', '1'}, set(), [], route, {}
     monkeypatch.setattr(foreground_body_pair, 'plans', nominate)
     monkeypatch.setattr(foreground_repetition, 'plans', nominate)
     result = list(assignment.nominate(None, scans, rows, None, {'contact_max_cues': 1}, 10000))
     assert result == ['0']
+    direct = set()
+    regular = list(assignment.nominate(None, scans, rows, None, {'contact_max_cues': 1}, 10000, body_only=direct))
+    assert regular == (['0'] if route == 'legacy' else [])
+    assert direct == (set() if route == 'legacy' else {'0'})
     assert scans[0]['selected'] is rows[0]['selected'] is False

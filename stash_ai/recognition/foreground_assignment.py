@@ -133,7 +133,7 @@ def assignment(scene):
                 accept(scene.decisions[r['id']], owner, 'mask_supported_companion', mask_assignment=proof)
 
 
-def nominate(db, scans, rows, config, limits, room):
+def nominate(db, scans, rows, config, limits, room, *, body_only=None):
     """Retained scope may replay one unambiguous cut. Do not copy any labels."""
     from .body_guards import FaceGuard
     from .body_identity import Scores
@@ -177,13 +177,19 @@ def nominate(db, scans, rows, config, limits, room):
         for plan in short_turns(db, fragments, limits, scores, guard):
             if plan[3] in ('mask_assignment_return', 'mask_occlusion_return', 'mask_companion_return'):
                 yield plan
-    candidates = set()
+    candidates = defaultdict(set)
     origin = {r['id']: r['scan'] for r in rows}
-    for witnesses, _, _, _, _ in plans():
+    for witnesses, _, _, reason, _ in plans():
         sources = {origin[oid] for oid in witnesses}
         if sources & chosen and sources - chosen:
-            candidates.add(frozenset(sources))
+            candidates[frozenset(sources)].add(reason)
     used = Counter(s for group in candidates for s in group)
     for group in candidates:
         if all(used[s] == 1 for s in group):
-            yield from group - chosen
+            if body_only is not None and candidates[group] <= BODY_ONLY:
+                body_only.update(group - chosen)
+            else:
+                yield from group - chosen
+
+
+BODY_ONLY = frozenset({'mask_body_pair', 'mask_repeated_upper_body', 'mask_companion_return'})

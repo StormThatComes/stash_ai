@@ -238,7 +238,7 @@ def _companions(scene, pairs):
 
 def _split_companions(scene):
     """Propose two singletons only on an ordered clock, never by elimination."""
-    from .foreground_clock import separate
+    from .foreground_clock import ordered
     from .foreground_motion import frame_distance
     if not 3 <= len(scene.by_cue) <= 8:
         return
@@ -246,14 +246,14 @@ def _split_companions(scene):
                   and g[0]['selected'] and g[0]['proof'].get('reason') == 'contact_birth_pending']
     def pairs():
         for a, b in combinations(sorted(singletons, key=lambda x: x['cue']), 2):
-            if (a['scan'] != b['scan'] and not separate(a, b) and frame_distance(a, b) <= 16
+            if (a['scan'] != b['scan'] and ordered(a, b) and frame_distance(a, b) <= 16
                     and a['person'] and b['person']):
                 yield a['person'], [a, b]
     for owner, group, path, members, proof in _companions(scene, pairs()):
         rows = group + path
         scans = {r['scan'] for r in rows}
         if (len(scans) not in (2, 3) or not all(r['selected'] for r in rows)
-                or len(members) < 2 or any(separate(x, y) for x, y in combinations(rows, 2))
+                or len(members) < 2 or any(not ordered(x, y) for x, y in combinations(path, 2))
                 or any(x['seconds'] != y['seconds'] for x, y in zip(group, path[::2]))):
             continue
         yield owner, group, path, members, dict(proof, scans=len(scans))

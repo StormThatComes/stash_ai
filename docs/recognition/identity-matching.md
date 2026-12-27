@@ -1306,3 +1306,13 @@ Retained scope simulates selection on both the scan and its observations.
 Two checks requesting the same set of scans count as one request. The
 resulting replay checks all evidence and conflicts again. A previously
 confirmed upper-body group can be nominated only with its full witness set.
+
+For these two checks and `mask_companion_return`, an existing consolidation
+request takes priority over an auxiliary update that could invalidate its
+owner version. If only these mask checks nominate a retained scan, the run
+rechecks the complete body proposals against the current face memberships.
+It applies only uncontested proposals spanning the selection boundary.
+This path leaves face clusters and gallery references intact. The original
+selection alone gets a full rebuild cache stamp. Across scans these checks
+require known, ordered, non-overlapping witness times. The same saved face
+pixels or independence unit cannot supply a second positive vote.

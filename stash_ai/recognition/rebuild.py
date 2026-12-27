@@ -521,9 +521,19 @@ def _rebuild_generation(database, selected, config, *, progress=None):
                 result = rebuild_bodies(database,selected,config,result)
                 expanded = expand(database.connection,selected,config)
                 if not checked_contacts and len(expanded) == len(selected):
-                    from .foreground_replay import expand as include_contacts
+                    from .foreground_replay import BodySelection, expand as include_contacts
                     expanded = include_contacts(database.connection, selected, config)
                     checked_contacts = True
+                    if isinstance(expanded, BodySelection):
+                        from .foreground_replay import recheck
+                        require_complete(database.connection, *first, selected=expanded)
+                        if recheck(database.connection, selected, expanded, config):
+                            database.last_rebuild_selection = list(expanded)
+                            if collect_results:
+                                from .body_identity import results as body_results
+                                return body_results(database.connection, expanded,
+                                                    _results(database.connection, expanded, config))
+                        return result
                 if len(expanded)==len(selected):
                     return result
                 require_complete(database.connection,*first,selected=expanded)
