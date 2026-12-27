@@ -20,7 +20,7 @@ from .scoring import comparisons, scoped
 from .evidence_cache import current as evidence, scoped as evidence_owned
 from .parallel_scores import scored_rows, contributions
 
-MATCHING_FORMAT = 73
+MATCHING_FORMAT = 74
 
 
 def core_floor(samples, threshold):
@@ -36,6 +36,13 @@ def core_floor(samples, threshold):
     n = len(samples)
     internal = (float(total @ total) - n) / (n * (n - 1))
     return max(threshold, 0.60 * internal)
+
+
+def reference_floor(group, grouping, threshold):
+    """Use the existing compact-core guard for isolated strict queries."""
+    if grouping.get('strict_appearance_matching') and len(group.samples) == 2:
+        return core_floor(group.samples, threshold)
+    return threshold
 
 
 def vector(row):
@@ -419,13 +426,19 @@ def cluster_scene(database, scan, config, *, progress=None, _cold_replay=False):
                 elif eligible:
                     group = ranked[0][2]
                     person, status, reason = group.identifier, 'pending', 'known_identity' if group.known else 'candidate_group'
+                    separation = None
                     if not co_presence_allows(db, observation, group, groups, query, config):
-                        person, status, reason = None, 'withheld', 'co_present_identity_conflict'
-                    elif prior_person is not None and prior_person != person:
+                        from .face_peer_pairs import resolve
+                        separation = resolve(db, observation, group, config)
+                        if not separation:
+                            person, status, reason = None, 'withheld', 'co_present_identity_conflict'
+                    if person is not None and prior_person is not None and prior_person != person:
                         person, status, reason = None, 'withheld', 'policy_reassignment_requires_review'
                     if person is not None:
                         witness = _comparison(ranked, settings['match_threshold'], grouping['cohesion_threshold'],
                                              settings['ambiguity_margin'], 'match')
+                        if separation:
+                            witness['face_comparison'].update(separation)
                     if person is not None and not group.known:
                         if grouping['strict_appearance_matching']:
                             from .reference_selection import refresh_local

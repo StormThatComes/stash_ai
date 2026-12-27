@@ -199,9 +199,14 @@ def recover(db, policy, history, config):
                 valid = False
                 break
         if valid:
-            from .clustering import co_presence_allows
-            for i,(person,_,_) in enumerate(solution):
+            from .clustering import co_presence_allows, reference_floor
+            for i,(person,score,_) in enumerate(solution):
                 group = next(g for g in history.groups if g.identifier == person)
+                # Preserve all competitors during assignment. A weak winner
+                # cannot validate a peer or trigger a second-best assignment.
+                if score < reference_floor(group, grouping, settings['match_threshold']):
+                    valid = False
+                    break
                 explained = {cue[j]['id'] for j,other in enumerate(solution) if other[0] != person}
                 if not co_presence_allows(db,cue[i],group,history.groups,samples[i],config,
                                           resolved_peers=explained):

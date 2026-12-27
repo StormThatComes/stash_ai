@@ -180,6 +180,9 @@ def resolve(database,replay,selected,config,history,bindings,early=()):
             if not unambiguous(ranked,threshold,margin):
                 continue
             _,target,group=ranked[0]
+            from .clustering import reference_floor
+            if group.known and ranked[0][0] < reference_floor(group, grouping, threshold):
+                continue
             if group.known and _competing_anchor(tuple(history.groups)+tuple(history.unavailable),target,query,ranked[0][0],margin):
                 continue
             if row['reason']!='candidate_group':
@@ -264,7 +267,8 @@ def resolve(database,replay,selected,config,history,bindings,early=()):
                 validation='coherent_frozen_union' if mode=='birth' else 'frozen_known_reference',
                 source_reference_ids=group.sample_ids,
                 representative_ids=[r['id'] for r in pool.rows],selected_ids=current_ids,
-                context=history.context,threshold=threshold,cohesion_threshold=cohesion,
+                context=history.context,threshold=reference_floor(group, grouping, threshold) if group.known else threshold,
+                cohesion_threshold=cohesion,
                 historical_reference=match[1] if match else None)
             if not group.known:
                 created=replay.execute('SELECT COALESCE(MAX(created),0)+1 FROM people').fetchone()[0]
