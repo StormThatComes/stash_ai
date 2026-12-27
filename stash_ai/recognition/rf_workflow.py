@@ -214,6 +214,12 @@ class Workflow:
                       and self.settings.get('mode') == 'all'):
                     for (image, _), skipped in zip(window, fallback, strict=True):
                         if skipped and skipped['reason'] == 'instance_limit':
+                            from .rf_overflow import Handoff
+                            # Soft planes alone can occupy 16 MiB. Share the
+                            # queue across images and allow space for packed IDs.
+                            cap = min(self.refined.queue_bytes // len(window), 32 * 1024**2)
+                            image._rf_handoff = Handoff(cap)
+                            stack.callback(delattr, image, '_rf_handoff')
                             image._rf_overflow = self
                             image._rf_exclusions = {}
                             stack.callback(delattr, image, '_rf_exclusions')

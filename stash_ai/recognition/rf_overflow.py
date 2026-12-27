@@ -99,3 +99,35 @@ class Exclusive:
         variant = exclusive_mask(self.source, self.query, self.peers)
         if variant is not None:
             yield self.query, variant
+
+
+class Handoff:
+    """One-use CPU encoding within one overflow window, never a capped proposal list."""
+    def __init__(self, limit):
+        self.limit = limit
+        self.entry = None
+
+    @staticmethod
+    def _key(image, source):
+        from hashlib import sha256
+        # The diagnostic image may be edited between calls. Do not rely on
+        # the persistent image digest or size alone.
+        return (image.mode, image.size, sha256(image.tobytes()).digest(), source.threshold,
+                source.precision, source.resolution, source.settings.get('rf_soft_masks'))
+
+    def put(self, image, source):
+        from weakref import ref
+        size = (source.scores.nbytes + sum(bits.nbytes for bits in source.masks)
+                + sum(p.nbytes for p in source.probabilities.values()))
+        if size <= self.limit:
+            self.entry = (ref(source), self._key(image, source), source.instance_ids,
+                          source.scores, source.masks, source.probabilities.copy())
+
+    def take(self, image, source):
+        entry, self.entry = self.entry, None
+        if entry is None or entry[0]() is not source or entry[1] != self._key(image, source):
+            return False
+        source.instance_ids, source.scores, source.masks, probabilities = entry[2:]
+        source.probabilities.update(probabilities)
+        pipeline_count('rf_overflow_reused')
+        return True

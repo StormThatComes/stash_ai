@@ -74,6 +74,9 @@ class RFDETRMasks(FrameSegmenter):
         return resolve(self, images, calculate, limit=limit, roi=roi)
 
     def encode(self, image):
+        handoff = getattr(image, '_rf_handoff', None)
+        if handoff is not None and handoff.take(image, self):
+            return
         replay = None if self.settings.get('rf_mask_first') else getattr(image, '_tuner_mask_replay', None)
         if replay is not None and replay.encoded is not None and replay.encoded[0] is self:
             _, self.instance_ids, self.scores, self.masks = replay.encoded
@@ -112,6 +115,8 @@ class RFDETRMasks(FrameSegmenter):
                 if soft and (len(self.probabilities)+1)*plane.numel() <= 16*1024**2:
                     self.probabilities[query] = (plane.sigmoid()*255).round().byte().cpu().numpy()
 
+        if handoff is not None:
+            handoff.put(image, self)
         if replay is not None and sum(bits.nbytes for bits in self.masks) <= 16 * 1024**2:
             replay.encoded = self, self.instance_ids, self.scores, self.masks
 
