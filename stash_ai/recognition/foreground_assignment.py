@@ -157,6 +157,8 @@ def nominate(db, scans, rows, config, limits, room):
     guard = FaceGuard(db, config, scores=scores)
     chosen = {s['id'] for s in scans if s['selected']}
     def plans():
+        from .foreground_repetition import plans as repeated
+        yield from repeated(db, fragments, limits, scores, guard, room)
         for a,b in combinations(fragments, 2):
             if a[0]['selected'] == b[0]['selected']:
                 continue

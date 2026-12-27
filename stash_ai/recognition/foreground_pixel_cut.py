@@ -12,15 +12,15 @@ from .foreground_motion import signature
 from .foreground_scenes import writable
 
 
-def _regions(db, pair):
+def _regions(db, pair, *, limit=16):
     result = {}
     for r in pair:
         boxes = []
         cue = r['cue'] - r.get('scene_offset', 0)
-        for raw, in db.execute('SELECT geometry FROM observations WHERE scan=? AND cue=? LIMIT 17',
-                               (r['scan'],cue)):
+        for raw, in db.execute('SELECT geometry FROM observations WHERE scan=? AND cue=? LIMIT ?',
+                               (r['scan'], cue, limit + 1)):
             g = json.loads(raw)
-            if (not isinstance(g, list) or len(g) < 4 or len(boxes) >= 16
+            if (not isinstance(g, list) or len(g) < 4 or len(boxes) >= limit
                     or any(type(v) not in (int,float) or not math.isfinite(v) for v in g[:4])):
                 return
             x,y,w,h = g[:4]

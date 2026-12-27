@@ -1279,3 +1279,15 @@ memory leave the ordinary face decision intact. This reuses the bounded
 short-scan lookup for up to 32 birth proposals. No auxiliary becomes a reference.
 Inspect and exported decisions show both sets of witnesses under
 `body_label_binding` with basis `profile_face_witnesses`.
+
+### Repeated upper-body views
+
+`mask_repeated_upper_body` checks a provisional group after gallery matching.
+It requires three to six independent cues with consecutive mask IoU at least
+0.70, all-pairs IoU at least 0.60, and reciprocal appearance margins.
+At least three face views must agree, including one verified shoulder link.
+One disputed view may pass the body checks and veto the assignment, but its
+face is excluded from positive evidence. At most 32 face boxes are read per
+cue. An incomplete list, competing head, repeated pixel evidence or missing
+bitmap prevents acceptance. The check can span up to three writable scans
+with ordered clocks. Face memberships and gallery anchors do not change.

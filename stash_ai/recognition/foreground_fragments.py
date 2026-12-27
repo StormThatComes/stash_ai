@@ -252,6 +252,8 @@ def proposals(db, scans, fragments, config, expected, settings, scores, guard, r
     from .foreground_profile import proposals as profile_plans
     from .foreground_layout import matches
     ordinary = [f for f in fragments if not any(r['proof'].get('mask_cohort') for r in f[1])]
+    from .foreground_repetition import plans as repeated
+    yield from repeated(db, ordinary, settings, scores, guard, remaining)
     yield from short_turns(db, ordinary, settings, scores, guard)
     yield from profile_plans(db, scans, ordinary, config, settings, scores, guard)
     for first, second in combinations(fragments, 2):
