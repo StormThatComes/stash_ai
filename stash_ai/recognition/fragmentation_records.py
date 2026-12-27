@@ -110,6 +110,8 @@ def quality_record(quality):
     if isinstance(quality.get('collection_failures'), list):
         result['collection_failures'] = [code(c) for c in quality['collection_failures'][:16]
                                          if code(c) and c.startswith('person_')]
+    if quality.get('rf_overflow_pose') in ('recovered', 'unsupported'):
+        result['rf_overflow_pose'] = quality['rf_overflow_pose']
     if isinstance(rf := quality.get('rf_quality'),dict):
         result['rf_quality'] = dict(stage=code(rf.get('stage')), reason=code(rf.get('reason')),
             first_rejection=code(rf.get('first_rejection')), kim_retry_skip=code(rf.get('kim_retry_skip')),

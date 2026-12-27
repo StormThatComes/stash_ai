@@ -210,6 +210,12 @@ class Workflow:
                     for image, bounds in window:
                         image._rf_state = Frame(self, image, bounds)
                         stack.callback(delattr, image, '_rf_state')
+                elif (self.settings.get('rf_local_retry') and self.settings.get('rf_soft_masks')
+                      and self.settings.get('mode') == 'all'):
+                    for (image, _), skipped in zip(window, fallback, strict=True):
+                        if skipped and skipped['reason'] == 'instance_limit':
+                            image._rf_overflow = self
+                            stack.callback(delattr, image, '_rf_overflow')
                 rows = self.pipeline.predict_many(window)
                 if self.settings.get('rf_recover_pair'):
                     from .rf_pair_recovery import recover
@@ -231,6 +237,8 @@ class Workflow:
                     if skipped and len(row) > 3 and row[3]:
                         for record in row[3]:
                             record['rf_mask_first_bypass'] = dict(skipped)
+                            if retry := record.pop('rf_overflow_pose', None):
+                                record['rf_mask_first_bypass']['pose_retry'] = retry
                     if len(row) > 3 and row[3] and ('rf_recovered_score' in row[3][0]
                             or 'rf_local_score' in row[3][0]
                             or row[3][0].get('rf_limb_check', {}).get('result') == 'recovered'):

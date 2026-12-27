@@ -9,7 +9,7 @@ _rf_pipeline = ContextVar('rf_pipeline', default=4)
 _ownership = ContextVar('rf_negative_ownership', default='connected-limbs-v3')
 
 
-_frame_ownership = ContextVar('rf_frame_ownership', default=3)
+_frame_ownership = ContextVar('rf_frame_ownership', default=4)
 
 
 @contextmanager
@@ -197,6 +197,8 @@ def contract(settings, *, generic=False):
                     and settings.get('recover_prompt_points') and not settings.get('rf_rerank_candidates')
                     and not settings.get('rf_negative_enabled')):
                 active['rf_disputed_torso'] = 1
+            if _frame_ownership.get() >= 4 and settings.get('rf_local_retry') and settings.get('mode') == 'all':
+                active['rf_overflow_pose'] = 1
         if settings.get('rf_local_retry') or settings.get('rf_contact_rank'):
             active['rf_owner_regions'] = 1
         if not active.get('rf_rerank_candidates'):
