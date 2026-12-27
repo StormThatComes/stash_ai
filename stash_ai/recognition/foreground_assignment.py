@@ -133,12 +133,14 @@ def assignment(scene):
                 accept(scene.decisions[r['id']], owner, 'mask_supported_companion', mask_assignment=proof)
 
 
-def nominate(db, scans, rows, config, limits):
+def nominate(db, scans, rows, config, limits, room):
     """Retained scope may replay one unambiguous cut. Do not copy any labels."""
     from .body_guards import FaceGuard
     from .body_identity import Scores
     from .body_observations import contract
     from .foreground_fragments import pair, proposal, short_turns
+    from itertools import chain
+    from .foreground_pixel_cut import matches as pixels
     from .foreground_occluded import cut_plans
     from .masked_face_claims import reservations
 
@@ -160,7 +162,7 @@ def nominate(db, scans, rows, config, limits):
             ctx = pair(a, b, limits, scores, guard)
             if ctx:
                 yield from cut_plans(db, ctx[0])
-                for reason, assignments, proof in across(ctx[0]):
+                for reason, assignments, proof in chain(across(ctx[0]), pixels(db, *ctx, room)):
                     if plan := proposal(db, ctx[0], reason, assignments, proof):
                         yield plan
         for plan in short_turns(db, fragments, limits, scores, guard):

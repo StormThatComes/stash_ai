@@ -257,7 +257,7 @@ def expand(db, selected, config):
         'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
     nominated.update(pending_companions(rows))
     from .foreground_assignment import nominate
-    nominated.update(nominate(db, scans, rows, config, limits))
+    nominated.update(nominate(db, scans, rows, config, limits, remaining))
     nominated.update(masked_groups(db, scans, rows, config, limits, remaining))
     nominated.update(layouts(db, scans, rows, config, limits))
     nominated.update(rebindings(db, scans, rows, config, limits))
