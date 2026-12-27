@@ -6,7 +6,7 @@ import math
 
 from .body_identity import independent, quality
 from .contact_face_evidence import retained
-from .foreground_clock import separate
+from .foreground_clock import ordered as clock_order
 from .foreground_motion import frame_distance
 from .foreground_occupancy import _intersection, _measured_crop, _read_mask
 from .foreground_pixel_cut import _regions
@@ -114,7 +114,7 @@ def verify(db, scene, group, room):
             or len(group) - links.count('body_only') < 3):
         return
     if (len({r['face'] for r in group}) != len(group)
-            or any(separate(a, b) for a, b in combinations(group, 2))):
+            or any(not clock_order(a, b) for a, b in combinations(group, 2))):
         return
     for a, b in zip(group, group[1:]):
         if (b['cue'] != a['cue'] + 1 or not 0 < b['seconds'] - a['seconds'] <= 3
@@ -129,6 +129,24 @@ def verify(db, scene, group, room):
             return
         scores.append(score)
     verified = [r for r, k in zip(group, links) if k != 'body_only']
+    from .independent_evidence import unit
+    units = [unit(dict(scan=r['scan'], seconds=r['seconds'], quality=r.get('face_quality') or '{}'))
+             for r in verified]
+    # Independence units can be scoped to a single scan. Cross-scan
+    # evidence must not repeat either physical pixels or their saved unit.
+    from .run_cache import metadata
+    from .evidence_pixels import canonical_pixel
+    fingerprints = set()
+    for r in verified:
+        quality_record = metadata(r.get('face_quality') or '{}')
+        keys = {canonical_pixel(value) for name in (
+            'evidence_pixel_sha256', 'evidence_independence_unit', 'evidence_crop_sha256')
+                if isinstance(value := quality_record.get(name), str) and len(value) == 64}
+        if fingerprints & keys:
+            return
+        fingerprints.update(keys)
+    if len(set(units)) != len(verified):
+        return
     for a, b in combinations(verified, 2):
         value = float(scene.scores.face_similarity(a['_face_vector'], b['_face_vector']))
         if value < scene.guard.floor + .15:

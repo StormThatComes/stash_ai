@@ -4,7 +4,7 @@ import json
 import math
 
 from .body_identity import independent, quality
-from .foreground_clock import separate
+from .foreground_clock import ordered as clock_order
 from .foreground_identity import evidence
 from .foreground_motion import frame_distance
 from .foreground_occupancy import _intersection, _measured_crop, _read_mask
@@ -69,7 +69,7 @@ def verify(db, scene, pair, room):
     a, b = pair
     cfg = scene.settings
     if (not cfg.get('scene_match_bonus') or max(cfg['contact_birth_support'], cfg['min_support']) > 2
-            or scene.window < 2 or b['cue'] != a['cue'] + 1 or separate(a, b)
+            or scene.window < 2 or b['cue'] != a['cue'] + 1 or not clock_order(a, b)
             or not 0 < b['seconds'] - a['seconds'] <= 3 or frame_distance(a, b) > 10
             or len(independent(pair, cfg)) != 2 or not all(candidate(r) and scene.eligible(r) for r in pair)
             or max(scene.mask(r)['head'] for r in pair) < 4):

@@ -221,6 +221,10 @@ def pending_companions(rows):
             yield peers[0]['scan']
 
 
+class BodySelection(list):
+    """Writable scans for direct body checks, with the current face partition frozen."""
+
+
 def expand(db, selected, config):
     """Read candidate scan IDs only. Apply no labels and make no database writes."""
     from .replay_intervention import omitted
@@ -259,13 +263,44 @@ def expand(db, selected, config):
     from .foreground_pair_evidence import companions
     nominated.update(companions(db, rows, config, limits))
     from .foreground_assignment import nominate
-    nominated.update(nominate(db, scans, rows, config, limits, remaining))
+    body_only = set()
+    nominated.update(nominate(db, scans, rows, config, limits, remaining, body_only=body_only))
     nominated.update(masked_groups(db, scans, rows, config, limits, remaining))
     nominated.update(layouts(db, scans, rows, config, limits))
     nominated.update(rebindings(db, scans, rows, config, limits))
     nominated.update(profiles(db, scans, rows, config, limits))
     nominated.update(endpoints(db, scans, rows, config, limits, remaining))
+    # A legacy rebuild still takes precedence. Do not silently include
+    # additional scans in its face partition for an auxiliary body check.
+    direct = not nominated and bool(body_only)
+    if direct:
+        nominated = body_only
     if not nominated or len(selected) + len(nominated) > options['max_scenes']:
         return selected
     extra = [dict(scene=s['scene'], scan=s['id']) for s in scans if s['id'] in nominated]
-    return sorted([*selected, *extra], key=lambda s: (int(s['scene']), s['scan']))
+    items = sorted([*selected, *extra], key=lambda s: (int(s['scene']), s['scan']))
+    return BodySelection(items) if direct else items
+
+
+def recheck(db, selected, expanded, config):
+    """Apply only the newly corroborated cross-scan bodies in this transaction."""
+    from .body_cache import stamp
+    from .foreground_fragments import recover
+    data = config.data['sapiensid']
+    local, match, budget = data['identities'], data['global_matching'], data['execution']
+    limits = dict(local, **{k: max(local[k], match[k]) for k in (
+        'match_threshold', 'cohesion_threshold', 'ambiguity_margin')})
+    scopes = {s['scan'] for s in expanded}
+    scans = [s for s in candidates(db, expanded, local['contact_max_cues'])
+             if s['selected'] and s['id'] in scopes]
+    if len(scans) != len(scopes):
+        return False
+    scores = Scores(config)
+    changed = recover(db, scans, config, policy(config), contract(config), limits, scores,
+                      FaceGuard(db, config, scores=scores), budget['reference_bytes'],
+                      budget['plan_bytes'], budget['max_candidate_pairs'],
+                      direct={s['scan'] for s in selected})
+    if changed:
+        # Only the original selection completed all normal rebuild stages.
+        stamp(db, selected, config)
+    return bool(changed)

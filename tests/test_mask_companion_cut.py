@@ -33,7 +33,7 @@ def test_cut_requires_both_endpoints_and_the_entire_separate_torso_track(bad):
         if i and d['person']:
             d['person'] = 'q'
         r.update(scan=scan, face_person=None, person=d['person'], selected=True, proof=d, status=d['status'],
-                 clock_origin=0. if bad == 'clock' else float(scan))
+                 clock_origin=0. if bad == 'clock' else float(i if bad == 'three' else cut if i >= cut else 0))
         change(r, frame_signature='30'*48)
     if bad == 'time':
         b['seconds'] = 1.

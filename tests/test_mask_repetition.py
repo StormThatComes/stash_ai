@@ -60,7 +60,7 @@ def group_data(db, bad):
 
 
 @pytest.mark.parametrize('bad', [
-    None, 'duplicate', 'repeat_face', 'missing', 'overlap', 'no_clean', 'two_disputed', 'clock',
+    None, 'duplicate', 'repeat_face', 'shared_pixels', 'shared_unit', 'no_origin', 'overlap_clock', 'missing', 'overlap', 'no_clean', 'two_disputed', 'clock',
     'other', 'owner', 'rival_head', 'body', 'face', 'budget', 'overflow', 'guard', 'time', 'gap',
 ])
 def test_three_independent_head_links_and_a_veto_only_face(bad):
@@ -71,6 +71,15 @@ def test_three_independent_head_links_and_a_veto_only_face(bad):
             change(group[2], pixel_digest='r0')
         if bad == 'repeat_face':
             group[2]['face'] = 'f0'
+        if bad in ('shared_pixels', 'shared_unit'):
+            for i in (0, 2):
+                group[i]['face_quality'] = json.dumps({
+                    'evidence_pixel_sha256': 'c'*64 if bad == 'shared_pixels' else str(i)*64,
+                    'evidence_independence_unit': 'a'*64 if bad == 'shared_unit' else str(i+1)*64})
+        if bad == 'no_origin':
+            group[2]['clock_origin'] = None
+        if bad == 'overlap_clock':
+            group[2]['clock_origin'] = .5
         if bad == 'owner':
             group[1]['face_person'] = 'other'
         if bad == 'time':

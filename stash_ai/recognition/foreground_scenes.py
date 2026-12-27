@@ -164,4 +164,5 @@ def reconcile(db, selected, config, *, history=None):
         if incidents[new['id']] == incidents[old['id']] == 1:
             attach(db, new, pairs, config, stamp)
     from .foreground_fragments import recover
-    recover(db, scans, config, stamp, expected, limits, scores, guard, remaining, budget, available, history=history)
+    recover(db, scans, config, stamp, expected, limits, scores, guard, remaining, budget, available,
+            history=history, selected=selected)
