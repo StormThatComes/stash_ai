@@ -20,7 +20,7 @@ from .scoring import comparisons, scoped
 from .evidence_cache import current as evidence, scoped as evidence_owned
 from .parallel_scores import scored_rows, contributions
 
-MATCHING_FORMAT = 74
+MATCHING_FORMAT = 75
 
 
 def core_floor(samples, threshold):
