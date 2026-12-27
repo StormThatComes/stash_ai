@@ -115,3 +115,30 @@ def test_crowd_pair_requires_reciprocal_separation(tmp_path, cosine, rival, conf
                 assert people[left[0]] == people[right[0]]
             else:
                 assert not people
+
+
+@pytest.mark.parametrize('reverse,peer_only,accepted', [
+    (False, [6], False), (True, [12], False), (False, [10], True), (True, [], True),
+])
+def test_one_small_crowded_crop_has_foreign_torso_support(tmp_path,reverse,peer_only,accepted):
+    import json
+    config = configured(tmp_path)
+    config.data['sapiensid']['identities'].update(
+        min_support=2, attach_min_support=1, match_threshold=.36, cohesion_threshold=.31)
+    config.data['sapiensid']['global_matching'].update(
+        min_support=2, match_threshold=.14, cohesion_threshold=.03)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        a, _ = scene(db, config, '1', vectors=[[1, 0]])
+        b, _ = scene(db, config, '2', vectors=[[.417, math.sqrt(1 - .417**2)]])
+        db.execute("""UPDATE body_observations SET quality=json_set(quality,
+            '$.quality.frame_size',json_array(800,600),'$.quality.width',100,
+            '$.quality.height',400,'$.quality.detected_people',2)""")
+        db.execute("""UPDATE body_observations SET quality=json_set(quality,
+            '$.quality.detected_people',9,'$.quality.contact_review.peer_only_joints',json(?))
+            WHERE scan=?""",(json.dumps(peer_only),(b if reverse else a)['scan']))
+        db.commit()
+        rebuild(state, [a,b],config,{a['scan']:[],b['scan']:[]})
+        assert bool(db.execute('SELECT 1 FROM identity_merges').fetchone()) is accepted
+        if not accepted:
+            assert 'weak_singleton_pair' in report(db,config,'scope','ns')['pairs'][0]['blockers']
