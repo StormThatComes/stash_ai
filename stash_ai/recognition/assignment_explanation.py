@@ -141,7 +141,7 @@ MEASUREMENTS = ('score', 'face_score', 'similarity', 'match_score', 'mean_score'
                 'track_floor', 'threshold', 'match_threshold', 'cohesion_threshold', 'ambiguity_margin',
                 'required_margin', 'independent_support', 'anchor_support', 'rival_score', 'runner', 'rival',
                 'signal', 'rival_scope', 'rival_cluster', 'perspective', 'required_support', 'reference_count', 'certified_floor', 'face_threshold')
-BODY_MEASUREMENTS = (*MEASUREMENTS, 'clean_support', 'required_clean_support', 'missing_clean_support', 'attachment_blocker', 'candidate_owner', 'view_score', 'view_runner', 'view_rival', 'edge_margin')
+BODY_MEASUREMENTS = (*MEASUREMENTS, 'retained_body_label', 'clean_support', 'required_clean_support', 'missing_clean_support', 'attachment_blocker', 'candidate_owner', 'view_score', 'view_runner', 'view_rival', 'edge_margin')
 
 
 def references(proof, kind, linked_face=None):
@@ -352,6 +352,8 @@ def body(proof, *, linked_face, role, status, policy, current, merges, target):
         summary = BODY_REASONS[reason]
         if proof.get('reference_scope') == 'scene':
             reference_role = 'scene-local auxiliary'
+    if proof.get('retained_body_label') and summary:
+        summary += ' The complete stationary match retained its earlier anonymous label.'
     sources = [link['source'] for key in ('global_merge','hybrid_merge')
                if isinstance(link := proof.get(key), dict) and link.get('source')]
     paths = [(src, merge_path(src, merges, target)) for src in sources]

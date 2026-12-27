@@ -1218,3 +1218,17 @@ rivals and a different returning subject with an accepted, consistent body
 core at both ends. Only the two supported views receive local assignments.
 The partial view stays withheld and all five observations participate in
 the conflict check. A missing or ambiguous control leaves the pair unresolved.
+
+### Anonymous label stability on a stationary return
+
+Before a cold retained rebuild, snapshot prior body labels for small selections
+(up to 32 scans and 64 assigned bodies per scan, within the reference budget).
+Only after the stationary matcher accepts the complete pair, keep the older
+anonymous label if the entire returning auxiliary group already held it.
+The other group must consist entirely of unclaimed body anchors with no
+different prior assignment. Both banks must be selected and writable, with
+no tied faces, performer, alias or members outside the proof. Stale and
+tentative assignments cannot authorize label reuse. The stronger bank keeps
+its anchor roles. Its original local label remains in the physical origins
+so a future rebuild still has to re-establish the match independently.
+Inspect and exported decisions flag this outcome as `retained_body_label`.
