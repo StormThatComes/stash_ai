@@ -378,7 +378,11 @@ class Frame:
                 pool, self.initial_pool = self.initial_pool, None
             else:
                 pool = extract(self.workflow, image, roi)
-            matches, margins = instances.match(self.bounds, pool, s, faces_for(image), evidence)
+            faces = faces_for(image)
+            matches, margins = instances.match(self.bounds, pool, s, faces, evidence)
+            if roi is None and not self.seg_angle:
+                from .rf_composite import resolve
+                matches, margins = resolve(self, pool, matches, margins, faces, evidence)
             distinct = instances.separate(matches)
             if roi is None:
                 self.contested = {i: p for i, p in matches.items() if i not in distinct}

@@ -81,6 +81,8 @@ def read(db, config, selector, kind, address):
         if crop := (body.get('pose_refinement') or {}).get('rf_torso_crop'):
             notes.append(f"RF torso crop · recovered after {crop.get('prior')}")
         pose = (body.get('pose_refinement') or {}).get('rf_pose') or {}
+        if type(pose.get('composite_query')) is int:
+            notes.append(f"Excluded composite RF query {pose['composite_query']} from initial assignment")
         if type(pose.get('unassigned_query')) is int:
             notes.append(f"Additional RF instance · query {pose['unassigned_query']}")
         if type(pose.get('remeasured_head_roll')) is int:

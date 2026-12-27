@@ -87,3 +87,21 @@ peer torso dispute, frozen scan or usable face prevents this fallback.
 Only selected provisional rows can participate. The ordinary
 `mask_fragment_return` proof records the clean count, witness IDs, scores
 and excluded peer. Assignments are auxiliary and cannot train a bank.
+
+### Competing composite proposals
+
+With RF mask-first, soft masks, all-person mode and the standard local retry
+path, two unassigned boxes may have three candidate masks. The weakest can
+duplicate one stronger mask and also cover part of the other. The initial
+full-frame assignment gets one additional comparison without this query
+if the two better masks satisfy the usual 15% overlap limit, the weaker
+query overlaps both above that limit and at least 85% of both its own
+area and one stronger mask coincide. This uses the same overlap tolerance
+in both directions. Equal scores at the cutoff keep the ambiguity.
+
+The new assignment must be complete, meet the configured global margin,
+preserve every existing match and separate all masks. The proposal pool
+and query IDs remain intact. Inspect and the diagnostic export record
+`composite_query` for the newly matched boxes. The ordinary pose, mask,
+quality and identity checks still apply. The collection contract changes
+only where this retry is active. No extra detector or segmenter is loaded.
