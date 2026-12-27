@@ -30,18 +30,19 @@ def observed(scene, row, dual):
     return not row.get('face') or bool(row.get('face_rejected'))
 
 
-def proof(scene, a, b):
+def proof(scene, a, b, *, controlled=False):
     cfg = scene.settings
     if (max(cfg['min_support'], cfg['contact_birth_support']) > 2 or not cfg.get('scene_match_bonus')
             or scene.window < 2 or len(independent([a, b], cfg)) != 2):
         return
     dual = all(r.get('_face_vector') is not None for r in (a, b))
-    if not dual and (a['scan'] != b['scan'] or not 0 < b['seconds'] - a['seconds'] <= 3
+    if not dual and ((not controlled and a['scan'] != b['scan']) or not 0 < b['seconds'] - a['seconds'] <= 3
                      or any(r.get('_face_vector') is not None for r in (a, b))):
         return
+    reasons = ('contact_birth_pending','body_scene_core') if controlled else ('contact_birth_pending',)
     for r in (a, b):
         d = scene.decisions[r['id']]
-        if (d.get('reason') != 'contact_birth_pending' or d.get('status') != 'provisional'
+        if (d.get('reason') not in reasons or d.get('status') != 'provisional'
                 or not d.get('person') or d['person'] in scene.protected or d.get('reference_scope')
                 or len(scene.by_cue[r['cue']]) > 16 or (r['cue'], d['person']) in scene.reserved
                 or not observed(scene, r, dual)):
