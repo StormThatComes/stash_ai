@@ -1165,3 +1165,14 @@ Only disjoint complete plans can be applied. Retained mode may nominate the
 relevant scans for one ordinary replay after proving the whole pattern on
 copies. Selected mode never writes a frozen fragment. Recovered observations
 are auxiliary and do not vote for further global attachments.
+
+### Continuous occlusion at a scan boundary
+
+`mask_occlusion_return` checks two distinct subjects in three consecutive
+views. A new scan has no measured transition into its first cue. At that
+boundary require an ordered short time interval, matching resolution and
+nearby frame signatures on both paths. Within each scan a verified transition
+is still mandatory. The same face, torso, independence and rival tests as in
+the local occlusion check must hold. The third pair supplies verification only
+and participates in conflict detection. A new companion label is allocated
+only when the complete plan survives every veto in the transaction.

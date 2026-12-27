@@ -59,13 +59,26 @@ def prove(scene, group, *, faces):
     return min(subject)
 
 
-def occluded(scene, record):
-    """Two strong masks per person plus a third, independent corroborating cue."""
+def _continuous(rows):
+    from .foreground_clock import separate
+    from .foreground_motion import frame_distance
+    ordered = sorted(rows, key=lambda r:r['cue'])
+    for a,b in zip(ordered, ordered[1:]):
+        if a['scan'] == b['scan']:
+            if not quality(b).get('transition_verified'):
+                return False
+        elif (separate(a,b) or not 0 < b['seconds'] - a['seconds'] <= 3
+              or frame_distance(a,b) > 8):
+            return False
+    return True
+
+
+def _paths(scene, pairs):
     cfg = scene.settings
     if (cfg['min_support'] > 2 or cfg['contact_birth_support'] > 2 or scene.window < 3
-            or cfg['contact_max_people'] < 2 or not all(k in record for k in ('scope', 'namespace', 'scene', 'input_sha'))):
+            or cfg['contact_max_people'] < 2):
         return
-    for owner, group in scene.groups.items():
+    for owner, group in pairs:
         if len(group) != 2 or owner in scene.protected:
             continue
         if not all(scene.decisions[r['id']].get('reason') == 'contact_birth_pending'
@@ -76,7 +89,7 @@ def occluded(scene, record):
         if last['cue'] - first['cue'] != 1 or not any(retained(r, quality(r)).get('confirmed') for r in group):
             continue
         shot = quality(first).get('view_shot')
-        if shot is None or not quality(last).get('transition_verified'):
+        if shot is None:
             continue
         paths = []
         for cue in [first['cue'] - 1, last['cue'] + 1]:
@@ -99,8 +112,8 @@ def occluded(scene, record):
             if not all(scene.mask(r) and scene.mask(r)['torso'] >= 3 for r in path[:2]):
                 continue
             if (any(quality(r).get('view_shot') != shot or quality(r).get('frame_size') !=
-                    quality(first).get('frame_size') or (r['cue'] > min(cues) and
-                    not quality(r).get('transition_verified')) for r in controls + path)
+                    quality(first).get('frame_size') for r in controls + path)
+                    or not _continuous(controls) or not _continuous(path)
                     or max(r['seconds'] for r in path) - min(r['seconds'] for r in path) > 5
                     or any((i, owner) in scene.reserved for i in cues)):
                 continue
@@ -113,6 +126,14 @@ def occluded(scene, record):
         if len(paths) != 1:
             continue
         path, controls, proof = paths[0]
+        yield owner, path, controls, proof
+
+
+def occluded(scene, record):
+    """Two strong masks per person plus a third, independent corroborating cue."""
+    if not all(k in record for k in ('scope', 'namespace', 'scene', 'input_sha')):
+        return
+    for owner, path, controls, proof in _paths(scene, scene.groups.items()):
         key = str(uuid.uuid5(uuid.NAMESPACE_URL, 'masked-track:' + physical_key(record, path[0])))
         if key in scene.groups or key in scene.protected or any((r['cue'], key) in scene.reserved for r in path):
             continue
@@ -228,3 +249,44 @@ def limited_contact(row):
             and (review.get('peers') or {}).get('complete') == 1
             and (review.get('peers') or {}).get('max_peer_core_hits', 0) <= 1
             and set(review.get('signals', ())) == {'joints_in_peer_mask'} and review.get('risk') != 'corroborated')
+
+def cut_paths(scene):
+    """The third cue must independently corroborate both people across a cut."""
+    if not 3 <= len(scene.by_cue) <= 8:
+        return
+    singles = [g[0] for p,g in scene.groups.items() if len(g) == 1 and p not in scene.protected
+               and scene.decisions[g[0]['id']].get('reason') == 'contact_birth_pending']
+    def pairs():
+        yield from scene.groups.items()
+        for a,b in combinations(sorted(singles, key=lambda r:r['cue']), 2):
+            if a['scan'] != b['scan'] and a['cue'] + 1 == b['cue']:
+                yield a['person'], [a,b]
+    for owner, path, controls, proof in _paths(scene, pairs()):
+        scans = {r['scan'] for r in controls}
+        if (len(scans) not in (2,3) or not all(r['selected'] for r in controls + path)
+                or not all(scene.guard.allows(r, [s for s in controls if s is not r]) for r in controls)):
+            continue
+        yield owner, path, controls, dict(proof, scans=len(scans))
+
+
+def cut_plans(db, scene):
+    """Reserve a stable label for the masked companion, without writing it yet."""
+    from .foreground_fragments import proposal
+    from .foreground_scenes import writable
+    for owner, path, controls, proof in cut_paths(scene):
+        first = path[0]
+        record = db.execute('SELECT * FROM scans WHERE id=?', (first['scan'],)).fetchone()
+        local = dict(first, cue=first['cue'] - first.get('scene_offset', 0))
+        key = str(uuid.uuid5(uuid.NAMESPACE_URL, 'masked-track:' + physical_key(record, local)))
+        if (key in scene.groups or key in scene.protected or any((r['cue'],key) in scene.reserved for r in path)
+                or not writable(db, owner, controls[0]['scan'])):
+            continue
+        if db.execute('SELECT 1 FROM people WHERE id=?', (key,)).fetchone() and (
+                not writable(db, key, first['scan']) or
+                db.execute('SELECT 1 FROM body_members WHERE person=?', (key,)).fetchone()):
+            continue
+        groups = [(owner, controls[:2]), (key, path[:2])]
+        plan = proposal(db, scene, 'mask_occlusion_return', groups, dict(proof, companion_id=key))
+        if plan:
+            # The third pair corroborates the path but receives no membership.
+            yield (set(proof['witness_ids']), *plan[1:])

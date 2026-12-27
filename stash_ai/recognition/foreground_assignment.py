@@ -139,6 +139,7 @@ def nominate(db, scans, rows, config, limits):
     from .body_identity import Scores
     from .body_observations import contract
     from .foreground_fragments import pair, proposal, short_turns
+    from .foreground_occluded import cut_plans
     from .masked_face_claims import reservations
 
     groups = defaultdict(list)
@@ -158,15 +159,17 @@ def nominate(db, scans, rows, config, limits):
                 continue
             ctx = pair(a, b, limits, scores, guard)
             if ctx:
+                yield from cut_plans(db, ctx[0])
                 for reason, assignments, proof in across(ctx[0]):
                     if plan := proposal(db, ctx[0], reason, assignments, proof):
                         yield plan
         for plan in short_turns(db, fragments, limits, scores, guard):
-            if plan[3] == 'mask_assignment_return':
+            if plan[3] in ('mask_assignment_return','mask_occlusion_return'):
                 yield plan
     candidates = []
-    for _, _, updates, _, _ in plans():
-        sources = {r['scan'] for _, r in updates}
+    origin = {r['id']: r['scan'] for r in rows}
+    for witnesses, _, _, _, _ in plans():
+        sources = {origin[oid] for oid in witnesses}
         if sources & chosen and sources - chosen:
             candidates.append(sources)
     used = Counter(s for group in candidates for s in group)
