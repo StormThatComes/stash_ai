@@ -158,7 +158,12 @@ def nominate(db, scans, rows, config, limits, room):
     chosen = {s['id'] for s in scans if s['selected']}
     def plans():
         from .foreground_repetition import plans as repeated
-        yield from repeated(db, fragments, limits, scores, guard, room)
+        from .foreground_body_pair import plans as bodies
+        # This is a read-only simulation of a joint rebuild. The scan flag
+        # and the witness flags must agree, including for the dormant side.
+        replay = [(dict(scan, selected=True), group, claims) for scan, group, claims in fragments]
+        yield from bodies(db, replay, limits, scores, guard, room)
+        yield from repeated(db, replay, limits, scores, guard, room)
         for a,b in combinations(fragments, 2):
             if a[0]['selected'] == b[0]['selected']:
                 continue
@@ -172,12 +177,12 @@ def nominate(db, scans, rows, config, limits, room):
         for plan in short_turns(db, fragments, limits, scores, guard):
             if plan[3] in ('mask_assignment_return', 'mask_occlusion_return', 'mask_companion_return'):
                 yield plan
-    candidates = []
+    candidates = set()
     origin = {r['id']: r['scan'] for r in rows}
     for witnesses, _, _, _, _ in plans():
         sources = {origin[oid] for oid in witnesses}
         if sources & chosen and sources - chosen:
-            candidates.append(sources)
+            candidates.add(frozenset(sources))
     used = Counter(s for group in candidates for s in group)
     for group in candidates:
         if all(used[s] == 1 for s in group):

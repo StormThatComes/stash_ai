@@ -1291,3 +1291,18 @@ face is excluded from positive evidence. At most 32 face boxes are read per
 cue. An incomplete list, competing head, repeated pixel evidence or missing
 bitmap prevents acceptance. The check can span up to three writable scans
 with ordered clocks. Face memberships and gallery anchors do not change.
+
+### Paired torsos without usable faces
+
+`mask_body_pair` checks two independent provisional observations after
+ordinary matching. Both need full torso support, reciprocally separated
+appearance, compatible frame signatures and verified mask pixels. At least
+one rejected face box must agree with the observed head keypoints and
+mask. A second head, competing viable face or incomplete measurement vetoes
+the pair. Lower overlap requires large high-confidence masks and two head
+regions. Neither face is used for identification or promoted to the gallery.
+
+Retained scope simulates selection on both the scan and its observations.
+Two checks requesting the same set of scans count as one request. The
+resulting replay checks all evidence and conflicts again. A previously
+confirmed upper-body group can be nominated only with its full witness set.
