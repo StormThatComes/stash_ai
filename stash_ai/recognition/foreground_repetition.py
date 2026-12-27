@@ -6,6 +6,7 @@ import math
 
 from .body_identity import independent, quality
 from .contact_face_evidence import retained
+from . import foreground_shoulders as shoulders_only
 from .foreground_clock import ordered as clock_order
 from .foreground_motion import frame_distance
 from .foreground_occupancy import _intersection, _measured_crop, _read_mask
@@ -61,7 +62,8 @@ def _link(row):
     return 'body_only'
 
 
-def _pixels(db, group, room):
+def _pixels(db, group, room, *, shoulders=False):
+    dual_support = 0
     boxes = _regions(db, group, limit=32)
     if not boxes:
         return
@@ -78,6 +80,11 @@ def _pixels(db, group, room):
         if (not mask or not isinstance(raw, list) or len(raw) < 4
                 or any(type(v) not in (int, float) or not math.isfinite(v) for v in raw[:4])):
             return
+        if shoulders:
+            count = shoulders_only.coverage(r, raw, mask[1], x, y)
+            if not count:
+                return
+            dual_support += count == 2
         l, t, w, h = raw[:4]
         expected = [l, t, l+w, t+h]
         seen = False
@@ -101,6 +108,8 @@ def _pixels(db, group, room):
                 return
             minimum = min(minimum, iou)
         masks.append((mask, ref['mask_pixels']))
+    if shoulders and dual_support < len(group) - 1:
+        return
     return dict(mask_iou=minimum, minimum_face_occupancy=occupancy)
 
 
@@ -109,17 +118,19 @@ def verify(db, scene, group, room):
     if (not max(3, cfg['min_support'], cfg['contact_birth_support']) <= len(group) <= min(6, scene.window)
             or not cfg.get('scene_match_bonus') or len(independent(group, cfg)) != len(group)):
         return
-    links = [_link(r) for r in group]
-    if (not all(links) or 'clean' not in links or links.count('body_only') > 1
-            or len(group) - links.count('body_only') < 3):
-        return
-    if (len({r['face'] for r in group}) != len(group)
-            or any(not clock_order(a, b) for a, b in combinations(group, 2))):
+    if any(not clock_order(a, b) for a, b in combinations(group, 2)):
         return
     for a, b in zip(group, group[1:]):
         if (b['cue'] != a['cue'] + 1 or not 0 < b['seconds'] - a['seconds'] <= 3
                 or frame_distance(a, b) > 10):
             return
+    links = [_link(r) for r in group]
+    if not all(links):
+        return shoulders_only.verify(db, scene, group, room)
+    if ('clean' not in links or links.count('body_only') > 1
+            or len(group) - links.count('body_only') < 3
+            or len({r['face'] for r in group}) != len(group)):
+        return
     scores, faces = [], []
     for a, b in combinations(group, 2):
         score = scene.score(a, b)
@@ -159,6 +170,13 @@ def verify(db, scene, group, room):
 
 def plans(db, fragments, settings, scores, guard, room):
     """Compete whole provisional groups, including the case of one uncut scan."""
+    # A busy shoulder search must not consume the face plan's candidate budget.
+    for predicate, reason in ((_link, 'mask_repeated_upper_body'),
+                              (shoulders_only.candidate, 'mask_shoulder_support')):
+        yield from _plans(db, fragments, settings, scores, guard, room, predicate, reason)
+
+
+def _plans(db, fragments, settings, scores, guard, room, predicate, reason):
     from .foreground_fragments import context_for, proposal
     candidates = []
     for scan, rows, reserved in fragments:
@@ -175,10 +193,10 @@ def plans(db, fragments, settings, scores, guard, room):
             ids = {r['id'] for r in group}
             prior = all(r['status'] == 'accepted' and r['role'] == 'auxiliary'
                         and r['proof'].get('reference_scope') == 'scene'
-                        and r['proof'].get('reason') == 'mask_repeated_upper_body'
+                        and r['proof'].get('reason') == reason
                         and set((r['proof'].get('mask_fragment') or {}).get('witness_ids', ())) == ids for r in group)
             if (len(group) <= 6 and (pending or prior)
-                    and all(not r['proof'].get('global_merge') and _link(r) for r in group)
+                    and all(not r['proof'].get('global_merge') and predicate(r) for r in group)
                     and writable(db, owner, scan['id'])):
                 groups.append(sorted(group, key=lambda x: x['cue']))
         if groups:
@@ -208,7 +226,7 @@ def plans(db, fragments, settings, scores, guard, room):
                 owner = next(iter(accepted), group[0]['person'])
                 proof = verify(db, scene, group, room)
                 if proof:
-                    plan = proposal(db, scene, 'mask_repeated_upper_body', [(owner, group)], proof)
+                    plan = proposal(db, scene, reason, [(owner, group)], proof)
                     if plan:
                         found.append(plan)
     # A shorter prefix must not compete with its own fully checked extension.

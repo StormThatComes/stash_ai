@@ -192,4 +192,4 @@ def nominate(db, scans, rows, config, limits, room, *, body_only=None):
                 yield from group - chosen
 
 
-BODY_ONLY = frozenset({'mask_body_pair', 'mask_repeated_upper_body', 'mask_companion_return'})
+BODY_ONLY = frozenset({'mask_body_pair', 'mask_shoulder_support', 'mask_repeated_upper_body', 'mask_companion_return'})
