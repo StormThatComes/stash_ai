@@ -9,7 +9,7 @@ _rf_pipeline = ContextVar('rf_pipeline', default=4)
 _ownership = ContextVar('rf_negative_ownership', default='connected-limbs-v3')
 
 
-_frame_ownership = ContextVar('rf_frame_ownership', default=6)
+_frame_ownership = ContextVar('rf_frame_ownership', default=7)
 
 
 @contextmanager
@@ -202,6 +202,8 @@ def contract(settings, *, generic=False):
                 if _frame_ownership.get() >= 5 and not (settings.get('rf_rerank_candidates')
                                                          or settings.get('rf_negative_enabled')):
                     active['rf_exclusive_pair'] = 1
+                    if _frame_ownership.get() >= 7:
+                        active['rf_shoulder_pose'] = 1
         if settings.get('rf_local_retry') or settings.get('rf_contact_rank'):
             active['rf_owner_regions'] = 1
         if not active.get('rf_rerank_candidates'):

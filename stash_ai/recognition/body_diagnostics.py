@@ -113,7 +113,7 @@ def diagnosis(rejected, quality, geometry, *, linked, collection=None):
     if isinstance(refinement, dict):
         pose = refinement.get('rf_pose')
         if isinstance(pose, dict):
-            for field in ('disputed_torso', 'opposing_prompts_removed', 'contact_split'):
+            for field in ('disputed_torso', 'opposing_prompts_removed', 'contact_split', 'remeasured_shoulder'):
                 if pose.get(field):
                     result[field] = pose[field]
         limit = refinement.get('rf_mask_first_bypass')

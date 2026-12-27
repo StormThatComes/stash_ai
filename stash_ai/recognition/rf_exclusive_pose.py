@@ -75,3 +75,53 @@ def resolve(state, raw, prediction):
                               margin=state.margins[k])
     pipeline_count('rf_exclusive_pairs')
     return True
+
+
+def remeasure_shoulder(state, pose, prediction):
+    """Retry a sole measured shoulder off foreground, without moving the hips."""
+    s = state.settings
+    if (not s.get('rf_local_retry') or not s.get('rf_soft_masks') or s['mode'] != 'all'
+            or s.get('rf_rerank_candidates') or s.get('rf_negative_enabled')
+            or state.local_rois or not state.matches):
+        return prediction
+    xy, scores, meta = prediction
+    valid = eligible(*prediction, state.bounds, s)[0]
+    floor = max((1 + s['min_mask_score']) / 2, s.get('min_recovery_mask_score') or 0)
+    result = prediction
+    for i, target in state.matches.items():
+        if (target.score < floor or i not in state.active or state.trace[i].get('contact_split')
+                or valid[i, 5:7].sum() != 1 or not valid[i, 11:13].all()):
+            continue
+        joint = 5 if valid[i, 5] else 6
+        if not valid[i, joint+2] or inside(target.mask, xy[i, [joint]])[0]:
+            continue
+        peers = state.others(i)
+        if any(inside(p.mask, xy[i, [joint]])[0] for p in peers):
+            continue
+        own = target.mask.copy()
+        for other in peers:
+            own[other.mask] = False
+        keep = valid[i] & inside(own, xy[i])
+        if (keep.sum() < s['rf_min_joints'] or not keep[[joint+2, 11, 12]].all()
+                or not budget(state.image, s).admit('rf_shoulder_pose')):
+            continue
+        with state.image.convert('RGB') as view:
+            with Image.fromarray(~own) as padding:
+                view.paste('white', mask=padding)
+            trial, = pose.predict_many([(view, [list(target.extent())])])
+        box = state.bounds[i]
+        observed = eligible(*trial, [box], s)[0][0] & inside(own, trial[0][0])
+        radius = max(s['limb_peer_min_pixels'], s['limb_peer_distance_fraction'] *
+                     np.hypot(box[2]-box[0], box[3]-box[1]))
+        if (not observed[joint] or not observed[keep].all()
+                or (np.linalg.norm(xy[i, keep] - trial[0][0, keep], axis=1) > radius).any()):
+            continue
+        if result is prediction:
+            result = xy.copy(), scores.copy(), {k: v.copy() for k, v in meta.items()}
+        result[0][i, joint] = trial[0][0, joint]
+        result[1][i, joint] = trial[1][0, joint]
+        for k, values in result[2].items():
+            values[i, joint] = trial[2][k][0, joint]
+        state.trace[i]['remeasured_shoulder'] = joint
+        pipeline_count('rf_shoulder_remeasured')
+    return result
