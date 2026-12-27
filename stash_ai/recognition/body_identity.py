@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v98-occupied-auxiliary'
+LOCAL_POLICY_VERSION = 'body-local-v99-pair-fallback'
 
 
 def defaults():
@@ -922,13 +922,18 @@ def rebuild(database,selected,config,result):
             db.execute('DROP TABLE desired_body_members')
             stamp=policy(config)
             installation = database.installation
+            from .foreground_pair_evidence import finish, pending
+            offer = len(selected) > 1 and config.data['sapiensid']['global_matching']['enabled']
+            deferred_pairs = False
             for scan, rows, decisions in plans:
+                queries = pending(decisions) if offer else {}
+                deferred_pairs = deferred_pairs or bool(queries)
                 people = {}
                 origins = []
                 memberships = []
                 for row in rows:
                     oid = row['id']
-                    decision = decisions[oid]
+                    decision = queries.get(oid, decisions[oid])
                     person = decision['person']
                     if person is not None and person not in people:
                         people[person] = (person, scan['scope'], scan['namespace'], time.time(), None,
@@ -952,6 +957,9 @@ def rebuild(database,selected,config,result):
                 from .final_view_shadow import transaction as shadow_transaction
                 with shadow_transaction(db,selected,config):
                     reconcile(database,selected,config)
+                if deferred_pairs:
+                    for _, _, decisions in plans:
+                        finish(db, decisions)
                 from .body_recovery import recover
                 recover(database,selected,config)
                 from .merged_contacts import recheck as recheck_contacts

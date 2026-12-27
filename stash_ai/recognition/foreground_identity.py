@@ -170,8 +170,6 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     from .foreground_assignment import assignment
     assignment(scene)
     torso_support(scene)
-    from .foreground_pair_evidence import confirm as confirm_pair
-    confirm_pair(scene)
     from .foreground_pair_pixels import confirm as confirm_pixels
     confirm_pixels(scene, record.get("pair_pixels"))
     from .foreground_torso_pixels import confirm as confirm_torsos
@@ -180,6 +178,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     defer(scene)
     from .foreground_returns import nominate
     nominate(scene)
+    from .foreground_pair_evidence import confirm as confirm_pair
+    confirm_pair(scene)
     from .foreground_positions import veto
     veto(scene)
 

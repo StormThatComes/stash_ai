@@ -1154,6 +1154,19 @@ margin and whether faces contributed. The two observations remain auxiliary
 and cannot serve as new global references. The previous provisional outcome
 is retained. No changes are made to image generation or face membership.
 
+When both unlinked bodies already qualified as independent foreground
+queries, the pair records `mask_pair.prior_query`. A joint rebuild offers
+these original queries to normal global matching before applying the
+scene-only fallback. Only an unchanged pair can fall back. A successful
+global confirmation retains its original reason and auxiliary role.
+
+In retained mode, a direct provisional singleton and an intact pair can
+nominate the other scan for one bounded replay in either arrival order.
+The replay uses the ordinary thresholds, competing owners and vetoes.
+Nomination alone cannot change membership. Linked faces, aliases, a
+published owner, additional members or incomplete evidence prevent this
+nomination. Selected scope leaves other scans untouched.
+
 ### Independent companion support across cuts
 
 `mask_assignment_return` checks the same two simultaneous assignments as the
