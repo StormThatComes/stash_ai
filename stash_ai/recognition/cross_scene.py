@@ -141,6 +141,14 @@ def apply_cross_scene_support(database, selected, config, *, progress=None):
             if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < margin:
                 continue
             target = ranked[0][2]
+            # One independent query cannot dilute a tight destination core.
+            # Apply this after ranking so a veto cannot reveal a weaker rival.
+            threshold = match
+            if len(group.independent) == 1:
+                from .clustering import reference_floor
+                threshold = reference_floor(target, clustering, match)
+                if ranked[0][0] < threshold:
+                    continue
             if not _has_other_scene(db, target.identifier, group.scenes):
                 continue
             if any(_same_cue_rival(db, row, target.identifier, policy, config)
@@ -150,7 +158,7 @@ def apply_cross_scene_support(database, selected, config, *, progress=None):
             proof = {'format':1,'scope':scopes['scope'],'namespace':scopes['namespace'],
                      'source_scenes':sorted(group.scenes),'target':target.identifier,
                      'similarity':round(ranked[0][0],6), 'minimum':ranked[0][4],
-                     'scoring_references':target.sample_ids, 'threshold':match, 'cohesion_threshold':cohesion,
+                     'scoring_references':target.sample_ids, 'threshold':threshold, 'cohesion_threshold':cohesion,
                      'ambiguity_margin':margin,
                      **({'runner':ranked[1][0],'rival_cluster':ranked[1][1]} if len(ranked)>1 else {}),
                      'support':len(group.independent),'frozen':True}

@@ -292,7 +292,9 @@ def rank(rows,history,config,*,decisions=None,potential=None,relaxed_pose=False,
         for group,score,low in compare(history.groups,query,threshold-margin,grouping['cohesion_threshold']):
             if low>=grouping['cohesion_threshold']:
                 if group.identifier not in choices or score>choices[group.identifier][0]:
-                    choices[group.identifier]=(score,'strict',None,score>=threshold,None,low,group.sample_ids,threshold)
+                    from .clustering import reference_floor
+                    gate = reference_floor(group, grouping, threshold) if len(rows) == 1 else threshold
+                    choices[group.identifier]=(score,'strict',None,score>=gate,None,low,group.sample_ids,gate)
         strict_rows.append(dict(choices))
         for group,score,low in compare(views,query,effective_view_threshold-margin,effective_view_cohesion):
             view=by_group[id(group)]

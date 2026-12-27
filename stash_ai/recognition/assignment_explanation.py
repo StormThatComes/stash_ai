@@ -143,7 +143,7 @@ FACE_PROOF = {
 RECOVERY_PROOFS = {'pose_uncertain': 'pose_recovery', 'strict_appearance': 'strict_appearance',
                    'final_recovery': 'final_recovery'}
 FACE_PROOF.update({prefix + '_insufficient_support': field for prefix, field in RECOVERY_PROOFS.items()})
-MEASUREMENTS = ('score', 'face_score', 'similarity', 'match_score', 'mean_score', 'minimum',
+MEASUREMENTS = ('score', 'face_score', 'peer_score', 'peer_threshold', 'peer_margin', 'similarity', 'match_score', 'mean_score', 'minimum',
                 'track_floor', 'threshold', 'match_threshold', 'cohesion_threshold', 'ambiguity_margin',
                 'required_margin', 'independent_support', 'anchor_support', 'rival_score', 'runner', 'rival',
                 'signal', 'rival_scope', 'rival_cluster', 'perspective', 'required_support', 'reference_count', 'certified_floor', 'face_threshold')

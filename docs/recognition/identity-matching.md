@@ -1316,3 +1316,27 @@ This path leaves face clusters and gallery references intact. The original
 selection alone gets a full rebuild cache stamp. Across scans these checks
 require known, ordered, non-overlapping witness times. The same saved face
 pixels or independence unit cannot supply a second positive vote.
+
+### Concurrent face pairs and two-sample galleries
+
+A peer can veto the second sample of a new local face identity even when
+both faces have distinct counterparts in another cue. On this veto only,
+the strict matcher checks two independent pairs within the same scan. Each
+pair must be a reciprocal best match among all usable detections, clearing
+0.70 and the ordinary threshold plus two ambiguity margins. Each lead must
+be at least 0.15 and two ambiguity margins. Both cues need disjoint boxes,
+eligible anchors and distinct saved pixels. No coordinate is compared
+between cues. Missing hashes, multiple competitors or more than 32 viable
+faces in either cue keep the veto. This bound limits the extra comparison
+only. The ordinary candidate, support and simultaneous claim checks still
+apply. Inspect and reports retain the two peer observation IDs, score,
+threshold and minimum lead in `face_comparison`.
+
+With strict appearance matching, an isolated strict query of a two-sample
+gallery must also meet the existing compact-core floor (60% of the internal
+similarity for two distinct samples). A close pair can otherwise attract a
+third, unrelated singleton just above the absolute threshold. The check
+covers provisional cross-scene matching, historical retries, unresolved
+queries of known pairs and joint face claims. The losing alternatives stay
+in competition. The matching policy changes, the embedding contract stays
+the same.
