@@ -1242,3 +1242,18 @@ cues. Withhold only that attachment, retaining the score and original witnesses
 in its previous attempt. Leave the anchors, the unlinked face, and the other
 scan untouched. Missing pixels and insufficient local support do not activate
 this exception to owner protection.
+
+### A new face pair with an existing anonymous profile
+
+An accepted profile pair can already cite the exact two face observations that
+subsequently establish a new identity across scans. In selected and retained
+scope the newborn group can keep the earlier anonymous ID when the complete
+frozen proof agrees on both body rows, the original face link is confirmed,
+and the incoming observation has no admitted body. The replay must contain
+exactly one selected member and one frozen claim. Both rows must still be
+current, auxiliary, unclaimed by faces and exclusive to that owner. Ambiguity,
+an existing face label, aliases, stale decisions, missing proof or insufficient
+memory leave the ordinary face decision intact. This reuses the bounded
+short-scan lookup for up to 32 birth proposals. No auxiliary becomes a reference.
+Inspect and exported decisions show both sets of witnesses under
+`body_label_binding` with basis `profile_face_witnesses`.

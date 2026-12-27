@@ -1,4 +1,4 @@
-"""Preserve a frozen anonymous core's name when a new strict face bank proves it."""
+"""Keep the identity of a frozen anonymous body when its face group is born."""
 from collections import Counter
 import json
 
@@ -105,6 +105,70 @@ def _proposal(db, rows, query, ids, stamp, limits, scores, used):
                 witness_ids=sorted(r['id'] for r in bank + current))
 
 
+def _births(db, replay, mapping):
+    """The entire new group and its single frozen claim must be the two controls."""
+    if replay.execute("SELECT 1 FROM pool_promotions WHERE mode='birth' LIMIT 1 OFFSET 32").fetchone():
+        return
+    for item in replay.execute("SELECT * FROM pool_promotions WHERE mode='birth' LIMIT 32"):
+        group = item['source']
+        ids = json.loads(item['selected_ids'])
+        p = json.loads(item['proof'])
+        if (group not in mapping or len(ids) != 1 or p.get('mode') != 'birth' or not p.get('frozen')
+                or p.get('historical_reference') or p.get('external_reference')
+                or p.get('validation') != 'coherent_frozen_union' or p.get('independent_support') != 2):
+            continue
+        claims = replay.execute("SELECT observation FROM pool_claims WHERE source=? LIMIT 2", (group,)).fetchall()
+        if len(claims) != 1:
+            continue
+        query, current, final = claims[0][0], ids[0], mapping[group]
+        if (current == query or sorted(p.get('representative_ids', ())) != sorted((current, query))
+                or any(k not in (final, group) and v == final for k, v in mapping.items())):
+            continue
+        members = replay.execute("SELECT observation FROM members WHERE person IN (?,?) LIMIT 2", (group, final))
+        # Most births have no earlier accepted body. Avoid loading their short-scan banks.
+        if [r[0] for r in members] == [current] and db.execute(
+                "SELECT 1 FROM observations f JOIN body_observations b ON b.scan=f.scan AND b.cue=f.cue "
+                "AND b.face=f.id JOIN body_members m ON m.observation=b.id "
+                "WHERE f.id=? AND m.status='accepted' AND m.role='auxiliary' LIMIT 1", (query,)).fetchone():
+            yield group, query, current
+
+
+def _profile(db, rows, query, current, stamp, used, selected):
+    from .contact_face_evidence import retained
+    old = [r for r in rows if r['face'] == query and not r['selected']]
+    if len(old) != 1 or any(r['face'] == current for r in rows):
+        return
+    root = old[0]
+    owner, scan = root['person'], root['scan']
+    if (not owner or owner in used or not writable(db, owner, scan)
+            or not retained(root, quality(root)).get('confirmed')):
+        return
+    group = [r for r in rows if r['person'] == owner]
+    if (len(group) != 2 or len({r['cue'] for r in group}) != 2
+            or db.execute("SELECT COUNT(*) FROM body_members WHERE person=?", (owner,)).fetchone()[0] != 2):
+        return
+    previous = db.execute("SELECT status FROM candidates c WHERE c.scan=? AND " + observation_sql('c') +
+                          "=? ORDER BY rowid DESC LIMIT 1", (scan, query)).fetchone()
+    face = db.execute("SELECT f.scan FROM observations f WHERE f.id=? AND f.rejected IS NULL "
+                      "AND f.embedding IS NOT NULL AND NOT EXISTS (SELECT 1 FROM body_observations b "
+                      "WHERE b.scan=f.scan AND b.cue=f.cue AND b.face=f.id AND b.rejected IS NULL)",
+                      (current,)).fetchone()
+    if (not previous or previous[0] != 'withheld' or not face or face[0] not in selected
+            or db.execute("SELECT 1 FROM members WHERE observation=?", (current,)).fetchone()):
+        return
+    for r in group:
+        if (r['scan'] != scan or r['selected'] or r['policy'] != stamp or r['face_person']
+                or not r['valid_face'] or r['role'] != 'auxiliary' or r['status'] != 'accepted'):
+            return
+        proof = json.loads(r['proof'])
+        fragment = proof.get('mask_fragment') or {}
+        if (proof.get('reason') != 'mask_profile_support' or fragment.get('witness_ids') != [root['id']]
+                or fragment.get('face_witnesses') != [query, current]):
+            return
+    return dict(owner=owner, basis='profile_face_witnesses', witness_ids=sorted(r['id'] for r in group),
+                face_witnesses=[query, current])
+
+
 def bindings(db, replay, selected, config, mapping):
     """Only choose a label for a birth. No extra face claim or alias is created."""
     from .replay_intervention import omitted
@@ -112,14 +176,17 @@ def bindings(db, replay, selected, config, mapping):
         return {}
     data = config.data['sapiensid']
     local, match = data['identities'], data['global_matching']
-    if (data['consolidation']['scope'] != 'selected' or not enabled(config) or not active(local)
+    if (not enabled(config) or not active(local)
             or not match['enabled'] or omitted('global_body_merge') or len(selected) > 32):
         return {}
     if replay.execute("SELECT 1 FROM pool_promotions WHERE mode='known_view' LIMIT 1 OFFSET 32").fetchone():
         return {}
-    links = [(g, q, ids) for g, q, ids in _links(replay, mapping)
+    known = _links(replay, mapping) if data['consolidation']['scope'] == 'selected' else ()
+    links = [(g, q, ids) for g, q, ids in known
              if not db.execute("SELECT 1 FROM people WHERE id=?", (mapping[g],)).fetchone()]
-    if not links:
+    births = [(g, q, f) for g, q, f in _births(db, replay, mapping)
+              if not db.execute("SELECT 1 FROM people WHERE id=?", (mapping[g],)).fetchone()]
+    if not links and not births:
         return {}
     scans = candidates(db, selected, local['contact_max_cues'])
     limits = dict(local, floor=max(s[k] for s in (local, match) for k in ('match_threshold','cohesion_threshold')),
@@ -128,12 +195,15 @@ def bindings(db, replay, selected, config, mapping):
     rows = _rows(db, scans, contract(config), data['execution']['reference_bytes'])
     if any(n > 64 for n in Counter(r['scan'] for r in rows).values()):
         return {}
-    for r in rows:
-        r['_vector'] = vector(r)
+    if links:
+        for r in rows:
+            r['_vector'] = vector(r)
     used, stamp, scores = set(mapping.values()), policy(config), Scores(config)
     proposals = [(g, p) for g, q, ids in links
                  if (p := _proposal(db, rows, q, ids, stamp, limits, scores, used))]
+    selected_scans = {s['id'] for s in scans if s['selected']}
+    proposals.extend((g, p) for g, q, f in births if (p := _profile(db, rows, q, f, stamp, used, selected_scans)))
     counts = Counter(p['owner'] for _, p in proposals)
-    groups = Counter(g for g, _, _ in links)
+    groups = Counter(g for g, _, _ in links + births)
     chosen = {mapping[g]: p for g, p in proposals if groups[g] == counts[p['owner']] == 1}
     return {key: chosen[value] for key, value in mapping.items() if value in chosen}
