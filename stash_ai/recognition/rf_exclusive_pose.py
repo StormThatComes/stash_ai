@@ -11,10 +11,8 @@ from .refinement_budget import budget
 def _measure(state, index, proposals):
     s = state.settings
     target = proposals[index]
-    own = target.mask.copy()
-    for other in proposals.values():
-        if target is not other:
-            own[other.mask] = False
+    from .rf_instances import exclusive_mask
+    own = exclusive_mask(target, (p for p in proposals.values() if p is not target))
     if np.count_nonzero(own) < max(.5, s['rf_min_coverage']) * target.area():
         return None
     with state.image.convert('RGB') as view:

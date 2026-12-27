@@ -92,10 +92,14 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
 class Decoder:
     def __init__(self, state):
         self.state, self.size = state, state.size
+        self.exclusive = None
 
     def iter_instances(self):
         for proposal in self.pool:
-            mask = instances.owned_mask(proposal, self.others, self.state.settings)
+            if proposal is self.exclusive:
+                mask = instances.exclusive_mask(proposal, self.others)
+            else:
+                mask = instances.owned_mask(proposal, self.others, self.state.settings)
             yield proposal.query, (mask, proposal.score)
 
     def select(self, i, assess, positive, negative, record):
@@ -123,7 +127,18 @@ class Decoder:
             self.pool = [p for p in state.pool if p.query not in reserved]
         else:
             ranker = None
+        # Only the full-frame query remeasured on exclusive pixels. A crop can
+        # reuse the same numeric query ID and must keep its own mask policy.
+        pose = record.get('rf_pose') or {}
+        self.exclusive = (target if reserved and not record.get('rf_roi')
+                          and pose.get('contact_split') == 'exclusive_pose'
+                          and target is not None and pose.get('query') == target.query else None)
         variants, assessments, count = select_instances(self, assess, positive, negative, rerank=ranker)
+        if self.exclusive is not None:
+            for *_, edits in assessments:
+                if edits['mask_instance'] == self.exclusive.query:
+                    edits['rf_exclusive_peers'] = record['rf_peers'].copy()
+            self.exclusive = None
         s = state.settings
         chosen = assessments[0][4].get('mask_instance')
         if (hasattr(state, 'contact_points') and chosen is not None
@@ -288,10 +303,14 @@ class Replay:
         if target is None or any(k not in self.pool for k in rivals):
             return None
         peers = [self.pool[k] for k in rivals]
-        if details['rf_pose'].get('unassigned_query') == target.query:
-            mask = target.mask.copy()
-            for peer in peers:
-                mask[peer.mask] = False
+        pose = details['rf_pose']
+        if 'rf_exclusive_peers' in details:
+            if (not rivals or roi or angle or details['rf_exclusive_peers'] != rivals
+                    or pose.get('query') != target.query or pose.get('contact_split') != 'exclusive_pose'):
+                return None
+            mask = instances.exclusive_mask(target, peers)
+        elif pose.get('unassigned_query') == target.query:
+            mask = instances.exclusive_mask(target, peers)
         else:
             mask = instances.owned_mask(target, peers, self.workflow.settings)
         if 'rf_face_digest' in details:
