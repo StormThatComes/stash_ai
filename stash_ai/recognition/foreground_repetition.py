@@ -152,9 +152,15 @@ def plans(db, fragments, settings, scores, guard, room):
                 by_owner[r['person']].append(r)
         groups = []
         for owner, group in by_owner.items():
-            if (len(group) <= 6 and all(r['status'] == 'provisional'
-                    and r['proof'].get('reason') in ('body_scene_core', 'contact_birth_pending')
-                    and not r['proof'].get('global_merge') and _link(r) for r in group)
+            pending = all(r['status'] == 'provisional' and r['proof'].get('reason') in
+                          ('body_scene_core', 'contact_birth_pending') for r in group)
+            ids = {r['id'] for r in group}
+            prior = all(r['status'] == 'accepted' and r['role'] == 'auxiliary'
+                        and r['proof'].get('reference_scope') == 'scene'
+                        and r['proof'].get('reason') == 'mask_repeated_upper_body'
+                        and set((r['proof'].get('mask_fragment') or {}).get('witness_ids', ())) == ids for r in group)
+            if (len(group) <= 6 and (pending or prior)
+                    and all(not r['proof'].get('global_merge') and _link(r) for r in group)
                     and writable(db, owner, scan['id'])):
                 groups.append(sorted(group, key=lambda x: x['cue']))
         if groups:
@@ -178,7 +184,10 @@ def plans(db, fragments, settings, scores, guard, room):
                 group = [rows[r['id']] for piece in pieces for r in piece]
                 if not 3 <= len(group) <= 6 or not all(scene.unclaimed(r) for r in group):
                     continue
-                owner = group[0]['person']
+                accepted = {r['person'] for r in group if r['status'] == 'accepted'}
+                if len(accepted) > 1 or all(r['status'] == 'accepted' for r in group):
+                    continue
+                owner = next(iter(accepted), group[0]['person'])
                 proof = verify(db, scene, group, room)
                 if proof:
                     plan = proposal(db, scene, 'mask_repeated_upper_body', [(owner, group)], proof)
