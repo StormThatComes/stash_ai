@@ -58,6 +58,9 @@ def matches(db, scene, left, right, room):
     start, end = max(r['cue'] for r in left), min(r['cue'] for r in right)
     if start+1 != end or end != right[0].get('scene_offset') or separate(left[0],right[0]):
         return
+    from .foreground_occupant_cut import verify
+    if alternative := verify(db, scene, start, end, room):
+        yield alternative
     for torso, check in ((False, heads._candidate),(True, torsos.candidate)):
         groups = [[r for r in scene.by_cue[i] if check(r)] for i in (start,end)]
         if any(len(g) != 1 for g in groups):

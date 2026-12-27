@@ -160,9 +160,9 @@ def collect(db, rows, room):
                  and iou(_bounds(r), _bounds(s)) >= .7]
         if not 2 <= len(pairs) <= 16:
             continue
-        faces = {k: list(db.execute('SELECT id,geometry,rejected FROM observations '
-                                    'WHERE scan=? AND cue=? LIMIT 33', (left[0]['scan'],k)))
-                 for k in (cue, cue+1)}
+        faces = {r['cue']: list(db.execute(
+            'SELECT id,geometry,rejected FROM observations WHERE scan=? AND cue=? LIMIT 33',
+            (r['scan'], r['cue'] - r.get('scene_offset', 0)))) for r in (left[0], right[0])}
         if not all(2 <= len(f) <= 32 for f in faces.values()):
             continue
         for r, s in pairs:
@@ -179,6 +179,18 @@ def collect(db, rows, room):
     return result
 
 
+def contested(scene, a, b, direct):
+    """Do not mint a second ID when an accepted body already supports both views."""
+    floor = max(scene.floor, direct - max(.15, 2 * scene.margin))
+    for other in scene.by_cue.values():
+        for r in other:
+            d = scene.decisions[r['id']]
+            if (r['cue'] not in (a['cue'], b['cue']) and d.get('status') == 'accepted'
+                    and d.get('person') and scene.score(a, r) >= floor and scene.score(b, r) >= floor):
+                return True
+    return False
+
+
 def occupants(scene, record):
     """A veto is necessary but insufficient. Require two complete, unambiguous alternatives."""
     import uuid
@@ -191,10 +203,16 @@ def occupants(scene, record):
         return
     rows = {r['id']: r for group in scene.by_cue.values() for r in group}
     pairs = {frozenset((a, b)): (fraction, u, v) for a, b, fraction, u, v in pixels}
+    from collections import Counter
+    pending, seen = [], set()
     for d in scene.decisions.values():
         if d.get('reason') != 'conflicting_body_positions':
             continue
         ids = d['mask_positions']['witness_ids']
+        key = tuple(ids)
+        if key in seen:
+            continue
+        seen.add(key)
         first, second = pairs.get(frozenset(ids[:2])), pairs.get(frozenset(ids[2:]))
         if not first or not second or len(set(first[1:]+second[1:])) != 4:
             continue
@@ -211,11 +229,18 @@ def occupants(scene, record):
             origin = physical_key(record, min((a, b), key=lambda r: r['cue']))
             owner = str(uuid.uuid5(uuid.NAMESPACE_URL, 'masked-occupant:' + origin))
             if (owner in scene.groups or owner in scene.protected or any((r['cue'], owner) in scene.reserved for r in (a, b))
-                    or not similarity >= max(.7, scene.floor + .2) or not gap >= max(.15,2 * scene.margin)):
+                    or not similarity >= max(.7, scene.floor + .2) or not gap >= max(.15, 2 * scene.margin)
+                    or contested(scene, a, b, similarity)):
                 break
             plans.append((owner, (a, b), dict(witness_ids=[a['id'], b['id']], score=similarity,
                                              margin=gap, mask_iou=measured[0])))
         if len(plans) == 2 and plans[0][0] != plans[1][0]:
-            for owner, pair, proof in plans:
-                for r in pair:
-                    accept(scene.decisions[r['id']], owner, 'mask_distinct_occupants', mask_occupants=proof)
+            pending.append(plans)
+    used = Counter(r['id'] for plan in pending for _, pair, _ in plan for r in pair)
+    owners = Counter(owner for plan in pending for owner, _, _ in plan)
+    for plan in pending:
+        if any(owners[k] > 1 or any(used[r['id']] > 1 for r in pair) for k, pair, _ in plan):
+            continue
+        for owner, pair, proof in plan:
+            for r in pair:
+                accept(scene.decisions[r['id']], owner, 'mask_distinct_occupants', mask_occupants=proof)

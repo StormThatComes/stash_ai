@@ -1443,3 +1443,19 @@ the comparison cannot be measured within the workspace. Other members
 of the vetoed core stay withheld. Inspect and the report retain the
 previous veto and each new group's own witnesses, similarity, lead and
 mask overlap. Existing representations remain compatible.
+
+Recovery proposals are evaluated against the same snapshot. A stronger
+or tied existing core blocks a duplicate identity. Overlapping proposals
+cannot take turns claiming a shared witness or owner. Both must abstain.
+
+If a cut separates the two cues, `mask_occupant_return` checks the same
+four independent observations across two participating scans. It needs
+one writable provisional singleton and one alternative previously held
+for ambiguous background motion, with two unclaimed counterparts.
+The two simultaneous boxes must be disjoint at both ends. The lead must
+be at least 0.20 and twice the configured margin. Known, ordered scan
+origins and the existing short interval and frame distance checks are
+required. They cannot establish a match on their own. No unselected
+scan can be rewritten. Inspect exposes both pairs, their overlap,
+similarity, margin and witnesses. Matching format 80 and body policy 45
+refresh the assignment decisions. The inference cache is compatible.
