@@ -72,6 +72,7 @@ def local_policy(config):
         inputs.append('paired-anonymous-fragments-v1')
     inputs.append('unstable-single-witness-v1')
     inputs.append('held-shot-claim-trials-v1')
+    inputs.append('unique-pixel-pair-v2')
     return digest(inputs)
 
 
