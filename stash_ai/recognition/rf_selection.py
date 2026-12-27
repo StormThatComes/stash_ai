@@ -14,6 +14,8 @@ def finish(state, owner, image, bounds, prediction, *, defer=None):
         from .rf_contact_signals import inspect
         inspect(state, prediction, bounds)
     retry(state,prediction)
+    from .rf_torso_prompts import resolve
+    prediction = resolve(state, prediction, bounds)
     plan = owner._plan(bounds, prediction, image)
     _, records, cores, jobs = plan
     if len(jobs)>1 and hasattr(state,'contact_points'):

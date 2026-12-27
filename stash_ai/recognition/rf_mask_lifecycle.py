@@ -88,6 +88,7 @@ def trace(details, foreground, kim):
              'verify_alternative' if rejection == 'weak_recovery_mask' else
              'local_instance' if stage == 'no_valid_proposal' else None)
     return dict(proposal=target, selected_instance=chosen, assignment_margin=pose.get('margin'),
+                disputed_torso=pose.get('disputed_torso'), opposing_prompts_removed=pose.get('opposing_prompts_removed'),
                 initial_assignment=pose.get('initial_assignment'), retry_route=route,
                 second_instance=pose.get('second_instance'), local_retry=dict(retry),
                 torso_review=details.get('torso_review'),stage=stage, reason=details.get('reason'), matched=target is not None,
