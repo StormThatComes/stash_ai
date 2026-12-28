@@ -129,6 +129,9 @@ def recover(database,selected,config):
         proposed = {}
         for row in queries:
             prior = decisions[row['id']]
+            if prior.get('separated_torso'):
+                # Same frozen cores as the rejected local claim.
+                continue
             blocker = prior.get('track_blocker', {}).get('reason')
             if blocker in ('different_face_root','unresolved_partner','competing_transition'):
                 continue

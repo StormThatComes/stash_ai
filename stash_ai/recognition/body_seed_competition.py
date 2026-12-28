@@ -135,3 +135,64 @@ def shared_core(group, decisions, lookup, settings, scores):
         return
     return query['id'], dict(minimum=min(direct), maximum_rival=max(rival),
                              required_margin=gap, witness_ids=list(ids))
+
+
+def torso_pairs(rows, remaining, settings, scores):
+    """Keep a unique separated query available for the existing torso check.
+
+    This is only a veto. The unassigned pair must independently pass the
+    normal singleton, ownership and competing-evidence checks to get an ID.
+    """
+    from .body_identity import anchor, quality
+
+    if (not active(settings) or settings['cohesion_threshold'] >= WEAK_COSINE
+            or not settings.get('scene_match_bonus') or max(settings['min_support'],
+            settings['contact_birth_support']) > 2 or not 3 <= len(rows) <= settings['contact_max_cues']):
+        return {}
+    masks = {}
+    for r in remaining:
+        if (r.get('face_person') or r.get('_face_vector') is not None
+                or (r.get('face') and not r.get('face_rejected'))):
+            continue
+        m = evidence(r)
+        if not m or not m['frame'] or m['torso'] < 3:
+            continue
+        q = quality(r)
+        if (q.get('source_gap') is False and not (q.get('contact_review') or {}).get('signals')
+                and (q.get('mask_overlap_peak') == 0 or (q.get('mask_overlap_peak') is None
+                    and m['separated'] and sum(p['cue'] == r['cue'] for p in rows) == 1))):
+            masks[r['id']] = m
+    roots, queries = [], []
+    for r in remaining:
+        if m := masks.get(r['id']):
+            if m['head'] and anchor(r, settings):
+                roots.append(r)
+            elif not m['head'] and m['separated'] and not anchor(r, settings):
+                queries.append(r)
+    floor = max(.5, max(settings['match_threshold'], settings['cohesion_threshold'])
+                + max(.2, 2 * settings['ambiguity_margin']))
+    pairs = {}
+    if permissive(settings):
+        # A separated headless query needs at least one convincing witness.
+        # A tiny cosine floor with a lone, unrelated bank is not evidence.
+        for b in queries:
+            if not any(a['cue'] != b['cue'] and anchor(a, settings)
+                       and body_similarity(scores, a, b) >= .5 for a in remaining):
+                pairs[b['id']] = None
+    for a in roots:
+        for b in queries:
+            x,y = masks[a['id']], masks[b['id']]
+            if (a['scan'] != b['scan'] or abs(a['cue'] - b['cue']) != 1
+                    or not 0 < abs(a['seconds'] - b['seconds']) <= 3 or x['frame'] != y['frame']
+                    or max(x['pixels'],y['pixels']) > 1.6*min(x['pixels'],y['pixels'])
+                    or len(independent([a,b], settings)) != 2):
+                continue
+            direct = body_similarity(scores, a,b)
+            if not direct >= floor:
+                continue
+            rival = max(body_similarity(scores,ref,peer) for ref in (a,b) for peer in rows
+                        if peer['id'] not in (a['id'],b['id']))
+            if direct-rival >= max(.15, 2 * settings['ambiguity_margin']) and rival < .5:
+                pairs[a['id']] = b['id']
+                pairs[b['id']] = a['id']
+    return pairs
