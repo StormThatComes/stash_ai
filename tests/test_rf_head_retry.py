@@ -221,3 +221,41 @@ def test_crop_is_deferred_until_contact_has_had_first_use_of_reservation(monkeyp
     assert trace['contact_reserved_jobs']==12
     assert trace['head_retry']['source']=='crop' and trace['head_retry']['result']=='measured'
     assert row[3][0]['retry_budget']['used']=={'contact_check':11,'rf_head_retry':1}
+
+
+@pytest.mark.parametrize('mode, expected', [
+    ('score', True), ('visibility', True), ('both_eyes', True),
+    ('moved', False), ('absent', False), ('no_arms', False), ('shoulder', False),
+])
+def test_head_with_an_uncertain_hip_never_replaces_the_original_body(monkeypatch, mode, expected):
+    predict = Estimator.predict_many
+
+    def retry(estimator, frames):
+        rows = predict(estimator, frames)
+        for (im, _), (xy, scores, meta) in zip(frames, rows, strict=True):
+            if im.size != (40,80):
+                continue
+            if mode == 'visibility':
+                meta['visibility'][0,12] = .2
+            else:
+                scores[0,12] = .2
+            xy[0,12] += [1,1]
+            if mode == 'moved':
+                xy[0,12] -= [12,0]
+            elif mode == 'absent':
+                xy[0,12] = -1
+            elif mode == 'no_arms':
+                scores[0,7:11] = .01
+            elif mode == 'shoulder':
+                scores[0,6] = .01
+            elif mode == 'both_eyes':
+                scores[0,0] = .01
+        return rows
+
+    monkeypatch.setattr(Estimator, 'predict_many', retry)
+    (person,), (row,), calls = run()
+    assert len(calls) == 2
+    trace = person['pose_refinement']['rf_pose']['head_retry']
+    assert (trace['result'] == 'measured') is expected
+    assert associate([FACE], [person]) == ([0] if expected else [None])
+    np.testing.assert_array_equal(row[0][0,3:], pose_points()[3:])

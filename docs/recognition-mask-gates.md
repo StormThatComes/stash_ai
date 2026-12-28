@@ -208,3 +208,11 @@ Require all three head measurements and the extra same-cue ownership proof.
 Report this under `rf_mask_first_bypass.head_retry` so Inspect and the
 fragmentation audit can distinguish it from a mask-first rotation.
 Neither the proposal limit nor the total retry budget changes.
+
+A single hip with lower confidence in the repeated view can still be
+consistent with the original pose. It must remain close inside the mask.
+Require both shoulders and two more repeated elbows, wrists or hips, plus
+a successful ownership check against all people in the cue. A missing
+coordinate, displaced hip, flip-only failure or lost shoulder still vetoes
+the retry. Only measured head points may be copied. The original body
+remains unchanged.
