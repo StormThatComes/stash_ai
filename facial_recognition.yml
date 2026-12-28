@@ -632,9 +632,9 @@ body:
     # paired_contact compares RGB and validated masks to confirm deferred groups with
     # reciprocal rivals. Requires recollection. Keep off for the ordinary single input.
     max_head_landmark_error: 0.2
-    # Maximum nose/eye pose-to-landmark distance divided by the shorter face-box side for face/body association
-    # and contact confirmation. Applies to contained and partial face boxes. The limit is inclusive and 0
-    # requires coincident points. Range 0..1. Rerun recognition to apply.
+    # Inclusive nose/eye distance limit relative to the shorter face side for ordinary association and
+    # contact confirmation. Range 0..1. Values below 0.20 disable the isolated masked profile fallback.
+    # Zero requires coincident points. Rerun recognition to apply.
 
 matching:
   # Build and match identities from retained evidence.

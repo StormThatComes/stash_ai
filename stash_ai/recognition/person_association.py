@@ -5,7 +5,7 @@ import math
 
 DEFAULT_HEAD_ERROR = .20
 RIVAL_MARGIN = .12
-VERSION = "contact-head-ownership-v21"
+VERSION = "contact-head-ownership-v22"
 
 _version = ContextVar("face_pose_association_version",default=VERSION)
 
@@ -32,8 +32,10 @@ def policy(config=None, *, version=None):
     version = version or _version.get()
     # Historical contracts include their original partial-box distance.
     override = {} if limit == DEFAULT_HEAD_ERROR else {'max_head_landmark_error': limit}
+    configurable = (VERSION, "contact-head-ownership-v21", "contact-head-ownership-v20",
+                    "contact-head-ownership-v19", "contact-head-ownership-v18", "contact-head-ownership-v17")
     return dict(**override, version=version, containment_tolerance=.05,
-                min_partial_face_coverage=.5, min_head_landmarks=2, max_head_distance=limit if version in (VERSION, "contact-head-ownership-v20", "contact-head-ownership-v19", "contact-head-ownership-v18", "contact-head-ownership-v17") else .15)
+                min_partial_face_coverage=.5, min_head_landmarks=2, max_head_distance=limit if version in configurable else .15)
 
 
 def _visibility(person, index):

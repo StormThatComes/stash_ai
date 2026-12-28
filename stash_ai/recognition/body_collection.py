@@ -199,11 +199,12 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
     from .sapiensid_backend import association_choices
     from .person_association import head_error_limit
     head_error = head_error_limit(config)
-    choices=association_choices(faces,people,head_error)
     settings=config.data['sapiensid']['collection']
     resize=BodyResize.from_data(config.data)
     from .body_overlap import cue_masks
     masks = prepared_masks[0] if captured is not None and prepared_masks else cue_masks(people)
+    profile_links = {}
+    choices = association_choices(faces, people, head_error, mask_proofs=profile_links, masks=masks)
     if captured is None and len(people)>1 and config.data['execution']['scan_cpu_workers']>1:
         def measure(pixels, person):
             return quality(pixels,person,people,settings,resize,masks=masks)
@@ -321,6 +322,10 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
         if 'mask_applied' in refinement:
             refinement['mask_applied']['body_admission'] = bool(separated or admission_conflict(person))
         face_accepted=row is not None and row['rejected'] is None
+        if face_accepted and associated in profile_links:
+            measured['mask_face_association'] = profile_links[associated]
+        if 'mask_face_association' in measured and 'mask_applied' in refinement:
+            refinement['mask_applied']['contact_confirmation'] = True
         if face_accepted and len(people) > 1:
             from .contact_face_evidence import measure as contact_evidence
             measured['contact_face_evidence'] = contact_evidence(face, person, people,
