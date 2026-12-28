@@ -108,7 +108,7 @@ BODY_REASONS = {
     'mask_companion_return': 'Two matching head views span an ordered cut. Three independent torso masks verify a separate person.',
     'mask_occlusion_return': 'Three continuous views verify both subjects across the cut. Only the two supported views receive assignments.',
     'mask_controlled_return': 'A third view and a distinct returning subject corroborate both masks across the boundary.',
-    'mask_pixel_return': 'Adjacent views agree in appearance, measured silhouette and head occupancy across the scan boundary.',
+    'mask_pixel_return': 'Independent views agree in appearance and pass bitmap and face checks at the scan boundary.',
     'mask_assignment_return': 'Two simultaneous assignments agree with all four independent companion views across scans.',
     'mask_pair_assignment': 'Both simultaneous assignments agree with an independent four-view companion track.',
     'mask_supported_companion': 'All four views are mutually consistent and beat the simultaneous alternatives.',
