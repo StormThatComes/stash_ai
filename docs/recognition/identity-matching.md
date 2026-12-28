@@ -1026,6 +1026,25 @@ contact. When comparing YAML settings, track assigned people and sightings
 on both sides of each cut alongside false splits and false merges. An
 unassigned sighting by itself cannot establish continuity.
 
+When several people look alike, rejecting a body crop can hide one of
+the simultaneous competitors. Repeated dense conflicts in other exposures
+can still veto an appearance match if the recorded person count exceeds
+the usable crops. A participant without a local rival blocks this fallback
+unless the crop matches two distinct simultaneous subjects in a dense view.
+Duplicate pixels and repeated timestamps cannot confirm a second conflict.
+
+If a complete layout is unavailable in an already ambiguous scene, the
+run can retain a partial layout. Both views must have independent crops,
+the same shot and frame size, a verified transition within three seconds,
+the same bounded count deficit and mutually consistent, separated torsos.
+All retained torsos need original head and torso support inside their masks.
+The configured minimum support and hidden-person limits still apply.
+The widest qualifying pair wins. Only one exposure supplies scene-local
+auxiliary IDs. Inspect and the report show `partial_visible_subject`, the
+number of visible subjects, the detector count and the corroborating rows.
+The other exposure remains unassigned. Neither view trains the gallery or
+gives an identity to a missing person.
+
 For incremental runs, `matching.consolidation.scope: selected` keeps previously
 scanned scenes read-only. With `matching.consolidation.scope: retained` a
 direct mask witness or a corroborated profile can nominate a previously
