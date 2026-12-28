@@ -118,3 +118,20 @@ Masks can be retained for Inspect Scene even with full-crop sharpness selected.
 Changed consumer settings invalidate affected body evidence; rerun recognition
 for affected scenes before replaying identity/solver results. Raw model caches
 remain reusable where their numerical inputs are unchanged.
+
+### A second face in the same person box
+
+During body collection a second accepted face normally blocks a shared pose.
+With `contact_confirmation` enabled, an existing unique match can survive
+when the unassigned neighbour has no candidate, its centre and five landmarks
+miss the mask, and at most 5% of its rectangle touches the mask at the edge.
+The assigned face needs all three corresponding head measurements within the
+configured tolerance and at least 80% of its box on the validated foreground.
+Its centre, all five landmarks, the pose nose, eyes, ears and both shoulders
+must share a connected local mask path with consistent anatomy. A second
+pose head in the mask or a missing measurement keeps the original veto.
+
+The neighbour stays unassigned. The body records the fractions and neighbour
+ID in `quality.mask_face_association`. An unmasked encoder can still see the
+neighbour, so that body remains query-only. Run recognition again to collect
+these links on selected scenes. Older evidence remains a frozen competitor.

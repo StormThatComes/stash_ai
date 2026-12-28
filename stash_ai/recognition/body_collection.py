@@ -227,32 +227,8 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
                 measurement['transition_verified'] = bool(len(captured)>4 and captured[4])
             measurement['detected_people'] = len(people)
             measurement['orientation'] = orientation(person)
-    # A single pose containing distinct accepted faces is still an unresolved pair.
-    accepted = [(face, owner) for face, row, owner in zip(faces, rows, matches)
-                if row['rejected'] is None]
-    heads = []
-    if people and len(accepted) >= 2:
-        for face, owner in accepted:
-            left, top, width, height = face.box
-            heads.append((left + width / 2, top + height / 2, min(width, height), owner))
-    merged = set()
-    distinct_faces = False
-    for i,(x,y,size,owner) in enumerate(heads):
-        for u,v,other,peer in heads[i+1:]:
-            if np.hypot(x-u,y-v) < max(4.,.7*max(size,other)):
-                continue
-            distinct_faces = True
-            for index,person in enumerate(people):
-                if owner not in (None,index) or peer not in (None,index):
-                    continue
-                left,top,right,bottom = person['bounds']
-                if left<=x<right and top<=y<bottom and left<=u<right and top<=v<bottom:
-                    # A second available lane can explain an unassigned head.
-                    shared = any(j!=index and any(box['bounds'][0]<=cx<box['bounds'][2] and
-                                 box['bounds'][1]<=cy<box['bounds'][3] for cx,cy in ((x,y),(u,v)))
-                                 for j,box in enumerate(people))
-                    if not shared:
-                        merged.add(index)
+    from .face_mask_ownership import merged_heads
+    merged, distinct_faces, mask_links = merged_heads(rows, faces, people, matches, choices, masks, head_error)
     items=[]
     # Keep unavailable face projections for the existing hybrid/report path.
     for row,match in zip(rows,matches):
@@ -331,6 +307,11 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             measured.update(query_only=True, query_only_reason='unresolved_partner')
             # Neither face owns a merged body. Keep the independent face observations.
             row = face = None
+        elif index in mask_links:
+            measured['mask_face_association'] = mask_links[index]
+            # The bystander can still be visible to an unmasked encoder.
+            if not refinement.get('encoder_mask') and not measured.get('query_only'):
+                measured.update(query_only=True, query_only_reason='unmasked_neighbour')
         if admission_conflict(person):
             reason = 'person_mask_conflict'
         if refinement.get('pose_ownership_blocked'):

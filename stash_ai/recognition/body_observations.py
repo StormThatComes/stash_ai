@@ -145,7 +145,7 @@ def _compatible_contracts(config):
     audit = config.data['sapiensid']['collection'].get('foreground_probe') == 'audit'
     retry = isolated_mask_policy(config)
     prior_retry = bool(retry and retry[0] == 'face-crop-kim-v8')
-    for version in (VERSION, 'contact-head-ownership-v19'):
+    for version in (VERSION, 'contact-head-ownership-v20', 'contact-head-ownership-v19'):
         with previous_version(version):
             for old_probe in ((False, 'v2', True) if audit else (False,)):
                 if old_probe or version != VERSION:
