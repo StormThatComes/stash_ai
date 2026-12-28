@@ -8,10 +8,29 @@ from .foreground_identity import accept, evidence
 from .foreground_occupancy import _measured_crop, _read_mask
 
 
-def _region(db, row, box, bits):
+def connected(box, bits, head, *endpoints):
+    x,y,u,v = box
+    # A large intersection can belong to a disjoint island. Check both
+    # segments at pixel resolution, including the face centre and shoulder.
+    left, top = map(round, head)
+    for endpoint in endpoints:
+        right, bottom = map(round, endpoint)
+        if not (x <= left < u and y <= top < v and x <= right < u and y <= bottom < v):
+            return False
+        dx, dy = right-left, bottom-top
+        steps = max(1, abs(dx), abs(dy))
+        for i in range(steps+1):
+            col = left + (dx*i + steps//2)//steps
+            line = top + (dy*i + steps//2)//steps
+            if not bits[line-y,col-x]:
+                return False
+    return True
+
+
+def _region(db, row, box, bits, *, rejection='face_too_small', inside=()):
     x,y,_,_ = box
     found = None
-    # Require exactly one size-only rejection in the silhouette. No other
+    # Require exactly one specified rejection in the silhouette. No other
     # face may occupy it or already own the unlinked target.
     for i,(oid,raw,reason) in enumerate(db.execute(
             "SELECT id,geometry,rejected FROM observations WHERE scan=? AND cue=? LIMIT 17",
@@ -27,7 +46,8 @@ def _region(db, row, box, bits):
         overlap = float(area.sum()) / (w*h)
         if overlap < .15:
             continue
-        if (found or overlap < .8 or reason != 'face_too_small'
+        if (found or overlap < .8 or reason != rejection
+                or any(not (a <= l < a+w and b <= t < b+h) for l,t in inside)
                 or (row.get('face') and oid != row['face'])):
             return
         found = (a+w/2, b+h/2, max(w,h)), oid
@@ -74,20 +94,8 @@ def _side(db, row, room):
     head, shoulder = pts[ear], pts[ear+2]
     if (math.dist((a,b),head) > scale or not .5*scale <= math.dist(head,shoulder) <= 2.5*scale):
         return
-    # A large intersection can belong to a disjoint island. Check both
-    # segments at pixel resolution, including the face centre and shoulder.
-    left, top = map(round, head)
-    for endpoint in ((a,b), shoulder):
-        right, bottom = map(round, endpoint)
-        if not (x <= left < u and y <= top < v and x <= right < u and y <= bottom < v):
-            return
-        dx, dy = right-left, bottom-top
-        steps = max(1, abs(dx), abs(dy))
-        for i in range(steps+1):
-            col = left + (dx*i + steps//2)//steps
-            line = top + (dy*i + steps//2)//steps
-            if not bits[line-y,col-x]:
-                return
+    if not connected(box, bits, head, (a,b), shoulder):
+        return
     if not row.get('face') and db.execute(
             "SELECT 1 FROM body_observations WHERE scan=? AND cue=? AND face=? LIMIT 1",
             (row['scan'], row['cue'] - row.get('scene_offset', 0), oid)).fetchone():
