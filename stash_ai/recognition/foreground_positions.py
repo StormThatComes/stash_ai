@@ -53,31 +53,48 @@ def veto(scene):
     for owner, group in scene.groups.items():
         if (owner in scene.protected or not 2 <= len(group) <= scene.window or
                 any(not scene.unclaimed(r) or r.get('_face_vector') is not None
-                    or scene.decisions[r['id']].get('reason') != 'body_scene_core'
-                    or scene.decisions[r['id']].get('role') != 'anchor'
+                    or scene.decisions[r['id']].get('person') != owner
                     or scene.decisions[r['id']].get('status') != 'accepted'
                     or not scene.mask(r) for r in group)):
             continue
-        ordered = sorted(group, key=lambda r: r['cue'])
-        for a, b in zip(ordered, ordered[1:]):
-            if (b['cue'] != a['cue'] + 1 or not 0 < b['seconds'] - a['seconds'] <= 3
-                    or max(len(scene.by_cue[r['cue']]) for r in (a, b)) > 16
-                    or quality(a).get('view_shot') is None or quality(a)['view_shot'] != quality(b).get('view_shot')
-                    or frame_distance(a, b) > 10 or not _bounds(a) or not _bounds(b) or iou(_bounds(a), _bounds(b))):
+        # A query that depends entirely on this core is not an independent
+        # witness. It must neither suppress the check nor survive a veto.
+        core = {r['id'] for r in group if scene.decisions[r['id']].get('reason') == 'body_scene_core'
+                and scene.decisions[r['id']].get('role') == 'anchor'}
+        if len(core) < 2:
+            continue
+        for row in group:
+            if row['id'] in core:
                 continue
-            floor = max(.7, scene.floor, scene.score(a, b) + max(.15, 2 * scene.margin))
-            left = _occupant(scene, a, b, floor)
-            right = _occupant(scene, b, a, floor) if left else None
-            if left and right:
-                proof = dict(witness_ids=[a['id'], left[0], b['id'], right[0]], minimum=min(left[1], right[1]))
-                reason = 'conflicting_body_positions'
-            elif len(group) == 2 and (proof := _unreliable_jump(scene, a, b)):
-                reason = 'ambiguous_background_motion'
-            else:
-                continue
-            for r in group:
-                change(scene.decisions[r['id']], None, reason, status='withheld', mask_positions=proof)
-            break
+            d = scene.decisions[row['id']]
+            if (d.get('reason') != 'body_core_attachment' or d.get('role') != 'auxiliary'
+                    or d.get('reference_count') != len(core) or set(d.get('witness_ids', ())) != core):
+                break
+        else:
+            ordered = sorted((r for r in group if r['id'] in core), key=lambda r: r['cue'])
+            _check_core(scene, group, ordered)
+
+
+def _check_core(scene, group, ordered):
+    for a, b in zip(ordered, ordered[1:]):
+        if (b['cue'] != a['cue'] + 1 or not 0 < b['seconds'] - a['seconds'] <= 3
+                or max(len(scene.by_cue[r['cue']]) for r in (a, b)) > 16
+                or quality(a).get('view_shot') is None or quality(a)['view_shot'] != quality(b).get('view_shot')
+                or frame_distance(a, b) > 10 or not _bounds(a) or not _bounds(b) or iou(_bounds(a), _bounds(b))):
+            continue
+        floor = max(.7, scene.floor, scene.score(a, b) + max(.15, 2 * scene.margin))
+        left = _occupant(scene, a, b, floor)
+        right = _occupant(scene, b, a, floor) if left else None
+        if left and right:
+            proof = dict(witness_ids=[a['id'], left[0], b['id'], right[0]], minimum=min(left[1], right[1]))
+            reason = 'conflicting_body_positions'
+        elif len(group) == 2 and (proof := _unreliable_jump(scene, a, b)):
+            reason = 'ambiguous_background_motion'
+        else:
+            continue
+        for r in group:
+            change(scene.decisions[r['id']], None, reason, status='withheld', mask_positions=proof)
+        break
 
 
 def _candidate(row):
