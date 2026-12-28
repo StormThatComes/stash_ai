@@ -252,3 +252,27 @@ match to an already accepted subject. Keep both samples auxiliary with
 `mask_pair_evidence`, `partial_torsos` and scene-only reference scope.
 No recovered torso becomes a global gallery anchor. Missing masks, reduced
 memory budgets or stricter minimum support keep the original decisions.
+
+## Small profiles visible in two thumbnails
+
+A provisional body core can retain a second view that failed its keypoint
+rule. Each foreground must contain at least 80% of one face box rejected
+for size alone. An original visible ear and the shoulder on the same side
+must lie on a continuous path in each saved mask. The core also needs both
+shoulders. The other crop must be separated from neighbouring masks. The
+face remains rejected and contributes no identity vector.
+
+This path requires two independent cues at most three seconds apart, the
+same shot, comparable mask areas (ratio at most 1.25), body similarity at
+least 0.70 and at least 0.20 above the configured body floor. Every other
+body must trail by at least 0.20 or twice the ambiguity margin, whichever
+is higher. These conservative checks limit confusion with similar clothes
+when the second crop has too few visible points. No position is extrapolated.
+At a scan boundary, ordered original clocks and compatible thumbnail
+signatures are required in place of a shared shot ID. Reset clocks do
+not qualify. Existing support requirements above two disable this path.
+
+Inspect and reports retain the preceding decisions. The new proof uses
+`profile_pixels` inside `mask_pair_evidence` or `mask_pixel_return`. Both
+sightings remain scene-scoped auxiliary evidence. A missing bitmap or
+insufficient decoding budget leaves the original decisions unchanged.

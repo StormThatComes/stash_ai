@@ -1163,7 +1163,9 @@ margin under `body_label_binding` on the new face group.
 
 ### Two independent contact masks in one scene
 
-`mask_pair_evidence` confirms only an existing two-cue provisional owner.
+`mask_pair_evidence` can confirm an existing two-cue provisional owner.
+The [small-profile check](../recognition-mask-gates.md#small-profiles-visible-in-two-thumbnails)
+can also confirm a provisional singleton with a second masked body.
 Both masks need a supported head and torso, compatible scale, no competing
 claim, a reciprocal lead over all rivals and at least one separated view.
 Body-only support requires adjacent observations within three seconds with no
