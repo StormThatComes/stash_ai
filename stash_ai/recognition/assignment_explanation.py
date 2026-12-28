@@ -102,7 +102,7 @@ BODY_REASONS = {
     'mask_multiple_foregrounds': 'Two separate silhouettes in a nearby frame cover most of this mask.',
     'mask_repeated_pair': 'Repeated face and body matches distinguish this person from an occluded companion.',
     'mask_occluded_torso': 'Independent torso matches separate this person from a recurring face track.',
-    'mask_body_pair': 'Two complete torso masks agree in appearance and pixels. Rejected faces supply no identity votes.',
+    'mask_body_pair': 'Two body views agree in appearance and measured mask support. Rejected faces supply no identity votes.',
     'mask_shoulder_support': 'Repeated shoulder masks and body comparisons agree. No face was used for identity.',
     'mask_repeated_upper_body': 'Repeated silhouettes agree with three or more independent face views and a verified shoulder link.',
     'mask_companion_return': 'Two matching head views span an ordered cut. Three independent torso masks verify a separate person.',

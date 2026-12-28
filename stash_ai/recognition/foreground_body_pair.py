@@ -112,6 +112,8 @@ def verify(db, scene, pair, room):
 
 
 def plans(db, fragments, settings, scores, guard, room):
+    from .foreground_side_pixels import plans as profiles
+    yield from profiles(db,fragments,settings,scores,guard,room)
     from .foreground_fragments import context_for, proposal
     parts = [f for f in fragments if f[0]['selected'] and any(candidate(r) for r in f[1])]
     for size in (1, 2):
