@@ -192,3 +192,19 @@ exclusive body points and on the outgoing pose with its peers. A failed
 ownership check records `ownership_unconfirmed`. Only measured head joints
 move. The original body, face rejection gates and gallery rules remain in
 force. These views all belong to one cue.
+
+### Disjoint heads in a crowded cue
+
+A face vetoes a retry only on a mask it touches. If several separate people
+are eligible, try the higher confidence face first, then use its position
+to break ties. Each measured head belongs to one cue. Reuse an already
+admitted rotation under RF local retry even when contact recovery is off.
+An extra crop still requires contact recovery and an available job after
+contact and limb work. Disabling local retry or rotation disables both paths.
+
+When only the configured RF instance count was exceeded and all boxes fit
+the pixel capacity, a validated fallback mask can support a final crop.
+Require all three head measurements and the extra same-cue ownership proof.
+Report this under `rf_mask_first_bypass.head_retry` so Inspect and the
+fragmentation audit can distinguish it from a mask-first rotation.
+Neither the proposal limit nor the total retry budget changes.

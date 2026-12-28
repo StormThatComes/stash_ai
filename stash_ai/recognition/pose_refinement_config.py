@@ -9,7 +9,7 @@ _rf_pipeline = ContextVar('rf_pipeline', default=4)
 _ownership = ContextVar('rf_negative_ownership', default='connected-limbs-v3')
 
 
-_frame_ownership = ContextVar('rf_frame_ownership', default=17)
+_frame_ownership = ContextVar('rf_frame_ownership', default=18)
 
 
 @contextmanager
@@ -124,9 +124,15 @@ def additional_instance(s):
                 'rf_keypoint_check', 'rf_limb_guard', 'rf_temporal_limbs', 'rf_contact_temporal')))
 
 
+def retained_head_retry(record):
+    # Ordinary pose fallback does not own an RF rotation trace.
+    trace = record.get('rf_pose') or record.get('rf_mask_first_bypass') or {}
+    return trace.get('head_retry') or {}
+
+
 def head_retry(s):
     return (s.get('rf_mask_first') and s.get('mode') == 'all' and s.get('rf_local_retry')
-            and s.get('rf_soft_masks') and s.get('rf_contact_recovery')
+            and s.get('rf_soft_masks') and (_frame_ownership.get() >= 18 or s.get('rf_contact_recovery'))
             and s.get('mask_contact_confirmation', True)
             and s.get('rf_rotation') in ('adaptive', 'targeted', 'all'))
 
@@ -214,7 +220,7 @@ def contract(settings, *, generic=False):
             if _frame_ownership.get() >= 4 and settings.get('rf_local_retry') and settings.get('mode') == 'all':
                 active['rf_overflow_pose'] = 2 if _frame_ownership.get() >= 6 else 1
                 if _frame_ownership.get() >= 16 and not generic and head_retry(settings):
-                    active['rf_head_retry'] = 2 if _frame_ownership.get() >= 17 else 1
+                    active['rf_head_retry'] = _frame_ownership.get() - 15
                 if _frame_ownership.get() >= 15:
                     active['rf_pose_ownership'] = 1
                 if _frame_ownership.get() >= 5 and not (settings.get('rf_rerank_candidates')

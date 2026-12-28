@@ -4,6 +4,7 @@ import json
 import math
 import zlib
 
+from .pose_refinement_config import retained_head_retry
 from .fragmentation_records import obs
 from .inspection_runtime import check_cancelled
 
@@ -37,7 +38,7 @@ def head_trace(person):
         result['prompt_exclusions'] = {key: bits & 7 for key in
             ('crop','score','presence','visibility','flip','near_peer')
             if type(bits := exclusions.get(key)) is int and bits >= 0 and bits & 7}
-    retry = trace.get('head_retry') or {}
+    retry = retained_head_retry(details)
     if isinstance(retry, dict) and retry.get('result') in (
             'measured','budget','weak_pose','torso_drift','head_mismatch','anatomy','disconnected',
             'peer_mask_contact','ownership_unconfirmed'):
