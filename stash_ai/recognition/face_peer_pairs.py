@@ -86,5 +86,11 @@ def resolve(db, row, group, config):
             or max(float(a[0] @ a[i]), float(b[0] @ b[j]), float(scores[i, 0]),
                    float(scores[0, j])) >= floor - margin):
         return
+    # Two distinct cue numbers may point at one original sprite tile.
+    # A recrop cannot prove that the same competing pair occurred twice.
+    from .frame_controls import source_frames
+    tiles = source_frames(db, {'id': row['scan']}, content_only=True)
+    if row['cue'] in tiles and tiles[row['cue']] == tiles.get(seed[0]):
+        return
     return dict(peer_observation=left[i]['id'], peer_reference=right[j]['id'],
                 peer_score=float(scores[i, j]), peer_margin=min(gaps), peer_threshold=floor)

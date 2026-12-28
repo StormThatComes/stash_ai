@@ -1541,3 +1541,7 @@ It is scoped to the candidate person, so two people present in one VTT tile
 can each use their own observation. A shifted timestamp with another crop
 of the same tile cannot create a new two-view identity. The strict scene
 cache key includes the input manifest.
+
+The same source check applies to a reciprocal face pair used to resolve
+a competing match. Two recrops of one VTT tile cannot resolve a veto,
+even if both face rectangles and both crop digests changed.
