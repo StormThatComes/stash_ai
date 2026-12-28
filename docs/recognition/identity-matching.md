@@ -1515,3 +1515,12 @@ and exported evidence include the common witnesses and the measured
 limits. This never introduces a new owner or trains a gallery. The stock
 body profile bypasses this check. Assignment format 81 and body policy 46
 invalidate previous decisions, leaving the measured inputs compatible.
+
+For provisional face support, repeated imports of a VTT tile with retained
+pixel provenance contribute at most one vote. The sheet content digest and
+tile rectangle identify the source even after a clock change, a new scene ID
+or another crop. This applies both to a joint rebuild and to backfill from
+the unresolved pool. A different rectangle on the same sheet still passes
+through the timestamp and pixel independence checks. Legacy rows without
+pixel evidence keep those checks. Historical replay keys include the source
+manifest so that a changed tile cannot reuse an obsolete support decision.

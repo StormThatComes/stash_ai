@@ -59,10 +59,10 @@ def context(db,selected,config,scope,namespace,*,cache=False):
     from .config import digest
     if not supported(db):return _context(db,selected,config,scope,namespace)
     validate_triggers(db,required=True)
-    h=hashlib.sha256(b'historical-per-scan-v2')
+    h=hashlib.sha256(b'historical-per-scan-v3')
     policy=matching_policy(config)
     queries=[
-        'SELECT id,scene,input_sha,policy_sha,status,cursor,total FROM scans WHERE id=?',
+        'SELECT id,scene,input_sha,policy_sha,status,cursor,total,manifest FROM scans WHERE id=?',
         'SELECT id,cue,seconds,source,rect,geometry,quality,rejected,dimensions,embedding FROM observations WHERE scan=? ORDER BY id',
         'SELECT m.observation,m.person FROM members m JOIN observations o ON o.id=m.observation WHERE o.scan=? ORDER BY m.observation',
         "SELECT c.rowid,c.id,c.scan,c.policy,c.person,c.status,c.payload FROM candidates c WHERE json_valid(c.payload) AND (c.scan=? OR "
@@ -78,7 +78,7 @@ def context(db,selected,config,scope,namespace,*,cache=False):
                 for query in queries:
                     for row in db.execute(query,(scan,)*query.count('?')):_hash_row(value,row)
                 return value.hexdigest()
-            value=(cached(db,'historical-scan',scan,'v2',compute,dependency='scan',dependency_key=scan,checked=True)
+            value=(cached(db,'historical-scan',scan,'v3',compute,dependency='scan',dependency_key=scan,checked=True)
                    if cache else compute())
             _hash_row(h,(scan,value))
         from .scan_heads import predicate

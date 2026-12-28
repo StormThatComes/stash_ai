@@ -46,7 +46,13 @@ def rows(db,selected,config,scope,namespace):
 def hash_context(db,selected,config,scope,namespace,hasher):
     if config.data['recognition']['cross_scene_provisional']:
         from .rebuild_cache import _hash_row
+        previous = None
         for row in rows(db,selected,config,scope,namespace):
+            # The unresolved pool can depend on a tile retained outside the
+            # selected scans. Include its manifest once per contiguous scan.
+            if row['scan'] != previous:
+                previous = row['scan']
+                _hash_row(hasher, db.execute('SELECT manifest FROM scans WHERE id=?', (previous,)).fetchone())
             _hash_row(hasher,row)
 
 
@@ -209,7 +215,7 @@ def resolve(database,replay,selected,config,history,bindings,early=()):
             if group.identifier in blocked:
                 _deferred(replay,policy,group.identifier,'incoherent_frozen_support')
                 continue
-            current=replay.execute('SELECT o.id,o.scan,o.seconds,o.quality FROM candidates c JOIN observations o ON o.id='+observation_sql('c')+
+            current=replay.execute('SELECT o.id,o.scan,o.cue,o.seconds,o.quality FROM candidates c JOIN observations o ON o.id='+observation_sql('c')+
                 " WHERE c.policy=? AND c.person=? AND c.status IN ('accepted','withheld') AND o.rejected IS NULL AND "+
                 anchor_sql('o',grouping),(policy,group.identifier)).fetchall()
             if group.known:
@@ -218,14 +224,19 @@ def resolve(database,replay,selected,config,history,bindings,early=()):
             if not current:
                 continue
             from .independent_evidence import Votes
+            from .face_tiles import FaceTiles
+            tiles = FaceTiles(database.connection)
             votes = Votes()
-            for row in current:
-                votes.add(row)
-            from itertools import islice
-            claims = replay.execute('SELECT observation FROM pool_claims WHERE source=?',(group.identifier,))
-            while batch := [r[0] for r in islice(claims,512)]:
-                for row in database.connection.execute('SELECT scan,seconds,quality FROM observations WHERE id IN (SELECT value FROM json_each(?))',(encoded(batch),)):
+            for row in sorted(current, key=lambda r: (r['scan'], r['cue'], r['id'])):
+                if tiles.first(row):
                     votes.add(row)
+            from itertools import islice
+            claims = replay.execute('SELECT observation FROM pool_claims WHERE source=? ORDER BY scan,cue,observation',(group.identifier,))
+            while batch := [r[0] for r in islice(claims,512)]:
+                for row in database.connection.execute('SELECT scan,cue,seconds,quality FROM observations '
+                        'WHERE id IN (SELECT value FROM json_each(?)) ORDER BY scan,cue,id', (encoded(batch),)):
+                    if tiles.first(row):
+                        votes.add(row)
             support = len(votes)
             mode='known_strict' if group.known else 'birth'
             match=None
