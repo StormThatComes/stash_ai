@@ -66,8 +66,9 @@ def compact_quality(raw):
         if isinstance(thumbnail, str) and len(thumbnail) == 6144 and all(c in '0123456789abcdef' for c in thumbnail):
             selected['evidence_thumbnail'] = thumbnail
             selected['evidence_aspect'] = record.get('evidence_aspect')
-        if type(record.get('alignment_valid')) is bool:
-            selected['alignment_valid']=record['alignment_valid']
+        for key in ('alignment_valid', 'complete', 'landmark_box_valid', 'landmarks_inside'):
+            if type(record.get(key)) is bool:
+                selected[key] = record[key]
         from .visibility import cached
         if cached(record):
             selected.update(visible_face_fraction=record['visible_face_fraction'],

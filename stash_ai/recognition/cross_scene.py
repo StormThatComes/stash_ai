@@ -82,6 +82,46 @@ def _same_cue_rival(db, row, person, policy, config):
     return any(not duplicate(row,peer,config.data['clustering'].get('deduplicate_detections',False)) for peer in peers)
 
 
+def _distinct_face_pair(db, group, config):
+    """Only two independent, complete, aligned anchors can use the disjoint-cue floor."""
+    from .clustering import Group
+    from .evidence_pixels import canonical_pixel
+    from .run_cache import metadata
+
+    from .frame_controls import source_frames
+    tiles = set()
+    pixels = set()
+    for part in group:
+        row, _ = part.rows[0]
+        quality = metadata(row['quality'])
+        if not all(quality.get(k) is True for k in (
+                'complete', 'alignment_valid', 'landmark_box_valid', 'landmarks_inside')):
+            return False
+        key = quality.get('evidence_pixel_sha256')
+        if not (isinstance(key, str) and len(key) == 64
+                and all(c in '0123456789abcdef' for c in key)):
+            return False
+        pixels.add(canonical_pixel(key))
+        tile = source_frames(db, {'id': row['scan']}, content_only=True).get(row['cue'])
+        if tile is None or tile in tiles:
+            return False
+        tiles.add(tile)
+    if len(pixels) != 2 or not group[0].scenes.isdisjoint(group[1].scenes):
+        return False
+
+    # A withheld peer can also compete. Check both endpoints against both
+    # images before admitting either. No pending group may explain a rival away.
+    settings = config.data['recognition']
+    floor = settings['match_threshold'] - settings['ambiguity_margin']
+    for part in group:
+        row, query = part.rows[0]
+        for other in group:
+            probe = Group(other.person, other.samples, False)
+            if not co_presence_allows(db, row, probe, (), query, config, peer_threshold=floor):
+                return False
+    return True
+
+
 def _commit(db, policy, sources, person, reason, proof, *, created):
     # Ensure FK constraints before adding the first member.
     db.execute('INSERT OR IGNORE INTO people VALUES (?,?,?,?,?,?)',
@@ -281,8 +321,14 @@ def apply_cross_scene_support(database, selected, config, *, progress=None):
             pair = {}
             if singleton:
                 score, _ = _cross_score(group[0].samples, group[1].samples)
-                threshold = min(1., max(match + 2 * margin, cohesion, settings['cooccurrence_merge_threshold']))
-                pair = dict(score=score, threshold=threshold)
+                strict = min(1., max(match + 2 * margin, cohesion))
+                threshold = max(strict, settings['cooccurrence_merge_threshold'])
+                # The reflection threshold protects two faces in the same cue.
+                # It may be 1.0, which no pair of different views could reach.
+                if strict <= score < threshold and _distinct_face_pair(db, group, config):
+                    pair = dict(reflection_threshold=threshold, independent_face_pixels=True)
+                    threshold = strict
+                pair.update(score=score, threshold=threshold)
                 if score < threshold:
                     for part in group:
                         db.execute("UPDATE candidates SET payload=json_set(payload,'$.cross_scene',json(?)) "

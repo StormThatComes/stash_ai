@@ -342,6 +342,19 @@ singletons remain withheld. A new provisional match cannot train further
 matches or merge any existing published identities in that replay. The
 bundled YAML opts in; the default for custom configurations is off.
 
+For a new pair of single face anchors from two selected scenes, require at
+least the configured face match threshold plus twice the ambiguity margin
+(capped at 1) and the configured cohesion floor. The higher same-cue
+reflection threshold can be set aside only for two complete, aligned faces
+whose landmarks are inside valid face boxes. Both must have different
+canonical pixel fingerprints and different VTT sheet digest and rectangle
+combinations. Renaming a scene or changing the clock adds no evidence.
+Both anchors must also clear the same-cue competition check against either
+view, including unassigned detections. Without that proof the old stronger
+floor still applies. The existing `cross_scene_provisional` proof records the
+effective threshold, the reflection threshold and `independent_face_pixels`
+when this rule succeeds. No face model or detection threshold changes.
+
 For targeted offline diagnostics:
 
 ```bash
