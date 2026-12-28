@@ -1033,6 +1033,14 @@ the usable crops. A participant without a local rival blocks this fallback
 unless the crop matches two distinct simultaneous subjects in a dense view.
 Duplicate pixels and repeated timestamps cannot confirm a second conflict.
 
+A full crop and a masked crop can carry a comparison penalty. That
+penalty still applies to every match. When incomplete frames conceal a
+repeated collision, the run also checks the unpenalized similarity of
+simultaneous rivals. This check can only withhold a match. It requires a
+penalized match in each dense view and no isolated subject under the
+original cohesion rule. Inspect and the report retain the
+`indistinguishable_bodies` reason with `raw_collision_veto` in the proof.
+
 If a complete layout is unavailable in an already ambiguous scene, the
 run can retain a partial layout. Both views must have independent crops,
 the same shot and frame size, a verified transition within three seconds,
