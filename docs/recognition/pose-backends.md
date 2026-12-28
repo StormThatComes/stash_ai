@@ -1154,6 +1154,22 @@ pose:
 | `rf_contact_mesh_fov` | Estimate the camera field of view from the whole cue with MoGe-2 ViT-S for SAM 3D Body. Off by default. ANNY ignores this setting. |
 | `rf_contact_reserve_jobs` | Stop initial pose rotations when this many retry jobs remain. Applies with local recovery. Zero leaves scheduling unchanged. A weak unmatched primary keeps its rotations until there is an overlapping, well-supported earlier pose. Larger reserves can still skip useful rotations. |
 
+When PMPose loses both eyes and the nose, RF contact recovery can check the
+head after contact and limb verification finish. This applies to mask-first
+soft masks in `all` mode with local retries, contact confirmation and
+`adaptive`, `targeted` or `all` rotations. A single isolated, high-confidence
+face must have its center and five landmarks in a validated foreground.
+A disputed pose, a competing head or a merged silhouette blocks recovery.
+
+The check first tries other admitted rotations already in memory. At most one
+additional masked crop per cue can use a remaining shared job (`rf_head_retry`).
+The eye direction sets the crop rotation. Only PMPose supplies joint coordinates
+and confidences. The new view must repeat the original body anchors, measure
+both shoulders and match the nose and at least one eye along a connected
+foreground path. Only missing head measurements are copied. The original
+face quality and final association checks still apply. Tune Detection shows
+the attempt in the RF details. Use a fresh recognition scan to collect it.
+
 A large mask alone cannot authorize a cut. The shape checks trigger additional
 measurements and the existing SAM thresholds still apply. The local search keeps
 two jobs for confirming both poses. With joint ranking enabled and at least

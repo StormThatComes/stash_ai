@@ -246,6 +246,11 @@ class Workflow:
                     from .rf_limb_guard import verify
                     rows = [verify(self, image, bounds, row)
                             for (image, bounds), row in zip(window, rows, strict=True)]
+                from .pose_refinement_config import head_retry
+                if active and head_retry(self.settings) and not getattr(self.refined, 'generic_estimator', False):
+                    # Only use jobs still free after contact, split and limb verification.
+                    from .rf_head_retry import recover_heads
+                    recover_heads(self, window, rows)
                 for (image, _), row, skipped in zip(window, rows, fallback, strict=True):
                     if skipped and len(row) > 3 and row[3]:
                         for record in row[3]:
@@ -347,6 +352,7 @@ class Frame:
         self.settings, self.size = workflow.settings, image.size
         self.indices = list(range(len(bounds)))
         self.trace = [{} for _ in bounds]
+        self.head_views = {}
         self.initial_pool = None
         self.seg_angle = 0
         self.roi = None

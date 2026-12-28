@@ -357,6 +357,12 @@ def choose(pose, image, view, box, i, raw, target, others, reference, settings, 
         if trace['angle']:
             pipeline_count('rf_rotation_selected_people')
             pipeline_count(f"rf_rotation_selected_{int(trace['angle'])%360}")
+    # Keep only admitted, non-winning measurements until the final RF mask is known.
+    from .pose_refinement_config import head_retry
+    state = getattr(image, '_rf_state', None)
+    if (len(views) > 1 and head_retry(settings) and hasattr(state, 'head_views')
+            and state.trace[i] is trace):
+        state.head_views[i] = [(a, v) for a, v in views.items() if a != trace['angle']]
     overrides = limb_selection.select(views, trace['angle'], box, mask, settings, rivals=others, reference=reference)
     if not overrides:
         return result

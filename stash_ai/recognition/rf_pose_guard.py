@@ -144,7 +144,9 @@ def finalize(state, prediction, records):
     # A masked second pass can introduce a new copy. Check only the original
     # query space here. Local pair replacements own different detector indices.
     if (len(state.indices) == len(records)
-            and any(r.get('status') == 'refined' or r.get('contact_pose_recovered') for r in records)
+            and any(r.get('status') == 'refined' or r.get('contact_pose_recovered')
+                    or r.get('rf_pose', {}).get('head_retry', {}).get('result') == 'measured'
+                    for r in records)
             and all(r.get('rf_pose') is state.trace[k] for r, k in zip(records, state.indices))):
         guard(state, [r['bounds'] for r in records], prediction, {}, late=True)
         finish(prediction, records, policy)
