@@ -45,8 +45,13 @@ def scene(case):
                 seeds.setdefault(r['face_person'],[]).append(r)
         if case=='rear-entrant':
             row(40,0,'C','C','back',[.76,math.sqrt(1-.76**2),0])
-    guard=FaceGuard.__new__(FaceGuard)
-    recover_turns(rows,ds,seeds,defaults(),SimpleNamespace(face_similarity=np.dot),guard,[])
+    scores = SimpleNamespace(face_similarity=np.dot)
+    config = SimpleNamespace(data={'sapiensid': {
+        'matching': {'face_floor': .5},
+        'execution': {'reference_bytes': 1024**2},
+    }})
+    guard = FaceGuard(None, config, scores=scores, frozen={})
+    recover_turns(rows, ds, seeds, defaults(), scores, guard, [])
     return ds
 
 
