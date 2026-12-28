@@ -80,13 +80,19 @@ def test_prefetch_reserves_current_and_pending_before_worker_allocation(tmp_path
 def test_rejected_body_with_accepted_face_skips_encoder_but_keeps_metadata(tmp_path,monkeypatch,reason):
     from stash_ai.recognition.body_collection import collect
     from tests.test_recognition_body_collection import settings
-    config=settings(tmp_path); person=dict(bounds=[0,0,100,100],keypoints=[[10,10]]*17,score=1)
-    monkeypatch.setattr('stash_ai.recognition.sapiensid_backend.association_choices',lambda *a:[[0]])
+    from stash_ai.recognition.models import checked_detection
+    from stash_ai.recognition.sapiensid_backend import associate
+    config=settings(tmp_path)
+    face = checked_detection([30, 10, 40, 40, 40, 23, 60, 23, 50, 30, 45, 40, 55, 40, .99])
+    person = dict(bounds=[0, 0, 100, 100], score=1,
+                  keypoints=[[50, 30], [60, 23], [40, 23]] + [[-1., -1.]]*14)
+    matches = associate([face], [person])
+    assert matches == [0]
     monkeypatch.setattr('stash_ai.recognition.body_collection.quality',lambda *args, masks=None: ({'sharpness': 0}, reason))
     calls=[];items=[]
-    model=SimpleNamespace(frame_people=[person],face_matches=[0],person_geometry=lambda *a:calls.append(a) or 'input')
+    model=SimpleNamespace(frame_people=[person],face_matches=matches,person_geometry=lambda *a:calls.append(a) or 'input')
     pipeline=SimpleNamespace(collect_items=lambda db,image,rows:items.extend(rows))
-    collect(pipeline,None,model,config,'00000000-0000-0000-0000-000000000001',0,0,None,[dict(id='face',rejected=None)],[object()])
+    collect(pipeline,None,model,config,'00000000-0000-0000-0000-000000000001',0,0,None,[dict(id='face',rejected=None)],[face])
     assert len(calls)==int(reason is None)
     record,value=items[0]
     assert record[1]['identity_rejection']==reason and record[1]['face_status']=='accepted'

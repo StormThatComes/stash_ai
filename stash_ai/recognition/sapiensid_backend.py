@@ -78,7 +78,7 @@ def identity_contract(config):
     return result
 
 
-def association_choices(faces, people, head_error=DEFAULT_HEAD_ERROR):
+def association_choices(faces, people, head_error=DEFAULT_HEAD_ERROR, *, mask_proofs=None, masks=None):
     """Require unique face -> person and person -> face head-region membership.
 
     Contained faces need a measured nose/eye inside the face box. Partially
@@ -86,8 +86,27 @@ def association_choices(faces, people, head_error=DEFAULT_HEAD_ERROR):
     Person-box overlap alone cannot establish ownership. Ambiguity is withheld;
     neither detector confidence nor ordering breaks a cross-person tie.
     """
-    return [[index for index, person in enumerate(people) if association_rejection(face, person, head_error) is None]
-            for face in faces]
+    choices = []
+    masks = {} if masks is None else masks
+    for i, face in enumerate(faces):
+        candidates, mismatches = [], []
+        for j, person in enumerate(people):
+            reason = association_rejection(face, person, head_error)
+            if reason is None:
+                candidates.append(j)
+            elif reason == 'head_landmark_mismatch':
+                mismatches.append(j)
+        # Tightening the YAML tolerance must also disable profile recovery.
+        if not candidates and len(mismatches) == 1 and DEFAULT_HEAD_ERROR <= head_error < 1/3:
+            from .profile_association import profile_match
+            j = mismatches[0]
+            proof = profile_match(face, people[j], faces, people, masks)
+            if proof is not None:
+                candidates.append(j)
+                if mask_proofs is not None:
+                    mask_proofs[i] = proof
+        choices.append(candidates)
+    return choices
 
 
 def associate(faces, people, head_error=DEFAULT_HEAD_ERROR):

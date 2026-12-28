@@ -228,6 +228,14 @@ When several poses or faces qualify, the one-to-one assignment requires a clear 
 The gates are automatic, shared across pose backends, and recorded in
 `annotations.face_person_association`; no YAML changes are required.
 
+For a fully contained [isolated masked profile](pose-backends.md#shared-geometry-and-existing-yolo-configurations),
+the face record includes `association.mask_face_association` when a coherent
+offset recovers the link. The body retains the same proof under
+`quality.mask_face_association`. Its reason is `masked_profile_offset`.
+The raw maximum distance, residual after removing the shared shift, nose
+projection and foreground fraction remain available for review. Separate
+contact checks still use the raw measurements.
+
 Face boxes and their landmarks move together to free space near the measured
 face. Each valid landmark has a faint hollow marker at its original position
 and a thin, translucent dashed line to its translated position. Pose points

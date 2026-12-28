@@ -839,6 +839,22 @@ can now use a landmark-supported partial-box path:
 - Reciprocal uniqueness still applies across all detections, including rejected
   faces: no nearest-person fallback, confidence tie-breaking or eye swapping.
 
+A fully contained side view can recover after a landmark mismatch when
+ordinary association finds no candidate. This is limited to a single
+isolated pose with no other face in its box and no competing person box
+over the face. Crowded frames also require a separated mask. The nose
+must project beyond the detector eye segment and all three pose offsets
+must point back towards the other eye. At least one pair must lie within
+0.20 of the shorter face side, none beyond one third. After subtracting
+the common offset, the largest residual must be at most 0.12. This
+calculation never changes the coordinates sent to the encoder.
+
+The validated foreground must cover at least 80% of the face box and
+connect the face centre, five detector points, five original head points
+and both shoulders. Disabling `pose.mask.apply_to.contact_confirmation`
+or choosing a tolerance below 0.20 turns off this fallback. The ordinary
+partial-box and contact confirmation limits are unchanged.
+
 This automatic policy applies to every detector/pose backend. It uses already
 filtered pose points and does not relax confidence, presence or visibility
 thresholds. The original person crop and face geometry are preserved.

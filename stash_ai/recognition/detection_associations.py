@@ -24,7 +24,8 @@ def explain_associations(faces, people, matches, head_error=DEFAULT_HEAD_ERROR):
     Missing keypoints may have been suppressed or outside the crop. Do not
     claim a particular threshold rejected them without that evidence.
     """
-    choices = association_choices(faces, people, head_error)
+    profile_links = {}
+    choices = association_choices(faces, people, head_error, mask_proofs=profile_links)
     owners = {}
     for index, candidates in enumerate(choices):
         for person in candidates:
@@ -55,6 +56,8 @@ def explain_associations(faces, people, matches, head_error=DEFAULT_HEAD_ERROR):
                 else:
                     reason = 'mixed_association_failures'
         record = dict(reason=reason, candidates=candidates, competing_faces=competing)
+        if match is not None and index in profile_links:
+            record['mask_face_association'] = profile_links[index]
         if pair_rejections:
             record['pair_rejections'] = pair_rejections
         results.append(record)
