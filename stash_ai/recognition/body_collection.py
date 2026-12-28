@@ -304,6 +304,11 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             measured.update(query_only=True,query_only_reason='future_torso_retry')
         if distinct_faces and (len(people)==1 or merged_pair):
             measured['expected_people'] = len(people)+1
+        if (row is not None and row['rejected'] is not None
+                and refinement.get('rf_pose', {}).get('head_retry', {}).get('result') == 'measured'):
+            # The pose stage precedes face quality checks. Keep the independent
+            # body, but never publish a new link to a rejected detection.
+            row = face = None
         if merged_pair:
             measured.update(query_only=True, query_only_reason='unresolved_partner')
             # Neither face owns a merged body. Keep the independent face observations.

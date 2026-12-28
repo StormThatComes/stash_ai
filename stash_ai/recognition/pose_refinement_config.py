@@ -9,7 +9,7 @@ _rf_pipeline = ContextVar('rf_pipeline', default=4)
 _ownership = ContextVar('rf_negative_ownership', default='connected-limbs-v3')
 
 
-_frame_ownership = ContextVar('rf_frame_ownership', default=15)
+_frame_ownership = ContextVar('rf_frame_ownership', default=16)
 
 
 @contextmanager
@@ -124,6 +124,13 @@ def additional_instance(s):
                 'rf_keypoint_check', 'rf_limb_guard', 'rf_temporal_limbs', 'rf_contact_temporal')))
 
 
+def head_retry(s):
+    return (s.get('rf_mask_first') and s.get('mode') == 'all' and s.get('rf_local_retry')
+            and s.get('rf_soft_masks') and s.get('rf_contact_recovery')
+            and s.get('mask_contact_confirmation', True)
+            and s.get('rf_rotation') in ('adaptive', 'targeted', 'all'))
+
+
 def mesh_temporal(settings):
     return (settings.get('rf_contact_mesh_temporal') and settings.get('rf_contact_mesh')
             and not settings.get('rf_contact_mesh_anny'))
@@ -206,6 +213,8 @@ def contract(settings, *, generic=False):
                 active['rf_disputed_torso'] = 1
             if _frame_ownership.get() >= 4 and settings.get('rf_local_retry') and settings.get('mode') == 'all':
                 active['rf_overflow_pose'] = 2 if _frame_ownership.get() >= 6 else 1
+                if _frame_ownership.get() >= 16 and not generic and head_retry(settings):
+                    active['rf_head_retry'] = 1
                 if _frame_ownership.get() >= 15:
                     active['rf_pose_ownership'] = 1
                 if _frame_ownership.get() >= 5 and not (settings.get('rf_rerank_candidates')

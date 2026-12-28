@@ -129,6 +129,8 @@ def _contact_details(record):
     trace = record.get('rf_pose', {})
     report = record.get('rf_contact_check') or {}
     fields = []
+    if retry := trace.get('head_retry'):
+        fields.append(f"head retry={retry['result']} ({retry.get('source', 'skipped')})")
     if event := trace.get('pose_ownership'):
         from .pose_anchor_rules import POINTS
         joints = ', '.join(POINTS[k] for k in event.get('shared', ()))
