@@ -9,7 +9,7 @@ _rf_pipeline = ContextVar('rf_pipeline', default=4)
 _ownership = ContextVar('rf_negative_ownership', default='connected-limbs-v3')
 
 
-_frame_ownership = ContextVar('rf_frame_ownership', default=19)
+_frame_ownership = ContextVar('rf_frame_ownership', default=20)
 
 
 @contextmanager

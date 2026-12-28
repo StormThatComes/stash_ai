@@ -216,3 +216,21 @@ a successful ownership check against all people in the cue. A missing
 coordinate, displaced hip, flip-only failure or lost shoulder still vetoes
 the retry. Only measured head points may be copied. The original body
 remains unchanged.
+
+### Repeated ear measurements
+
+A repeated ear pair must bracket the face detector's eyes in both views,
+stay within the paired landmark tolerance, and belong to the same connected
+foreground as both shoulders. A competing box at the face centre rules out
+this corroboration. It can support two measured eyes on a cropped torso.
+For detector scores from 0.85 to below 0.90 require the full measured head,
+both ears and another body anchor beyond both shoulders. The face quality
+filters still apply.
+
+On a long body, a single measured hip can move farther than the face-based
+tolerance while remaining within the existing limb reference radius (8% of
+the box diagonal). Require an uninterrupted foreground path shorter than
+or equal to one face width or height, whichever is smaller, and a repeated
+elbow and wrist on the same side. Require the higher detector floor and a
+full head for this case. Keep the original hip. All three paths require a
+fresh ownership check against every person in the same frame.
