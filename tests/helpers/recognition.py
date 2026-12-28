@@ -53,17 +53,27 @@ class Response:
 class MediaClient:
     url = 'http://stash/'
 
-    def __init__(self, scene_id='1', count=3):
+    def __init__(self, scene_id='1', count=3, *, independent=False):
         self.calls = []
         self.scene = {'id': scene_id, 'paths': {'vtt': f'/vtt/{scene_id}.vtt', 'sprite': f'/sprite/{scene_id}.jpg'}}
         with textured_image() as image:
             output = BytesIO()
-            image.save(output, format='PNG')
+            if independent:
+                # The manifest and the decoder must see the same synthetic pixels.
+                with Image.new('RGB', (160*max(1, count), 160)) as sheet:
+                    for i in range(count):
+                        x = 160*i
+                        sheet.paste(image, (x, 0))
+                        color = ((i*37) % 256, (int(scene_id)*41) % 256, 255)
+                        sheet.paste(color, (x+64, 64, x+88, 88))
+                    sheet.save(output, format='PNG')
+            else:
+                image.save(output, format='PNG')
             sprite = output.getvalue()
         def timestamp(i):
             return f'{i//3600:02d}:{i//60%60:02d}:{i%60:02d}.000'
         vtt = 'WEBVTT\n\n' + '\n\n'.join(
-            f'{timestamp(i)} --> {timestamp(i+1)}\nsprite.jpg#xywh=0,0,160,160' for i in range(count))
+            f'{timestamp(i)} --> {timestamp(i+1)}\nsprite.jpg#xywh={160*i if independent else 0},0,160,160' for i in range(count))
         self.data = {self.url + f'vtt/{scene_id}.vtt': vtt.encode(),
                      self.url + f'sprite/{scene_id}.jpg': sprite}
         self.media = SimpleNamespace(get=self.get)

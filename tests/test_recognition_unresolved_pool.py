@@ -135,23 +135,6 @@ def test_backfill_and_selected_assignments_roll_back_together(tmp_path,monkeypat
 
 def test_pool_backfill_preserves_stash_publication_scope(tmp_path,monkeypatch):
     from tests.test_recognition_run import run
-    from tests import test_recognition_rebuild as rebuild
-    from io import BytesIO
-    from PIL import Image
-
-    # These are independent exposures. Change the original sheet too, before
-    # manifest capture, rather than only painting the decoded crops in library().
-    class Exposure(rebuild.MediaClient):
-        def __init__(self, scene, count):
-            super().__init__(scene, count)
-            url = self.url + f'sprite/{scene}.jpg'
-            with Image.open(BytesIO(self.data[url])) as image:
-                image.paste((50 * int(scene), 70, 30), (60, 60, 64, 64))
-                output = BytesIO()
-                image.save(output, format='PNG')
-            self.data[url] = output.getvalue()
-
-    monkeypatch.setattr(rebuild, 'MediaClient', Exposure)
     config,client,services,_=library(tmp_path,monkeypatch,{'1':[A],'2':[A]})
     config=changed(config,recognition={'min_identity_support':2,'cross_scene_provisional':True},
         clustering={'max_anchor_pose_deviation':.2,'anchor_view_matching':True})
