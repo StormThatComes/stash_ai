@@ -524,6 +524,8 @@ class Records:
         final_index = None
         from .frame_controls import source_frames
         frames = source_frames(self.db,scan)
+        from .fragmentation_heads import HeadReview
+        heads = HeadReview(self.db, scan['id'], self.config)
         anchor = body_face_sql(settings=self.config.data['sapiensid']['identities'])
         rows = self.db.execute(
             "SELECT b.id,b.cue,b.seconds,b.quality,b.geometry,b.rejected,b.face,b.contract,m.status,m.role,m.proof,m.policy,"
@@ -554,7 +556,9 @@ class Records:
             diagnosis = admission['diagnosis']
             projected = dict(primary=code(diagnosis['primary']), subreason=diagnosis['subreason'],
                              flags=diagnosis['flags'])
+            head = heads.review(row, geometry)
             yield self.record(row, metadata.get('quality', {}), admission, recorded, 'body',
+                              **({'face_pose': head} if head else {}),
                               diagnosis=projected,
                               control=locator, mask_stats=mask_stats(geometry), **({'negative_mask': check} if check else {}),
                               **({'contact_trials': trials} if trials else {}),
@@ -581,6 +585,15 @@ def tally(counts, record):
     decision = record['decision'] or {}
     kind = counts.setdefault(record['kind'], Counter())
     if record['kind']=='body':
+        head = record.get('face_pose') or {}
+        if head.get('candidate_status') == 'unlinked_pair':
+            kind['face_pose.unlinked_pair'] += 1
+            if head.get('usable_head') == []:
+                kind['face_pose.unlinked_without_head'] += 1
+            if (mask := head.get('foreground')) and mask['status'] == 'measured':
+                kind['face_pose.mask_measured'] += 1
+        if head.get('retry'):
+            kind['face_pose.retry.' + head['retry']] += 1
         diagnosis = record.get('diagnosis') or {}
         if primary := diagnosis.get('primary'):
             kind['diagnosis.'+primary] += 1

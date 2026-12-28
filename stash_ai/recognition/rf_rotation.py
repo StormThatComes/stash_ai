@@ -256,6 +256,7 @@ def quality(candidate, box, mask, rivals, ref, settings, temporal, i):
     return dict(
         quality=round(float(value), 4),
         supported=int(support.sum()),
+        head=int(support[:3].sum()),
         core=core,
         foreign=conflict,
         verified=agreement,

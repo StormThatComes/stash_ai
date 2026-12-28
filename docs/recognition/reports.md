@@ -232,6 +232,28 @@ can describe one physical sample. Counts of observations and independent
 support therefore have different meanings. A group expresses a desired
 identity. Individual historical memberships can contain mistakes.
 
+The optional `face_pose` section of each body records usable COCO nose and
+eye indices (0, 1, 2) and the shoulder count. A missing field means unknown.
+An empty `usable_head` means no independent comparison survived. For RF runs,
+`initial_head` and `best_head` count supported nose and eye points in the
+first and strongest head views. `prompt_exclusions` uses bits 1, 2 and 4 for
+the nose, left eye and right eye at prompt selection. Prompt eligibility can
+be stricter than the output filters. `retry` reports a recorded attempt,
+including attempts declined for lack of budget.
+
+For a single unrejected face and body in the same scan, cue and time, the
+export checks whether another body already has the face. Only an unclaimed
+pair receives a hashed `candidate_face` and a `foreground` check. The
+`current_pair_check` uses the loaded geometry rules before competition.
+It does not replay the original assignment. If the stored quality mask is
+valid, `face_fraction` measures coverage of the entire face rectangle.
+When its center lies in the mask, `landmarks_same`, `joints_same` and
+`shoulders_same` count points in the same eight-connected component.
+Two people can share one foreground. These measurements never authorize a
+match. The archive excludes the mask bytes, coordinates and raw IDs.
+See `face_pose.unlinked_pair`, `face_pose.unlinked_without_head` and
+`face_pose.mask_measured` in the body counts for each scene and the summary.
+
 For independent bodies, `diagnosis.primary` and `diagnosis.subreason` match
 the [Inspect groups](review-tools.md#body-evidence-in-vtt). `rejection` and
 `quality.collection_failures` retain the collection result. Count either
