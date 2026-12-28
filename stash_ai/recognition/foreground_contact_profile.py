@@ -45,7 +45,7 @@ def _side(db, r, room):
     points = pose_points(g)
     visible = set(ref.get('support_indices',())) & points.keys()
     sides = [i for i in (3,4) if {i,i+2} <= visible]
-    if len(sides) != 1 or len(visible & {5,6})!=1:
+    if len(sides) != 1 or len(visible & {3,4}) != 1 or len(visible & {5,6}) != 1:
         return
     mask = _read_mask(db,(r,ref,None))
     if not mask:

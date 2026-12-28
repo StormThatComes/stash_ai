@@ -45,6 +45,10 @@ def _region(db, row, box, bits, *, rejection='face_too_small', inside=()):
         area = bits[max(0,b-y):max(0,b+h-y), max(0,a-x):max(0,a+w-x)]
         overlap = float(area.sum()) / (w*h)
         if overlap < .15:
+            # Even a thin protrusion may claim a neighbouring face centre.
+            cx,cy = a+w//2-x,b+h//2-y
+            if 0 <= cx < bits.shape[1] and 0 <= cy < bits.shape[0] and bits[cy,cx]:
+                return
             continue
         if (found or overlap < .8 or reason != rejection
                 or any(not (a <= l < a+w and b <= t < b+h) for l,t in inside)

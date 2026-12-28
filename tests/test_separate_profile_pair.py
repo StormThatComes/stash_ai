@@ -95,11 +95,16 @@ def test_pair_cannot_borrow_a_third_witness_or_a_face_vote(bad):
 
 @pytest.mark.parametrize('bad',[None,'hidden','conflicted','borrowed','withheld','nose','eye','second',
                                 'center','interrupted','query','owner','score','room','peer','overlap',
-                                'corrupt','zero','accepted','foreign','support','mixed','no_box','invalid'])
+                                'corrupt','zero','accepted','foreign','support','mixed','no_box','invalid','other_center','two_ears'])
 def test_visible_paths_are_verified_on_both_unclaimed_crops(bad):
     from stash_ai.recognition.foreground_contact_profile import collect
     (a,_),(b,_) = views()
     invalidate(a,4,bad)
+    if bad == 'two_ears':
+        g=json.loads(b['geometry'])
+        g['keypoints'][3]=[115,76]
+        g['pose_refinement']['support_indices'].append(3)
+        b['geometry']=json.dumps(g)
     if bad == 'nose':
         invalidate(b,0,'hidden')
     if bad == 'eye':
@@ -128,6 +133,10 @@ def test_visible_paths_are_verified_on_both_unclaimed_crops(bad):
         db.execute('CREATE TABLE observations(scan,cue,id,geometry,rejected)')
         for r in (a,b):
             pixels=np.ones((200,160),np.uint8)
+            if bad=='other_center' and r is b:
+                pixels[100:140,120:160]=0
+                pixels[119:122,120:145]=1
+                db.execute("INSERT INTO observations VALUES ('scene',2,'rival','[120,120,40,40]',NULL)")
             if bad=='interrupted' and r is a:
                 pixels[91,:]=0
             if bad=='center' and r is b:

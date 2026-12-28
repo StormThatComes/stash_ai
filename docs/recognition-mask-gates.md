@@ -259,7 +259,8 @@ A provisional body core can retain a second view that failed its keypoint
 rule. Each foreground must contain at least 80% of one face box rejected
 for size alone. In each saved mask, a visible ear must connect to both the
 centre of that box and the shoulder on the same side. Check every pixel
-along each segment, including the endpoints. The core also needs both
+along each segment, including the endpoints. A competing face centre
+inside either foreground disqualifies the pair even with low box overlap. The core also needs both
 shoulders. The other crop must be separated from neighbouring masks. The
 face remains rejected and contributes no identity vector.
 
@@ -286,7 +287,8 @@ same side. One crop has no supported nose or eye and no face centre in
 its foreground. The other requires a single unclaimed face box rejected
 for visibility, with at least 80% of its area and all three original
 nose and eye points inside the foreground. Verify every pixel along the
-segments to the ear. Keep the face rejected.
+segments to the ear. Veto a second visible ear or a competing face centre
+inside either mask. Keep the face rejected.
 
 The two measurements must come from distinct shots and independent
 pixels in one scan. Do not extrapolate motion. Require validated masks
