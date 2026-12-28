@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers.mask_point import invalidate
+
 from stash_ai.recognition.body_identity import defaults
 from stash_ai.recognition.foreground_fragments import context_for
 from stash_ai.recognition.foreground_pixel_cut import matches
@@ -13,7 +15,8 @@ from tests.test_mask_pair_pixels import retained_pair
 
 
 @pytest.mark.parametrize('bad', [None,'repeat','rival','weak','gap','face','foreign','missing','budget',
-                                 'stale','clock','wrong','frozen','pixel','alias','distance','contact'])
+                                 'stale','clock','wrong','frozen','pixel','alias','distance','contact',
+                                'conflicted','borrowed','hidden','withheld'])
 def test_return_of_separated_body(bad):
     with closing(sqlite3.connect(':memory:')) as db:
         db.executescript("""
@@ -42,6 +45,9 @@ def test_return_of_separated_body(bad):
             if bad == 'pixel' and not i:
                 p['keypoints'][5] = [80,41]
             r['geometry'] = json.dumps(p)
+
+            if not i:
+                invalidate(r, 11, bad)
             groups.append((dict(id=key,total=1),[r],[]))
         a,b = [r for r,d in items]
         if bad=='repeat':

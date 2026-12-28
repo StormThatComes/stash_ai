@@ -6,6 +6,7 @@ import math
 import numpy as np
 
 from .body_identity import independent, quality
+from .face_pose_points import pose_points
 from .foreground_clock import ordered
 from .foreground_identity import evidence
 from .foreground_motion import frame_distance
@@ -59,7 +60,10 @@ def measured(db, row, shoulder, room):
     if len(points)<=12 or any(not isinstance(points[i],list) or len(points[i])<2
             or any(type(a) not in (int,float) or not math.isfinite(a) for a in points[i][:2]) for i in indices):
         return False
-    coords = np.array([points[i][:2] for i in indices])
+    original = pose_points(pose)
+    if not set(indices) <= original.keys():
+        return False
+    coords = np.array([original[i] for i in indices])
     if not ((coords >= [x,y]) & (coords < [u,v])).all():
         return False
     bits = mask[1]
