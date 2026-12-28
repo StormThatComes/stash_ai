@@ -8,11 +8,10 @@ from PIL import Image
 from .contact_face_evidence import _face_landmarks
 from .contact_mask_path import ContactRegion, PAIRED_HEAD_ERROR, anatomical_paths
 from .contact_upper_body import _anatomy, _single_shoulder
-from .rf_head_support import brackets, confirmed, consistent_hip, owner, repeated_ears, visible
+from .rf_head_support import brackets, confirmed, consistent_hip, decoded, owner, repeated_ears, visible
 from .face_pose_points import head_match
 from .limb_selection import View
 from .mask_cleanup import inside
-from .person_geometry import unpack_mask
 from .profiling import pipeline_count
 from .prompt_recovery import faces_for
 from .refinement_budget import budget
@@ -25,8 +24,10 @@ def _candidates(row, faces, floors):
     if len(row) < 4 or not row[3]:
         return
     candidates = []
+    # Share each decoded array across all faces in this prediction.
+    masks = {}
     for face in faces:
-        choice = _candidate(row, face, floors)
+        choice = _candidate(row, face, floors, masks)
         if choice is None:
             continue
         i, _, mask, *_ = choice
@@ -50,7 +51,7 @@ def _overflow(record):
             and 0 < skipped['boxes'] <= skipped['capacity'] and 'rf_pose' not in record)
 
 
-def _candidate(row, face, floors):
+def _candidate(row, face, floors, masks=None):
     marks = _face_landmarks(face)
     if marks is None or not .85 <= getattr(face, 'score', 0) <= 1.:
         return
@@ -58,7 +59,9 @@ def _candidate(row, face, floors):
     center = (x+w/2, y+h/2)
     if np.linalg.norm(marks[1]-marks[0]) < max(2., .15*min(w, h)):
         return
-    i, rivals = owner(row[3], face)
+    if masks is None:
+        masks = {}
+    i, rivals = owner(row[3], face, masks)
     if i is None:
         return
     record = row[3][i]
@@ -83,7 +86,7 @@ def _candidate(row, face, floors):
     # Ears can identify a nearer, back-facing person even in one connected mask.
     if any(math.dist(base.points[k], center) > .85*max(w,h) for k in (3,4) if original[k]):
         return
-    mask = unpack_mask(record['overlap_mask'], r-l, b-t)
+    mask = decoded(record, i, masks)
     if (not inside(mask, np.vstack((center, marks)) - [l,t]).all()
             or mask[math.floor(y)-t:math.ceil(y+h)-t,math.floor(x)-l:math.ceil(x+w)-l].mean() < .80):
         return
