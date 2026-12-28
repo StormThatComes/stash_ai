@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v104-torso-at-cut'
+LOCAL_POLICY_VERSION = 'body-local-v105-masked-shoulder'
 
 
 def defaults():
@@ -477,6 +477,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         if (2 <= record['total'] <= settings['contact_max_cues'] and settings.get('scene_match_bonus')
                 and max(settings['min_support'], settings['contact_birth_support']) <= 2):
             record['partial_torsos'] = partial_torsos(db, rows, record['face_regions'], room)
+            from .foreground_shoulder import collect as shoulder_views
+            record['shoulder_pixels'] = shoulder_views(db, rows, room)
         from .foreground_positions import collect as occupants
         record['occupant_pairs'] = occupants(db, rows, room)
         from .foreground_cut_contact import collect_separated
