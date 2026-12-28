@@ -183,7 +183,10 @@ def recover_heads(workflow, window, rows):
                    for angle, trial in state.head_views.get(index, ())):
                 continue
             if not budget(image, s).admit('rf_head_retry'):
-                trace['head_retry'] = dict(result='budget')
+                if retry := trace.get('head_retry'):
+                    retry['crop_skipped'] = 'budget'
+                else:
+                    trace['head_retry'] = dict(result='budget')
                 continue
             # Eye direction only chooses a roll. The estimator sees RGB pixels
             # from the final owned crop, without landmark or temporal prompts.

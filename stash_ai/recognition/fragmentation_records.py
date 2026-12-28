@@ -594,6 +594,8 @@ def tally(counts, record):
                 kind['face_pose.mask_measured'] += 1
         if head.get('retry'):
             kind['face_pose.retry.' + head['retry']] += 1
+        if head.get('crop_skipped') == 'budget':
+            kind['face_pose.crop_skipped.budget'] += 1
         diagnosis = record.get('diagnosis') or {}
         if primary := diagnosis.get('primary'):
             kind['diagnosis.'+primary] += 1

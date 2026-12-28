@@ -103,6 +103,10 @@ def pose_landmarks(geometry):
         retry = record.get('rf_pose', {}).get('head_retry') or {}
         if k < 3 and retry.get('result') == 'measured' and k in retry.get('joints', ()):
             hint = 'Remeasured on ' + ('a rotated view' if retry.get('source') == 'rotation' else 'the final mask')
+        elif k < 3 and retry and retry.get('result') != 'measured':
+            hint += f". Head retry {retry.get('result', 'unknown')}."
+            if retry.get('crop_skipped') == 'budget':
+                hint += ' No budget for a final crop.'
         rows.append((name, position(first[k]), gates or 'Passed', hint,
                      position(final[k]) if k < len(final) else 'Unknown'))
     return rows
