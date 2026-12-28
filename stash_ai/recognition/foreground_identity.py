@@ -188,6 +188,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     veto(scene)
     occupants(scene, record)
     contest(scene)
+    from .foreground_torso_pixels import confirm_partial
+    confirm_partial(scene, record)
 
 
 def bridge(scene):

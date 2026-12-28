@@ -118,3 +118,129 @@ def confirm(scene, pixels):
         if all(used[r['id']] == 1 for r in pair):
             for r in pair:
                 accept(scene.decisions[r['id']], owner, 'mask_torso_pixels', mask_pixels_pair=proof)
+
+
+def _partial(row):
+    """A missing head cannot seed a reference. Check for an isolated torso instead."""
+    mask = evidence(row)
+    if (not mask or mask['head'] or mask['torso'] < 3 or not mask['frame']
+            or row.get('face') or row.get('face_person') or row.get('_face_vector') is not None):
+        return
+    q = quality(row)
+    review = q['contact_review']
+    if (q.get('source_gap') is not False or q.get('mask_overlap_peak') != 0
+            or not q.get('pixel_digest') or (q.get('unverified_box_peak') or 0.) > .1
+            or review.get('signals') or review.get('peer_only_joints') or review.get('peer_head_hits')
+            or review.get('unresolved_peer_overlap') or (review.get('peers') or {}).get('max_peer_core_hits')):
+        return
+    pose = json.loads(row['geometry'])
+    ref = pose['pose_refinement']
+    w,h = mask['frame']
+    if (_measured_crop(pose, ref) and mask['pixels'] >= .05*w*h and (ref.get('mask_score') or 0.) >= .75
+            and {11,12}.issubset(ref['support_indices'])):
+        return pose, ref
+
+
+def _visible_side(pose, ref, pixels, regions):
+    """Test actual mask membership. Overlapping rectangles alone are inconclusive."""
+    import numpy as np
+    from .face_pose_points import pose_points, point_conflicts
+
+    (x,y,_,_), bits = pixels
+    for box in regions:
+        l,t,r,b = map(round, box)
+        if (r <= l or b <= t or bits[max(t-y,0):max(b-y,0), max(l-x,0):max(r-x,0)].any()):
+            return
+    if {11,12} & point_conflicts(pose).keys():
+        return
+    points = pose_points(pose)
+    for shoulder in (5,6):
+        hip, knee = shoulder+6, shoulder+8
+        if shoulder not in ref['support_indices'] or not {shoulder,hip,knee} <= points.keys():
+            continue
+        coords = np.array([points[k] for k in (shoulder,hip,knee)]) - [x,y]
+        lengths = np.linalg.norm(np.diff(coords, axis=0), axis=1)
+        if min(lengths) < 6:
+            continue
+        if all(bits[tuple(np.linspace(a,b,25).astype(int).T[::-1])].all()
+               for a,b in zip(coords,coords[1:])):
+            return shoulder
+
+
+def partial_torsos(db, rows, regions, room):
+    """Retain a small measurement for each cue. Release its bitmap before decoding another."""
+    result = {}
+    for r in rows:
+        boxes = regions.get(r['cue'], ())
+        if len(boxes) > 16 or not (item := _partial(r)):
+            continue
+        pose, ref = item
+        x,y,u,v = ref['bounds']
+        if room < 2048 + 3*(u-x)*(v-y):
+            continue
+        pixels = _read_mask(db, (r, ref, None))
+        if pixels and (side := _visible_side(pose, ref, pixels, boxes)):
+            result[r['id']] = side
+        del pixels
+    return result
+
+
+def confirm_partial(scene, record):
+    """No clock or position matching. Demand reciprocal appearance across two distinct cues."""
+    import itertools
+    import uuid
+    from .body_origins import physical_key
+
+    sides = record.get('partial_torsos')
+    cfg = scene.settings
+    if (not sides or len(sides)<2 or not cfg.get('scene_match_bonus')
+            or max(cfg['min_support'], cfg['contact_birth_support']) > 2
+            or not 2 <= len(scene.by_cue) <= scene.window
+            or any(len(group)>16 for group in scene.by_cue.values())):
+        return
+    candidates = []
+    for group in scene.by_cue.values():
+        for r in group:
+            d = scene.decisions[r['id']]
+            if (r['id'] in sides and len(group)>=2 and scene.eligible(r) and not d.get('person')
+                    and d['status']=='withheld' and d['reason']=='body_anchor_keypoint_rules'
+                    and d.get('attachment_blocker')=='no_eligible_core'):
+                candidates.append(r)
+    if len(candidates) > 16:
+        return
+    required = max(.1, 2 * scene.margin)
+    plans = []
+    for a,b in itertools.combinations(sorted(candidates,key=lambda r:r['cue']),2):
+        if (a['scan']!=b['scan'] or a['cue']==b['cue'] or a['seconds']==b['seconds']
+                or len(independent([a,b],cfg))!=2):
+            continue
+        first, second = scene.mask(a), scene.mask(b)
+        low, high = sorted([first['pixels'], second['pixels']])
+        if (first['frame']!=second['frame'] or high > 1.6*low
+                or not (first['separated'] or second['separated'])):
+            continue
+        score = scene.score(a,b)
+        if not score >= max(.5, scene.floor + required):
+            continue
+        gap = score - max(scene.rival(a,b),scene.rival(b,a))
+        if not gap >= required:
+            continue
+        # A third similar sighting can indicate a tie or an existing owner.
+        if any(scene.score(r, peer) >= (scene.floor if scene.decisions[peer['id']]['status']=='accepted'
+                                       else score-scene.margin)
+               for cue, group in scene.by_cue.items() if cue not in (a['cue'],b['cue'])
+               for peer in group for r in (a,b)):
+            continue
+        plans.append((a,b,score,gap))
+    used = Counter(r['id'] for a,b,*_ in plans for r in (a,b))
+    for a,b,score,gap in plans:
+        if used[a['id']]!=1 or used[b['id']]!=1:
+            continue
+        owner = str(uuid.uuid5(uuid.NAMESPACE_URL, 'masked-track:' + physical_key(record,a)))
+        if (owner in scene.groups or owner in scene.protected
+                or any((r['cue'],owner) in scene.reserved for r in (a,b))):
+            continue
+        proof = dict(score=score, margin=gap, partial_torsos=True, witness_ids=[a['id'],b['id']],
+                     visible_shoulders=[sides[a['id']],sides[b['id']]])
+        for r in (a,b):
+            accept(scene.decisions[r['id']],owner,'mask_pair_evidence',mask_pair=proof)

@@ -234,3 +234,21 @@ or equal to one face width or height, whichever is smaller, and a repeated
 elbow and wrist on the same side. Require the higher detector floor and a
 full head for this case. Keep the original hip. All three paths require a
 fresh ownership check against every person in the same frame.
+
+### Independent partial torsos
+
+In a short scene with evidence-based matching enabled, two withheld views
+without a usable head can support one scene-local identity. Both need
+validated exclusive masks, a measured shoulder, hip and knee with a clear
+path on the same side, hip support on both sides, and no competing face
+pixels. The masks must represent substantial subjects (at least 5% of the
+frame with mask score at least 0.75) with comparable pixel counts. At least
+one mask must have been explicitly separated.
+
+Use two independent cues at distinct times. Do not compare movement or
+screen position. Apply the existing shoulder support floor of 0.50 and the body
+score and bidirectional margin required for independent foreground pairs. Veto a third competing sighting or a potential
+match to an already accepted subject. Keep both samples auxiliary with
+`mask_pair_evidence`, `partial_torsos` and scene-only reference scope.
+No recovered torso becomes a global gallery anchor. Missing masks, reduced
+memory budgets or stricter minimum support keep the original decisions.
