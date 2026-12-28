@@ -262,6 +262,10 @@ class Workflow:
                         for record in row[3]:
                             record['retry_budget'] = dict(remaining=allowance.remaining,
                                 used=dict(allowance.used), skipped=dict(allowance.skipped))
+                    state = getattr(image, '_rf_state', None)
+                    if getattr(state, 'dedup_settings', None) and len(row) > 3 and row[3]:
+                        from .rf_pose_guard import finalize
+                        finalize(state, row[:3], row[3])
                     if phases.active(image) is not None:
                         phases.rf_result(image, row)
                 results.extend(rows)
@@ -503,13 +507,19 @@ class Frame:
         from .rf_exclusive_pose import resolve
         if resolve(self, raw, prediction):
             prediction = combine(raw)
+        from .rf_pose_conflicts import reserve
+        self.collision_reserve = reserve(self, prediction)
         phases.pose(self.image, 'RF first pass · conditioned poses', self.bounds, prediction, reset=True)
         self.contact_window = self.adjacent(prediction)
         temporal = self.contact_window if self.settings['rf_temporal_limbs'] else ([], None)
         if len(self.bounds)==1 and self.settings['rf_local_retry']:
             from .rf_single_box import converging
             self.converging = converging(*temporal,self.bounds[0])
-        for i, (view, (box,)) in enumerate(frames):
+        order = range(len(frames))
+        if self.collision_reserve:
+            order = sorted(order, key=lambda i: i in self.collision_pair)
+        for i in order:
+            view, (box,) = frames[i]
             if i not in self.active:
                 continue
             target, rivals = self.matches.get(i), self.others(i)

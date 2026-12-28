@@ -568,6 +568,11 @@ A lone hip near the owner's corresponding hip is also disputed when its score
 is lower than the owner's hip and the copied endpoints, and it has no reliable
 same-side knee. Other reliable core points protect the hip.
 
+RF mask-first can also [verify a pair before rotations](../recognition-mask-gates.md#copied-contact-poses)
+and protect confirmed owners after recovery. In the local soft-mask workflow,
+`partial_pose_recovery` withholds unresolved chains even when the optional
+mask-driven keypoint filter is off.
+
 Tune Detection shows this decision in **After pose deduplication**. The detection
 audit records `pose_deduplication.copied_fragments` with the surviving P indices,
 original coordinates, scores, matching distance tolerance and any disputed hip.
@@ -1114,7 +1119,7 @@ pose:
 | `rf_contact_profile` | Inspect cross-sections perpendicular to the hip-to-ankles direction. Three persistent bands can request verification. Missing or divergent leg evidence skips this test. |
 | `rf_contact_roi_retry` | On contact evidence, search a padded RF crop at 0°, 90°, 180° and 270°. An overlapping weaker RF-XL box or one nearby face can justify a wider crop. The ordinary `rf_detector_retry_score` governs weak boxes. |
 | `rf_contact_rank` | Compare both assignments using measured joints, limb coverage and rival evidence. For an existing pair, require an increase in exclusive support without losing a previously exclusive joint. |
-| `rf_contact_rtmo` | When normal Negative Mask prompts fail, look for a distinct connected rival chain in unmasked RGB with RTMO-S. A visible leg can suffice. With crop retries, a smaller subject can also be checked in a local view. |
+| `rf_contact_rtmo` | Also verifies disputed joints using an independently anchored pair. When normal Negative Mask prompts fail, look for a distinct connected rival chain in unmasked RGB with RTMO-S. A visible leg can suffice. With crop retries, a smaller subject can also be checked in a local view. |
 | `rf_contact_islands` | With RTMO and Negative Mask enabled, require agreeing rival evidence in two different orientations and four SAM decodes for a detached fragment. Protect components containing target measurements. |
 | `rf_contact_parts` | On suspicious frames, run Sapiens2 Seg 0.4B once. Count distinct foot and face regions and penalize extra parts in split candidates. |
 | `rf_contact_temporal` | Use continuous adjacent cues to protect currently measured segments in a subtraction or split. Shot changes, ambiguous anchors and missing current joints cannot supply evidence. |

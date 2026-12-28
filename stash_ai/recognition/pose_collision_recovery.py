@@ -30,7 +30,7 @@ def reliable(prediction, bounds, settings):
     return valid
 
 
-def overlapping_pairs(boxes, settings):
+def overlapping_pairs(boxes, settings, *, independent=()):
     for a in range(len(boxes)):
         for b in range(a + 1, len(boxes)):
             lo, hi = np.maximum(boxes[a, :2], boxes[b, :2]), np.minimum(boxes[a, 2:], boxes[b, 2:])
@@ -40,7 +40,9 @@ def overlapping_pairs(boxes, settings):
             areas = np.prod(boxes[[a, b], 2:]-boxes[[a, b], :2], axis=1)
             overlap = area / areas.min()
             iou = area / (areas.sum()-area)
-            if overlap < settings['partial_min_overlap'] or iou >= settings['contact_max_iou']:
+            if overlap < settings['partial_min_overlap']:
+                continue
+            if iou >= settings['contact_max_iou'] and not (a in independent and b in independent):
                 continue
             tolerance = max(2., settings['partial_point_distance'] *
                             np.linalg.norm(boxes[[a, b], 2:]-boxes[[a, b], :2], axis=1).min())

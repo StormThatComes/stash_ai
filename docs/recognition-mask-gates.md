@@ -14,9 +14,49 @@ Require distinct strong assignments for overlapping boxes. Hide all shared pixel
 
 ### Copied contact poses
 
-An overlap over 15% still excludes the pair from independent-mask protection during deduplication. Under the local soft-mask policy above, a unique pair of globally assigned but overlapping instances can be remeasured if three measured head or torso points coincide. Require a strong instance and an exclusive majority satisfying `rf_min_coverage` on both sides. Do not mix local query spaces or combine this path with reranking or negative correction. Reserve two pose jobs together. Each person must independently show head support, both shoulders and a hip. On failure keep both original poses and assignments. On success `rf_pose.contact_split=exclusive_pose` records the source. Normal mask validation and identity decisions still apply.
+With `rf_mask_first`, `rf_soft_masks`, `rf_local_retry` and `mode: all`,
+the first pose pass compares corresponding COCO joints in overlapping boxes.
+Three coincident core points including a shoulder or hip, a copied chain, or
+two distal joints corroborated by the same exclusive RF mask warrant a paired
+check. A single touching hand is insufficient. The comparison also runs for
+two independently assigned masks. Sharing more than 15% of the smaller mask
+still prevents independent-mask protection during deduplication.
 
-For the same full-frame query, validation and backfill exclude every shared pixel used as background during pose measurement. A high soft probability cannot restore those pixels. The selected candidate stores its RF peer IDs in `rf_exclusive_peers`. Inspect and the fragmentation report show the peer count. Replay requires the complete peer list and the same query space. Earlier pose-only records keep their original soft-mask replay and are historical rivals only. Recollect the VTT cues to use the new mask contract.
+Before rotations, the estimator can spend two shared jobs to measure separate
+views. Each view excludes every other assigned foreground. A candidate needs
+`rf_min_joints`, head support, both shoulders and a hip inside the detector
+box on exclusive foreground. The original pose can stay if it already satisfies
+these checks without losing a measured joint. Pair selection requires different
+heads, rejects copied chains and prefers agreement with uniquely associated
+faces. Only a verified pair can replace the original estimates.
+
+With reranking enabled, the two selected queries stay reserved together.
+Negative Mask can further subtract pixels from the exclusive mask. Validation,
+fallback to the original exclusive candidate and replay all preserve the same
+`rf_exclusive_peers` before applying any negative cut. Other queries still
+use the ordinary ranking policy. Replay requires the complete peer list and
+the original query space.
+
+For remaining conflicts, `pose.deduplication.box_context_retry` and
+`partial_pose_recovery` can reserve up to two jobs before rotations. The
+cue and scene ceilings stay unchanged. With partial recovery enabled, the
+surviving poses undergo a separate check before mask prompts and after a
+masked second pass. Exclusive RF support can protect the owner. If configured,
+`rf_contact_rtmo` can supply one shared RGB view to arbitrate an ambiguous
+limb when both people have independent core landmarks. RTMO coordinates
+and confidences never replace the primary estimator's measurements.
+
+If the owner remains unclear, the pipeline removes disputed joints on both
+sides. A body without sufficient remaining independent support is ineligible
+for SapiensID with `person_pose_ownership_conflict`. Independent face
+observations remain available. Inspect draws rejected locations as red crosses.
+Tune Detection shows the joint names and retry outcome. The fragmentation
+export under `rf_quality.pose_ownership` includes COCO indices, corresponding
+distances in source pixels, own and peer mask support, retry decisions and
+withheld indices. Source coordinates remain local to the inspection record.
+
+Recollect affected VTT cues to use these decisions. Historical measurements
+can still serve as rivals. Cached raw model outputs remain reusable.
 
 When the isolated retry excluded another RF query, the recovered pose must be validated against the same exclusive foreground. The original owner keeps its ordinary mask. The recovered record carries `rf_overflow_peers` for replay. If an excluded instance cannot be retrieved, fail closed. No more permissive identity threshold applies.
 

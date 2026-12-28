@@ -126,6 +126,8 @@ class Decoder:
         target = state.matches.get(index)
         local = getattr(state,'local_rois',{})
         self.others = [] if index in local else [v for k,v in state.matches.items() if k!=index and k not in local]
+        if index not in local and not record.get('rf_roi'):
+            self.others = getattr(state, 'exclusive_peers', {}).get(index, self.others)
         reserved = {p.query for p in self.others}
         self.pool = [target] if target else [p for p in state.pool if p.query not in reserved]
         record['rf_peers'] = sorted(map(int, reserved))
@@ -142,6 +144,11 @@ class Decoder:
         self.exclusive = (target if reserved and not record.get('rf_roi')
                           and pose.get('contact_split') == 'exclusive_pose'
                           and target is not None and pose.get('query') == target.query else None)
+        # Keep the query pair atomic. Reranking a single side onto another
+        # silhouette would invalidate both pixel exclusions and their replay.
+        locked = self.exclusive is not None
+        if locked:
+            self.pool = [target]
         variants, assessments, count = select_instances(self, assess, positive, negative, rerank=ranker)
         if self.exclusive is not None:
             for *_, edits in assessments:
@@ -160,6 +167,14 @@ class Decoder:
             phases.rf_skip(state.image, i, 'retry conflict' if conflict else 'disabled')
         if correction is not None and not conflict:
             revised = correction.correct(i, variants[0], assessments[0], assess, positive, negative, record)
+            if revised is not None and locked:
+                # Negative Mask may only subtract from the exact exclusive input.
+                variant, check = revised
+                if (check[4].get('mask_instance') != target.query
+                        or np.any(variant[0] & ~variants[0][0])):
+                    revised = None
+                else:
+                    check[4]['rf_exclusive_peers'] = record['rf_peers'].copy()
             if revised is not None:
                 variant, check = revised
                 options, checks = [variant], [check]
@@ -176,6 +191,8 @@ class Decoder:
                         options.append(variants[0])
                         checks.append((*original[:4], dict(original[4], rf_original_fallback=True)))
                 return options, checks, count + 1
+        if locked:
+            return variants, assessments, count
         if target is not None and not conflict and all(a[3] for a in assessments):
             from .rf_mask_lifecycle import alternative
             state.trace[index].setdefault('first_rejection', assessments[0][3])
