@@ -317,7 +317,8 @@ def plan(image, box, i, raw, target, others, reference, settings, temporal, trac
         proposed = angles(mode, xy, supported, mask)
     trials = []
     state = getattr(image, '_rf_state', None)
-    reserve = _reserve(state, settings, box, i, target, baseline)
+    reserve = max(_reserve(state, settings, box, i, target, baseline),
+                  getattr(state, 'collision_reserve', 0))
     allowance = budget(image, settings)
     for angle in proposed:
         if reserve and allowance.remaining <= reserve:

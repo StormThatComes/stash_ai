@@ -129,6 +129,14 @@ def _contact_details(record):
     trace = record.get('rf_pose', {})
     report = record.get('rf_contact_check') or {}
     fields = []
+    if event := trace.get('pose_ownership'):
+        from .pose_anchor_rules import POINTS
+        joints = ', '.join(POINTS[k] for k in event.get('shared', ()))
+        fields.append(f"pose {event['result']} vs D{event['peer_index']} ({joints})")
+        if event.get('retry_reason'):
+            fields.append(f"pose retry={event['retry_reason']}")
+        if record.get('pose_ownership_blocked'):
+            fields.append('body embedding withheld')
     reasons = report.get('signals') or trace.get('contact_signals')
     if reasons:
         fields.append('contact=' + ', '.join(reasons))

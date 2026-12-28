@@ -306,8 +306,8 @@ pose:
     # Check for three persistent foreground bands along the legs. Only requests verification.
     # Requires reliable hip, knee and both ankles.
     rf_contact_rtmo: false
-    # Use independent RTMO-S views on suspicious masks when Negative Mask lacks a rival. Keeps the
-    # SAM confidence and keypoint checks. Uses rtmo_directory.
+    # Verify ambiguous copied joints against independent RTMO-S poses and find rivals for Negative Mask.
+    # Reuses frame views and the shared retry budget. Uses rtmo_directory.
     rf_contact_roi_retry: false
     # Search a padded local RF crop at 0, 90, 180 and 270 degrees on contact evidence. Requires
     # rf_contact_recovery. Each view consumes one retry job.
@@ -526,8 +526,9 @@ pose:
     # Fraction of outside-box RGB contrast retained around neutral training-mean background during context
     # retries. 0 replaces it, 1 preserves it. Range: 0..1.
     partial_pose_recovery: true
-    # Retry copied limb chains or torso fragments. In three-point mode, also withhold copied endpoints and a
-    # disputed lone hip before mask generation. Requires deduplication.enabled.
+    # Retry copied limbs or torso fragments. With RF mask-first, soft masks, local retry and mode all,
+    # reserve collision attempts and exclude unresolved joints from body embeddings.
+    # Requires deduplication.enabled.
     partial_min_overlap: 0.1
     # Minimum intersection / smaller-box area for context and partial-pose retries. Independent of
     # contact_min_iou. Range: 0..1.

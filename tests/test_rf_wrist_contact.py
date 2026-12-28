@@ -100,7 +100,10 @@ def test_replay_never_promotes_previous_wrist_decisions():
     s['rf_rotation'] = 'off'
     with rules.previous_frame_ownership(13):
         disabled = contract(cfg)
-    assert disabled == contract(cfg)
+    # Isolate v14's wrist change from v15's rotation-independent collision checks.
+    with rules.previous_frame_ownership(14):
+        assert disabled == contract(cfg)
+    assert disabled in compatible_contracts(cfg)[1:]
 
 
 def test_crop_diagnostics_do_not_serialize_raw_masks():

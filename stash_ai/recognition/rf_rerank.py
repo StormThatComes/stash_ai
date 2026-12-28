@@ -94,7 +94,8 @@ def prepare(state, points, cores):
         # A box assignment can be reversed after a pose rotation. Release only
         # a demonstrably misplaced reservation before either person is scored.
         target = state.matches.get(index)
-        if (target is not None and not inside(target.mask, own).any()
+        if (target is not None and state.trace[index].get('contact_split') != 'exclusive_pose'
+                and not inside(target.mask, own).any()
                 and any(inside(target.mask, peer).sum() >= 2 for peer in peers)):
             del state.matches[index]
             state.trace[index]['released_query'] = int(target.query)

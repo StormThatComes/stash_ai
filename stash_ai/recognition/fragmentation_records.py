@@ -83,7 +83,7 @@ QUALITY = ('pixels', 'width', 'height', 'face_profile', 'pose_deviation', 'visib
            'complete', 'alignment_valid', 'alignment_error', 'landmarks_inside', 'query_only',
            'sharpness', 'sharpness_pixels', 'sharpness_confidence', 'focus_sharpness', 'motion_sharpness',
            'directional_sharpness', 'regional_sharpness', 'texture_sharpness', 'detail_sharpness',
-           'keypoints', 'overlap', 'box_overlap', 'admission_overlap', 'detected_people')
+           'keypoints', 'overlap', 'box_overlap', 'admission_overlap', 'detected_people', 'pose_ownership_blocked')
 MEASUREMENTS = (*BODY_MEASUREMENTS, 'ranking_score', 'minimum_query_support', 'base_view_threshold',
                 'base_view_cohesion_threshold', 'fragment_support', 'support', 'independent_votes',
                 'required', 'votes', 'count', 'measured', 'limit', 'partner_score', 'box_overlap',
@@ -133,6 +133,19 @@ def quality_record(quality):
             projection['remeasured_head_roll'] = rf['remeasured_head_roll']
         if rf.get('remeasured_shoulder') in (5, 6):
             projection['remeasured_shoulder'] = rf['remeasured_shoulder']
+        if isinstance(event := rf.get('pose_ownership'), dict) and event:
+            safe = numbers(event, ('peer_index', 'pairs_tested', 'retry_count', 'face_anchor', 'late_pass'))
+            for field in ('source', 'result', 'rtmo', 'retry_reason', 'exclusive_trial'):
+                if value := code(event.get(field)):
+                    safe[field] = value
+            for field in ('own', 'peer', 'both', 'outside', 'shared', 'withheld'):
+                if isinstance(indices := event.get(field), list):
+                    safe[field] = [i for i in indices if type(i) is int and 0 <= i < 17][:17]
+            distances = event.get('distances_px')
+            if (isinstance(distances, list) and len(distances) == len(safe.get('shared', ()))
+                    and all(type(d) in (float, int) and math.isfinite(d) and d >= 0 for d in distances)):
+                safe['distances_px'] = distances
+            projection['pose_ownership'] = safe
         if rf.get('contact_split') == 'exclusive_pose':
             projection['contact_split'] = 'exclusive_pose'
             if type(n := rf.get('exclusive_mask_peers')) is int and n > 0:

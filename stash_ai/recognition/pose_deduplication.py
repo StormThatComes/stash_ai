@@ -176,6 +176,9 @@ class DeduplicatedPMPose:
         frames = list(frames)
         from .refinement_budget import begin
         begin(frames,self.refined.settings if self.refined else self.settings)
+        for image, _ in frames:
+            if (state := getattr(image, '_rf_state', None)) is not None:
+                state.dedup_settings = self.settings
         with pipeline_timing('pmpose_first_pass'):
             from .rf_workflow import first_pass
             predictions = first_pass(self.pose, frames)
@@ -222,6 +225,9 @@ class DeduplicatedPMPose:
                 if 'audit' in report:
                     report['audit']['collision_recovery'] = recovery
             selected_bounds, selected = surviving_poses(bounds, prediction, report, self.settings)
+            if state is not None:
+                from .rf_pose_guard import guard
+                guard(state, selected_bounds, selected, report)
             if phases.active(image) is not None:
                 from .pose_fragment_ownership import describe
                 notes = [{} for _ in selected_bounds]

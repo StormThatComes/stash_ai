@@ -81,6 +81,23 @@ def read(db, config, selector, kind, address):
         if crop := (body.get('pose_refinement') or {}).get('rf_torso_crop'):
             notes.append(f"RF torso crop · recovered after {crop.get('prior')}")
         pose = (body.get('pose_refinement') or {}).get('rf_pose') or {}
+        if isinstance(event := pose.get('pose_ownership'), dict):
+            from .pose_anchor_rules import POINTS
+            shared = event.get('shared', ())
+            if isinstance(shared, list) and all(type(k) is int and 0 <= k < 17 for k in shared):
+                distances = event.get('distances_px', [])
+                values = [POINTS[k] for k in shared]
+                if _numbers(distances, len(shared)):
+                    values = [f'{name} {d:.1f}px' for name, d in zip(values, distances)]
+                notes.append(f"Pose conflict with D{event.get('peer_index')} · " + ', '.join(values))
+            labels = [str(event[k]) for k in ('result', 'source', 'retry_reason') if event.get(k)]
+            if event.get('face_anchor'):
+                labels.append('face confirmed')
+            if event.get('rtmo') and event['rtmo'] != 'disabled':
+                labels.append('RTMO ' + str(event['rtmo']))
+            if body['pose_refinement'].get('pose_ownership_blocked'):
+                labels.append('body embedding withheld')
+            notes.append('Pose ownership · ' + ' · '.join(labels))
         if pose.get('wrist_crop_angle') in (90, 270):
             notes.append(f"RF wrist contact · local crop at {pose['wrist_crop_angle']}°")
             if pose.get('withheld_ankle') in (15, 16):
@@ -249,6 +266,14 @@ def render(image, geometry, layers=None, *, database=None):
         borrowed = []
         if kind == 'body' and layers.get('keypoints'):
             contested = []
+            event = ((data.get('pose_refinement') or {}).get('rf_pose') or {}).get('pose_ownership')
+            if isinstance(event, dict) and event.get('withheld') and isinstance(event.get('pixels'), list):
+                for pixel in event['pixels'][:17]:
+                    if _numbers(pixel, 2) and left <= pixel[0] < right and top <= pixel[1] < bottom:
+                        x, y = (pixel[0]-left)*sx, (pixel[1]-top)*sy
+                        draw.line((x-4,y-4,x+4,y+4), fill=(255,80,40), width=2)
+                        draw.line((x-4,y+4,x+4,y-4), fill=(255,80,40), width=2)
+                shown.append('Withheld pose joints (red crosses)')
             for index in shape.get('peer_only_joints', ()):
                 if type(index) is int and 0 <= index < min(17,len(mapped)) and mapped[index] is not None:
                     from .pose_anchor_rules import POINTS

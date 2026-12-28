@@ -83,6 +83,8 @@ def quality(image,person,people,settings,resize=BodyResize(), *, masks=None):
             body_encoder_input=bool(packed), overlap=uses(person, 'overlap') and foreground is not None)
     measured=dict(pixel_digest=pixel_digest,appearance_hash=appearance_hash,width=right-left,height=bottom-top,
                   keypoints=points,detected_keypoints=detected,border_edges=border,**sharp,**overlaps)
+    if details.get('pose_ownership_blocked'):
+        measured['pose_ownership_blocked'] = True
     if packed:
         measured['foreground_hash'] = appearance_hash
         # Matching uses the masked input digest. VTT inspection verifies the original pixels.
@@ -94,6 +96,8 @@ def _quality_failures(measured, settings):
     """Apply the current policy to a measurement without changing its contents."""
     from .body_overlap import admission_overlap
     from .sharpness_gates import failure, requires_pixels
+    if measured.get('pose_ownership_blocked'):
+        yield 'person_pose_ownership_conflict'
     if min(measured['width'], measured['height']) < settings['min_person_pixels']:
         yield 'person_pixels'
     if (not measured.get('sharpness_pixels') and requires_pixels(settings)
@@ -329,6 +333,8 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             row = face = None
         if admission_conflict(person):
             reason = 'person_mask_conflict'
+        if refinement.get('pose_ownership_blocked'):
+            reason = 'person_pose_ownership_conflict'
         failures = measured['collection_failures']
         if ambiguous and not separated and not measured.get('query_only'):
             failures.append('person_face_association_ambiguous')

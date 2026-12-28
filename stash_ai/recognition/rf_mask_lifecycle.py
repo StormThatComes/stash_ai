@@ -63,7 +63,7 @@ def trace(details, foreground, kim):
     retry = pose.get('local_retry') or {}
     target = pose.get('query')
     chosen = details.get('mask_instance')
-    if details.get('mask_conflict'):
+    if details.get('mask_conflict') or details.get('pose_ownership_blocked'):
         stage = 'owner_conflict'
     elif details.get('reason') in ('foreign_core_in_mask','shared_mask_pixels','negative_prompt_in_mask'):
         stage = 'owner_conflict'
@@ -91,6 +91,8 @@ def trace(details, foreground, kim):
                 wrist_crop_angle=pose.get('wrist_crop_angle'), withheld_ankle=pose.get('withheld_ankle'),
                 composite_query=pose.get('composite_query'),
                 unassigned_query=pose.get('unassigned_query'), remeasured_head_roll=pose.get('remeasured_head_roll'),
+                pose_ownership={k: v for k, v in pose.get('pose_ownership', {}).items()
+                                if k not in ('pixels', 'tolerance_px')},
                 exclusive_mask_peers=len(details.get('rf_exclusive_peers') or ()),
                 contact_split=pose.get('contact_split'), remeasured_shoulder=pose.get('remeasured_shoulder'),
                 disputed_torso=pose.get('disputed_torso'), opposing_prompts_removed=pose.get('opposing_prompts_removed'),
