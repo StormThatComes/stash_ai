@@ -113,6 +113,7 @@ BODY_REASONS = {
     'mask_pair_assignment': 'Both simultaneous assignments agree with an independent four-view companion track.',
     'mask_supported_companion': 'All four views are mutually consistent and beat the simultaneous alternatives.',
     'mask_global_confirmation': 'Independent observations from another scene confirmed this provisional body group.',
+    'contact_witness_withdrawn': 'The only other contact witness covered a second face. This body needs independent support.',
     'contact_birth_pending': 'Waiting for independent evidence outside contact before establishing this body group.',
     'body_owner_unconfirmed': 'This uncertain crop or weak unopposed match lacks two independent measured endpoints.',
     'unconfirmed_contact_face': 'The overlapping body/face link lacks independent ownership confirmation or has conflicting evidence.',

@@ -306,3 +306,18 @@ Inspect and reports retain both original decisions. The new
 `mask_pair_evidence` proof records `side_pixels`, the two witness IDs,
 the direct score and both margins. Only these two views receive a local
 auxiliary assignment. No gallery reference or face vote is added.
+
+## A contact pair with a second head
+
+When the contact reviewer reports an additional head in a measured
+foreground, check that the mask contains the centres and at least half
+of two disjoint face rectangles, including the linked detection. A
+duplicate overlapping face box does not establish a second person.
+
+Withdraw a tentative pair only if both members are provisional
+auxiliaries with no clean support and the policy requires at least
+two clean witnesses. Inspect and reports show `mask_unexplained_head`
+for the contaminated crop and `contact_witness_withdrawn` with the
+original witness ID for the dependent view. The body measurements
+remain available. Neither face assignments nor an independently
+supported, accepted or protected group can be changed by this check.
