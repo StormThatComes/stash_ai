@@ -317,7 +317,7 @@ HELP = {
     'matching.body.global.max_references': 'Maximum selected body references per identity; original merge witnesses are also retained. Range: 1..100000.',
     'matching.hybrid': 'Joint matching with independent face and body thresholds.',
     'matching.hybrid.face_floor': 'Minimum face compatibility for hybrid matches and global body merge vetoes. Range: 0..1.',
-    'matching.hybrid.person_threshold': 'Minimum body cosine similarity for a hybrid match; never averaged with face scores. Range: 0..1.',
+    'matching.hybrid.person_threshold': 'Minimum body cosine for a hybrid match. Also bounds anonymous gallery matches with permissive local evidence settings. Range: 0..1.',
     'matching.hybrid.ambiguity_margin': 'Minimum hybrid body score lead over competing identities. Range: 0..1.',
     'matching.hybrid.min_support': 'Independent body observations needed to support a hybrid match. Range: positive integer.',
     'matching.consolidation': 'Scene scope for replaying queued identity merges.',
