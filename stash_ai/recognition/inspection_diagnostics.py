@@ -100,6 +100,9 @@ def pose_landmarks(geometry):
         elif k in prompts:
             source = 'face' if record.get('face_prompt', [None])[0] == k else 'pose'
             hint = f'Current {source} prompt'
+        retry = record.get('rf_pose', {}).get('head_retry') or {}
+        if k < 3 and retry.get('result') == 'measured' and k in retry.get('joints', ()):
+            hint = 'Remeasured on ' + ('a rotated view' if retry.get('source') == 'rotation' else 'the final mask')
         rows.append((name, position(first[k]), gates or 'Passed', hint,
                      position(final[k]) if k < len(final) else 'Unknown'))
     return rows
