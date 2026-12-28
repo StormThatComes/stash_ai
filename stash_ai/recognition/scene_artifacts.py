@@ -31,6 +31,7 @@ def face_keys(db, selected, config, *, source=None):
         signed=(cached(source,'scene-face-vectors',scan,'v1',vector_digest,
                        dependency='raw-observations',dependency_key=scan,checked=True) if audited else vector_digest())
         keys[scan]=derived_cache.fingerprint(db,[
+            ('SELECT manifest FROM scans WHERE id=?',(scan,)),
             ('SELECT id,cue,seconds,geometry,quality,rejected FROM observations WHERE scan=? ORDER BY id',(scan,))
         ],[settings,item,signed])
     return keys

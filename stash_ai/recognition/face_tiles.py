@@ -18,7 +18,7 @@ class FaceTiles:
         self.frames = {}
         self.owners = {}
 
-    def first(self, row):
+    def first(self, row, *, owner=None):
         # Legacy embedding-only rows have no pixel provenance. They continue
         # through the ordinary independent timestamp and crop checks.
         try:
@@ -36,4 +36,4 @@ class FaceTiles:
         if key is None:
             return True
         time = stamp(row)
-        return self.owners.setdefault(key, time) == time
+        return self.owners.setdefault((owner, key), time) == time

@@ -1535,3 +1535,9 @@ other faces inside the silhouette or a failed face guard veto the match.
 The direct body score must clear the configured match and cohesion floors.
 The proof reports `visible_shoulder` and `counterpart_score`. Both decisions
 are auxiliary and local. The rejected face remains rejected.
+
+The same tile check also runs before the initial local face support decision.
+It is scoped to the candidate person, so two people present in one VTT tile
+can each use their own observation. A shifted timestamp with another crop
+of the same tile cannot create a new two-view identity. The strict scene
+cache key includes the input manifest.
