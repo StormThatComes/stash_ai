@@ -257,8 +257,9 @@ memory budgets or stricter minimum support keep the original decisions.
 
 A provisional body core can retain a second view that failed its keypoint
 rule. Each foreground must contain at least 80% of one face box rejected
-for size alone. An original visible ear and the shoulder on the same side
-must lie on a continuous path in each saved mask. The core also needs both
+for size alone. In each saved mask, a visible ear must connect to both the
+centre of that box and the shoulder on the same side. Check every pixel
+along each segment, including the endpoints. The core also needs both
 shoulders. The other crop must be separated from neighbouring masks. The
 face remains rejected and contributes no identity vector.
 

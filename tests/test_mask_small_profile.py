@@ -82,7 +82,7 @@ def test_local_profile_requires_two_masks_without_a_rival(bad):
 
 
 @pytest.mark.parametrize('bad',[None,'borrowed','hidden','withheld','conflicted','hole','overlap','foreign',
-                                'no-room','peer','link','owner','blur','corrupt','two','score','lost'])
+                                'island','center','hairline','no-room','peer','link','owner','blur','corrupt','two','score','lost'])
 def test_profile_uses_only_visible_mask_pixels_and_a_size_rejection(bad):
     from stash_ai.recognition.foreground_small_profile import collect
     items = views()
@@ -111,8 +111,17 @@ def test_profile_uses_only_visible_mask_pixels_and_a_size_rejection(bad):
         db.execute('CREATE TABLE observations(scan,cue,id,geometry,rejected)')
         for i,r in enumerate((a,b)):
             pixels = np.ones((160,144),np.uint8)
-            if bad == 'hole' and i:
-                pixels[47:56,45:56] = 0
+            box = '[120,98,36,39]'
+            if bad in ('hole','island','center','hairline') and i:
+                if bad == 'island':
+                    pixels[:,56:60] = 0
+                    box = '[140,98,36,39]'
+                elif bad == 'center':
+                    pixels[36:40,58:61] = 0
+                elif bad == 'hairline':
+                    pixels[39,:] = 0
+                else:
+                    pixels[47:56,45:56] = 0
                 g = json.loads(b['geometry'])
                 g['pose_refinement']['mask_pixels'] = int(pixels.sum())
                 b['geometry'] = json.dumps(g)
@@ -123,7 +132,7 @@ def test_profile_uses_only_visible_mask_pixels_and_a_size_rejection(bad):
             if bad=='score' and i:
                 reason=None
             db.execute('INSERT INTO observations VALUES (?,?,?,?,?)',
-                       ('scene', i, 'free' if i else 'tiny', '[120,98,36,39]', reason))
+                       ('scene', i, 'free' if i else 'tiny', box, reason))
         if bad=='two':
             db.execute("INSERT INTO observations VALUES ('scene',1,'x','[124,98,28,47]',NULL)")
         found = collect(db,rows,0 if bad=='no-room' else 200000)

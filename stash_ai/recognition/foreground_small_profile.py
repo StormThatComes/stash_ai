@@ -74,10 +74,20 @@ def _side(db, row, room):
     head, shoulder = pts[ear], pts[ear+2]
     if (math.dist((a,b),head) > scale or not .5*scale <= math.dist(head,shoulder) <= 2.5*scale):
         return
-    for i in range(25):
-        l,t = map(round, head + (shoulder-head)*(i/24))
-        if not (x <= l < u and y <= t < v and bits[t-y,l-x]):
+    # A large intersection can belong to a disjoint island. Check both
+    # segments at pixel resolution, including the face centre and shoulder.
+    left, top = map(round, head)
+    for endpoint in ((a,b), shoulder):
+        right, bottom = map(round, endpoint)
+        if not (x <= left < u and y <= top < v and x <= right < u and y <= bottom < v):
             return
+        dx, dy = right-left, bottom-top
+        steps = max(1, abs(dx), abs(dy))
+        for i in range(steps+1):
+            col = left + (dx*i + steps//2)//steps
+            line = top + (dy*i + steps//2)//steps
+            if not bits[line-y,col-x]:
+                return
     if not row.get('face') and db.execute(
             "SELECT 1 FROM body_observations WHERE scan=? AND cue=? AND face=? LIMIT 1",
             (row['scan'], row['cue'] - row.get('scene_offset', 0), oid)).fetchone():
