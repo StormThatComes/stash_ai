@@ -9,7 +9,7 @@ from .foreground_occupancy import _measured_crop, _read_mask
 from .foreground_scenes import writable
 
 
-def _pixels(db, row, room):
+def check_pixels(db, row, room, *, shoulder=False):
     pose = json.loads(row['geometry'])
     ref = pose['pose_refinement']
     if not _measured_crop(pose, ref):
@@ -23,7 +23,9 @@ def _pixels(db, row, room):
     bits = result[1]
     points = pose.get('keypoints') or []
     indices = set(ref['support_indices']) & {5,6,11,12}
-    if not {11,12} <= indices:
+    if shoulder:
+        indices.update({1,2})
+    elif not {11,12} <= indices:
         return
     for i in indices:
         if (len(points) <= i or not isinstance(points[i], list) or len(points[i]) < 2
@@ -50,7 +52,7 @@ def _pixels(db, row, room):
         area = bits[max(0,t-y):max(0,t+h-y), max(0,l-x):max(0,l+w-x)]
         overlap = float(area.sum()) / (w*h)
         if linked and oid == linked:
-            if overlap < .5:
+            if overlap < (.8 if shoulder else .5):
                 return
             found = True
         else:
@@ -100,7 +102,7 @@ def match(db, scene, start, end, room):
                  for t in group if t is not a and t is not b), default=-1.)
     if score-rival < max(.15, 2*scene.margin):
         return
-    peaks = [_pixels(db,r,room) for r in pair]
+    peaks = [check_pixels(db,r,room) for r in pair]
     if None not in peaks:
         return 'mask_pixel_return', [(owner,pair)], dict(
             score=score, margin=score-rival, other_face_peak=max(peaks), separated_torso=True,

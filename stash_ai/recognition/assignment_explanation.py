@@ -72,7 +72,7 @@ BODY_REASONS = {
     'mask_companion_endpoints': 'Repeated head views and a separate torso track rule out a swapped pairing.',
     'mask_companion_torso': 'Three mutually consistent torso masks separate this participant from the other person.',
     'mask_stationary_return': 'Repeated silhouettes match in position, measured foreground pixels and appearance, ahead of all visible rivals.',
-    'mask_pair_evidence': 'Two independent foreground masks agree above all visible rivals. This evidence stays within the scene.',
+    'mask_pair_evidence': 'Independent foreground masks agree above all visible rivals. This evidence stays within the scene.',
     'mask_pixel_pair': 'Two matching silhouettes each contain one supported head. Only the valid face link corroborates the local body pair.',
     'mask_torso_pixels': 'Two consecutive torso masks agree in position and appearance with no competing head or body assignment.',
     'mask_torso_support': 'A separated torso in an adjacent cue matches this mask well above all nearby alternatives.',

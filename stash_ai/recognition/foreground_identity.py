@@ -190,6 +190,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     contest(scene)
     from .foreground_torso_pixels import confirm_partial
     confirm_partial(scene, record)
+    from .foreground_shoulder import confirm as shoulder
+    shoulder(scene, record.get("shoulder_pixels"))
 
 
 def bridge(scene):
