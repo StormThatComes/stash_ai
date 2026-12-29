@@ -1,17 +1,32 @@
 """Batch network work while retaining one durable journal per relationship."""
-from .identity_merges import canonical
+from .database import encoded
 from .publication import (ensure_person, publish_person, PendingRecognition,
                           prepare_link, record_operation, confirm_add, before_dispatch)
-from .stash import checked_id,checked_token,owns
+from .stash import checked_id, check_installation_token, owns
 
 
-def _rows(database,scope,people):
-    rows={}
-    for person in people:
-        row=database.connection.execute('SELECT * FROM people WHERE id=? AND scope=?',(person,scope)).fetchone()
-        if row is None or canonical(database.connection,person)!=person:
-            raise PendingRecognition('Missing or merged identity cannot be published.')
-        checked_token(database,person,row['token']);rows[person]=row
+def _rows(database, scope, people):
+    """Fetch in request order and check every binding before any remote write."""
+    ids = list(dict.fromkeys(people))
+    if not ids:
+        return {}
+    installation = database.installation
+    rows = {}
+    for start in range(0, len(ids), 256):
+        batch = ids[start:start+256]
+        # An outgoing alias is sufficient to disqualify a source, regardless
+        # of its final target. Avoid walking each alias chain independently.
+        found = {row['id']: row for row in database.connection.execute(
+            'SELECT p.* FROM json_each(?) j CROSS JOIN people p '
+            'WHERE p.id=j.value AND p.scope=? '
+            'AND NOT EXISTS (SELECT 1 FROM identity_merges m WHERE m.source=p.id)',
+            (encoded(batch), scope))}
+        for person in batch:
+            if person not in found:
+                raise PendingRecognition('Missing or merged identity cannot be published.')
+            row = found[person]
+            check_installation_token(installation, person, row['token'])
+            rows[person] = row
     return rows
 
 

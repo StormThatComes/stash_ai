@@ -408,6 +408,8 @@ class FaceDatabase(AbstractContextManager):
             from .rear_gallery import index_proofs
             index_proofs(db)
             db.execute('CREATE INDEX IF NOT EXISTS people_scope_performer ON people(scope,performer)')
+            db.execute('CREATE INDEX IF NOT EXISTS people_published_namespace ON people(scope,namespace) '
+                       'WHERE performer IS NOT NULL')
             db.execute("CREATE INDEX IF NOT EXISTS portraits_observation ON portraits(scope,person,"
                        "json_extract(metadata,'$.observation')) WHERE json_valid(metadata)")
 

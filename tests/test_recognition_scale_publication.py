@@ -68,3 +68,55 @@ def test_scene_ranking_composes_unchanged_scene_after_another_changes(tmp_path,m
         state.connection.execute("UPDATE observations SET quality=json_set(quality,'$.sharpness',0) WHERE scan=?",(dirty,))
         available=ranking.load_scenes()
         assert set(available)=={i['scan'] for i in target['scans'] if i['scene']=='1'}
+
+
+def test_publication_reads_bounded_batches_and_refuses_ineligible_rows(tmp_path):
+    from stash_ai.recognition.publication import PendingRecognition
+    from stash_ai.recognition.publication_batch import _rows
+
+    with FaceDatabase(tmp_path / 'people.db') as state:
+        db = state.connection
+        people = list(map(str, range(550, 0, -1)))
+        install = state.installation
+        db.executemany("INSERT INTO people VALUES (?,'scope','ns',0,?,?)",
+                       ((p, p, f'stash-ai-recognition:{install}:{p}') for p in people))
+        db.commit()
+        statements = []
+        db.set_trace_callback(statements.append)
+        rows = _rows(state, 'scope', iter(people + people[:2]))
+        db.set_trace_callback(None)
+        assert list(rows) == people
+        assert [r['performer'] for r in rows.values()] == people
+        assert len(statements) <= 6
+
+        for scope, ids in [('other', people), ('scope', [people[0], 'missing'])]:
+            with pytest.raises(PendingRecognition):
+                _rows(state, scope, ids)
+        db.execute("INSERT INTO identity_merges VALUES ('1','2',1,'{}','local')")
+        with pytest.raises(PendingRecognition):
+            _rows(state, 'scope', people)
+        db.rollback()
+        db.execute("UPDATE people SET token='invalid' WHERE id='1'")
+        with pytest.raises(ValueError, match='ownership token'):
+            _rows(state, 'scope', people)
+
+
+@pytest.mark.parametrize('other', ['earlier', 'z'])
+def test_model_isolation_avoids_visiting_the_current_gallery_for_each_scene(tmp_path, other):
+    from stash_ai.recognition.scene_sync import remove_other_model_links
+    with FaceDatabase(tmp_path / 'models.db') as state:
+        db = state.connection
+        db.executemany("INSERT INTO people VALUES (?,'scope','model',0,?,?)",
+                       ((str(i), str(i), str(i)) for i in range(1, 2001)))
+        db.execute("INSERT INTO people VALUES ('x','scope',?,0,NULL,'x')", (other,))
+        db.execute("INSERT INTO people VALUES ('y','outside',?,0,'1','y')", (other,))
+        db.commit()
+        client = Batched()
+        steps = []
+        db.set_progress_handler(lambda: steps.append(1), 100)
+        assert remove_other_model_links(state, client, None, 'scope', '1', set(), 'model') == 0
+        db.set_progress_handler(None, 0)
+        assert not client.reads and len(steps) < 10
+        db.execute("UPDATE people SET performer='99' WHERE id='x'")
+        assert remove_other_model_links(state, client, None, 'scope', '1', set(), 'model') == 0
+        assert client.reads == [('scene', '1')]
