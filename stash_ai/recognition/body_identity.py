@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v103-torso-competition'
+LOCAL_POLICY_VERSION = 'body-local-v104-torso-at-cut'
 
 
 def defaults():

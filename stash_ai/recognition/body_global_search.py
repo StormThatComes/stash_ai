@@ -636,6 +636,12 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked,evidence=N
         # match the one new crop. Metadata-only planning has no scores yet.
         if mean is not None and face_min is None and min(first['support'], second['support']) == 1:
             floor = max(local['cohesion_threshold'], local['match_threshold'])
+            from .body_seed_competition import permissive
+            if permissive(local):
+                # An anonymous singleton has no confirming face. Its weakest
+                # direct edge must at least meet the configured body floor
+                # used when an independent face would also be available.
+                floor = max(floor, config.data['sapiensid']['matching']['person_threshold'])
             if (minimum < local['match_threshold'] + .15 and first['support'] == second['support']
                     and _crowd_check(first, second)):
                 margin = max(.15, 2 * local['ambiguity_margin'])
