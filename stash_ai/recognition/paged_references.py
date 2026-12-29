@@ -93,15 +93,17 @@ class Rows(Sequence):
         query = """
             WITH crops AS (
                 SELECT ordinal, json_extract(payload, '$.id') AS observation,
+                       json_extract(payload, '$._source_tile') AS tile,
                        nullif(coalesce(json_extract(payload, '$.pixel_digest'),
                            json_extract(json_extract(payload, '$.quality'), '$.quality.pixel_digest')), '') AS pixel
                   FROM records WHERE group_id=?
             ), ranked AS (
-                SELECT ordinal, row_number() OVER
-                    (PARTITION BY pixel IS NULL, coalesce(pixel, observation) ORDER BY ordinal) AS occurrence
+                SELECT ordinal, tile, row_number() OVER
+                    (PARTITION BY pixel IS NULL, coalesce(pixel, observation) ORDER BY ordinal) AS occurrence,
+                    row_number() OVER (PARTITION BY tile ORDER BY ordinal) AS tile_occurrence
                   FROM crops
             )
-            SELECT ordinal FROM ranked WHERE occurrence>1
+            SELECT ordinal FROM ranked WHERE occurrence>1 OR (tile IS NOT NULL AND tile_occurrence>1)
         """
         from stash_ai.runtime.cancellation import current
         token = current()

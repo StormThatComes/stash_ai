@@ -30,8 +30,12 @@ def frame(scan, row):
 
 def source_frames(db, scan, *, content_only=False):
     """One bounded manifest read per scan. Never export sheet URLs or rectangles."""
-    row = db.execute('SELECT manifest FROM scans WHERE id=?',(scan['id'],)).fetchone()
-    manifest = json.loads(row[0]) if row and row[0] else {}
+    if 'manifest' in scan.keys():
+        raw = scan['manifest']
+    else:
+        row = db.execute('SELECT manifest FROM scans WHERE id=?',(scan['id'],)).fetchone()
+        raw = row[0] if row else None
+    manifest = json.loads(raw) if raw else {}
     if not isinstance(manifest,dict):
         return {}
     sheets, by_cue, cues = (manifest.get(k) or [] for k in ('sheets','cue_sheets','cues'))
@@ -63,3 +67,27 @@ def source_frames(db, scan, *, content_only=False):
             else:
                 result[i] = key('v',(scan['scene'],start,end,digest,tuple(rect)))
     return result
+
+
+class BodyTiles:
+    """Bind body votes to the source before workers or disk pages drop the manifest.
+
+    The same image may yield different crops, masks and pixel digests on a
+    repeat import. One scan is retained at a time, independent of gallery size.
+    """
+    def __init__(self, db):
+        self.db = db
+        self.scan = None
+        self.frames = {}
+
+    def mark(self, row, scan=None):
+        if self.scan != row['scan']:
+            self.scan = row['scan']
+            self.frames = source_frames(self.db, scan if scan is not None else {'id': self.scan},
+                                        content_only=True)
+        tile = self.frames.get(row['cue'])
+        if tile is not None:
+            # A string round-trips through JSON pages and process hand-offs.
+            digest, rect = tile
+            row['_source_tile'] = digest + ':' + ','.join(map(str, rect))
+        return row

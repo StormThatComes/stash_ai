@@ -20,6 +20,8 @@ def recover(database,selected,config):
     ambiguous={'body_group_competing_identity','ambiguous_or_insufficient_face_body_bank'}
     from .body_reads import metrics, stream, recoverable
     columns = ','.join('b.'+r[1] for r in db.execute('PRAGMA table_info(body_observations)') if r[1] not in ('embedding','crop'))
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     for item in recoverable(db,selected,reasons|ambiguous|retry_reasons):
         rows=[];decisions={};cost=0
         stats = metrics(item['scan'],'recovery_inputs')
@@ -28,7 +30,7 @@ def recover(database,selected,config):
                 'JOIN body_members m ON m.observation=b.id LEFT JOIN observations o ON o.id=b.face '
                 'WHERE b.scan=? AND b.contract=? AND b.rejected IS NULL AND b.embedding IS NOT NULL AND m.policy=?',
                 (item['scan'],contract(config),policy(config))):
-            row=dict(raw);cost+=len(row['quality'])+len(row['proof'])+len(row['anchor_face'] or '')+4096
+            row=tiles.mark(dict(raw));cost+=len(row['quality'])+len(row['proof'])+len(row['anchor_face'] or '')+4096
             if cost>config.data['sapiensid']['execution']['reference_bytes']:
                 raise ResourceLimit('Person recovery references exceed sapiensid.execution.reference_bytes.')
             row['_face_vector']=(face_vector(dict(dimensions=row['face_dimensions'],embedding=row['face_embedding']))

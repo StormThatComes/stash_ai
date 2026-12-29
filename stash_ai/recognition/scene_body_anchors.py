@@ -13,7 +13,8 @@ def distinct_references(row, bank, settings):
     appearance = quality(row).get('appearance_hash')
     distance = settings['min_appearance_distance']
     for ref in bank:
-        if ref['cue'] == row['cue'] or unit(body_vote(ref)) == pixels:
+        if (ref['cue'] == row['cue'] or unit(body_vote(ref)) == pixels
+                or row.get('_source_tile') and row['_source_tile'] == ref.get('_source_tile')):
             continue
         if distance and appearance:
             other = quality(ref).get('appearance_hash')

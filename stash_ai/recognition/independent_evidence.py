@@ -9,6 +9,8 @@ from .run_cache import metadata
 
 def stamp(row):
     if 'evidence_kind' in row.keys() and row['evidence_kind']=='person' and 'cue' in row.keys():
+        if '_source_tile' in row.keys():
+            return 'tile', row['_source_tile']
         return row['scan'],('cue',row['cue'])
     return row['scan'],row['seconds']
 
@@ -48,7 +50,7 @@ def unit(row):
 
 def body_vote(row):
     """Project a body observation or a face-associated body onto physical votes."""
-    result={k:row[k] for k in ('id','scan','cue','seconds','quality','person_metadata') if k in row.keys()}
+    result={k:row[k] for k in ('id','scan','cue','seconds','quality','person_metadata','_source_tile') if k in row.keys()}
     result['evidence_kind']='person'
     return result
 

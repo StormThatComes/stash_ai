@@ -56,6 +56,7 @@ class Claims(AbstractContextManager):
     def resolve(self, counts, minimum):
         from itertools import groupby
         from .independent_evidence import Votes
+        from .face_tiles import first_in_family
         complete=self.complete_births(counts)
         self.db.execute('UPDATE claims SET active=0 WHERE prior IN (SELECT value FROM json_each(?)) '
             'AND prior NOT IN (SELECT value FROM json_each(?))',(encoded(list(counts)),encoded(sorted(complete))))
@@ -64,6 +65,7 @@ class Claims(AbstractContextManager):
             rows=self.db.execute('SELECT family,payload FROM claims WHERE active=1 ORDER BY family,ordinal')
             for family, records in groupby(rows,lambda r:r['family']):
                 votes=Votes();charge=1024**2;first=None
+                face_tiles = {}
                 for row in records:
                     claim=pickle.loads(row['payload']);first=claim if first is None else first
                     # Includes graph edges, keys, matching maps and decode scratch.
@@ -71,7 +73,8 @@ class Claims(AbstractContextManager):
                     if self.disk and charge-1024**2 > self.limit:
                         raise ResourceLimit("Hybrid query family exceeds the live plan_bytes budget.")
                     self.reservation.set(charge)
-                    votes.add(claim[5])
+                    if claim[3]['signal'] != 'face' or first_in_family(claim[5], face_tiles):
+                        votes.add(claim[5])
                 total=len(votes)
                 self.db.execute('INSERT INTO support VALUES (?,?,?)',(family,total,minimum(first)))
                 self.reservation.set(1024**2)

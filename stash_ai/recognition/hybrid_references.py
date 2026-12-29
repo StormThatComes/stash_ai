@@ -40,7 +40,9 @@ def _query(db, config, scope, namespace, owners,ids=None):
 
 def _rows(db,config,scope,namespace,owners,ids=None):
     sql,args=_query(db,config,scope,namespace,owners,ids)
-    return (row for row in db.execute(sql,args) if _eligible(row, config))
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
+    return (tiles.mark(dict(row)) for row in db.execute(sql,args) if _eligible(row, config))
 
 
 def _eligible(row, config):
@@ -93,7 +95,7 @@ def catalogue_rows(db,config,scope,namespace,owners):
             # the feature contract, scope and collection gates as well.
             statement, arguments = _query(db, config, scope, namespace, [None])
             expected, _, *context = arguments
-            policy = digest(['body-source-v5', body['matching'], body['collection'], identity,
+            policy = digest(['body-source-v6-tiles', body['matching'], body['collection'], identity,
                              config.data['clustering'], statement, arguments, version(db, 'heads')])
             empty = digest(['no-eligible-body', policy])
             local = local_clocks(db)
@@ -105,18 +107,26 @@ def catalogue_rows(db,config,scope,namespace,owners):
                 # Fingerprint the complete SQL result, including rows that
                 # fail admission, but spool only eligible rows in that order.
                 scanned = False
+                from .frame_controls import BodyTiles
+                import hashlib
+                tiles = BodyTiles(db)
+                addresses = hashlib.sha256()
                 def collect(row):
                     nonlocal spool
                     if _eligible(row, config):
                         if spool is None:
                             spool = Records()
-                        spool.add(row)
+                        record = tiles.mark(dict(row))
+                        # Sign the actual source assigned to each retained row.
+                        # Joining the entire manifest into every row is quadratic.
+                        addresses.update(encoded(record.get('_source_tile')).encode() + b'\0')
+                        spool.add(record)
                 def scan():
                     nonlocal scanned
                     query = statement, (expected, owner, *context)
                     value = fingerprint(db, [query], policy, observe=collect)
                     scanned = True
-                    return value if spool is not None else empty
+                    return digest([value, addresses.hexdigest()]) if spool is not None else empty
                 signed = None
                 if store:
                     signed = cached(db, 'body-source', owner, policy, scan,

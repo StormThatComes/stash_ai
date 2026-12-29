@@ -108,7 +108,7 @@ def body_key(db, scan, config):
     from .reference_roles import same_scene_face_sql, strict_sql
     expected=contract(config)
     queries=[
-        ('SELECT scope,namespace,scene,input_sha,status,total FROM scans WHERE id=?',(scan,)),
+        ('SELECT scope,namespace,scene,input_sha,status,total,manifest FROM scans WHERE id=?',(scan,)),
         ('SELECT COUNT(*) FROM body_cues WHERE scan=? AND contract=?',(scan,expected)),
         ('SELECT o.id,o.cue,o.geometry,m.person FROM observations o JOIN members m ON m.observation=o.id '
          'WHERE o.scan=? AND o.rejected IS NULL ORDER BY o.id', (scan,)),
@@ -148,7 +148,7 @@ def body_key(db, scan, config):
     face_roots = [(p, canonical(db, p)) for p, in db.execute(
         'SELECT DISTINCT m.person FROM observations o JOIN members m ON m.observation=o.id '
         'WHERE o.scan=? AND o.rejected IS NULL ORDER BY m.person', (scan,))]
-    local=signed('body-scene-input-v4-unlinked-faces',digest([scan,expected]),queries,'scene',scene_key(db,scan))
+    local=signed('body-scene-input-v5-source-tiles',digest([scan,expected]),queries,'scene',scene_key(db,scan))
     shot_map = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-view-shots:'+scan,)).fetchone()
     motion = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-continuity:'+scan,)).fetchone()
     return digest(['contact-proof-graph-v2',motion[0] if motion else None,scan,local_policy(config),plain(config.data['sapiensid']['execution']),sorted(roots),face_roots,local,banks,

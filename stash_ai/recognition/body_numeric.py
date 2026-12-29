@@ -64,6 +64,22 @@ def pixel(row, quality=None):
     return quality.get('pixel_digest')
 
 
+def first_vote(seen, row, fields=None):
+    """Only the first occurrence of both a crop and a source tile votes in the mean.
+
+    A duplicate can still veto by lowering the minimum. Keep the two
+    constraints separate, as the same crop can occur on different tiles.
+    """
+    crop = pixel(row, fields) or ('observation', row['id'])
+    fresh = crop not in seen
+    seen.add(crop)
+    if '_source_tile' in row.keys():
+        source = ('tile', row['_source_tile'])
+        fresh = fresh and source not in seen
+        seen.add(source)
+    return fresh
+
+
 def _duplicate_body_pixels(rows):
     from .paged_references import Rows
     if isinstance(rows, Rows):
@@ -75,15 +91,12 @@ def _duplicate_body_pixels(rows):
     for index, row in enumerate(rows):
         if token is not None and index % 256 == 0:
             token.check()
-        crop = pixel(row) or ('observation', row['id'])
-        if crop in seen:
+        if not first_vote(seen, row):
             yield index
-        else:
-            seen.add(crop)
 
 
 def mean_votes(rows, reserve):
-    """First occurrence per physical crop in this ordered bank; None means all vote."""
+    """One mean vote per crop and source tile. None means all vote."""
     if len(rows) < 2:
         return None
     from .paged_references import Rows

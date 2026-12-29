@@ -32,6 +32,8 @@ def _links(replay, mapping):
 
 
 def _rows(db, scans, expected, budget):
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     rows = []
     for scan in scans:
         args = scan['id'], expected
@@ -48,7 +50,7 @@ def _rows(db, scans, expected, budget):
             budget -= 3 * len(row['embedding']) + 8192 + sum(len(row[k] or '') for k in ('geometry','quality','proof'))
             if budget < 0:
                 return []
-            rows.append(dict(row, selected=scan['selected']))
+            rows.append(tiles.mark(dict(row, selected=scan['selected'])))
     return rows
 
 

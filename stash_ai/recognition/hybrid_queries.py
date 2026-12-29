@@ -43,11 +43,15 @@ def _recover(database, selected, config, claims, *, births=()):
         ' ORDER BY o.scan,o.cue,o.id',(contract(config),policy,encoded(list(births)),encoded([s['scan'] for s in selected])))
     source_counts=dict(db.execute('SELECT person,COUNT(*) FROM members WHERE person IN '
         '(SELECT value FROM json_each(?)) GROUP BY person',(encoded(list(births)),)))
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     def queries():
         from .pose_policy import is_anchor
         for row in rows:
             if config.data['clustering']['auxiliary_matching'] or is_anchor(row['quality'],config.data['clustering']):
-                yield row,vector(row)
+                # Strict face recovery may still need multiple independent
+                # query votes when no person embedding is available.
+                yield tiles.mark(dict(row)), vector(row)
     from contextlib import closing
     with closing(QueryIndex(banks,config.data['sapiensid']['execution']['reference_bytes'])) as index:
         for row,face,candidates in index.scored(queries(), settings['face_floor'], births):
@@ -109,7 +113,7 @@ def _recover(database, selected, config, claims, *, births=()):
                        rival=min(peer for _,peer in competing) if competing else None, independent_query_support=None)
             from .independent_evidence import body_vote
             vote=(body_vote(row) if signal=='face_and_body' else
-                  {k:row[k] for k in ('scan','seconds','quality')})
+                  {k:row[k] for k in ('scan','seconds','quality','_source_tile') if k in row})
             claim=(row['candidate'],row['id'],owner,proof,row['prior_owner'],vote)
             family=((owner,'face') if signal=='face' else
                     (owner,'face_and_body',tuple(proof['core_observations']),proof['body_mode']))

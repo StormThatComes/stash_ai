@@ -83,7 +83,10 @@ def snapshot(db, scan, stamp, expected, *, subjects=False, grouping=None):
         strict = """SELECT 1 FROM observations f JOIN members fm ON fm.observation=f.id
             WHERE f.id=? AND f.scan=? AND f.cue=? AND f.rejected IS NULL AND f.embedding IS NOT NULL AND """
         strict += strict_sql('f', 'fm') + ' AND ' + anchor_sql('f', grouping)
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     for row in rows:
+        tiles.mark(row)
         row['proof'] = json.loads(row['proof'])
         if (grouping is not None and row['face_person'] and row['status'] == 'withheld'
                 and row['proof'].get('reason') == 'unconfirmed_contact_face'):
