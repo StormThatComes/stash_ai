@@ -259,7 +259,8 @@ A provisional body core can retain a second view that failed its keypoint
 rule. Each foreground must contain at least 80% of one face box rejected
 for size alone. In each saved mask, a visible ear must connect to both the
 centre of that box and the shoulder on the same side. Check every pixel
-along each segment, including the endpoints. The core also needs both
+along each segment, including the endpoints. A competing face centre
+inside either foreground disqualifies the pair even with low box overlap. The core also needs both
 shoulders. The other crop must be separated from neighbouring masks. The
 face remains rejected and contributes no identity vector.
 
@@ -277,3 +278,31 @@ Inspect and reports retain the preceding decisions. The new proof uses
 `profile_pixels` inside `mask_pair_evidence` or `mask_pixel_return`. Both
 sightings remain scene-scoped auxiliary evidence. A missing bitmap or
 insufficient decoding budget leaves the original decisions unchanged.
+
+## Two independently cropped views with one visible shoulder
+
+Two unassigned bodies that lack an eligible core can support a local
+identity when each crop shows just one visible ear and shoulder on the
+same side. One crop has no supported nose or eye and no face centre in
+its foreground. The other requires a single unclaimed face box rejected
+for visibility, with at least 80% of its area and all three original
+nose and eye points inside the foreground. Verify every pixel along the
+segments to the ear. Veto a second visible ear or a competing face centre
+inside either mask. Keep the face rejected.
+
+The two measurements must come from distinct shots and independent
+pixels in one scan. Do not extrapolate motion. Require validated masks
+covering at least 5% of the frame with a score of at least 0.8, no
+overlapping masks and at most 10% unverified box overlap. Disallow
+a rear crop covering a quarter of any face box. With sparse torso
+evidence, require body similarity of at least 0.60 and the configured
+floor plus the larger of 0.10 and twice the ambiguity margin (minimum
+margin 0.03). Use this larger gap for every simultaneous alternative and
+every competitor matching both views. A closer individual match within
+the ambiguity margin also disqualifies the pair. Any competing plan
+leaves the previous decisions unchanged.
+
+Inspect and reports retain both original decisions. The new
+`mask_pair_evidence` proof records `side_pixels`, the two witness IDs,
+the direct score and both margins. Only these two views receive a local
+auxiliary assignment. No gallery reference or face vote is added.

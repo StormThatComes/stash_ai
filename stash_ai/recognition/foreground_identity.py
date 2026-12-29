@@ -194,6 +194,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     shoulder(scene, record.get("shoulder_pixels"))
     from .foreground_small_profile import confirm as profile
     profile(scene, record.get('profile_pixels'))
+    from .foreground_contact_profile import confirm as side_views
+    side_views(scene, record)
 
 
 def bridge(scene):

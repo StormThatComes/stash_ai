@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v110-connected-profile'
+LOCAL_POLICY_VERSION = 'body-local-v112-uncontested-profiles'
 
 
 def defaults():
@@ -481,6 +481,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
             record['shoulder_pixels'] = shoulder_views(db, rows, room)
             from .foreground_small_profile import collect as profiles
             record['profile_pixels'] = profiles(db, rows, room)
+            from .foreground_contact_profile import collect as side_views
+            record['side_pixels'] = side_views(db, rows, room)
         from .foreground_positions import collect as occupants
         record['occupant_pairs'] = occupants(db, rows, room)
         from .foreground_cut_contact import collect_separated
