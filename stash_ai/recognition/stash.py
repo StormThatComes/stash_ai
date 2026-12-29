@@ -15,7 +15,11 @@ def checked_id(value, expected=None):
 
 
 def checked_token(database, person, token):
-    expected = f'stash-ai-recognition:{database.installation}:{person}'
+    return check_installation_token(database.installation, person, token)
+
+
+def check_installation_token(installation, person, token):
+    expected = f'stash-ai-recognition:{installation}:{person}'
     if token != expected:
         raise ValueError('Recognition ownership token does not match installation and person identity.')
     return token
