@@ -118,7 +118,18 @@ ownership, reference role or publication permission by itself.
 For independent confirmation of ordinary pending VTT body groups, set
 `body.collection.foreground_probe` to `paired_contact` before recollecting.
 This mode compares two SapiensID inputs and measured rivals under the usual
-anchor gates. The clip command works independently of this setting.
+anchor gates. To confirm a pending group early, the voters must occupy
+consecutive original VTT cues within a single verified shot. A recorded
+gap at the first voter, an unverified transition, a missing origin or
+conflicting evidence about mask ownership leaves the group for ordinary
+scene analysis. This also protects the edges of anonymous fragments.
+The check uses source indices and the scan's gap flags, without a fixed
+maximum in seconds. The clip command works independently of this setting.
+
+The paired proof reports `contact_continuity` for a broken or unknown
+sequence and `contact_occupancy` for a disputed silhouette. These are vetoes
+of early confirmation only. Existing paired observations can be rebuilt
+without a model pass. Changing the collection mode still requires recollection.
 
 ## Run recognition
 

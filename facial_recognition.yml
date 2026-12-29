@@ -631,7 +631,8 @@ body:
     foreground_probe: 'off'
     # audit measures a second input. enforce restricts inconsistent bodies to queries.
     # paired_contact compares RGB and validated masks to confirm deferred groups with
-    # reciprocal rivals. Requires recollection. Keep off for the ordinary single input.
+    # reciprocal rivals on consecutive, verified VTT cues in one shot. Changing the
+    # mode requires recollection. Keep off for the ordinary single input.
     max_head_landmark_error: 0.2
     # Inclusive nose/eye distance limit relative to the shorter face side for ordinary association and
     # contact confirmation. Range 0..1. Values below 0.20 disable the isolated masked profile fallback.

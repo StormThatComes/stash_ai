@@ -3,7 +3,7 @@
 from collections import defaultdict
 import json
 
-from .contact_corroboration import Audit, Views, frame
+from .contact_corroboration import Audit, Views, frame, quality
 from .paired_body_banks import _pair
 
 
@@ -56,8 +56,38 @@ def retained_views(row):
     )
 
 
+def blocker(ordered, cuts=(), occupied=(), split=()):
+    """Two encodings of the same pixels cannot fill an unchecked transition."""
+    from .cue_origin import consecutive
+
+    previous = None
+    for row in ordered:
+        q = quality(row)
+        review = q.get("contact_review") or {}
+        signals = review.get("signals") or ()
+        if (row["id"] in occupied or row["id"] in split or review.get("risk") == "corroborated"
+                or set(signals).intersection({"extra_head", "foreign_torso", "multiple_face_regions"})):
+            return "contact_occupancy"
+        # A leading source gap can hide the other end of a turn. Keep the
+        # deferred group available to the ordinary mask/occlusion pass.
+        if (q.get("source_gap") is not False or type(q.get("source_cue")) is not int
+                or type(q.get("view_shot")) is not int):
+            return "contact_continuity"
+        if previous is not None:
+            before, prev = previous
+            if (row["scan"] != before["scan"] or row["cue"] != before["cue"] + 1
+                    or row["cue"] in cuts or q["view_shot"] != prev["view_shot"]
+                    or q.get("transition_verified") is not True or not consecutive(prev, q)):
+                return "contact_continuity"
+        previous = row, q
+
+
 class Confirmation:
-    def __init__(self, rows, settings):
+    def __init__(self, rows, settings, *, record=None):
+        info = record or {}
+        self.cuts = frozenset(info.get("cut_starts", ()))
+        self.occupied = info.get("unsupported_heads", {})
+        self.split = info.get("split_masks", {})
         self.by_frame = defaultdict(list)
         for row in rows:
             self.by_frame[frame(row)].append(row)
@@ -78,6 +108,9 @@ class Confirmation:
         voters = list(independent(group, self.settings))
         if len(voters) != len(group):
             return dict(confirmed=False, reason="dependent_samples")
+        blocked = blocker(sorted(group, key=frame), self.cuts, self.occupied, self.split)
+        if blocked:
+            return dict(confirmed=False, reason=blocked)
         competitors = [
             candidate
             for key in sorted({frame(r) for r in group})

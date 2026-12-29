@@ -14,7 +14,8 @@ def clip():
     for i, row in enumerate(rows):
         row.update(cue=i // 2, id=str(i))
         data = json.loads(row["quality"])
-        data["quality"].update(width=120, height=200, pixel_digest=str(i))
+        data["quality"].update(width=120, height=200, pixel_digest=str(i),
+                               source_cue=i // 2, transition_verified=i >= 2)
         row["quality"] = json.dumps(data)
     return rows
 
@@ -93,3 +94,16 @@ def test_anonymous_fragment_edges_share_the_scene_comparison_limit():
         with pytest.raises(ResourceLimit, match="max_witness_comparisons"):
             replay(clip())
         assert budget == {"audit": 0, "decision": 1}
+
+@pytest.mark.parametrize("change", [
+    {"source_gap": True}, {"source_cue": 4}, {"view_shot": 2},
+    {"transition_verified": False}, {"contact_review": {"signals": ["extra_head"]}},
+])
+def test_a_stored_contact_break_blocks_only_the_affected_fragment(change):
+    rows = clip()
+    data = json.loads(rows[2]["quality"])
+    data["quality"].update(change)
+    rows[2]["quality"] = json.dumps(data)
+    result = replay(rows)
+    assert all("anonymous_fragment" not in result[i] for i in ("0", "2", "4"))
+    assert all("anonymous_fragment" in result[i] for i in ("1", "3", "5"))

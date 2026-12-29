@@ -5,7 +5,7 @@ from itertools import combinations
 from uuid import NAMESPACE_URL, uuid5
 
 from .contact_corroboration import frame, quality
-from .contact_pair_confirmation import retained_views
+from .contact_pair_confirmation import blocker, retained_views
 
 
 def _candidate(row, proof):
@@ -77,6 +77,10 @@ def preserve(confirmation, decisions, independent, cuts):
             continue
         for a in left:
             for b in leaders.get((scan, cue + 1), ()):
+                # Check adjacency when constructing the chain, not while
+                # verifying its complete clique (which includes long edges).
+                if blocker((a, b), blocked, confirmation.occupied, confirmation.split):
+                    continue
                 if connected(a, b):
                     i, j = a["id"], b["id"]
                     rows[i], rows[j] = a, b

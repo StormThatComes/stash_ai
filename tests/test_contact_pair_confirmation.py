@@ -27,6 +27,8 @@ def scene():
                 _body={},
                 quality=dict(
                     pixel_digest=oid,
+                    source_cue=cue, source_gap=False, view_shot=0,
+                    transition_verified=cue > 0,
                     embedding_foreground=source,
                     foreground_probe=probe,
                 ),
@@ -171,3 +173,64 @@ def test_diagnostic_exhaustion_cannot_confirm_or_charge_decision_work(check):
             assert check(scene())["reason"] == "comparison_limit"
         assert check(scene())["confirmed"]
         assert budget == {"audit": 6, "decision": 6}
+
+
+def _update(row, **values):
+    data = json.loads(row["quality"])
+    data["quality"].update(values)
+    row["quality"] = json.dumps(data)
+
+
+@pytest.mark.parametrize("kind", [
+    "skipped_member", "source_skip", "gap", "leading_gap", "different_shot",
+    "unverified", "extra_head", "foreign_torso", "unknown", "different_scan",
+])
+def test_paired_contact_cannot_preempt_mask_recovery_across_discontinuity(check, kind):
+    from stash_ai.recognition.paired_consumers import comparisons
+
+    rows = scene()
+    if kind == "skipped_member":
+        # The stored transition is from the intervening cue, not the first voter.
+        for r in rows[2:]:
+            r["cue"] = 2
+            _update(r, source_cue=2)
+    if kind == "different_scan":
+        for r in rows[2:]:
+            r["scan"] = "other"
+    if kind == "leading_gap":
+        _update(rows[0], source_gap=True)
+    if kind == "gap":
+        _update(rows[2], source_gap=True)
+    if kind == "source_skip":
+        _update(rows[2], source_cue=3)
+    if kind == "different_shot":
+        _update(rows[2], view_shot=1)
+    if kind == "unverified":
+        _update(rows[2], transition_verified=False)
+    if kind == "unknown":
+        _update(rows[0], view_shot=None)
+    if kind in {"extra_head", "foreign_torso"}:
+        _update(rows[0], contact_review={"signals": [kind]})
+    with comparisons(6) as budget:
+        outcome = check(rows)
+        assert not outcome["confirmed"]
+        assert outcome["reason"] in {"contact_continuity", "contact_occupancy"}
+        assert budget["decision"] == 0
+
+
+def test_paired_contact_remains_order_independent_with_offset_source_cues(check):
+    rows = scene()
+    for r in rows:
+        _update(r, source_cue=10 + r["cue"])
+    assert check(rows[2:] + rows[:2])["confirmed"]
+
+@pytest.mark.parametrize("record,reason", [
+    ({"cut_starts": [1]}, "contact_continuity"),
+    ({"unsupported_heads": {"0": 0.9}}, "contact_occupancy"),
+    ({"split_masks": {"2": {"peer": "3"}}}, "contact_occupancy"),
+])
+def test_scene_level_vetoes_are_not_overruled_by_an_appearance_match(record, reason):
+    rows = scene()
+    check = Confirmation(rows, dict(min_support=2), record=record)
+    result = check.check(rows[::2], lambda group, _: group, lambda *args: False)
+    assert result == dict(confirmed=False, reason=reason)
