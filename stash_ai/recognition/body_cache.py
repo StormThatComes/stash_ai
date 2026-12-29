@@ -26,6 +26,7 @@ def matching_settings(config):
 
 def cached(db,selected,config):
     if not supported(db):return False
+    if db.execute('PRAGMA user_version').fetchone()[0] in (18, 19):return False
     if db.execute('PRAGMA user_version').fetchone()[0]>=17 and selected:
         scope,namespace = db.execute('SELECT scope,namespace FROM scans WHERE id=?',(selected[0]['scan'],)).fetchone()
         if db.execute('SELECT 1 FROM pending_body_merges WHERE scope=? AND namespace=? AND NOT EXISTS '

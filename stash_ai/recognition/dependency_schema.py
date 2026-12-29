@@ -199,7 +199,8 @@ def validate_triggers(db, *, required=False):
     from .scene_owner_index import TRIGGERS as owner_triggers
     from .rear_scene_changes import TRIGGERS as rear_triggers
     from .alias_scene_index import TRIGGERS as alias_triggers
-    accepted={**alias_triggers,**rear_triggers,**owner_triggers,**local_triggers,**PIXEL_TRIGGERS,**shared_triggers,**pruning_triggers,**TRIGGERS,**EXTRA_TRIGGERS,**RAW_TRIGGERS,**BODY_TRIGGERS,**BODY_MEMBER_TRIGGERS}
+    from .body_input_dependencies import TRIGGERS as input_triggers
+    accepted={**input_triggers,**alias_triggers,**rear_triggers,**owner_triggers,**local_triggers,**PIXEL_TRIGGERS,**shared_triggers,**pruning_triggers,**TRIGGERS,**EXTRA_TRIGGERS,**RAW_TRIGGERS,**BODY_TRIGGERS,**BODY_MEMBER_TRIGGERS}
     from .scene_owner_index import triggers as owner_definitions
     old_owners=owner_definitions(legacy=True)
     rows=list(db.execute("SELECT type,name,sql FROM sqlite_master WHERE type IN ('trigger','view')"))
@@ -220,6 +221,7 @@ def validate_triggers(db, *, required=False):
     if db.execute('PRAGMA user_version').fetchone()[0]>=15:expected.update(owner_triggers)
     if db.execute('PRAGMA user_version').fetchone()[0]>=16:expected.update(rear_triggers)
     if db.execute('PRAGMA user_version').fetchone()[0]>=17:expected.update(alias_triggers)
+    if db.execute('PRAGMA user_version').fetchone()[0]>=20:expected.update(input_triggers)
     if required and not expected<={row[1] for row in rows}:
         raise ValueError('Incomplete facial recognition dependency triggers; restore a consistent backup.')
 
