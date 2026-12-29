@@ -99,14 +99,16 @@ def report(db,selected,config,kind,build):
     from .derived_cache import fingerprint
     _,face=signature(db,selected,config)
     scans=[r[0] for r in db.execute('SELECT id FROM scans ORDER BY id')]
+    from .body_input_dependencies import digests
     def body(scan):
         return fingerprint(db,[('SELECT id,scan,cue,seconds,contract,face,geometry,quality,embedding,rejected '
             'FROM body_observations WHERE scan=? ORDER BY id',(scan,))],'stage-body-v1')
-    bodies=cached_many(db,'stage-body-input',scans,'v1',body,dependency='raw-body')
+    bodies = (cached_many(db, 'stage-body-input', scans, 'v1', body, dependency='raw-body')
+              if db.execute('PRAGMA user_version').fetchone()[0] >= 20 else {scan: body(scan) for scan in scans})
     derived=fingerprint(db,[(
         'SELECT observation,person,role,status,policy,proof FROM body_members ORDER BY observation',()),
         ('SELECT observation,person FROM body_origins ORDER BY observation',())],'stage-derived-v1')
-    key=digest(['stage-plan-v1',kind,face,bodies,derived])
+    key=digest(['stage-plan-v2',kind,face,bodies,digests(db, scans),derived])
     value=plans.get(kind,key)
     if value is None:
         value=build();plans.put(kind,key,value)

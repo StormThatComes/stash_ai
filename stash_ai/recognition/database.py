@@ -13,7 +13,7 @@ import time
 import uuid
 
 APPLICATION_ID = 0x46524347  # FRCG; never accept a tagger or arbitrary database.
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 SCHEMA = '''
 CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE runs (id TEXT PRIMARY KEY, scope TEXT NOT NULL, selection TEXT NOT NULL,
@@ -157,6 +157,11 @@ SCHEMA += PAIRED_INPUT_SCHEMA
 TABLES += ('body_input_pairs',)
 
 
+SCHEMA_V19, TABLES_V19 = SCHEMA, TABLES
+from .body_input_dependencies import TRIGGERS as INPUT_TRIGGERS
+SCHEMA += ';\n'.join(INPUT_TRIGGERS.values()) + ';\n'
+
+
 _HISTORICAL_SCHEMAS = {
     1: (SCHEMA_V1, TABLES_V1),
     2: (SCHEMA_V2, TABLES_V2),
@@ -176,6 +181,7 @@ _HISTORICAL_SCHEMAS = {
     16: (SCHEMA_V16, TABLES_V16),
     17: (SCHEMA_V17, TABLES_V17),
     18: (SCHEMA_V18, TABLES_V18),
+    19: (SCHEMA_V19, TABLES_V19),
 }
 
 
@@ -378,7 +384,17 @@ class FaceDatabase(AbstractContextManager):
                     alias_scene_index.populate(db)
                 if version <= 17:
                     db.execute(BODY_MASK_SCHEMA)
-                db.execute(PAIRED_INPUT_SCHEMA)
+                if version <= 18:
+                    db.execute(PAIRED_INPUT_SCHEMA)
+                for name, sql in INPUT_TRIGGERS.items():
+                    # Historical fixtures may already have the validated
+                    # address trigger after dropping the optional input tables.
+                    db.execute('DROP TRIGGER IF EXISTS ' + name)
+                    db.execute(sql)
+                # Old auxiliary writes and moves could leave stale digests.
+                # Expire the derived inputs once, preserving measured evidence.
+                db.execute("UPDATE evidence_versions SET version=version+1 "
+                           "WHERE kind IN ('global','raw-body','scan')")
                 db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
                 db.commit()
             except BaseException:

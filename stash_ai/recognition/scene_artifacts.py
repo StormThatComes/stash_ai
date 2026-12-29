@@ -151,5 +151,6 @@ def body_key(db, scan, config):
     local=signed('body-scene-input-v5-source-tiles',digest([scan,expected]),queries,'scene',scene_key(db,scan))
     shot_map = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-view-shots:'+scan,)).fetchone()
     motion = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-continuity:'+scan,)).fetchone()
-    return digest(['contact-proof-graph-v2',motion[0] if motion else None,scan,local_policy(config),plain(config.data['sapiensid']['execution']),sorted(roots),face_roots,local,banks,
+    from .body_input_dependencies import digests
+    return digest(['contact-proof-graph-v3',digests(db, [scan])[scan],motion[0] if motion else None,scan,local_policy(config),plain(config.data['sapiensid']['execution']),sorted(roots),face_roots,local,banks,
                    shot_map[0] if shot_map else None])

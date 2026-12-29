@@ -35,3 +35,16 @@ It separates unchanged owners, changes, unavailable comparisons and ambiguous
 links. The profile measures the whole run. The two timing scopes can overlap,
 so keep them separate. Older exports lack owner rankings and are reported as
 `not_compared`.
+
+### Retained inputs and upgrade to schema 20
+
+Opening the recognition database for a run upgrades older databases inside a
+transaction. Back up the database before upgrading if you need to open it again
+with an older installation. The first rebuild refreshes cached input signatures
+and body decisions. Existing masks, alternate vectors, assignments and installation
+IDs are preserved. The upgrade itself does not run an encoder.
+
+A change to stored masks or paired inputs invalidates affected plans even when
+the primary vector is unchanged. Checkpoints compare the retained bytes as well
+as the observation IDs. Moving a body record between scans via SQLite REPLACE
+invalidates both addresses. Extra variants never count as additional observations.
