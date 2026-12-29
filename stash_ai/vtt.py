@@ -33,25 +33,34 @@ def parse_vtt_cues(vtt_text: str) -> list[Cue]:
     seen: set[Cue] = set()
     for block in re.split(r"\n\s*\n", text.strip()):
         lines = [line.strip() for line in block.splitlines() if line.strip()]
-        if not lines or re.match(r"^(NOTE|STYLE|REGION)(?:\s|$)", lines[0]):
+        if not lines or re.match(r"^NOTE(?:\s|$)", lines[0]) or lines[0] in ('STYLE', 'REGION'):
             continue
         timing_lines = [i for i, line in enumerate(lines) if "-->" in line]
         if not timing_lines:
-            continue  # WEBVTT header or metadata.
+            # Headers, metadata and comments can appear among valid cues. A
+            # thumbnail or broken timing line is never safe to ignore as metadata.
+            start_line = 1 if re.match(r"^WEBVTT(?:\s|$)", lines[0]) else 0
+            if any('#xywh=' in line or TIMESTAMP_RE.match(line) for line in lines[start_line:]):
+                raise ValueError("Malformed VTT: sprite cue has no valid timing line.")
+            continue
         if len(timing_lines) != 1:
             raise ValueError("Malformed VTT: expected one timing line per cue.")
         i = timing_lines[0]
+        if i > 1 and any('#xywh=' in line or TIMESTAMP_RE.match(line) for line in lines[:i]):
+            raise ValueError("Malformed VTT: unexpected sprite data before cue timing.")
         timing = re.fullmatch(r"(\S+)\s+-->\s+(\S+)(?:\s+.*)?", lines[i])
         if not timing:
             raise ValueError("Malformed VTT cue timing.")
         start, end = map(timestamp_seconds, timing.groups())
         if end <= start:
             raise ValueError("VTT cue end must be after its start.")
-        payloads = [RECT_RE.fullmatch(line) for line in lines[i + 1:]]
-        payloads = [match for match in payloads if match is not None]
-        if len(payloads) != 1:
+        # Do not filter away malformed thumbnail lines next to a valid one.
+        # A partial parse would silently renumber every subsequent observation.
+        payload = lines[i + 1] if i + 2 == len(lines) else ''
+        match = RECT_RE.fullmatch(payload) if payload.count('#xywh=') == 1 else None
+        if not match:
             raise ValueError("VTT cue is missing a single valid sprite rectangle.")
-        image, *coordinates = payloads[0].groups()
+        image, *coordinates = match.groups()
         if not image.strip():
             raise ValueError('VTT thumbnail requires a nonempty sprite image reference; regenerate Stash sprites.')
         rect = tuple(map(int, coordinates))
