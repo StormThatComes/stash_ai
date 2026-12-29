@@ -13,3 +13,22 @@ For an encoder sensitivity check on a dedicated inference thread call `encoder.a
 When tracklet matching, body-first matching, deferred contact births and the evidence scene bonus are active, both local cosine thresholds below the weak evidence limit enable an additional gallery check. An anonymous pair with no face comparison must reach the larger of the global match threshold and `matching.hybrid.person_threshold` on its mean body score. A provisional singleton must also reach the person threshold against each original witness. Higher configured requirements still apply. The diagnostic pair reports the stronger mean as `required_body_mean` and uses the existing `body_similarity` and `weak_singleton_pair` blockers.
 
 These checks preserve local membership if a gallery proposal fails. Rebuild the same selection to reassess old memberships. Repeated crops from one cue cannot supply additional independent votes.
+
+## Global body matches involving contact
+
+The global matcher checks the independent sightings in each bank before
+sampling representatives. If a sighting needs corroboration and fewer than
+`sapiensid.global_matching.min_support` independent sightings explicitly
+clear that check, the bank depends on contact evidence. Missing review
+metadata neither creates a warning nor supplies clean support.
+
+Without a face comparison across the two banks, a contact-dependent match
+must meet the higher of `sapiensid.global_matching.match_threshold` and
+`sapiensid.matching.person_threshold`. This also applies when just one bank
+has faces. If a flagged bank
+has no independently cleared view, the weakest core comparison must
+also reach the person threshold. The report uses `body_similarity` and
+`body_cohesion` and records any increased `required_body_mean` and
+`required_body_minimum`. Existing face, cohesion and rival checks still apply.
+The guard leaves local IDs intact. Rebuild the gallery to apply it to stored
+measurements. The encoder and its input contract are unchanged.
