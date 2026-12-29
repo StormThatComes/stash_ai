@@ -5,7 +5,8 @@ import pytest
 from tests.test_foreground_identity import change, sample, trial
 
 
-@pytest.mark.parametrize('bad', [None, 'one', 'weak', 'camera', 'remote', 'face', 'role', 'overlap'])
+@pytest.mark.parametrize('bad', [None, 'one', 'weak', 'camera', 'remote', 'face', 'role', 'overlap',
+                                 'attached', 'attached_face', 'unrelated', 'attached_weak'])
 def test_twin_persistent_positions_disprove_anonymous_core_without_promoting_peers(bad):
     items = []
     for cue, name, left, owner in [(0, 'a', 10, 'p'), (0, 'x', 450, None),
@@ -16,7 +17,7 @@ def test_twin_persistent_positions_disprove_anonymous_core_without_promoting_pee
         pose = json.loads(row['geometry'])
         pose['bounds'] = pose['pose_refinement']['bounds'] = bounds
         row.update(geometry=json.dumps(pose), scores={'x': .89} if name == 'b' else
-                   {'y': .5 if bad == 'weak' else .84} if name == 'a' else {})
+                   {'y': .5 if bad in ('weak','attached_weak') else .84} if name == 'a' else {})
         if bad == 'face' and name == 'a':
             row['face_person'] = 'p'
         if cue and bad == 'remote':
@@ -28,7 +29,18 @@ def test_twin_persistent_positions_disprove_anonymous_core_without_promoting_pee
             d.update(reason='body_anchor_keypoint_rules', status='withheld')
         if name != 'x' or bad != 'one':
             items.append((row, d))
+    if bad in ('attached', 'attached_face', 'unrelated', 'attached_weak'):
+        r,d = sample(3, person='p', name='q')
+        d.update(status='accepted', reason='body_core_attachment', role='auxiliary',
+                 witness_ids=['a','b' if bad!='unrelated' else 'z'], reference_count=2)
+        if bad=='attached_face':
+            r['face_person']='confirmed'
+        items.append((r,d))
     result = trial(items)
+    if bad == 'attached':
+        assert result['q']['status']=='withheld' and not result['q']['person']
+        assert result['q']['previous_attempts'][-1]['reason']=='body_core_attachment'
+        bad = None
     for name in ('a', 'b'):
         assert result[name]['reason'] == ('body_scene_core' if bad else 'conflicting_body_positions')
         assert result[name]['person'] == ('p' if bad else None)
