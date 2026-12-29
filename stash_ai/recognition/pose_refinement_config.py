@@ -9,7 +9,7 @@ _rf_pipeline = ContextVar('rf_pipeline', default=4)
 _ownership = ContextVar('rf_negative_ownership', default='connected-limbs-v3')
 
 
-_frame_ownership = ContextVar('rf_frame_ownership', default=16)
+_frame_ownership = ContextVar('rf_frame_ownership', default=17)
 
 
 @contextmanager
@@ -214,7 +214,7 @@ def contract(settings, *, generic=False):
             if _frame_ownership.get() >= 4 and settings.get('rf_local_retry') and settings.get('mode') == 'all':
                 active['rf_overflow_pose'] = 2 if _frame_ownership.get() >= 6 else 1
                 if _frame_ownership.get() >= 16 and not generic and head_retry(settings):
-                    active['rf_head_retry'] = 1
+                    active['rf_head_retry'] = 2 if _frame_ownership.get() >= 17 else 1
                 if _frame_ownership.get() >= 15:
                     active['rf_pose_ownership'] = 1
                 if _frame_ownership.get() >= 5 and not (settings.get('rf_rerank_candidates')

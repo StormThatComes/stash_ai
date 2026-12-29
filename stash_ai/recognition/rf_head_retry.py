@@ -7,7 +7,8 @@ from PIL import Image
 
 from .contact_face_evidence import _face_landmarks
 from .contact_mask_path import ContactRegion, PAIRED_HEAD_ERROR, anatomical_paths
-from .contact_upper_body import _anatomy
+from .contact_upper_body import _anatomy, _single_shoulder
+from .rf_head_support import confirmed, owner, visible
 from .face_pose_points import head_match
 from .limb_selection import View
 from .mask_cleanup import inside
@@ -28,7 +29,7 @@ def _isolated(row, faces, floors):
         choice = _candidate(row, face, floors)
         if choice is None:
             continue
-        i, _, mask, _ = choice
+        i, _, mask, *_ = choice
         left, top = row[3][i]['bounds'][:2]
         for peer in faces:
             if peer is face:
@@ -52,11 +53,9 @@ def _candidate(row, face, floors):
     center = (x+w/2, y+h/2)
     if np.linalg.norm(marks[1]-marks[0]) < max(2., .15*min(w, h)):
         return
-    owners = [i for i, record in enumerate(row[3])
-              for l,t,r,b in (record['bounds'],) if l <= center[0] < r and t <= center[1] < b]
-    if len(owners) != 1:
+    i, rivals = owner(row[3], face)
+    if i is None:
         return
-    i, = owners
     record = row[3][i]
     trace = record.get('rf_pose') or {}
     if (record.get('status') != 'masked' or not record.get('mask_valid') or not record.get('overlap_mask')
@@ -73,19 +72,9 @@ def _candidate(row, face, floors):
     if not (l <= x and t <= y and x+w <= r and y+h <= b):
         return
     base = View(row[:3], i)
-    # PMPose's output does not require the stricter prompt flip gate.
-    # Never overwrite a surviving measurement even if that check failed.
-    xy = base.points
-    visible = ((base.scores > floors['min_keypoint_score'])
-               & (xy >= [l,t]).all(axis=1) & (xy < [r,b]).all(axis=1))
-    for channel in ('presence', 'visibility'):
-        if floors['min_' + channel] > 0:
-            visible &= row[2][channel][i] > floors['min_' + channel]
-    if visible[:3].any():
+    if visible(base, box, floors)[:3].any():
         return
     original = base.supported(box, floors, None, ())
-    if not original[list(TORSO)].any() or original[5:].sum() < 3:
-        return
     # Ears can identify a nearer, back-facing person even in one connected mask.
     if any(math.dist(base.points[k], center) > .85*max(w,h) for k in (3,4) if original[k]):
         return
@@ -94,7 +83,7 @@ def _candidate(row, face, floors):
             or mask[math.floor(y)-t:math.ceil(y+h)-t,math.floor(x)-l:math.ceil(x+w)-l].mean() < .80):
         return
     own = original & inside(mask, base.points - [l,t])
-    if not own[list(TORSO)].any() or own[5:].sum() < 3:
+    if not own[list(TORSO)].any() or (own[5:].sum() < 3 and not own[5:7].all()):
         return
     for j, peer in enumerate(row[3]):
         if i == j:
@@ -103,17 +92,24 @@ def _candidate(row, face, floors):
         seen = other.supported(peer['bounds'], floors, None, ())
         if inside(mask, other.points[:5][seen[:5]] - [l,t]).any():
             return
-    return i, face, mask, own
+    return i, face, mask, own, rivals, floors
 
 
-def _validate(face, mask, box, base, own, trial, floors):
+def _validate(face, mask, box, base, own, trial, floors, rivals=(), *, context=None):
     """Require independent landmarks, a repeated torso and a short foreground path."""
     measured = trial.supported(box, floors, None, ())
     foreground = inside(mask, trial.points - box[:2])
     if (measured[:3] & ~foreground[:3]).any():
         return 'head_mismatch', []
     measured &= foreground
-    if not (measured[0] and measured[1:3].any() and measured[5:7].all()):
+    shoulders = np.flatnonzero(measured[5:7]) + 5
+    single = len(shoulders) == 1
+    eyes_only = not measured[0]
+    if (not len(shoulders) or measured[:3].sum() < 2
+            or single and not (measured[:3].all() and own[shoulders[0]])
+            or eyes_only and (trial.scores[0] > floors['min_keypoint_score']
+                              or not own[5:7].all() or own[5:].sum() < 3)
+            or (rivals or own[5:].sum() < 3) and not eyes_only and not measured[:3].all()):
         return 'weak_pose', []
     scale = min(face.box[2:])
     close = np.linalg.norm(trial.points - base.points, axis=1) <= max(3., .35*scale)
@@ -122,7 +118,7 @@ def _validate(face, mask, box, base, own, trial, floors):
     # additional support from the original lower body or arms.
     anchors = stable[stable >= 5]
     if (any(own[k] and not (measured[k] and close[k]) for k in TORSO)
-            or len(anchors) < (2 if own[5:7].any() else 3)
+            or len(anchors) < (3 if single or eyes_only or not own[5:7].any() else 2)
             or np.linalg.norm(np.ptp(base.points[anchors], axis=0)) < .35*scale):
         return 'torso_drift', []
     points = {k:trial.points[k] for k in np.flatnonzero(measured)}
@@ -134,21 +130,37 @@ def _validate(face, mask, box, base, own, trial, floors):
     for k in TORSO:
         if own[k]:
             points[k] = base.points[k]
-    if _anatomy(points, head, scale)[1] != 'confirmed':
+    neck = []
+    if single:
+        marks = _face_landmarks(face)
+        axis = (marks[:2].mean(axis=0), marks[3:].mean(axis=0))
+        anatomy, reason = _single_shoulder(points, head, scale, axis)
+        if reason != 'confirmed':
+            return 'anatomy', []
+        neck = [anatomy['face_base'], anatomy['neck_probe']]
+    elif _anatomy(points, head, scale)[1] != 'confirmed':
         return 'anatomy', []
     x,y,w,h = face.box
-    targets = [(x+w/2, y+h/2), *face.landmarks, *trial.points[joints], points[5], points[6]]
-    paths = anatomical_paths(head, [points[5], points[6]], targets)
-    part = ContactRegion(face.box, paths).component(box, mask, head)
-    if part is None or not all(part.contains(p) for p in targets):
+    support = [points[k] for k in shoulders]
+    targets = [(x+w/2, y+h/2), *face.landmarks, *trial.points[joints], *support]
+    region = ContactRegion(face.box, anatomical_paths(head, support, targets, neck))
+    if any(any(region.mask_hits(bounds, pixels)) for bounds, pixels in rivals):
+        return 'peer_mask_contact', []
+    part = region.component(box, mask, head)
+    if part is None or not all(part.contains(p) for p in targets + neck):
         return 'disconnected', []
+    if context is not None and (rivals or single or eyes_only or own[5:].sum() < 3):
+        row, index, faces, output = context
+        if not confirmed(row, index, face, faces, trial, joints, own, output):
+            return 'ownership_unconfirmed', []
     return 'measured', joints
 
 
-def _apply(row, candidate, trial, floors, source, angle):
-    i, face, mask, own = candidate
+def _apply(row, candidate, trial, floors, source, angle, faces):
+    i, face, mask, own, rivals, output = candidate
     record = row[3][i]
-    result, joints = _validate(face, mask, record['bounds'], View(row[:3], i), own, trial, floors)
+    result, joints = _validate(face, mask, record['bounds'], View(row[:3], i), own, trial, floors,
+                               rivals, context=(row, i, faces, output))
     record['rf_pose']['head_retry'] = dict(result=result, source=source, angle=angle, joints=joints)
     if not joints:
         return False
@@ -172,14 +184,14 @@ def recover_heads(workflow, window, rows):
             candidate = _isolated(row, faces_for(image), output)
             if candidate is None:
                 continue
-            i, face, mask, _ = candidate
+            i, face, mask, *_ = candidate
             record = row[3][i]
             trace = record['rf_pose']
             state = image._rf_state
             index = next((k for k,t in enumerate(state.trace) if t is trace), None)
             if index is None:
                 continue
-            if any(_apply(row, candidate, trial, floors, 'rotation', angle)
+            if any(_apply(row, candidate, trial, floors, 'rotation', angle, faces_for(image))
                    for angle, trial in state.head_views.get(index, ())):
                 continue
             if not budget(image, s).admit('rf_head_retry'):
@@ -198,10 +210,10 @@ def recover_heads(workflow, window, rows):
             with Image.fromarray(~mask) as padding:
                 view.paste('white', mask=padding)
             requests.append((view, (0,0,r-l,b-t), angle))
-            pending.append((row, candidate, angle, [l,t]))
+            pending.append((row, candidate, angle, [l,t], faces_for(image)))
         if requests:
             results = rotated_many(workflow.refined.pose, requests, workflow.refined.queue_bytes)
-            for (row, candidate, angle, offset), result in zip(pending, results, strict=True):
+            for (row, candidate, angle, offset, faces), result in zip(pending, results, strict=True):
                 valid = (result[0] >= 0).all(axis=2)
                 result[0][valid] += offset
-                _apply(row, candidate, View(result), floors, 'crop', angle)
+                _apply(row, candidate, View(result), floors, 'crop', angle, faces)

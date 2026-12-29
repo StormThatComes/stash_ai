@@ -39,7 +39,8 @@ def head_trace(person):
             if type(bits := exclusions.get(key)) is int and bits >= 0 and bits & 7}
     retry = trace.get('head_retry') or {}
     if isinstance(retry, dict) and retry.get('result') in (
-            'measured','budget','weak_pose','torso_drift','head_mismatch','anatomy','disconnected'):
+            'measured','budget','weak_pose','torso_drift','head_mismatch','anatomy','disconnected',
+            'peer_mask_contact','ownership_unconfirmed'):
         result['retry'] = retry['result']
         if retry.get('source') in ('rotation','crop'):
             result['retry_source'] = retry['source']

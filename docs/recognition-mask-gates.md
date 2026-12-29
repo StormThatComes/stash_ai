@@ -174,3 +174,21 @@ Inspect and the quality report expose the local angle and excluded ankle as
 `wrist_crop_angle` and `withheld_ankle`. Replay uses the crop, rotation and
 local query IDs together. The updated pose contract prevents direct reuse
 of old collection decisions. Historical measurements remain rival evidence.
+
+## Rechecking a missing head on overlapping person boxes
+
+The center of a face can be in two boxes even when only one validated mask
+covers it. To retry in this situation, require every competing box at the
+center to have a usable mask with no foreground across the face or along the
+path to the shoulders. An occupied neck records `peer_mask_contact`.
+
+With only two original body points, require both shoulders and a fresh nose
+and both eyes. With one visible shoulder, require three repeated body anchors,
+all three head measurements and a neck path consistent with the direction
+of the face. Two eyes without a detected nose require both shoulders and
+three repeated anchors. A failed visibility check on a high-scoring nose
+cannot take that route. Recheck partial and overlapping claims on the
+exclusive body points and on the outgoing pose with its peers. A failed
+ownership check records `ownership_unconfirmed`. Only measured head joints
+move. The original body, face rejection gates and gallery rules remain in
+force. These views all belong to one cue.
