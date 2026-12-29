@@ -314,7 +314,9 @@ def apply_cross_scene_support(database, selected, config, *, progress=None):
             if len(set().union(*(g.scenes for g in group))) < 2:
                 continue
             from .independent_evidence import representatives
-            independent = representatives(row for g in group for row,_ in g.rows)
+            from .face_tiles import FaceTiles
+            tiles = FaceTiles(db)
+            independent = representatives(row for g in group for row,_ in g.rows if tiles.first(row))
             if len(independent) < settings['min_identity_support']:
                 continue
             singleton = len(group) == 2 and all(len(g.rows) == 1 for g in group)
