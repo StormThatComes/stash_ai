@@ -395,6 +395,8 @@ class FaceDatabase(AbstractContextManager):
         self.installation
         # Additive access paths: old valid state needs no evidence migration.
         with db:
+            from .body_identity_schema import ORIGIN_INDEX
+            db.execute(ORIGIN_INDEX)
             db.execute('CREATE INDEX IF NOT EXISTS scans_latest ON scans(scope,namespace,scene)')
             db.execute('CREATE INDEX IF NOT EXISTS candidates_scan_policy ON candidates(scan,policy,person,status)')
             db.execute('CREATE INDEX IF NOT EXISTS candidates_person ON candidates(person)')
