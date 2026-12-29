@@ -5,6 +5,7 @@ import uuid
 
 from .body_identity import quality
 from .body_origins import physical_key
+from .body_numeric import domain
 from .face_pose_points import pose_points
 from .foreground_identity import accept, change
 from .track_geometry import torso_points
@@ -42,17 +43,30 @@ def crowded(scene):
         return
     dense = []
     collisions = []
+    raw_dense = []
+    penalty = getattr(scene.scores, 'mask_penalty', 0.)
     isolated = []
     incomplete = set()
     for cue, group in groups.items():
-        edges = 0
+        edges = raw_edges = 0
         rivals = set()
         for a, b in combinations(group, 2):
             value = scene.score(a, b)
             if value >= scene.settings['cohesion_threshold']:
                 rivals.update((a['id'], b['id']))
             edges += value >= scene.floor
+            if penalty:
+                # The penalty reduces positive evidence across crop domains.
+                # It does not show that simultaneous people look different.
+                raw = value
+                x, y = domain(a), domain(b)
+                if x is not None and y is not None and x != y:
+                    raw = scene.scores.face_similarity(a['_vector'], b['_vector'])
+                raw_edges += raw >= scene.floor
         n = len(group)
+        if penalty:
+            if n >= 3 and edges and 3 * raw_edges >= n * (n - 1):
+                raw_dense.append(cue)
         if len(rivals) != n:
             isolated.extend(row for row in group if row['id'] not in rivals)
         elif n >= 3:
@@ -66,13 +80,18 @@ def crowded(scene):
     required = max(2, scene.settings['min_support'])
     if not isolated:
         if len(dense) >= required and len(dense) * 2 >= len(groups):
-            return sorted(dense), False
+            return sorted(dense), False, False
         if len(collisions) == len(groups) and len(collisions) >= required:
-            return sorted(collisions), False
+            return sorted(collisions), False, False
 
     # A rejected crop can turn a five-person frame into a pair and dilute
     # the density check. Incomplete frames may block an appearance-only
     # birth, never provide the layout for a new identity on this path.
+    if penalty and incomplete and not isolated and len(raw_dense) >= required:
+        independent = list(independent_views(groups, raw_dense))
+        if (len(independent) >= required and len(independent) * 2 >= len(groups.keys() - incomplete)
+                and any(cue not in dense for cue in independent)):
+            return independent, True, True
     dense = list(independent_views(groups, dense))
     if (not incomplete or len(dense) < required
             or len(dense) * 2 < len(groups.keys() - incomplete)):
@@ -85,7 +104,7 @@ def crowded(scene):
                 two_rivals(scene, row, groups[cue])
                 for cue in dense):
             return
-    return sorted(dense), True
+    return sorted(dense), True, False
 
 
 def clear(row, scene):
@@ -189,7 +208,7 @@ def resolve(scene, record):
     collision = crowded(scene)
     if not collision:
         return False
-    dense, incomplete = collision
+    dense, incomplete, raw_veto = collision
     candidates = [] if incomplete else list(frames(scene, dense))
     chosen = max(candidates, key=lambda group: (len(group), sum(quality(r).get('height', 0) for r in group),
                                                -group[0]['cue']), default=[])
@@ -200,6 +219,8 @@ def resolve(scene, record):
                  witness_ids=sorted(r['id'] for r in chosen))
     if incomplete:
         proof['incomplete_views'] = True
+    if raw_veto:
+        proof['raw_collision_veto'] = True
     if subset:
         proof.update(incomplete_views=True, detected_people=count,
                      corroborating_ids=sorted(r['id'] for r in corroborating))
