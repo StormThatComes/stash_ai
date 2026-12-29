@@ -7,6 +7,7 @@ from .body_attempts import transition
 
 class FaceGuard:
     def __init__(self, db, config, *, scores=None, frozen=None):
+        self.paired_torsos = {}
         self.frozen=frozen
         from .body_identity import Scores
         self.scores=scores if scores is not None else Scores(config)
@@ -51,6 +52,13 @@ class FaceGuard:
             self.bank_bytes += used
 
     def allows(self, row, bank, person=None):
+        if self.paired_torsos:
+            key = row['id']
+            for peer in bank:
+                other = peer['id']
+                if (key != other and (self.paired_torsos.get(key,other) != other
+                                      or self.paired_torsos.get(other,key) != key)):
+                    return False
         face = row.get('_face_vector')
         if face is None:
             return True

@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v102-dependent-core-check'
+LOCAL_POLICY_VERSION = 'body-local-v103-torso-competition'
 
 
 def defaults():
@@ -624,6 +624,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     # Certified joins already clear the match floor against every member.
     # Only a join by mean can hide a weaker edge, even after pruning/splits.
     mean_only = set()
+    from .body_seed_competition import torso_pairs
+    guard.paired_torsos = torso_pairs(rows, remaining, settings, scores)
     from .body_seed_modes import paired_order
     if settings.get('body_first_matching') and settings.get('_audit_evidence_order'):
         from .body_evidence_order import order
@@ -738,6 +740,8 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
         decisions[row['id']]=dict(person=best[1] if good else None,status='accepted' if good else 'withheld',role='auxiliary',
             reason='body_core_attachment' if good else pixel_gate(row['quality'],settings)['reason'] or 'body_anchor_quality')
         if not good:
+            if row['id'] in guard.paired_torsos:
+                decisions[row['id']]['separated_torso'] = dict(peer=guard.paired_torsos[row['id']])
             decisions[row['id']]['attachment_blocker'] = (
                 'no_eligible_core' if best is None else
                 'mean_below_match_threshold' if best[0][0] < settings['match_threshold'] else
