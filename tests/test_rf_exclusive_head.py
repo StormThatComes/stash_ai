@@ -95,3 +95,39 @@ def test_previous_retry_is_a_rival_and_never_a_cache_hit():
     assert old_key != key(config)
     assert previous != body_observations.contract(config)
     assert previous in body_observations.compatible_contracts(config)[1:]
+
+
+def overlapping_candidates(count, *, reverse=False):
+    from stash_ai.recognition.models import checked_detection
+    width=60*count
+    bodies,records,faces=[],[],[]
+    for i in range(count):
+        offset=50*i
+        points=pose_points()+[offset,0]
+        body=prediction(points)
+        body[1][:,:5]=.01
+        bodies.append(body)
+        values=list(FACE.row)
+        for k in (0,4,6,8,10,12):
+            values[k]+=offset
+        faces.append(checked_detection(values))
+        mask=np.zeros((96,width),bool)
+        mask[:,offset+8:offset+56]=True
+        records.append(dict(bounds=[0,0,width,96],status='masked',mask_valid=True,
+                            rf_pose=dict(variants=[{}]),overlap_mask=packed(mask)))
+    row=(np.concatenate([r[0] for r in bodies]),np.concatenate([r[1] for r in bodies]),
+         {k:np.concatenate([r[2][k] for r in bodies]) for k in bodies[0][2]},records)
+    return list(retry._candidates(row,faces[::-1] if reverse else faces,defaults()))
+
+
+@pytest.mark.parametrize('count',[2,4,8,12])
+def test_decode_each_mask_once_and_never_share_across_cues(count):
+    first=overlapping_candidates(count)
+    second=overlapping_candidates(count,reverse=True)
+    for choices in (first,second):
+        assert [x[0] for x in choices]==list(range(count))
+        owners=[item[2] for item in choices]
+        for i,_,mask,_,rivals,_ in choices:
+            assert len(rivals)==count-1
+            assert {id(m) for _,m in rivals}=={id(m) for m in owners if m is not mask}
+    assert not {id(r[2]) for r in first} & {id(r[2]) for r in second}

@@ -10,7 +10,15 @@ from .mask_usage import uses
 from .person_geometry import unpack_mask
 
 
-def owner(records, face):
+def decoded(record, index, masks):
+    """The record index is only meaningful within this single prediction."""
+    if index not in masks:
+        l,t,r,b = record['bounds']
+        masks[index] = unpack_mask(record['overlap_mask'], r-l, b-t)
+    return masks[index]
+
+
+def owner(records, face, masks=None):
     """Require one foreground owner. A box alone is neither a claim nor a clearance."""
     x,y,w,h = face.box
     center = (x+w/2, y+h/2)
@@ -18,6 +26,8 @@ def owner(records, face):
               for l,t,r,b in (record['bounds'],) if l <= center[0] < r and t <= center[1] < b]
     if len(owners) == 1:
         return owners[0], []
+    if masks is None:
+        masks = {}
     region = ContactRegion(face.box, [])
     candidate = None
     rivals = []
@@ -26,8 +36,9 @@ def owner(records, face):
         if (not record.get('mask_valid') or record.get('mask_conflict')
                 or not record.get('overlap_mask') or not uses(record, 'contact_confirmation')):
             return None, []
-        l,t,r,b = box = record['bounds']
-        mask = unpack_mask(record['overlap_mask'], r-l, b-t)
+        box = record['bounds']
+        l,t = box[:2]
+        mask = decoded(record, i, masks)
         if not mask.any():
             return None, []
         if mask[math.floor(center[1])-t, math.floor(center[0])-l]:
