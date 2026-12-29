@@ -1,5 +1,6 @@
 """Independent, short-transaction SQLite journal of command invocations."""
 import json
+import math
 from pathlib import Path
 import sqlite3
 
@@ -13,6 +14,13 @@ def history_path(args):
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def _finite_number(text):
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError('Non-finite history number')
+    return number
 
 
 class HistoryStore:
@@ -209,20 +217,26 @@ class HistoryStore:
             (scope, str(scene), model, kind, signature)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def decisions(self, scope, *, corruption=None, limit=1, scenes=None, models=None, command=None, status=None):
+    def decisions(self, scope, **filters):
+        return list(self.iter_decisions(scope, **filters))
+
+    def iter_decisions(self, scope, *, corruption=None, limit=1, scenes=None, models=None, command=None, status=None):
         if not self.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reuse_decisions'").fetchone():
-            return []
+            return
         conditions, params = ['r.scope=?'], [scope]
         for name, value in (('command', command), ('status', status)):
             if value:
                 conditions.append('r.' + name + '=?')
                 params.append(value)
-        decisions, decision_params = [], []
+        # Match the owner before choosing the newest runs and again on output.
+        # Unary + keeps SQLite from scanning the entire scope index for each
+        # recent maintenance run. The primary key starts with run_id.
+        # Binding arrays keeps the number of SQL parameters independent of size.
+        suffix, decision_params = ' AND +d.scope=r.scope', []
         for field, values in (('scene', scenes), ('model', models)):
             if values:
-                decisions.append('d.' + field + ' IN (' + ','.join('?' for _ in values) + ')')
-                decision_params.extend(values)
-        suffix = (' AND ' + ' AND '.join(decisions)) if decisions else ''
+                suffix += ' AND d.' + field + ' IN (SELECT value FROM json_each(?))'
+                decision_params.append(encode(list(map(str, values))))
         selected = ('SELECT r.id FROM runs AS r WHERE ' + ' AND '.join(conditions) +
             ' AND EXISTS (SELECT 1 FROM reuse_decisions AS d WHERE d.run_id=r.id' + suffix +
             ') ORDER BY r.started_at DESC,r.id DESC LIMIT ?')
@@ -232,20 +246,22 @@ class HistoryStore:
             'WHERE r.id IN (SELECT id FROM selected)' + suffix + ' ORDER BY r.started_at DESC,r.id DESC,d.scene,d.model',
             [*params, *decision_params, limit, *decision_params])
         names = [column[0] for column in cursor.description]
-        result = []
+        decode = json.JSONDecoder(parse_float=_finite_number, parse_constant=_finite_number).decode
         for row in cursor:
             try:
-                reasons, details = json.loads(row[5]), json.loads(row[6])
+                if not all(isinstance(value, str) for value in row):
+                    raise ValueError('Invalid reuse fields')
+                reasons, details = decode(row[5]), decode(row[6])
                 if not isinstance(reasons, list) or not all(isinstance(s, str) for s in reasons) or not isinstance(details, dict):
                     raise ValueError('Invalid reuse decision')
             except (TypeError, ValueError, RecursionError):
                 if corruption is not None:
                     corruption['count'] += 1
                     if len(corruption['examples']) < 10:
-                        corruption['examples'].append(dict(zip(names[:3], row[:3])))
+                        corruption['examples'].append({k: v if isinstance(v, str) else None
+                                                       for k, v in zip(names[:3], row[:3])})
                 continue
-            result.append(dict(zip(names, (*row[:5], reasons, details, *row[7:]))))
-        return result
+            yield dict(zip(names, (*row[:5], reasons, details, *row[7:])))
 
     def __enter__(self):
         return self

@@ -159,6 +159,12 @@ python .\stash_ai.py --reuse-report .\wd-scene.json --models wd --scene-id 123
 python .\stash_ai.py --reuse-report .\recent-reuse.json --run-limit 20 --run-status finished
 ```
 
+The report streams decisions to a temporary file next to the destination and
+publishes the complete JSON after the source check. Summary memory grows with
+distinct scene IDs per model. The number of saved decisions determines disk use.
+Invalid decision records are skipped and counted in `corrupt_decisions` with
+at most ten examples. The JSON schema remains at format 1.
+
 By default, the report uses the latest matching run with inference decisions.
 `--run-limit` selects 1–10000 runs. Model (`--models` or `--run-model`),
 scene (repeatable `--scene-id`), command and status filters apply before
