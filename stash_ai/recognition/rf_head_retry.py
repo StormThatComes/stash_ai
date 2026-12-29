@@ -122,7 +122,16 @@ def _validate(face, mask, box, base, own, trial, floors, rivals=(), *, context=N
     # Require two spatially distinct body anchors. Missing shoulders need
     # additional support from the original lower body or arms.
     anchors = stable[stable >= 5]
-    if (any(own[k] and not (measured[k] and close[k]) for k in TORSO)
+    # A weak hip can lose confidence after rotation without moving.
+    # Require two other limb measurements in addition to both shoulders.
+    # Never promote the weak joint or let it outweigh a competing location.
+    missing = [k for k in TORSO if own[k] and not measured[k]]
+    if missing:
+        if (context is None or len(missing) != 1 or missing[0] < 11
+                or not {5, 6}.issubset(anchors) or (anchors <= 12).sum() < 4
+                or not foreground[missing[0]] or visible(trial, box, floors)[missing[0]]):
+            return 'torso_drift', []
+    if (any(own[k] and not close[k] for k in TORSO)
             or len(anchors) < (3 if single or eyes_only or not own[5:7].any() else 2)
             or np.linalg.norm(np.ptp(base.points[anchors], axis=0)) < .35*scale):
         return 'torso_drift', []
@@ -159,7 +168,7 @@ def _validate(face, mask, box, base, own, trial, floors, rivals=(), *, context=N
         bypass = _overflow(row[3][index])
         if bypass and len(joints) != 3:
             return 'weak_pose', []
-        if (bypass or rivals or single or eyes_only or own[5:].sum() < 3):
+        if (missing or bypass or rivals or single or eyes_only or own[5:].sum() < 3):
             if not confirmed(row, index, face, faces, trial, joints, own, output):
                 return 'ownership_unconfirmed', []
     return 'measured', joints
