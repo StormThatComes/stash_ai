@@ -58,6 +58,8 @@ def matches(db, scene, left, right, room):
     start, end = max(r['cue'] for r in left), min(r['cue'] for r in right)
     if start+1 != end or end != right[0].get('scene_offset') or separate(left[0],right[0]):
         return
+    from .foreground_small_profile import boundary
+    yield from boundary(db, scene, start, end, room)
     from .foreground_partial_cut import match
     if partial := match(db, scene, start, end, room):
         yield partial
