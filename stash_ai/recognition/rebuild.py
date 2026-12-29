@@ -166,7 +166,10 @@ REPLAY_SCHEMA = SCHEMA + '''
 @stage('Copy selected face evidence')
 def _copy_selection(database, replay, selected, scope, namespace, *, retain_pose=False,bindings=True,inputs=None):
     db = database.connection
-    replay.executescript(REPLAY_SCHEMA)
+    # executescript does not start a transaction for DDL. Keep the private
+    # schema atomic and avoid one disk commit per table, index and trigger.
+    with replay:
+        replay.executescript('BEGIN;\n' + REPLAY_SCHEMA)
     from .replay_vector_inputs import prepare
     shared_vectors = prepare(db, replay)
     from .snapshot_import import bulk
