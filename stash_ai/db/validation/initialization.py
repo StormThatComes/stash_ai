@@ -18,7 +18,7 @@ def check_initializations(db, errors, progress=None):
             run = runs.get(scope)
             if (run is None or not isinstance(scene, str) or not scene.strip()
                     or type(completed) is not int or completed not in (0, 1)
-                    or (run.selection is not None and scene not in run.selection)):
+                    or not run.includes(scene, completed=completed)):
                 raise ValueError('Invalid init scene.')
         except (TypeError, ValueError):
             errors['db_init_invalid'] += 1

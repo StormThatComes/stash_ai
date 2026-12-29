@@ -7,6 +7,12 @@
 
 ## State and cache behavior
 
+`--scene-id` accepts a positive decimal Stash ID. Leading zeros are
+removed before selection, history, reporting and initialization. Repeating
+`--scene-id 007 --scene-id 7` requests scene 7 once. A pending
+`--db-init` created with zero-padded IDs can resume with either spelling
+of the original selection.
+
 Before skipping a merge based on cached state, Stash AI refreshes the scene's
 current state in Stash. SQL reads are batched; if another automation changed a
 marker after the initial scan, a fresh merge is triggered.
