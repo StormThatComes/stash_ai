@@ -6,7 +6,7 @@ import json
 
 from .encoder_resize import BodyResize
 from .models import checked_detection
-from .person_signal import contract, save
+from .person_signal import DIRECT_EVIDENCE, contract, has_direct, save
 from .progress import work
 from stash_ai.runtime.cleanup import closing, cleanup
 
@@ -56,10 +56,11 @@ class PersonCollector:
         expected=self.person_contract
         # Include every face in association, even if its identity evidence was
         # rejected. Otherwise a second face could disappear from ambiguity checks.
-        missing={r[0] for r in db.execute('SELECT DISTINCT o.cue FROM observations o '
-            'LEFT JOIN person_evidence p ON p.observation=o.id AND p.contract=? '
-            'WHERE o.scan=? AND o.rejected IS NULL AND p.observation IS NULL',(expected,scan))}
         from .body_observations import enabled
+        route = '' if enabled(self.config) else ' AND ' + DIRECT_EVIDENCE
+        missing={r[0] for r in db.execute('SELECT DISTINCT o.cue FROM observations o '
+            'LEFT JOIN person_evidence p ON p.observation=o.id AND p.contract=?' + route +
+            ' WHERE o.scan=? AND o.rejected IS NULL AND p.observation IS NULL',(expected,scan))}
         if enabled(self.config):
             complete={r[0] for r in db.execute('SELECT cue FROM body_cues WHERE scan=? AND contract=?',(scan,self.body_contract))}
             missing.update(set(range(total))-complete)
@@ -438,8 +439,7 @@ class PersonCollector:
         for row,face in zip(rows,faces):
             if row['rejected'] is not None:
                 continue
-            if not fresh and db.execute('SELECT 1 FROM person_evidence WHERE observation=? AND contract=?',
-                          (row['id'],expected)).fetchone():
+            if not fresh and has_direct(db, row['id'], expected):
                 continue
             metadata=self.model.observation_quality(image,face)
             vector=crop=None

@@ -837,7 +837,11 @@ incompatible body contract blocks global merges and identifies scenes to recolle
 Face vetoes and simultaneous face claims share the scene comparison budget with body
 scores. Identical features may reuse a bounded cached score; distinct comparisons
 remain charged, and streamed checks observe cancellation. Completed body cues repair
-missing face projections from retained features before loading a model or decoding.
+missing or superseded face projections from retained features before loading a
+model or decoding. Switching back to an earlier collection threshold restores that
+threshold's associations and rejections, even with an unchanged encoder. When
+independent collection is disabled, face-conditioned collection re-evaluates
+projections produced by independent collection once.
 Absent/ambiguous associations and rejected bodies stay unavailable. Optional crop
 backfill may still decode frames when retained images are requested.
 

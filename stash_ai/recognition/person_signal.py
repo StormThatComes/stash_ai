@@ -391,6 +391,19 @@ def available(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='person_evidence'").fetchone() is not None
 
 
+# Direct face-conditioned evidence has its own admission path. Independent
+# body views carry face_status, or just a missing-association marker without
+# measurements. The two paths historically shared the encoder contract.
+DIRECT_EVIDENCE = """json_type(p.metadata,'$.face_status') IS NULL AND
+    (json_type(p.metadata,'$.quality') IS NOT NULL OR
+     json_extract(p.metadata,'$.identity_rejection') IS NOT 'person_face_association_unavailable')"""
+
+
+def has_direct(db, observation, expected):
+    return db.execute('SELECT 1 FROM person_evidence p WHERE observation=? AND contract=? AND '
+                      + DIRECT_EVIDENCE, (observation, expected)).fetchone() is not None
+
+
 def read(db, observation, expected):
     if not available(db):
         return None

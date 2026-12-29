@@ -5,7 +5,7 @@ from functools import cached_property
 from concurrent.futures import Future
 from io import BytesIO
 from .encoder_resize import BodyResize
-from .person_signal import save, contract
+from .person_signal import save, contract, has_direct
 from .scan_pipeline import CpuStage
 
 
@@ -94,7 +94,8 @@ class PreparedCollector:
         self.db=db;cue=dict(rows=[],remaining=0,sealed=False);self.cues.append(cue)
         for row,face in zip(rows,faces):
             if row['rejected'] is not None:continue
-            if not fresh and db.execute('SELECT 1 FROM person_evidence WHERE observation=? AND contract=?',(row['id'],self.person_contract)).fetchone():continue
+            if not fresh and has_direct(db, row['id'], self.person_contract):
+                continue
             metadata=self.model.observation_quality(image,face)
             record=[row['id'],metadata,None,None];cue['rows'].append(record)
             if metadata['identity_rejection'] is None:
