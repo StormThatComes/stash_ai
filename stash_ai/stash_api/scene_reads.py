@@ -2,6 +2,7 @@
 from itertools import batched
 from typing import Iterator
 
+from stash_ai.stash_api.read_validation import page_ids, record_id, scene_relations
 from stash_ai.stash_api.sql import SceneReader
 from stash_ai.stash_api.transport import safe_error
 
@@ -100,15 +101,19 @@ class SceneReads:
                 if len(scenes) < min(self.client.scene_page_size, 1000):
                     return
                 after = max(map(int, scenes))
-        page = 1
+        page, seen = 1, set()
         while True:
             reader = self.reader
+            fields = 'id title paths { sprite vtt }' if reader else self.client.scene_fields()
             result = self.client.gql('''query StashAIScenes($filter: FindFilterType!) {
                 findScenes(filter: $filter) {
-                    scenes { ''' + ('id title paths { sprite vtt }' if reader else self.client.scene_fields()) + ''' }
+                    scenes { ''' + fields + ''' }
                 }
             }''', {"filter": {"page": page, "per_page": self.client.scene_page_size,
                               "sort": "id", "direction": "ASC"}})["findScenes"]["scenes"]
+            seen.update(page_ids(result, seen, 'scene'))
+            for scene in result:
+                scene_relations(scene, fields)
             self._page_completed()
             if reader and result:
                 snapshots = self.snapshots([scene['id'] for scene in result])
@@ -128,18 +133,18 @@ class SceneReads:
         reader = self.reader
         if reader and self.merge_only:
             return self.find_for_merge(scene_id)
+        fields = 'id title paths { sprite vtt }' if reader else self.client.scene_fields()
         data = self.client.gql("""query StashAIScene($id: ID!) {
             findScene(id: $id) {
-                """ + ('id title paths { sprite vtt }' if reader else self.client.scene_fields()) + """
+                """ + fields + """
             }
         }""", {"id": scene_id})["findScene"]
-        if not data:
+        if data is None:
             raise MissingSceneError(f"Scene {scene_id} no longer exists.")
-        received = data.get('id')
-        if str(received) != str(scene_id) and not (
-                isinstance(received, str) and received.isascii() and received.isdecimal()
-                and str(scene_id).isdecimal() and int(received) == int(scene_id)):
+        received = record_id(data, 'scene')
+        if received != str(scene_id) and not (str(scene_id).isdecimal() and int(received) == int(scene_id)):
             raise ValueError(f'Stash returned scene {received!r} for requested scene {scene_id}.')
+        scene_relations(data, fields)
         if reader:
             scenes = self.snapshots([data['id']])
             if scenes is None:

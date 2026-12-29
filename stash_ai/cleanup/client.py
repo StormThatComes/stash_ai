@@ -1,6 +1,7 @@
 """Paginated Stash tag catalog used by cleanup discovery."""
 from stash_ai.runtime.console import progress as console_bar
 from tqdm import tqdm
+from stash_ai.stash_api.read_validation import page_ids
 from stash_ai.stash_api.protocols import QueryReads
 
 PAGE_SIZE = 1000
@@ -19,8 +20,9 @@ class CleanupClient:
                 response = self.stash.gql('''query StashAICleanupTags($filter: FindFilterType!) {
                     findTags(filter: $filter) { ''' + count + ''' tags { id name } }
                 }''', {'filter': self.filter(page)})['findTags']
+                page_ids(response['tags'], catalog, 'cleanup tag')
                 for tag in response['tags']:
-                    if not isinstance(tag.get('name'), str) or not tag.get('id'):
+                    if not isinstance(tag.get('name'), str):
                         raise ValueError('Incomplete tag catalog; cleanup stopped.')
                     catalog[str(tag['id'])] = tag['name']
                 bar.total = max(response.get('count', bar.total or 0), bar.n + len(response['tags']))

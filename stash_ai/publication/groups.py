@@ -101,7 +101,7 @@ class MarkerGroups:
                     parents[str(root['id'])] = root
                     tag = {**tag, 'parents': list(parents.values()), 'ignore_auto_tag': True}
                 else:
-                    tag = self.stash.find_tag_by_id(str(tag['id']))
+                    tag = self.resolver.refresh_for_write(tag)
                     if _group_data(tag) != {'core': label, 'occurrence': occurrence}:
                         raise ValueError(f'Marker group ownership changed for {name!r}.')
                     wanted = {str(p['id']) for p in tag.get('parents', [])} | {str(root['id'])}

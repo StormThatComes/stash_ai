@@ -11,6 +11,7 @@ from threading import Event, Thread
 from time import monotonic
 
 from tqdm import tqdm
+from stash_ai.stash_api.read_validation import page_ids, record_id
 from stash_ai.stash_api.protocols import QueryReads
 
 DEFAULT_PREFIXES = ("ai:", "m:")
@@ -89,6 +90,7 @@ class PruneClient:
                         response = self.stash.gql('''query StashAIPruneCandidates($ids: [ID!]!) {
                             findTags(ids: $ids) { tags { ''' + self.fields + ''' } }
                         }''', {'ids': list(group)})['findTags']['tags']
+                    page_ids(response, result, 'prune tag')
                     for tag in response:
                         self.validate(tag)
                         if str(tag['id']) not in group:
@@ -110,6 +112,7 @@ class PruneClient:
                 batch = response["tags"]
                 if page == 1 and type(response.get("count")) is int and response["count"] >= 0:
                     progress.total = response["count"]
+                page_ids(batch, result, 'prune tag')
                 for tag in batch:
                     self.validate(tag)
                     result[str(tag["id"])] = tag
@@ -124,14 +127,13 @@ class PruneClient:
                 page += 1
 
     def validate(self, tag, *, expected=None):
-        identifier = tag.get('id') if isinstance(tag, dict) else None
-        if (not isinstance(identifier, str) or not identifier.isascii() or not identifier.isdecimal()
-                or int(identifier) <= 0 or str(int(identifier)) != identifier):
-            raise ValueError('Invalid prune tag ID; stopped before deleting this tag.')
+        identifier = record_id(tag, 'prune tag')
         if expected is not None and identifier != str(expected):
             raise ValueError('Refreshed prune tag ID does not match the requested tag; stopped before deleting this tag.')
         if not isinstance(tag.get("name"), str) or not isinstance(tag.get("children"), list) or not isinstance(tag.get("parents"), list):
             raise ValueError("Incomplete tag relationships returned by Stash; pruning stopped.")
+        page_ids(tag['parents'], (), 'prune tag parent')
+        page_ids(tag['children'], (), 'prune tag child')
         if any(type(tag.get(name)) is not int or tag[name] < 0 for name in self.counts):
             raise ValueError("Unknown/invalid tag usage count; pruning stopped.")
 
@@ -180,6 +182,9 @@ def prune_tags(stash, prefixes=None, report=print, *, names=None, candidate_ids=
     if names is not None:
         stats['excluded_tags_still_used_or_parent'] = sum(selected(tag) and not client.unused_leaf(tag)
                                                         for tag in catalog.values())
+    # Track each affected branch once. Rebuilding the entire child list for
+    # every removed sibling was quadratic in the fan-out of the parent.
+    remaining = {}
     description = "Preview empty tags" if stash.dry_run else "Prune empty tags"
     with console_bar(tqdm, total=len(pending), desc=description, unit="tag", dynamic_ncols=True) as progress:
         while pending:
@@ -202,10 +207,19 @@ def prune_tags(stash, prefixes=None, report=print, *, names=None, candidate_ids=
                 catalog.pop(identifier, None)
                 for parent_id in {str(parent["id"]) for parent in [*previous["parents"], *tag["parents"]]}:
                     parent = catalog.get(parent_id)
-                    if not parent:
+                    if not parent or parent['child_count'] != len(parent['children']):
+                        continue  # A partial catalog cannot establish that this branch is empty.
+                    if parent_id not in remaining:
+                        remaining[parent_id] = {child['id'] for child in parent['children']}
+                    children = remaining[parent_id]
+                    if identifier not in children:
                         continue
-                    parent["children"] = [child for child in parent["children"] if str(child["id"]) != identifier]
-                    parent["child_count"] = len(parent["children"])
+                    children.remove(identifier)
+                    if children:
+                        continue
+                    del remaining[parent_id]
+                    parent['children'] = []
+                    parent['child_count'] = 0
                     if selected(parent) and client.unused_leaf(parent):
                         pending.append(parent_id)
                         progress.total += 1
