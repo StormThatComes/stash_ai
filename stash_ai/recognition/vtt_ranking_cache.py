@@ -157,10 +157,5 @@ class Ranking:
         payload=encoded(document)
         if len(payload.encode())+len(self.key)+256>min(1048576,self.limit):
             return  # Never truncate ranking or spill a working set.
-        with self.db:
-            self.db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)',(self.key,payload))
-            total=0
-            for key,size in self.db.execute("SELECT key,length(CAST(value AS BLOB)) FROM metadata "
-                "WHERE key LIKE 'vtt-ranking-cache:%' ORDER BY rowid DESC"):
-                total+=size+len(key)+256
-                if total>self.limit:self.db.execute('DELETE FROM metadata WHERE key=?',(key,))
+        from .ranking_budget import save
+        save(self.db, self.key, payload, self.limit)
