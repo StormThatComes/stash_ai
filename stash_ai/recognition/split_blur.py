@@ -78,6 +78,11 @@ def _fits(spreads, xp):
     return minor, residual, focus, motion
 
 
+def _compact(selected):
+    # Gathering many scattered pixels costs more than dense sliced arithmetic.
+    return selected.size >= 4096 and np.count_nonzero(selected) * 8 < selected.size
+
+
 def estimate(smooth, regions, has_support, xp, *, retain_tiles=None):
     from .blur_quality import _pool
     # Smooth already excludes two source pixels per side. Centers retain the
@@ -94,19 +99,40 @@ def estimate(smooth, regions, has_support, xp, *, retain_tiles=None):
         derivative = (gx*dx+gy*dy)/step
         # Diverse edge normals prevent sharp stripes from looking like motion.
         selected = support & (abs(derivative) >= .924*magnitude) & (magnitude > 1.)
-        profile = [sum(w*shifted(y, x) for y, x, w in point) for point in taps]
+        # Skip profile interpolation outside the edge candidates on CPU.
+        # Keep the original lattice and pooling order for exact tile statistics.
+        compact = xp is np and _compact(selected)
+        if compact:
+            positions = np.nonzero(selected)
+            batch, row, col = positions
+            centers = ((batch*height + row+5)*width + col+5)
+            pixels = smooth.ravel()
+            profile = [sum(w*pixels[centers+y*width+x] for y, x, w in point) for point in taps]
+        else:
+            profile = [sum(w*shifted(y, x) for y, x, w in point) for point in taps]
         jumps = [profile[i+1]-profile[i] for i in range(10)]
         total = abs(profile[-1]-profile[0])
         variation = sum(abs(jump) for jump in jumps)
         peak = abs(profile[6]-profile[4])/2
         # A monotonic edge must peak at the center. Reject texture oscillations,
         # compression ringing, and displaced responses from nearby boundaries.
-        selected = selected & (variation <= total*1.1) & (total > 8.) & (peak > 1.)
+        accepted = (variation <= total*1.1) & (total > 8.) & (peak > 1.)
         for i in range(1, 10):
-            selected = selected & (abs(profile[i+1]-profile[i-1])/2 <= peak*1.05)
+            accepted = accepted & (abs(profile[i+1]-profile[i-1])/2 <= peak*1.05)
         # Equivalent Gaussian edge width from contrast / central derivative.
         variance = (total/peak.clip(.01, None))**2/(2*math.pi)
         # Local noise is measured on the same tiles by the legacy estimator.
+        if compact:
+            selected[positions] = accepted
+
+            def expand(values):
+                dense = np.zeros(selected.shape, dtype=values.dtype)
+                dense[positions] = values
+                return dense
+
+            peak, variance = expand(peak), expand(variance)
+        else:
+            selected = selected & accepted
         weights = selected*1.
         n = _pool(weights)
         signal = _pool(peak*weights)/n.clip(1, None)
