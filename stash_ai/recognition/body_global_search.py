@@ -632,8 +632,19 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked,evidence=N
     # cross-scene vote is weak. Counts do not corroborate a missing face.
     required = settings['match_threshold']
     weak = face_min is None and permissive(local)
-    if weak:
-        required = max(required, config.data['sapiensid']['matching']['person_threshold'])
+    # Independent cues can still repeat incomplete close-ups. Neither an
+    # empty rival list nor faces on just one side corroborate the body link.
+    contact = (first.get('contact_support'), second.get('contact_support'))
+    required_minimum = settings['cohesion_threshold']
+    if face_min is None and (weak or any(n is not None for n in contact)):
+        threshold = config.data['sapiensid']['matching']['person_threshold']
+        required = max(required, threshold)
+        # When neither an independent clear view on a flagged side nor a
+        # facial comparison can corroborate the mean, check every core edge.
+        if 0 in contact:
+            required_minimum = max(required_minimum, threshold)
+            if minimum is not None and minimum < required_minimum:
+                core_blocked = True
     if mean is not None and mean < required:
         blockers.append('body_similarity')
     if core_blocked:blockers.append('body_cohesion')
@@ -676,6 +687,7 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked,evidence=N
     if face_min is not None and face_min<config.data['sapiensid']['matching']['face_floor']:blockers.append('face_contradiction')
     return dict(people=[a,b],score=mean,minimum=minimum,face_minimum=face_min,
         **({'required_body_mean': required} if required > settings['match_threshold'] else {}),
+        **({'required_body_minimum': required_minimum} if required_minimum > settings['cohesion_threshold'] else {}),
         **({} if rival is None else dict(crowd_rival_maximum=rival)),
         support=[first['support'],second['support']],face_evidence='compared' if face_min is not None else 'unavailable',
         blockers=blockers)

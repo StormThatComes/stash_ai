@@ -19,6 +19,23 @@ def _body_address(row):
                 pixel_digest=pixel(row, fields), embedding_foreground=domain(row, fields))
 
 
+def contact_support(witnesses, settings):
+    """Count explicit clearances only for banks that depend on flagged views."""
+    from .run_cache import metadata
+    clean = 0
+    flagged = False
+    for row in witnesses:
+        fields = metadata(row['quality']).get('quality', {})
+        review = fields.get('contact_review') or {}
+        if review.get('review_before_promotion') is True:
+            flagged = True
+        elif review.get('review_before_promotion') is False:
+            clean += 1
+            if clean >= settings['min_support']:
+                return None
+    return clean if flagged else None
+
+
 def diverse_references(witnesses, maximum, reserve=lambda _: None):
     """Bounded scan/appearance coverage, then evenly spaced independent witnesses."""
     import hashlib
@@ -195,6 +212,13 @@ def _banks(db,config,scope,namespace):
             else:extra.append(row)
         if extra:bank['witnesses']=page_rows(independent(bank['witnesses']+extra,settings))
         bank['support']=len(bank['witnesses'])
+        # Include prior confirmations, whichever provisional owner survived.
+        global_settings = config.data['sapiensid']['global_matching']
+        floor = config.data['sapiensid']['matching']['person_threshold']
+        if min(global_settings['match_threshold'], global_settings['cohesion_threshold']) < floor:
+            clean = contact_support(bank['witnesses'], global_settings)
+            if clean is not None:
+                bank['contact_support'] = clean
         for core in bank['cores']:
             for row in core:bank['cues'].add((row['scan'],row['cue']))
         for table,address,condition in (('body_observations','body_members',"m.status='accepted' AND json_extract(m.proof,'$.reason') IS NOT 'contact_face_attachment'"),('observations','members','b.rejected IS NULL')):
