@@ -38,7 +38,8 @@ def owner_is_dead(owner):
     if type(pid) is not int or not 0 < pid < 2**32:
         return None
     if expected is not None and (not isinstance(expected, str) or not expected.isascii()
-                                 or not expected.isdecimal() or len(expected) > 20):
+                                 or not expected.isdecimal() or len(expected) > 20
+                                 or expected.startswith('0') or int(expected) >= 2**64):
         return None
     try:
         # Windows does not provide a signal-zero liveness check through os.kill.

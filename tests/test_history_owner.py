@@ -34,7 +34,8 @@ def test_preview_is_observational_for_live_dead_and_reused_windows_ids(windows):
 
 
 @pytest.mark.parametrize('bad', [{'pid': True}, {'pid': 10**120}, {'pid': -3},
-                                 {'start': []}, {'start': 7}, {'start': 'broken'}])
+                                 {'start': []}, {'start': 7}, {'start': 'broken'},
+                                 {'start': '042'}, {'start': '0'}, {'start': str(2**64)}])
 def test_bad_provenance_never_retires_a_run(monkeypatch, bad):
     monkeypatch.setattr(history, 'os', SimpleNamespace(name='posix', kill=lambda *_: None))
     monkeypatch.setattr(history, '_process_start', lambda _: '42')
