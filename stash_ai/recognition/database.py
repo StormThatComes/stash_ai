@@ -279,30 +279,58 @@ def read_installation(connection):
         raise ValueError('Recognition installation identity is invalid.') from error
 
 
+def _validate_source(check):
+    _reject_executable_schema(check)
+    application = check.execute('PRAGMA application_id').fetchone()[0]
+    version = check.execute('PRAGMA user_version').fetchone()[0]
+    tables = check.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    if (tables and application != APPLICATION_ID or
+            not tables and (application != 0 or version != 0)):
+        raise ValueError('Not a facial recognition database; tag/history/foreign SQLite is refused.')
+
+
+def _needs_checkpoint_rollback(path):
+    try:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as check:
+            _validate_source(check)
+    except sqlite3.OperationalError as error:
+        if getattr(error, 'sqlite_errorcode', None) != sqlite3.SQLITE_READONLY_ROLLBACK:
+            raise
+        # A read-only connection cannot query PRAGMA application_id before
+        # rollback. Check only SQLite's fixed header without touching a journal
+        # that could belong to an unrelated database.
+        with path.open('rb') as stream:
+            header = stream.read(72)
+        if (header[:16] != b'SQLite format 3\0' or header[68:72] != APPLICATION_ID.to_bytes(4, 'big')
+                or not 1 <= int.from_bytes(header[60:64], 'big') <= SCHEMA_VERSION):
+            raise
+        return True
+    return False
+
+
 class FaceDatabase(AbstractContextManager):
     def __init__(self, path):
         self.path = Path(path).expanduser().resolve()
         self.connection = self.lock = None
         self._sqlite_connection = None
         self._owner_thread = threading.get_ident()
+        recovery = False
         try:
             if self.path.exists():
                 if self.path.stat().st_nlink > 1:
                     raise ValueError('Recognition SQLite must not be a hard-linked file.')
-                with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as check:
-                    _reject_executable_schema(check)
-                    application = check.execute('PRAGMA application_id').fetchone()[0]
-                    version = check.execute('PRAGMA user_version').fetchone()[0]
-                    tables = check.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-                    if (tables and application != APPLICATION_ID or
-                            not tables and (application != 0 or version != 0)):
-                        raise ValueError('Not a facial recognition database; tag/history/foreign SQLite is refused.')
+                recovery = _needs_checkpoint_rollback(self.path)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             from stash_ai.storage.writer_lock import acquire_writer_lock
             try:
                 self.lock = acquire_writer_lock(self.path)
             except RuntimeError as error:
                 raise RuntimeError('Another recognition writer owns this SQLite database.') from error
+            if recovery:
+                # The first read by an exclusive writer lets SQLite roll back
+                # its own hot journal before we re-check the committed schema.
+                with closing(sqlite3.connect(self.path.as_uri() + '?mode=rw', uri=True)) as check:
+                    _validate_source(check)
             from .dependency_schema import AuditedConnection
             self.connection = sqlite3.connect(self.path, timeout=30, factory=AuditedConnection)
             self._sqlite_connection = self.connection
