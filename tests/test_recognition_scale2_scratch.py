@@ -94,3 +94,82 @@ def test_retained_matrix_directory_releases_lease_with_last_owner(tmp_path):
         assert budget.used>0
         del directory;gc.collect()
         assert budget.used==0 and not path.exists()
+
+
+@pytest.mark.parametrize('store, interrupt_on', [('plans', 1), ('records', 2)])
+def test_interrupted_store_setup_releases_handle_before_directory_cleanup(
+        tmp_path, monkeypatch, store, interrupt_on):
+    """Keep the traceback alive, as happens during Windows cancellation."""
+    import sqlite3
+    from stash_ai.recognition import scratch_ledger
+    from stash_ai.recognition.body_plan_spool import Plans
+    from stash_ai.recognition.disk_body_modes import Records
+
+    config = configured(rebuild_scratch_directory=str(tmp_path), rebuild_scratch_bytes=32*1024**2)
+    opened = []
+    original = scratch_space.Connection.execute
+
+    def execute(db, sql, *args, **kwargs):
+        if sql.startswith('CREATE TABLE'):
+            opened.append(db)
+            if interrupt_on == 2 and len(opened) == 2:
+                raise KeyboardInterrupt('cancel store setup')
+        return original(db, sql, *args, **kwargs)
+
+    def reserve(path, size, limit):
+        if interrupt_on == 1 and size:
+            raise KeyboardInterrupt('cancel store setup')
+
+    monkeypatch.setattr(scratch_space.Connection, 'execute', execute)
+    monkeypatch.setattr(scratch_ledger, 'reserve', reserve)
+    with pytest.raises(KeyboardInterrupt, match='cancel store setup') as failure:
+        with scratch_space.scope(config) as budget:
+            if store == 'plans':
+                Plans(1024, 1024)
+            else:
+                Records()
+    assert failure.traceback and len(opened) == interrupt_on
+    with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+        opened[0].execute('SELECT 1')
+    assert not budget.leases and budget.used == 0
+    assert not Path(budget.directory).exists()
+    opened[0].close()
+
+
+def test_only_outer_scope_closes_unclaimed_handles(tmp_path):
+    import sqlite3
+
+    config = configured(rebuild_scratch_directory=str(tmp_path), rebuild_scratch_bytes=32*1024**2)
+    with scratch_space.scope(config) as budget:
+        with scratch_space.scope(config):
+            db = scratch_space.connect()
+            db.execute('CREATE TABLE data(value INTEGER)')
+            db.executemany('INSERT INTO data VALUES (?)', [(1,), (2,)])
+            pending = db.execute('SELECT value FROM data')
+        assert pending.fetchone() == (1,)
+        assert budget.used > 0
+    with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+        db.execute('SELECT 1')
+    assert budget.used == 0
+
+
+def test_lease_failure_does_not_replace_cancellation(tmp_path, monkeypatch):
+    from stash_ai.recognition import scratch_ledger
+
+    config = configured(rebuild_scratch_directory=str(tmp_path), rebuild_scratch_bytes=32*1024**2)
+
+    def reserve(path, size, limit):
+        if not size:
+            raise OSError('lease release failed')
+
+    monkeypatch.setattr(scratch_ledger, 'reserve', reserve)
+    with pytest.raises(KeyboardInterrupt) as failure:
+        with scratch_space.scope(config) as budget:
+            db = scratch_space.connect()
+            db.execute('CREATE TABLE data(value INTEGER)')
+            raise KeyboardInterrupt('cancel')
+    assert any('lease release failed' in note for note in failure.value.__notes__)
+    assert not Path(budget.directory).exists()
+    with pytest.raises(OSError, match='lease release failed'):
+        with scratch_space.scope(config) as other:
+            assert other is not budget
