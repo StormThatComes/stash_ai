@@ -38,16 +38,23 @@ def download_models(app, settings):
         print(f"{config.source.title}: files ready in {config.model_dir}.")
 
 
+def load_scene_overrides(app, path):
+    """Use the configuration snapshot even if a YAML editor replaced the file."""
+    from stash_ai.config import load_model_configuration
+    from stash_ai.publication.overrides import scene_rules
+    data = load_model_configuration(path.expanduser(), assets_only=True)
+    app.SCENE_OVERRIDES = scene_rules(data.get('scene_overrides', {}))
+
+
 def policies(app, args, *, hierarchy_only, cleanup_only):
     from stash_ai.evidence.temporal.policy import load_policy
     app.TEMPORAL_POLICY = (
         load_policy(args.temporal_policy)
         if not hierarchy_only else TemporalPolicy())
-    from stash_ai.config import load_model_configuration
-    from stash_ai.publication.overrides import scene_rules
+    from stash_ai.runtime.configuration import is_file
     path = getattr(args, 'model_config', None)
-    if path and path.expanduser().is_file() and not hierarchy_only:
-        app.SCENE_OVERRIDES = scene_rules(load_model_configuration(path.expanduser()).get('scene_overrides', {}))
+    if not hierarchy_only and path and is_file(path):
+        load_scene_overrides(app, path)
     app.services.validate_config(scene_work=not hierarchy_only and not cleanup_only and not args.explain_tag)
     empty_policies = {name: frozenset() for name in SOURCES}
     core_policies = (
