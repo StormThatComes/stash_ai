@@ -63,13 +63,22 @@ def veto(scene):
                 and scene.decisions[r['id']].get('role') == 'anchor'}
         if len(core) < 2:
             continue
+        signature = None
         for row in group:
             if row['id'] in core:
                 continue
             d = scene.decisions[row['id']]
             if (d.get('reason') != 'body_core_attachment' or d.get('role') != 'auxiliary'
-                    or d.get('reference_count') != len(core) or set(d.get('witness_ids', ())) != core):
+                    or d.get('reference_count') != len(core)):
                 break
+            shown = set(d.get('witness_ids', ()))
+            if shown != core:
+                if len(core)<=8 or len(shown)!=8 or not shown <= core:
+                    break
+                from .config import digest
+                signature = signature or digest(sorted(core))
+                if d.get('witness_set_digest')!=signature:
+                    break
         else:
             ordered = sorted((r for r in group if r['id'] in core), key=lambda r: r['cue'])
             _check_core(scene, group, ordered)
@@ -88,7 +97,7 @@ def _check_core(scene, group, ordered):
         if left and right:
             proof = dict(witness_ids=[a['id'], left[0], b['id'], right[0]], minimum=min(left[1], right[1]))
             reason = 'conflicting_body_positions'
-        elif len(group) == 2 and (proof := _unreliable_jump(scene, a, b)):
+        elif len(ordered) == 2 and (proof := _unreliable_jump(scene, a, b)):
             reason = 'ambiguous_background_motion'
         else:
             continue

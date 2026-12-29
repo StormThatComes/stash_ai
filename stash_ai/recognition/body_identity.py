@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v107-direct-mask-points'
+LOCAL_POLICY_VERSION = 'body-local-v108-core-dependencies'
 
 
 def defaults():
@@ -770,6 +770,17 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
                 decisions[row['id']]['anchor_keypoint_rules']=regional
                 if decisions[row['id']]['reason']=='body_anchor_quality':
                     decisions[row['id']]['reason']=regional['reason']
+    # Diagnostics retain at most eight IDs. A bounded signature lets the
+    # position veto distinguish a complete core from a changed subset.
+    if weak and len(rows) >= 10:
+        dependent = [decisions[r['id']] for r in weak
+                     if decisions[r['id']].get('reason') == 'body_core_attachment'
+                     and 8 < decisions[r['id']].get('reference_count',0) < settings.get('contact_max_cues',12)]
+        owners_used = {d['person'] for d in dependent}
+        signatures = {owner:digest(sorted(w['id'] for w in group))
+                      for owner,group in banks if owner in owners_used}
+        for decision in dependent:
+            decision['witness_set_digest'] = signatures[decision['person']]
     # A near miss against a frozen face bank can retain its path while
     # the original competitors still participate in every subsequent replay.
     for oid,track in anonymous.items():
