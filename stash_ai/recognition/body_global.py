@@ -320,6 +320,8 @@ def reconcile(database,selected,config):
     origins={r[0] for r in db.execute('SELECT DISTINCT i.person FROM body_origins i JOIN body_observations b ON b.id=i.observation '
         'JOIN scans s ON s.id=b.scan WHERE s.scope=? AND s.namespace=? AND b.scan IN (SELECT value FROM json_each(?)) AND '+current_scan(),
         (scope,namespace,encoded([item['scan'] for item in selected])))}
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     for source in sorted(origins):
         if canonical(db,source)!=source or db.execute('SELECT 1 FROM members WHERE person=? LIMIT 1',(source,)).fetchone():continue
         rows=list(db.execute("SELECT b.id,b.scan,b.cue,b.seconds,b.quality,b.face,m.person,m.status,s.scene,"
@@ -333,7 +335,8 @@ def reconcile(database,selected,config):
             continue
         target=next(iter(targets));scenes={r['scene'] for r in rows}|_scenes(db,[source,target])
         if not scenes<=selection or not db.execute('SELECT 1 FROM members WHERE person=? LIMIT 1',(target,)).fetchone():continue
-        if len(independent(rows,config.data['sapiensid']['identities']))<config.data['sapiensid']['identities']['min_support']:continue
+        votes = (tiles.mark(dict(row)) for row in rows)
+        if len(independent(votes,config.data['sapiensid']['identities']))<config.data['sapiensid']['identities']['min_support']:continue
         proof=dict(route='body_scene',scenes=sorted(scenes,key=int),cores={source:[r['id'] for r in rows]},
                    contract=contract(config),reason='body_core_confirmed_by_face_bank')
         proof.update(scene_fields(source, rows, plan_limit, proof_bytes))

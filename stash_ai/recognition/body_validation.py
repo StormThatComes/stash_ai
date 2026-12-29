@@ -87,6 +87,8 @@ def gallery(db, config, scans, labels, contract):
     from .face_landmark_fallback import body_face_sql
     settings = config.data['sapiensid']['identities']
     counts, results, supports, recovery = Counter(), defaultdict(Counter), Counter(), Counter()
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     for scan in scans:
         args = (scan['id'], contract)
         cues = [c for c, in db.execute('SELECT DISTINCT cue FROM body_observations '
@@ -102,6 +104,7 @@ def gallery(db, config, scans, labels, contract):
             row = dict(raw)
             if row['id'] not in labels:
                 continue
+            tiles.mark(row)
             owner = labels[row['id']]
             gate = body_gate(row, settings)
             size = pixels(row['quality'])

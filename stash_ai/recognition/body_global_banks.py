@@ -15,8 +15,11 @@ def _body_address(row):
     from .body_numeric import domain, pixel
     from .run_cache import metadata
     fields = metadata(row['quality']).get('quality', {})
-    return dict(id=row['id'], scan=row['scan'], cue=row['cue'],
-                pixel_digest=pixel(row, fields), embedding_foreground=domain(row, fields))
+    result = dict(id=row['id'], scan=row['scan'], cue=row['cue'],
+                  pixel_digest=pixel(row, fields), embedding_foreground=domain(row, fields))
+    if '_source_tile' in row:
+        result['_source_tile'] = row['_source_tile']
+    return result
 
 
 def contact_support(witnesses, settings):
@@ -136,13 +139,15 @@ def _banks(db,config,scope,namespace):
         target=canonical(db,row['target'])
         if target in owners:proofs.setdefault(target,[]).append(row['source'])
     expected_policy = policy(config) if owners else None
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     for person,aliases in owners.items():
         def source_rows():
             predicate, parameter = owner_filter(aliases)
             for raw in db.execute('SELECT b.id,b.scan,b.cue,b.quality,m.policy,m.status,m.role,length(b.embedding) AS bytes'+source+
                 'WHERE '+where+f' AND {predicate} ORDER BY b.scan,b.cue,b.id',(*args,parameter)):
                 if raw['bytes']!=16384:raise ValueError('Invalid retained person embedding.')
-                yield dict(raw)
+                yield tiles.mark(dict(raw))
         rows=page_rows(source_rows())
         witnesses=independent(rows,settings,presorted=True,paged=True,reserve=reserve)
         selected=diverse_references(witnesses,config.data['sapiensid']['global_matching']['max_references'],reserve)
@@ -194,7 +199,7 @@ def _banks(db,config,scope,namespace):
                 core=[]
                 for row in metadata_rows(db,ids,body=True,contracts=compatible,reserve=reserve):
                     if row is None:bank['missing_original']=True
-                    else:core.append(_body_address(row))
+                    else:core.append(_body_address(tiles.mark(row)))
                 signatures[signature]=page_rows(core)
                 if core:bank['cores'].append(signatures[signature])
         def face_rows():
@@ -209,7 +214,7 @@ def _banks(db,config,scope,namespace):
         extra=[]
         for row in metadata_rows(db,sorted(confirmation),body=True,contracts=compatible,reserve=reserve):
             if row is None:bank['missing_original']=True
-            else:extra.append(row)
+            else:extra.append(tiles.mark(row))
         if extra:bank['witnesses']=page_rows(independent(bank['witnesses']+extra,settings))
         bank['support']=len(bank['witnesses'])
         # Include prior confirmations, whichever provisional owner survived.

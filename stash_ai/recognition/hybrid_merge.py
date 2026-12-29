@@ -20,13 +20,13 @@ def signature(db,selected,config):
     first=db.execute('SELECT scope,namespace FROM scans WHERE id=?',(selected[0]['scan'],)).fetchone()
     if first is None:raise ValueError('Hybrid rebuild requires an existing scan.')
     scope,namespace=first
-    h=hashlib.sha256(encoded(plain(["hybrid-v6-alias-history",selected,matching_policy(config),config.data['sapiensid']['execution'],
+    h=hashlib.sha256(encoded(plain(["hybrid-v7-source-tiles",selected,matching_policy(config),config.data['sapiensid']['execution'],
         config.data['clustering'],
         {k:v for k,v in config.data['execution'].items() if k in ('rebuild_memory_bytes','replay_snapshot_bytes')}])).encode())
     from .pixel_storage import integrity
     h.update(integrity(db,scope,namespace).encode())
     queries=[
-        ('scans', 'SELECT rowid,id,scene,input_sha,policy_sha,status,cursor,total FROM scans WHERE scope=? AND namespace=? ORDER BY id'),
+        ('scan-tiles', 'SELECT rowid,id,scene,input_sha,policy_sha,status,cursor,total,manifest FROM scans WHERE scope=? AND namespace=? ORDER BY id'),
         ('scan-heads', 'SELECT s.id FROM scans s WHERE s.scope=? AND s.namespace=? AND '+current_scan()+' ORDER BY s.id'),
         ('observations','SELECT o.rowid,o.id,o.scan,o.cue,o.seconds,o.source,o.rect,o.geometry,o.quality,o.rejected,o.dimensions,o.embedding FROM observations o JOIN scans s ON s.id=o.scan WHERE s.scope=? AND s.namespace=? ORDER BY o.id'),
         ('people','SELECT id,created,token FROM people WHERE scope=? AND namespace=? ORDER BY id'),
@@ -56,7 +56,7 @@ def signature(db,selected,config):
     from .local_dependencies import available as local_available
     local=cacheable and local_available(db)
     addresses=dict(db.execute('SELECT id,json_array(scope,namespace,scene) FROM scans WHERE scope=? AND namespace=?',(scope,namespace))) if local else {}
-    filters={'scans':'id=?','scan-heads':'s.id=?','members':'m.observation IN (SELECT id FROM observations WHERE scan=?)',
+    filters={'scan-tiles':'id=?','scan-heads':'s.id=?','members':'m.observation IN (SELECT id FROM observations WHERE scan=?)',
         'candidates':'c.scan=?','origins':'i.observation IN (SELECT id FROM observations WHERE scan=?)','body-scope':'b.scan=?'}
     from .dependencies import version
     for name,query in queries:

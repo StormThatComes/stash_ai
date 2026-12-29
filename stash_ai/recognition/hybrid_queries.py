@@ -43,10 +43,14 @@ def _recover(database, selected, config, claims, *, births=()):
         ' ORDER BY o.scan,o.cue,o.id',(contract(config),policy,encoded(list(births)),encoded([s['scan'] for s in selected])))
     source_counts=dict(db.execute('SELECT person,COUNT(*) FROM members WHERE person IN '
         '(SELECT value FROM json_each(?)) GROUP BY person',(encoded(list(births)),)))
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     def queries():
         from .pose_policy import is_anchor
         for row in rows:
             if config.data['clustering']['auxiliary_matching'] or is_anchor(row['quality'],config.data['clustering']):
+                if row['body'] is not None:
+                    row = tiles.mark(dict(row))
                 yield row,vector(row)
     from contextlib import closing
     with closing(QueryIndex(banks,config.data['sapiensid']['execution']['reference_bytes'])) as index:

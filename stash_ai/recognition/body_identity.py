@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v117-deferred-layout'
+LOCAL_POLICY_VERSION = 'body-local-v118-independent-tiles'
 
 
 def defaults():
@@ -115,7 +115,7 @@ def anchor(row,settings):
 
 
 def independent(rows,settings,*,presorted=False,paged=False,reserve=lambda _:None):
-    """At most one witness per scan/cue; repeated pixels cannot add support."""
+    """One witness per source tile (legacy scan/cue) and distinct crop."""
     from .independent_evidence import body_vote,unit,Votes,stamp
     from .paged_references import rows as page_rows
     votes=Votes();seen=set()
@@ -186,7 +186,7 @@ def copresent(first,second):
 def _weighted_witnesses(rows):
     """A crop votes once in the mean; every distinct feature and domain can veto."""
     from stash_ai.runtime.cancellation import current
-    from .body_numeric import domain, pixel
+    from .body_numeric import domain, first_vote
     from .run_cache import metadata
     pixels = set()
     token = current()
@@ -194,9 +194,7 @@ def _weighted_witnesses(rows):
         if token is not None:
             token.check()
         fields = metadata(row['quality']).get('quality', {}) if 'quality' in row.keys() else {}
-        crop = pixel(row, fields) or ('observation', row['id'])
-        fresh = crop not in pixels
-        pixels.add(crop)
+        fresh = first_vote(pixels, row, fields)
         yield row['_vector'], domain(row, fields), fresh
 
 
@@ -212,15 +210,13 @@ class Scores:
         self.cache_limit=max(1,min(4096,config.data['sapiensid']['execution']['reference_bytes']//65536))
 
     def bank(self,rows):
-        from .body_numeric import pixel
+        from .body_numeric import first_vote
         key=id(rows);state=self.banks.get(key)
         if state is None:
             state=dict(rows=rows,length=0,pixels=set(),vectors={});self.banks[key]=state
         # Scene banks grow append-only and remain frozen for attachments.
         for row in rows[state['length']:]:
-            crop=pixel(row) or ('observation',row['id'])
-            weight=int(crop not in state['pixels'])
-            state['pixels'].add(crop)
+            weight = int(first_vote(state['pixels'], row))
             value=row['_vector']
             feature=row.get('_score_key')
             if feature is None:
@@ -352,7 +348,7 @@ class Scores:
 
     @plan_timed('body_compare')
     def compare(self,first,second):
-        from .body_numeric import pixel
+        from .body_numeric import first_vote
         if self.mask_penalty:
             if isinstance(first, list) and len(first) == 1:
                 return self.compare_query(first[0], second)
@@ -361,8 +357,7 @@ class Scores:
         bank=self.bank(second);total=0.;minimum=float('inf');count=0
         pixels=set()
         for row in first:
-            crop=pixel(row) or ('observation',row['id'])
-            fresh=crop not in pixels;pixels.add(crop)
+            fresh = first_vote(pixels, row)
             value=row['_vector']
             feature=row.get('_score_key')
             if feature is None:
@@ -409,6 +404,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     rows=[];cost=0
     from .body_reads import metrics, stream, scene_batch
     stats = metrics(scan,'scene_inputs')
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     # The scene pass recomputes contact corrections; never reuse an old decision.
     for raw in stream(db,stats,'SELECT '+body_face_sql(settings=config.data['sapiensid']['identities'],respect_corrections=False)+',b.id,b.scan,b.cue,b.seconds,b.contract,b.face,b.geometry,b.quality,b.rejected,b.embedding,'
             'o.geometry AS linked_geometry,o.quality AS face_quality,o.dimensions AS face_dimensions,o.embedding AS face_embedding,o.rejected AS face_rejected,'
@@ -418,7 +415,7 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
             'LEFT JOIN observations o ON o.id=b.face LEFT JOIN members m ON m.observation=o.id '
             'WHERE b.scan=? AND b.contract=? AND b.rejected IS NULL AND b.embedding IS NOT NULL ORDER BY b.seconds,b.id',
             (scan,expected),batch=scene_batch.get()):
-        row=dict(raw)
+        row=tiles.mark(dict(raw), record)
         row['face_anchor'] = bool(row.pop('strict_face') and row['face_quality_ok'])
         cost+=len(row['embedding'])*3+len(row['quality'])+len(row['geometry'])+len(row['linked_geometry'] or '')+len(row['anchor_face'] or '')+4096
         if cost>config.data['sapiensid']['execution']['reference_bytes']:

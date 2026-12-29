@@ -71,6 +71,8 @@ def retain(db,config,scope,namespace,identities):
                                    compatibility=fallback_sql(db,config,namespace))
     expected=contract(config);result=[]
     used=2*sum(i.faces.nbytes+i.persons.nbytes+sum(resident_bytes(m) for m in i.body_modes) for i in identities)
+    from .frame_controls import BodyTiles
+    tiles = BodyTiles(db)
     for identity in identities:
         ids=sorted(guards[identity.person]-set(identity.observations))
         body_ids=sorted(body_guards[identity.person]-set(identity.person_observations))
@@ -136,7 +138,8 @@ def retain(db,config,scope,namespace,identities):
             votes=Votes()
             records=[]
             for identifier in admitted:
-                row=body_vote(retained[identifier]);votes.add(row)
+                row = tiles.mark(body_vote(retained[identifier]))
+                votes.add(row)
                 records.append(dict(row,embedding=body_map[identifier].tobytes()))
             modes=(body_modes(records,config) if len(votes)>=config.data['sapiensid']['matching']['min_support']
                    and not any(i in missing for i in person_ids) else ())
