@@ -7,6 +7,7 @@ from itertools import batched
 from typing import Iterator
 
 from stash_ai.stash_api.transport import StashTransport
+from stash_ai.stash_api.read_validation import page_ids, record_id
 from stash_ai.stash_api.scene_reads import SceneReads
 from stash_ai.stash_api.acknowledgements import entity, boolean
 
@@ -66,11 +67,12 @@ class StashClient(StashTransport):
         return "id name description ignore_auto_tag parents { id name description }"
 
     def iter_tags(self) -> Iterator[dict]:
-        page = 1
+        page, seen = 1, set()
         while True:
             result = self.gql('''query StashAITagCatalog($filter: FindFilterType!) {
                 findTags(filter: $filter) { tags { ''' + self.tag_fields() + ''' } }
             }''', {"filter": {"page": page, "per_page": 1000, "sort": "id", "direction": "ASC"}})["findTags"]["tags"]
+            seen.update(page_ids(result, seen, 'tag'))
             yield from result
             if len(result) < 1000:
                 return
@@ -80,8 +82,10 @@ class StashClient(StashTransport):
         result = self.gql('''query StashAITagByID($id: ID!) {
             findTag(id: $id) { ''' + self.tag_fields() + ''' }
         }''', {"id": tag_id})["findTag"]
-        if not result and required:
+        if result is None and required:
             raise RuntimeError(f"Tag {tag_id} disappeared during hierarchy synchronization.")
+        if result is not None and record_id(result, 'tag') != str(tag_id):
+            raise ValueError(f'Stash returned a different tag for requested tag {tag_id}.')
         return result
 
     def iter_scenes(self, ids: list[str] | None = None) -> Iterator[dict]:
@@ -101,6 +105,7 @@ class StashClient(StashTransport):
             findTags(tag_filter: {name: {value: $name, modifier: EQUALS}},
                      filter: {per_page: -1}) { tags { ''' + self.tag_fields() + ''' } }
         }''', {"name": name})["findTags"]["tags"]
+        page_ids(tags, (), 'tag')
         return next((tag for tag in tags if tag["name"] == name), None)
 
     @observed('tag_create')

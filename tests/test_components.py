@@ -26,13 +26,19 @@ def test_clients_keep_connection_and_output_settings_isolated(monkeypatch):
 
     def post(url, **kwargs):
         calls.append((url, kwargs))
+        row = {'id': '1', 'tags': []}
+        if 'scene_markers' in kwargs['json']['query']:
+            row['scene_markers'] = []
         return SimpleNamespace(status_code=200, content=b'', raise_for_status=lambda: None,
-                               json=lambda: {'data': {'findScenes': {'scenes': [{'id': '1'}]}}})
+                               json=lambda: {'data': {'findScenes': {'scenes': [row]}}})
 
     try:
         for current in (first, second):
             monkeypatch.setattr(current.api, 'post', post)
-            assert list(current.iter_scenes()) == [{'id': '1'}]
+            expected = {'id': '1', 'tags': []}
+            if current.create_markers:
+                expected['scene_markers'] = []
+            assert list(current.iter_scenes()) == [expected]
         assert [url for url, _ in calls] == ['http://first.test/stash/graphql', 'http://second.test/graphql']
         assert [kw['timeout'] for _, kw in calls] == pytest.approx([7, 11], abs=.1)
         assert [kw['json']['variables']['filter']['per_page'] for _, kw in calls] == [3, 5]

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from stash_ai.domain import TagHierarchy
 from stash_ai.publication.namespace import OutputNamespace
+from stash_ai.stash_api.read_validation import page_ids, record_id
 
 if TYPE_CHECKING:
     from stash_ai.stash_api.client import StashClient
@@ -89,6 +90,15 @@ class TagResolver:
             self.report(f"[DRY] Create tag {name!r}; parents: " + (", ".join(p["name"] for p in parents) or "(none)"))
         return self._remember(tag)
 
+    def refresh_for_write(self, tag: dict) -> dict:
+        """A renamed tag or incomplete parent list must never authorize replacement."""
+        identifier = record_id(tag, 'tag')
+        current = self.stash.find_tag_by_id(identifier)
+        if record_id(current, 'tag') != identifier or current.get('name') != tag['name']:
+            raise ValueError(f"Tag identity changed for {tag['name']!r}.")
+        page_ids(current.get('parents'), (), 'tag parent')
+        return current
+
     def _sync_parents(self, tag: dict, desired: list[dict], category: bool = False) -> dict:
         def final_parents(current: dict) -> dict[str, dict]:
             retained = {str(parent["id"]): parent for parent in current.get("parents", [])
@@ -103,7 +113,7 @@ class TagResolver:
         # Refresh before writing a changed relationship so manual parents added
         # after a catalog read are retained. Stash has no tag version/CAS input.
         if not self.stash.dry_run:
-            tag = self.stash.find_tag_by_id(str(tag["id"]))
+            tag = self.refresh_for_write(tag)
             if category and not self.hierarchy.is_managed_category(tag):
                 raise RuntimeError(f"Category ownership changed for {tag['name']!r}; stopped before overwriting it.")
             wanted = final_parents(tag)
