@@ -7,16 +7,20 @@ import os
 from pathlib import Path
 import socket
 
+import psutil
+
 from stash_ai.history.store import HistoryStore, history_path
 from stash_ai.storage.store import scope_for
 
 
 def _process_start(pid):
-    """Linux /proc start tick disambiguates PID reuse; unavailable elsewhere."""
+    """Keep the original Linux start ticks and record Windows creation times."""
     try:
+        if os.name == 'nt':
+            return str(round(psutil.Process(pid).create_time() * 1_000_000))
         fields = Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()
         return fields[19]  # field 22 (starttime) after pid/comm
-    except (OSError, IndexError, ValueError):
+    except (OSError, IndexError, ValueError, OverflowError, psutil.Error):
         return None
 
 
@@ -30,15 +34,18 @@ def owner_is_dead(owner):
     if not isinstance(owner, dict) or owner.get('host') != socket.gethostname():
         return None
     pid = owner.get('pid')
-    if type(pid) is not int or pid <= 0:
+    expected = owner.get('start')
+    if type(pid) is not int or not 0 < pid < 2**32:
+        return None
+    if expected is not None and (not isinstance(expected, str) or not expected.isascii()
+                                 or not expected.isdecimal() or len(expected) > 20):
         return None
     try:
-        os.kill(pid, 0)  # existence check ONLY; never send a terminating signal
-    except ProcessLookupError:
-        return True
-    except (PermissionError, OSError):
+        # Windows does not provide a signal-zero liveness check through os.kill.
+        if not psutil.pid_exists(pid):
+            return True
+    except (OSError, ValueError, OverflowError, psutil.Error):
         return None
-    expected = owner.get('start')
     current = _process_start(pid)
     if expected is not None and current is not None and expected != current:
         return True  # PID reused; original owner cannot still be running
@@ -66,7 +73,7 @@ def reconcile(store, scope, identifiers, *, dry_run=True):
                 continue
             try:
                 configuration = json.loads(record[3])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 configuration = {}
             if not isinstance(configuration, dict):
                 configuration = {}
