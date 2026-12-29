@@ -160,13 +160,15 @@ def store_recovered(db, scan, index, cue, image, config, backend, visibility, fa
         return False
     oid = original or str(uuid.uuid5(uuid.UUID(scan), encoded([contract_key, index, body['id']])))
     quality.update(provenance)
-    shot = db.execute("SELECT json_extract(quality,'$.quality.view_shot') FROM body_observations WHERE id=?",
-                      (body['id'],)).fetchone()[0]
-    if shot is not None:
-        quality['view_shot'] = shot
+    from .cue_origin import record as record_origin
+    fields = ('view_shot', 'transition_verified', 'source_cue', 'source_seconds', 'source_gap')
+    measured = db.execute("SELECT json_extract(quality,'$.quality') FROM body_observations WHERE id=?",
+                          (body['id'],)).fetchone()[0]
+    quality.update({k:v for k,v in json.loads(measured or '{}').items() if k in fields})
     if original:
         old = db.execute('SELECT quality FROM observations WHERE id=?', (oid,)).fetchone()[0]
-        quality.update({k:v for k,v in json.loads(old).items() if k in ('view_shot','transition_verified')})
+        quality.update({k:v for k,v in json.loads(old).items() if k in fields})
+    record_origin(image, quality)
     db.execute('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET '
                'geometry=excluded.geometry,quality=excluded.quality,rejected=NULL,embedding=excluded.embedding,'
                'crop=excluded.crop', (oid, scan, index, cue.start, safe_url(cue.image), encoded(list(cue.rect)),

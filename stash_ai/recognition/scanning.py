@@ -100,11 +100,17 @@ def scan_scene(database, scope, scene, config, namespace, source, backend_factor
         if audited:
             validate_triggers(db,required=True)
         address='verified-scan-geometry:'+identifier
+        from . import contact_faces, rotated_faces
+        # Older recovered faces can lack the sampled cue and its transition.
+        # Renew just the local verification, keeping the scan and embeddings.
+        revision = 5 if contact_faces.enabled(config) or rotated_faces.enabled(config) else 4
+
         def certificate():
-            return encoded([4,source.fingerprint,policy,version(db,'raw-observations',identifier)])
+            return encoded([revision,source.fingerprint,policy,version(db,'raw-observations',identifier)])
         previous=db.execute('SELECT value FROM metadata WHERE key=?',(address,)).fetchone() if audited else None
         if previous is None or previous[0]!=certificate():
             from .retention_crops import repair_existing
+            transitions = None
             for row in db.execute('SELECT id,cue,seconds,source,rect,geometry,quality,crop,? AS input_sha '
                                   'FROM observations WHERE scan=? AND rejected IS NULL', (record['input_sha'], identifier)):
                 quality = json.loads(row['quality'])
@@ -112,6 +118,19 @@ def scan_scene(database, scope, scene, config, namespace, source, backend_factor
                 if type(row['cue']) is not int or not 0 <= row['cue'] < len(source.cues):
                     raise ValueError('Retained face observation has an invalid cue.')
                 cue = source.cues[row['cue']]
+                if 'rotated_head_source' in quality or 'contact_head_source' in quality:
+                    if transitions is None:
+                        saved = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-continuity:'+identifier,)).fetchone()
+                        transitions = saved[0] if saved else ''
+                    context = {}
+                    if hasattr(source, 'origins'):
+                        position, seconds, gap = source.origins[row['cue']]
+                        context.update(source_cue=position, source_seconds=seconds, source_gap=gap)
+                    if row['cue'] < len(transitions):
+                        context['transition_verified'] = transitions[row['cue']] == '1'
+                    if any(quality.get(k) != v for k,v in context.items()):
+                        quality.update(context)
+                        db.execute('UPDATE observations SET quality=? WHERE id=?', (encoded(quality), row['id']))
                 stamp = geometry_contract(face, cue)
                 if quality.get('geometry_contract') != stamp or face.score <= (config.data['detection'].get('candidate_score_threshold') if config.data['detection'].get('candidate_score_threshold') is not None else config.data['detection']['score_threshold']):
                     quality['alignment_valid'] = alignable(face, SimpleNamespace(width=cue.rect[2], height=cue.rect[3]))
