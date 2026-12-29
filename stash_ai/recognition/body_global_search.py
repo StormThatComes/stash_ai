@@ -626,18 +626,25 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked,evidence=N
     rival = None
     first,second=bank[a],bank[b];settings=config.data['sapiensid']['global_matching']
     blockers=[]
-    if mean is not None and mean<settings['match_threshold']:blockers.append('body_similarity')
+    from .body_seed_competition import permissive
+    local=config.data['sapiensid']['identities']
+    # Two local groups can each meet the support count while every
+    # cross-scene vote is weak. Counts do not corroborate a missing face.
+    required = settings['match_threshold']
+    weak = face_min is None and permissive(local)
+    if weak:
+        required = max(required, config.data['sapiensid']['matching']['person_threshold'])
+    if mean is not None and mean < required:
+        blockers.append('body_similarity')
     if core_blocked:blockers.append('body_cohesion')
     if first.get('provisional') or second.get('provisional'):
         from .body_identity import independent
-        local=config.data['sapiensid']['identities']
         # Never let the pooled sample count stand in for support on the
         # singleton side. Without a face, every core view must independently
         # match the one new crop. Metadata-only planning has no scores yet.
         if mean is not None and face_min is None and min(first['support'], second['support']) == 1:
             floor = max(local['cohesion_threshold'], local['match_threshold'])
-            from .body_seed_competition import permissive
-            if permissive(local):
+            if weak:
                 # An anonymous singleton has no confirming face. Its weakest
                 # direct edge must at least meet the configured body floor
                 # used when an independent face would also be available.
@@ -668,6 +675,7 @@ def _pair_result(a,b,bank,config,*,mean,minimum,face_min,core_blocked,evidence=N
         blockers.append('historical_body_policy_requires_rebuild')
     if face_min is not None and face_min<config.data['sapiensid']['matching']['face_floor']:blockers.append('face_contradiction')
     return dict(people=[a,b],score=mean,minimum=minimum,face_minimum=face_min,
+        **({'required_body_mean': required} if required > settings['match_threshold'] else {}),
         **({} if rival is None else dict(crowd_rival_maximum=rival)),
         support=[first['support'],second['support']],face_evidence='compared' if face_min is not None else 'unavailable',
         blockers=blockers)

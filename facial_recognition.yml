@@ -919,7 +919,8 @@ matching:
     face_floor: 0.3
     # Minimum face compatibility for hybrid matches and global body merge vetoes. Range: 0..1.
     person_threshold: 0.3
-    # Minimum body cosine similarity for a hybrid match; never averaged with face scores. Range: 0..1.
+    # Minimum body cosine for a hybrid match. Also bounds anonymous gallery matches with permissive
+    # local evidence settings. Range: 0..1.
     ambiguity_margin: 0.009
     # Minimum hybrid body score lead over competing identities. Range: 0..1.
     min_support: 2

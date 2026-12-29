@@ -83,6 +83,10 @@ def policy(config):
     local = local_policy(config)
     if enabled(config) and config.data['sapiensid']['global_matching']['enabled']:
         from .body_cache import GLOBAL_POLICY_VERSION
+        from .body_seed_competition import permissive
+        data = config.data['sapiensid']
+        if permissive(data['identities']):
+            return digest([local, GLOBAL_POLICY_VERSION, 'anonymous-mean-v1', data['matching']['person_threshold']])
         return digest([local, GLOBAL_POLICY_VERSION])
     return local
 
