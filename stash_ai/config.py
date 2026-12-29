@@ -90,7 +90,9 @@ def load_model_configuration(path: Path, *, assets_only=False):
 
 def load_model_settings(path: Path, chosen: list[str] | None, device: str | None,
                         offline: bool = False, *, assets_only: bool = False) -> list[ModelSettings]:
+    from stash_ai.runtime.configuration import source_path
     data = load_model_configuration(path, assets_only=assets_only)
+    base = source_path(path).parent
     if chosen is None and "enabled_models" not in data:
         raise ValueError("enabled_models is required when --models is omitted.")
     selected = select_models(chosen if chosen is not None else data["enabled_models"])
@@ -117,8 +119,8 @@ def load_model_settings(path: Path, chosen: list[str] | None, device: str | None
             if not isinstance(raw, str) or not raw.strip():
                 raise ValueError(f"{name}.{key} must be a non-empty path.")
             value = Path(raw).expanduser()
-            return value if value.is_absolute() else (path.resolve().parent / value).resolve()
-        model_dir = local_path("model_dir", path.resolve().parent / "models" / name)
+            return value if value.is_absolute() else (base / value).resolve()
+        model_dir = local_path("model_dir", base / "models" / name)
         config = ModelSettings(
             source=SOURCES[name], model_dir=model_dir,
             scene_threshold=.5 if assets_only else values["scene_threshold"],

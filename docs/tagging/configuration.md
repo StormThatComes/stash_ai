@@ -18,6 +18,11 @@ the corresponding settings. Use `python stash_ai.py --help` for all command opti
 | `--state-db` | Persistent state database path |
 | `--db-init` | Initialize a new/empty database and adopt existing AI results |
 
+Each command captures the YAML bytes and resolved file paths at startup.
+Replacing a file or retargeting a symbolic link takes effect on the next
+command. Relative model directories use the captured configuration file's
+directory. The snapshot excludes model weights and media.
+
 Selected models must explicitly define `scene_threshold`, `marker_threshold` and
 `batch_size`. Select them with `--models`, or set `enabled_models` in
 `tagger_models.yml` when omitting that option. Missing values do not fall back to
