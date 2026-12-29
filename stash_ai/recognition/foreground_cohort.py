@@ -5,8 +5,31 @@ import uuid
 
 from .body_identity import quality
 from .body_origins import physical_key
+from .face_pose_points import pose_points
 from .foreground_identity import accept, change
 from .track_geometry import torso_points
+
+
+def independent_views(groups, cues):
+    """Reuse of a crop or exposure cannot confirm a second collision."""
+    pixels, times = set(), set()
+    for cue in sorted(cues):
+        rows = groups[cue]
+        keys = {quality(row).get('pixel_digest') for row in rows}
+        time = rows[0].get('seconds')
+        if (len(keys) != len(rows) or not all(keys) or pixels & keys
+                or time is None or time in times or any(r.get('seconds') != time for r in rows)):
+            continue
+        pixels.update(keys)
+        times.add(time)
+        yield cue
+
+
+def two_rivals(scene, row, group):
+    peers = [r for r in group if quality(r).get('pixel_digest') and scene.score(row, r) >= scene.floor
+             and len(json.loads(r['geometry']).get('bounds') or ()) == 4]
+    return any(quality(a)['pixel_digest'] != quality(b)['pixel_digest'] and distinct([a, b])
+               for a, b in combinations(peers, 2))
 
 
 def crowded(scene):
@@ -19,6 +42,8 @@ def crowded(scene):
         return
     dense = []
     collisions = []
+    isolated = []
+    incomplete = set()
     for cue, group in groups.items():
         edges = 0
         rivals = set()
@@ -27,21 +52,40 @@ def crowded(scene):
             if value >= scene.settings['cohesion_threshold']:
                 rivals.update((a['id'], b['id']))
             edges += value >= scene.floor
-        if len(rivals) != len(group):
-            return  # do not discard an appearance that stands out
         n = len(group)
-        if n >= 3 and 2 * edges >= n:
-            collisions.append(cue)
-        if n >= 3 and 3 * edges >= n * (n - 1):
-            dense.append(cue)
-    if len(dense) >= max(2, scene.settings['min_support']) and len(dense) * 2 >= len(groups):
-        return sorted(dense)
-    # A missing crop can break the clique density test even when every
-    # visible person still has a simultaneous rival. Only use the fallback
-    # if this recurs in *every* frame. The complete-frame gate below still
-    # has to prove an actual layout before any new person can be accepted.
-    if len(collisions) == len(groups) and len(collisions) >= scene.settings['min_support']:
-        return sorted(collisions)
+        if len(rivals) != n:
+            isolated.extend(row for row in group if row['id'] not in rivals)
+        elif n >= 3:
+            if 2 * edges >= n:
+                collisions.append(cue)
+            if 3 * edges >= n * (n - 1):
+                dense.append(cue)
+        counts = [quality(row).get('detected_people') for row in group]
+        if all(type(count) is int and count > n for count in counts):
+            incomplete.add(cue)
+    required = max(2, scene.settings['min_support'])
+    if not isolated:
+        if len(dense) >= required and len(dense) * 2 >= len(groups):
+            return sorted(dense), False
+        if len(collisions) == len(groups) and len(collisions) >= required:
+            return sorted(collisions), False
+
+    # A rejected crop can turn a five-person frame into a pair and dilute
+    # the density check. Incomplete frames may block an appearance-only
+    # birth, never provide the layout for a new identity on this path.
+    dense = list(independent_views(groups, dense))
+    if (not incomplete or len(dense) < required
+            or len(dense) * 2 < len(groups.keys() - incomplete)):
+        return
+    for row in isolated:
+        # Keep a distinguishable participant, even a singleton. A lost
+        # rival only explains this isolation if the same crop matches two
+        # mutually exclusive bodies in another, dense frame.
+        if row['cue'] not in incomplete or not any(
+                two_rivals(scene, row, groups[cue])
+                for cue in dense):
+            return
+    return sorted(dense), True
 
 
 def clear(row, scene):
@@ -87,6 +131,52 @@ def frames(scene, dense):
             yield rows
 
 
+def measured(row, scene):
+    pose = json.loads(row['geometry'])
+    support = (pose.get('pose_refinement') or {}).get('support_indices')
+    if not support or not scene.mask(row):
+        return False
+    points = set(support).intersection(pose_points(pose))
+    points.difference_update((quality(row).get('contact_review') or {}).get('peer_only_joints', ()))
+    return {5, 6, 11, 12} <= points and len(points.intersection(range(5))) >= 2
+
+
+def partial_layout(scene, dense):
+    """Two consistent subsets can corroborate visibility, never a cross-view ID."""
+    from .foreground_motion import neighbours
+
+    if max(scene.settings['min_support'], scene.settings.get('contact_birth_support', 2)) > 2:
+        return
+    layouts = []
+    for cue in dense:
+        if cue + 1 not in dense:
+            continue
+        left, right = scene.by_cue[cue], scene.by_cue[cue + 1]
+        if len(left) != len(right):
+            continue
+        count = quality(left[0]).get('detected_people')
+        if type(count) is not int or not 0 < count - len(left) <= scene.settings.get('contact_max_hidden', 0):
+            continue
+        a, b = left[0]['seconds'], right[0]['seconds']
+        if not 0 < b - a <= 3:
+            continue
+        shot = quality(left[0]).get('view_shot')
+        size = quality(left[0]).get('frame_size')
+        if shot is None or not all(quality(r).get('transition_verified') is True for r in right):
+            continue
+        if not all(r['seconds'] == t and quality(r).get('detected_people') == count
+                   and quality(r).get('view_shot') == shot and quality(r).get('frame_size') == size
+                   and clear(r, scene) and measured(r, scene) for group, t in ((left, a), (right, b)) for r in group):
+            continue
+        if (len({quality(r)['pixel_digest'] for r in left + right}) != 2 * len(left)
+                or not distinct(left) or not distinct(right)):
+            continue
+        if len(list(neighbours(scene, left, [right]))) == len(left):
+            layouts.append((left, right, count))
+    return max(layouts, default=None, key=lambda pair: (
+        len(pair[0]), sum(quality(r).get('height', 0) for r in pair[0]), -pair[0][0]['cue']))
+
+
 def resolve(scene, record):
     """Separate an observed subject count from evidence for re-identification.
 
@@ -96,21 +186,30 @@ def resolve(scene, record):
     """
     if not all(k in record for k in ('scope', 'namespace', 'scene', 'input_sha')):
         return False
-    dense = crowded(scene)
-    if not dense:
+    collision = crowded(scene)
+    if not collision:
         return False
-    candidates = list(frames(scene, dense))
+    dense, incomplete = collision
+    candidates = [] if incomplete else list(frames(scene, dense))
     chosen = max(candidates, key=lambda group: (len(group), sum(quality(r).get('height', 0) for r in group),
                                                -group[0]['cue']), default=[])
+    subset = partial_layout(scene, dense) if not chosen and not incomplete else None
+    if subset:
+        chosen, corroborating, count = subset
     proof = dict(collision_cues=len(dense), subjects=len(chosen), threshold=scene.floor,
                  witness_ids=sorted(r['id'] for r in chosen))
+    if incomplete:
+        proof['incomplete_views'] = True
+    if subset:
+        proof.update(incomplete_views=True, detected_people=count,
+                     corroborating_ids=sorted(r['id'] for r in corroborating))
     selected = {}
     for row in chosen:
         owner = str(uuid.uuid5(uuid.NAMESPACE_URL, 'visible-body/' + physical_key(record, row)))
         selected[row['id']] = owner
     from .foreground_motion import distinctive, neighbours
     links = {}
-    if chosen:
+    if chosen and not subset:
         sources = {chosen[0]['cue']: chosen}
         roots = {r['id']: r for r in chosen}
         for a, b, metrics in neighbours(scene, chosen, candidates):
@@ -135,7 +234,8 @@ def resolve(scene, record):
         for row in group:
             d = scene.decisions[row['id']]
             if row['id'] in selected:
-                accept(d, selected[row['id']], 'distinct_visible_subject', mask_cohort=proof)
+                reason = 'partial_visible_subject' if subset else 'distinct_visible_subject'
+                accept(d, selected[row['id']], reason, mask_cohort=proof)
             elif row['id'] in links:
                 source, reason, metrics = links[row['id']]
                 accept(d, selected[source['id']], reason,
