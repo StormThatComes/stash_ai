@@ -43,6 +43,8 @@ def head_trace(person):
         result['retry'] = retry['result']
         if retry.get('source') in ('rotation','crop'):
             result['retry_source'] = retry['source']
+        if retry.get('crop_skipped') == 'budget':
+            result['crop_skipped'] = 'budget'
     if (points := _points(person)) is not None:
         result.update(usable_head=[k for k in range(3) if k in points],
                       usable_shoulders=sum(k in points for k in (5,6)))

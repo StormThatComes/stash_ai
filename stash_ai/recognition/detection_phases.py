@@ -131,6 +131,8 @@ def _contact_details(record):
     fields = []
     if retry := trace.get('head_retry'):
         fields.append(f"head retry={retry['result']} ({retry.get('source', 'skipped')})")
+        if retry.get('crop_skipped') == 'budget':
+            fields.append('head crop skipped=budget')
     if event := trace.get('pose_ownership'):
         from .pose_anchor_rules import POINTS
         joints = ', '.join(POINTS[k] for k in event.get('shared', ()))
