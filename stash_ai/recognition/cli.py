@@ -47,6 +47,10 @@ class RecognitionParser(argparse.ArgumentParser):
             if any(getattr(result,k)<=0 for k in ('target_scenes','cues_per_scene','sample_scenes')):
                 self.error('Capacity scene and cue counts must be positive.')
             values=[result.positive_fraction,result.faces_per_cue,result.bodies_per_cue,result.sqlite_overhead]
+            extra = (result.other_faces_per_cue, result.other_bodies_per_cue)
+            if (extra[0] is None) != (extra[1] is None):
+                self.error('Set both --other-faces-per-cue and --other-bodies-per-cue or omit both.')
+            values.extend(v for v in extra if v is not None)
             if not all(math.isfinite(v) and v>=0 for v in values) or not 0<=result.positive_fraction<=1 or result.sqlite_overhead<1:
                 self.error('Capacity rates must be finite/nonnegative, fraction in 0..1, overhead >=1.')
             if result.sample_scenes>256:self.error('--sample-scenes must be at most 256.')
@@ -226,6 +230,9 @@ def parser(*, parser_class=RecognitionParser):
         capacity.add_argument('--'+name,type=int,default=default)
     for name,default in [('positive-fraction',.7),('faces-per-cue',2.),('bodies-per-cue',2.),('sqlite-overhead',1.35)]:
         capacity.add_argument('--'+name,type=float,default=default)
+    for kind in ('faces', 'bodies'):
+        capacity.add_argument(f'--other-{kind}-per-cue', type=float,
+            help=f'Mean {kind} per cue outside the positive fraction. Supply both rates for a full projection.')
     migration = commands.add_parser('migrate-config', allow_abbrev=False,
         help='Write a complete v2 recognition YAML from the effective input policy (offline).')
     migration.add_argument('--face-config', type=Path, required=True, help='Existing recognition YAML.')

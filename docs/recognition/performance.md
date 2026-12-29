@@ -683,7 +683,17 @@ positive cue (3 million frames, 4.2 million rows of each kind). Override these w
 `--target-scenes`, `--cues-per-scene`, `--positive-fraction`, `--faces-per-cue` and
 `--bodies-per-cue`. `--sample-scenes` selects up to 256 evenly spaced current scans.
 
-The report resolves cold crop addresses and counts compressed body masks. It shows
+The default counts cover only the specified 70%. The 900,000 remaining cues have
+unknown rates. Set both `--other-faces-per-cue` and `--other-bodies-per-cue` to
+include them, with zero explicitly modelling absence. For example, 0.5 and 1
+give 4,650,000 face rows and 5,100,000 body rows. Different rows may describe the
+same person. The JSON reports `unmodelled_frames` and leaves
+`projected_all_frames_bytes` null until rates and payload estimates cover all
+frames. Existing byte fields cover the modelled rows.
+
+The report counts face-conditioned person evidence including retained metadata,
+inline vectors, crop bytes and shared pointers. It resolves cold crop addresses
+and counts compressed body masks. It shows
 mean payload projections, a largest-sample sensitivity scenario, observed scan
 history, current database/WAL sizes, and configured cache/scratch ceilings separately.
 `--sqlite-overhead` is an explicit assumed multiplier (default 1.35), not a measured
