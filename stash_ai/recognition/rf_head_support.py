@@ -81,3 +81,35 @@ def confirmed(row, index, face, faces, trial, joints, own, output):
         if not proof['confirmed']:
             return False
     return True
+
+
+def brackets(face, view, valid):
+    """COCO left and right ears must extend beyond their respective eyes."""
+    if not valid[3:7].all():
+        return False
+    right, left = np.asarray(face.landmarks[:2])
+    axis = left - right
+    return (np.dot(view.points[3] - left, axis) > 0
+            and np.dot(view.points[4] - right, axis) < 0)
+
+
+def repeated_ears(face, base, trial, own, measured, scale):
+    return (brackets(face, base, own) and brackets(face, trial, measured)
+            and max(np.linalg.norm(base.points[3:5] - trial.points[3:5], axis=1))
+            <= PAIRED_HEAD_ERROR * scale)
+
+
+def consistent_hip(box, mask, base, trial, stable, joint, scale):
+    """Bound a single hip by the body reference radius, never by a distant box alone."""
+    from .limb_selection import REFERENCE_FRACTION
+    from .mask_cleanup import inside
+
+    elbow = joint - 4
+    if not {5, 6, elbow, elbow + 2}.issubset(stable):
+        return False
+    start, end = base.points[joint], trial.points[joint]
+    distance = math.dist(start, end)
+    if distance > min(scale, math.dist(box[:2], box[2:]) * REFERENCE_FRACTION):
+        return False
+    path = np.linspace(start, end, math.ceil(distance) + 1)
+    return inside(mask, path - box[:2]).all()

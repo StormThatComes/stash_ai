@@ -8,7 +8,7 @@ from PIL import Image
 from .contact_face_evidence import _face_landmarks
 from .contact_mask_path import ContactRegion, PAIRED_HEAD_ERROR, anatomical_paths
 from .contact_upper_body import _anatomy, _single_shoulder
-from .rf_head_support import confirmed, owner, visible
+from .rf_head_support import brackets, confirmed, consistent_hip, owner, repeated_ears, visible
 from .face_pose_points import head_match
 from .limb_selection import View
 from .mask_cleanup import inside
@@ -52,7 +52,7 @@ def _overflow(record):
 
 def _candidate(row, face, floors):
     marks = _face_landmarks(face)
-    if marks is None or getattr(face, 'score', 0) < .9:
+    if marks is None or not .85 <= getattr(face, 'score', 0) <= 1.:
         return
     x, y, w, h = face.box
     center = (x+w/2, y+h/2)
@@ -90,6 +90,8 @@ def _candidate(row, face, floors):
     own = original & inside(mask, base.points - [l,t])
     if not own[list(TORSO)].any() or (own[5:].sum() < 3 and not own[5:7].all()):
         return
+    if face.score < .9 and (rivals or not brackets(face, base, own) or own[5:].sum() < 3):
+        return
     for j, peer in enumerate(row[3]):
         if i == j:
             continue
@@ -110,13 +112,18 @@ def _validate(face, mask, box, base, own, trial, floors, rivals=(), *, context=N
     shoulders = np.flatnonzero(measured[5:7]) + 5
     single = len(shoulders) == 1
     eyes_only = not measured[0]
+    scale = min(face.box[2:])
+    ears = (context is not None and not rivals
+            and repeated_ears(face, base, trial, own, measured, scale))
+    lower = face.score < .9
+    if lower and not (ears and measured[:3].all()):
+        return 'weak_pose', []
     if (not len(shoulders) or measured[:3].sum() < 2
             or single and not (measured[:3].all() and own[shoulders[0]])
             or eyes_only and (trial.scores[0] > floors['min_keypoint_score']
-                              or not own[5:7].all() or own[5:].sum() < 3)
+                              or not own[5:7].all() or (own[5:].sum() < 3 and not ears))
             or (rivals or own[5:].sum() < 3) and not eyes_only and not measured[:3].all()):
         return 'weak_pose', []
-    scale = min(face.box[2:])
     close = np.linalg.norm(trial.points - base.points, axis=1) <= max(3., .35*scale)
     stable = np.flatnonzero(own & measured & close)
     # Require two spatially distinct body anchors. Missing shoulders need
@@ -131,8 +138,14 @@ def _validate(face, mask, box, base, own, trial, floors, rivals=(), *, context=N
                 or not {5, 6}.issubset(anchors) or (anchors <= 12).sum() < 4
                 or not foreground[missing[0]] or visible(trial, box, floors)[missing[0]]):
             return 'torso_drift', []
-    if (any(own[k] and not close[k] for k in TORSO)
-            or len(anchors) < (3 if single or eyes_only or not own[5:7].any() else 2)
+    moved = [k for k in TORSO if own[k] and not close[k]]
+    if moved:
+        if (len(moved) != 1 or moved[0] < 11 or missing or lower or not ears
+                or not measured[:3].all()
+                or not consistent_hip(box, mask, base, trial, anchors, moved[0], scale)):
+            return 'torso_drift', []
+    extra = single or lower or (eyes_only and not ears) or not own[5:7].any()
+    if (len(anchors) < (3 if extra else 2)
             or np.linalg.norm(np.ptp(base.points[anchors], axis=0)) < .35*scale):
         return 'torso_drift', []
     points = {k:trial.points[k] for k in np.flatnonzero(measured)}
@@ -157,6 +170,11 @@ def _validate(face, mask, box, base, own, trial, floors, rivals=(), *, context=N
     x,y,w,h = face.box
     support = [points[k] for k in shoulders]
     targets = [(x+w/2, y+h/2), *face.landmarks, *trial.points[joints], *support]
+    if lower or moved or (eyes_only and len(anchors) < 3):
+        row, index, _, _ = context
+        if row[3][index].get('point_exclusions', {}).get('near_peer', 0) & 24:
+            return 'ownership_unconfirmed', []
+        targets.extend([*base.points[3:5], *trial.points[3:5]])
     region = ContactRegion(face.box, anatomical_paths(head, support, targets, neck))
     if any(any(region.mask_hits(bounds, pixels)) for bounds, pixels in rivals):
         return 'peer_mask_contact', []
@@ -168,7 +186,7 @@ def _validate(face, mask, box, base, own, trial, floors, rivals=(), *, context=N
         bypass = _overflow(row[3][index])
         if bypass and len(joints) != 3:
             return 'weak_pose', []
-        if (missing or bypass or rivals or single or eyes_only or own[5:].sum() < 3):
+        if (lower or moved or missing or bypass or rivals or single or eyes_only or own[5:].sum() < 3):
             if not confirmed(row, index, face, faces, trial, joints, own, output):
                 return 'ownership_unconfirmed', []
     return 'measured', joints
