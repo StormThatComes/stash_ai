@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v100-companion-cut'
+LOCAL_POLICY_VERSION = 'body-local-v101-partial-torsos'
 
 
 def defaults():
@@ -469,6 +469,10 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
         record['pair_pixels'] = collect(db, rows, record['face_regions'], room)
         from .foreground_torso_pixels import collect as torso_pairs
         record['torso_pixels'] = torso_pairs(db, rows, record['face_regions'], room)
+        from .foreground_torso_pixels import partial_torsos
+        if (2 <= record['total'] <= settings['contact_max_cues'] and settings.get('scene_match_bonus')
+                and max(settings['min_support'], settings['contact_birth_support']) <= 2):
+            record['partial_torsos'] = partial_torsos(db, rows, record['face_regions'], room)
         from .foreground_positions import collect as occupants
         record['occupant_pairs'] = occupants(db, rows, room)
         from .foreground_cut_contact import collect_separated
