@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from functools import wraps
 import sys
 
+from .pose_refinement_config import retained_head_retry
 from .detection_phase_timing import Clock, Timing
 
 
@@ -129,7 +130,7 @@ def _contact_details(record):
     trace = record.get('rf_pose', {})
     report = record.get('rf_contact_check') or {}
     fields = []
-    if retry := trace.get('head_retry'):
+    if retry := retained_head_retry(record):
         fields.append(f"head retry={retry['result']} ({retry.get('source', 'skipped')})")
         if retry.get('crop_skipped') == 'budget':
             fields.append('head crop skipped=budget')

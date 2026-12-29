@@ -5,6 +5,7 @@ import heapq
 import json
 import math
 
+from .pose_refinement_config import retained_head_retry
 from .inspection_runtime import open_readonly, check_cancelled, stamp
 from .admission_panel import SOURCES, boundary
 
@@ -100,7 +101,7 @@ def pose_landmarks(geometry):
         elif k in prompts:
             source = 'face' if record.get('face_prompt', [None])[0] == k else 'pose'
             hint = f'Current {source} prompt'
-        retry = record.get('rf_pose', {}).get('head_retry') or {}
+        retry = retained_head_retry(record)
         if k < 3 and retry.get('result') == 'measured' and k in retry.get('joints', ()):
             hint = 'Remeasured on ' + ('a rotated view' if retry.get('source') == 'rotation' else 'the final mask')
         elif k < 3 and retry and retry.get('result') != 'measured':

@@ -20,8 +20,8 @@ from .refinement_budget import budget
 TORSO = (5, 6, 11, 12)
 
 
-def _isolated(row, faces, floors):
-    """Only one unclaimed head, even if other people occur elsewhere in the cue."""
+def _candidates(row, faces, floors):
+    """A competing face vetoes its own mask, not a disjoint person."""
     if len(row) < 4 or not row[3]:
         return
     candidates = []
@@ -39,10 +39,15 @@ def _isolated(row, faces, floors):
                 break
         else:
             candidates.append(choice)
-        if len(candidates) > 1:
-            return
-    if candidates:
-        return candidates[0]
+    # When only one job is left, use detector confidence with a spatial tie
+    # break. The order of faces or boxes in the batch has no bearing on it.
+    yield from sorted(candidates, key=lambda x: (-x[1].score, tuple(x[1].box)))
+
+
+def _overflow(record):
+    skipped = record.get('rf_mask_first_bypass') or {}
+    return (skipped.get('reason') == 'instance_limit'
+            and 0 < skipped['boxes'] <= skipped['capacity'] and 'rf_pose' not in record)
 
 
 def _candidate(row, face, floors):
@@ -59,7 +64,7 @@ def _candidate(row, face, floors):
     record = row[3][i]
     trace = record.get('rf_pose') or {}
     if (record.get('status') != 'masked' or not record.get('mask_valid') or not record.get('overlap_mask')
-            or not trace.get('variants') or trace.get('pose_ownership') or trace.get('copied_core')
+            or not (trace.get('variants') or _overflow(record)) or trace.get('pose_ownership') or trace.get('copied_core')
             or trace.get('merged_signal') or trace.get('contact_signals')
             or record.get('point_exclusions', {}).get('near_peer', 0) & 7
             or record.get('rf_limb_check', {}).get('result') == 'unresolved'
@@ -149,10 +154,14 @@ def _validate(face, mask, box, base, own, trial, floors, rivals=(), *, context=N
     part = region.component(box, mask, head)
     if part is None or not all(part.contains(p) for p in targets + neck):
         return 'disconnected', []
-    if context is not None and (rivals or single or eyes_only or own[5:].sum() < 3):
+    if context is not None:
         row, index, faces, output = context
-        if not confirmed(row, index, face, faces, trial, joints, own, output):
-            return 'ownership_unconfirmed', []
+        bypass = _overflow(row[3][index])
+        if bypass and len(joints) != 3:
+            return 'weak_pose', []
+        if (bypass or rivals or single or eyes_only or own[5:].sum() < 3):
+            if not confirmed(row, index, face, faces, trial, joints, own, output):
+                return 'ownership_unconfirmed', []
     return 'measured', joints
 
 
@@ -161,7 +170,8 @@ def _apply(row, candidate, trial, floors, source, angle, faces):
     record = row[3][i]
     result, joints = _validate(face, mask, record['bounds'], View(row[:3], i), own, trial, floors,
                                rivals, context=(row, i, faces, output))
-    record['rf_pose']['head_retry'] = dict(result=result, source=source, angle=angle, joints=joints)
+    trace = record['rf_mask_first_bypass'] if _overflow(record) else record['rf_pose']
+    trace['head_retry'] = dict(result=result, source=source, angle=angle, joints=joints)
     if not joints:
         return False
     # Copy the measured head only. Never copy a face or a temporal prompt.
@@ -178,21 +188,28 @@ def recover_heads(workflow, window, rows):
         output['min_visibility'] = workflow.config.data['sapiensid']['pose']['pmpose_visibility_threshold']
     floors = {k:max(s[k], output[k]) for k in ('min_keypoint_score', 'min_presence', 'min_visibility')}
     floors['min_visibility'] = max(.5, floors['min_visibility'])
-    pending, requests = [], []
-    with ExitStack() as stack:
-        for (image, _), row in zip(window, rows, strict=True):
-            candidate = _isolated(row, faces_for(image), output)
-            if candidate is None:
-                continue
+    pending = []
+    for (image, _), row in zip(window, rows, strict=True):
+        faces = faces_for(image)
+        if not faces:
+            continue
+        for candidate in _candidates(row, faces, output):
             i, face, mask, *_ = candidate
             record = row[3][i]
-            trace = record['rf_pose']
-            state = image._rf_state
-            index = next((k for k,t in enumerate(state.trace) if t is trace), None)
-            if index is None:
-                continue
-            if any(_apply(row, candidate, trial, floors, 'rotation', angle, faces_for(image))
-                   for angle, trial in state.head_views.get(index, ())):
+            if _overflow(record):
+                trace = record['rf_mask_first_bypass']
+            else:
+                trace = record['rf_pose']
+                state = getattr(image, '_rf_state', None)
+                if state is None:
+                    continue
+                index = next((k for k,t in enumerate(state.trace) if t is trace), None)
+                if index is None:
+                    continue
+                if any(_apply(row, candidate, trial, floors, 'rotation', angle, faces)
+                       for angle, trial in state.head_views.get(index, ())):
+                    continue
+            if not s.get('rf_contact_recovery'):
                 continue
             if not budget(image, s).admit('rf_head_retry'):
                 if retry := trace.get('head_retry'):
@@ -204,16 +221,29 @@ def recover_heads(workflow, window, rows):
             # from the final owned crop, without landmark or temporal prompts.
             dx, dy = np.subtract(face.landmarks[1], face.landmarks[0])
             angle = round(math.degrees(math.atan2(dy, dx)))
-            l,t,r,b = record['bounds']
-            with image.crop((l,t,r,b)) as crop:
-                view = stack.enter_context(closing(crop.convert('RGB')))
-            with Image.fromarray(~mask) as padding:
-                view.paste('white', mask=padding)
-            requests.append((view, (0,0,r-l,b-t), angle))
-            pending.append((row, candidate, angle, [l,t], faces_for(image)))
-        if requests:
+            pending.append((image, row, candidate, angle, faces))
+    while pending:
+        # Keep the number of unrotated RGB crops bounded as well. A single
+        # crowded frame can now produce multiple jobs in the same window.
+        requests, jobs, charge = [], [], 0
+        with ExitStack() as stack:
+            for image, row, candidate, angle, faces in pending:
+                i, _, mask, *_ = candidate
+                record = row[3][i]
+                l,t,r,b = record['bounds']
+                size = 4 * (r-l) * (b-t)
+                if requests and charge + size > workflow.refined.queue_bytes:
+                    break
+                charge += size
+                with image.crop((l,t,r,b)) as crop:
+                    view = stack.enter_context(closing(crop.convert('RGB')))
+                with Image.fromarray(~mask) as padding:
+                    view.paste('white', mask=padding)
+                requests.append((view, (0,0,r-l,b-t), angle))
+                jobs.append((row, candidate, angle, [l,t], faces))
             results = rotated_many(workflow.refined.pose, requests, workflow.refined.queue_bytes)
-            for (row, candidate, angle, offset, faces), result in zip(pending, results, strict=True):
+            for (row, candidate, angle, offset, faces), result in zip(jobs, results, strict=True):
                 valid = (result[0] >= 0).all(axis=2)
                 result[0][valid] += offset
                 _apply(row, candidate, View(result), floors, 'crop', angle, faces)
+            del pending[:len(jobs)]

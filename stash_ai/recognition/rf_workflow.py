@@ -246,17 +246,18 @@ class Workflow:
                     from .rf_limb_guard import verify
                     rows = [verify(self, image, bounds, row)
                             for (image, bounds), row in zip(window, rows, strict=True)]
-                from .pose_refinement_config import head_retry
-                if active and head_retry(self.settings) and not getattr(self.refined, 'generic_estimator', False):
-                    # Only use jobs still free after contact, split and limb verification.
-                    from .rf_head_retry import recover_heads
-                    recover_heads(self, window, rows)
-                for (image, _), row, skipped in zip(window, rows, fallback, strict=True):
+                for row, skipped in zip(rows, fallback, strict=True):
                     if skipped and len(row) > 3 and row[3]:
                         for record in row[3]:
                             record['rf_mask_first_bypass'] = dict(skipped)
                             if retry := record.pop('rf_overflow_pose', None):
                                 record['rf_mask_first_bypass']['pose_retry'] = retry
+                from .pose_refinement_config import head_retry
+                if head_retry(self.settings) and not getattr(self.refined, 'generic_estimator', False):
+                    # Only use jobs still free after contact, split and limb verification.
+                    from .rf_head_retry import recover_heads
+                    recover_heads(self, window, rows)
+                for (image, _), row in zip(window, rows, strict=True):
                     if len(row) > 3 and row[3] and ('rf_recovered_score' in row[3][0]
                             or 'rf_local_score' in row[3][0] or 'rf_additional_score' in row[3][-1]
                             or row[3][0].get('rf_limb_check', {}).get('result') == 'recovered'):
