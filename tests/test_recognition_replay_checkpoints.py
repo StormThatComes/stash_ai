@@ -37,20 +37,34 @@ def grouping(db):
 
 
 def interrupt(monkeypatch, state, selected, config, after=2):
+    # A real Ctrl+C may arrive before the first checkpoint exists.
+    class SimulatedSceneLoss(KeyboardInterrupt):
+        pass
+
     original = rebuild.cluster_scene
     calls = []
     def cluster(*args, **kwargs):
         if len(calls) == after:
-            raise KeyboardInterrupt('process lost before next scene')
+            raise SimulatedSceneLoss('process lost before next scene')
         calls.append(args[1])
         return original(*args, **kwargs)
     before = grouping(state.connection)
     with monkeypatch.context() as patch:
         patch.setattr(rebuild,'cluster_scene',cluster)
-        with pytest.raises(KeyboardInterrupt):
+        with pytest.raises(SimulatedSceneLoss):
             rebuild.rebuild_selected(state, selected, config)
     assert grouping(state.connection) == before
     return calls
+
+
+def test_injected_scene_loss_does_not_consume_a_runner_interrupt(tmp_path, monkeypatch):
+    config = configured(setup(tmp_path))
+    def cancelled(*args, **kwargs):
+        raise KeyboardInterrupt('runner cancelled')
+    monkeypatch.setattr(rebuild, 'rebuild_selected', cancelled)
+    with FaceDatabase(config.database) as state:
+        with pytest.raises(KeyboardInterrupt, match='runner cancelled'):
+            interrupt(monkeypatch, state, [], config)
 
 
 def count_replay(monkeypatch):
