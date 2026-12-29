@@ -38,3 +38,28 @@ def consecutive(a, b, step=1):
         return ('source_cue' in a and 'source_cue' in b
                 and b['source_cue']-a['source_cue']==step)
     return True
+
+
+class CueSequence:
+    """Check a full or sparse VTT traversal before committing its completion."""
+
+    def __init__(self, indices):
+        from stash_ai.runtime.cancellation import current
+        self.token = current()
+        self.indices = iter(indices)
+        self.expected = next(self.indices, None)
+
+    def check(self):
+        if self.token is not None:
+            self.token.check()
+
+    def consume(self, index):
+        self.check()
+        if type(index) is not int or index != self.expected:
+            raise ValueError(f'Unexpected VTT cue {index}, expected {self.expected}.')
+        self.expected = next(self.indices, None)
+
+    def finish(self):
+        self.check()
+        if self.expected is not None:
+            raise ValueError(f'Missing VTT cue {self.expected} at end of input.')

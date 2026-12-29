@@ -180,14 +180,21 @@ def scan_scene(database, scope, scene, config, namespace, source, backend_factor
     writer = Writer(database, collector, lambda value: progress(scanned=value, total=record['total'],
                     scene=str(scene['id'])), config.data['execution']['scan_cpu_workers'] > 1 and (grouped or on_cue is None))
 
+    submitted = cursor
+
     def checkpoint():
-        nonlocal pending_bytes, pending
+        nonlocal pending_bytes, pending, submitted
+        if submitted == cursor:
+            return
         supplemental = collector.take_records() if grouped else []
         writer.submit((identifier, cursor, pending, supplemental, tuple(shots), shot_state, ''.join(motion)))
+        submitted = cursor
         pending = []
         pending_bytes = 0
 
     try:
+        from .cue_origin import CueSequence
+        sequence = CueSequence(range(cursor, record['total']))
         from .scan_pipeline import CpuStage
         with closing(CpuStage(config.data['execution']['scan_cpu_workers'], config.data['execution']['scan_queue_bytes']//2),
                      name='stop recognition pixel workers') as cpu, closing(frame_inputs(source, cursor, config.data['execution']['prefetch_frames']),
@@ -198,9 +205,16 @@ def scan_scene(database, scope, scene, config, namespace, source, backend_factor
             with closing(cue_batches(frames, maximum, config.data['execution']['scan_queue_bytes']//2),
                          name='close cue microbatch') as batches:
                 for batch in batches:
+                    for index, cue, _ in batch:
+                        sequence.consume(index)
+                        if cue != source.cues[index]:
+                            raise ValueError('VTT cue changed during recognition.')
                     images = {i:image for i,_,image in batch}
                     for index, cue, records in process_cues(batch, backend, visibility, config, stage=cpu,
                             assess=assess,rejection=rejection,crop_bytes=crop_bytes,geometry_contract=geometry_contract):
+                        sequence.check()
+                        if index != cursor:
+                            raise ValueError('Face results skipped or repeated a VTT cue.')
                         image = images[index]
                         next_shot = advance(image,index,shot_state,evidence=True)
                         motion.append('1' if next_shot[4] else '0')
@@ -232,6 +246,9 @@ def scan_scene(database, scope, scene, config, namespace, source, backend_factor
                         if on_cue is not None and not grouped:
                             on_cue(db,identifier,index,image)
 
+        sequence.finish()
+        if cursor != record['total']:
+            raise ValueError('Missing VTT cue results at end of recognition.')
         checkpoint()
         writer.drain()
         with db:
