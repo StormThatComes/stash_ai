@@ -48,18 +48,22 @@ class RecognitionStash(StashTransport):
         return checked_id(value, identifier)
 
     def scene_ids(self, *, maximum=100000):
-        page, count = 1, 0
+        # The caller deduplicates overlaps between explicit IDs and ranges.
+        # Overlap *inside* Stash pagination can instead conceal skipped scenes.
+        page, seen = 1, set()
         while True:
             payload = self.gql('query StashAIRecognitionSceneIDs($filter:FindFilterType!) {'
                                'findScenes(filter:$filter) { scenes { id } }}',
                                {'filter': {'page': page, 'per_page': 1000, 'sort': 'id', 'direction': 'ASC'}})
             rows = payload['findScenes']['scenes']
             for row in rows:
-                checked_id(row)
-                count += 1
-                if count > maximum:
+                identifier = checked_id(row)['id']
+                if identifier in seen:
+                    raise RuntimeError(f'Stash returned a repeated scene ID on page {page}. Retry scene selection.')
+                if len(seen) >= maximum:
                     raise ValueError('Recognition scene selection exceeds the supported limit.')
-                yield row['id']
+                seen.add(identifier)
+                yield identifier
             if len(rows) < 1000:
                 return
             page += 1
