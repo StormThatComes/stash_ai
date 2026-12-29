@@ -11,6 +11,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import weakref
 from .resource_errors import ResourceLimit
 
 _active=ContextVar('recognition_scratch',default=None)
@@ -21,6 +22,7 @@ class Budget:
     def __init__(self,limit,directory):
         self.limit,self.directory=limit,directory
         self.free = None
+        self.connections = weakref.WeakSet()
         self.leases={};self.writes={};self.used=0;self.peak=0
     def set(self,owner,size):
         if self.leases.get(owner,0)==size:
@@ -60,13 +62,23 @@ def scope(config):
         try:
             from .live_resources import scratch_usage
             with temporary(path), scratch_usage(budget):
-                yield budget
+                try:
+                    yield budget
+                finally:
+                    # An interrupted constructor never enters its own context.
+                    # Its traceback can keep a handle alive even before the
+                    # first lease. Windows needs it closed before rmtree.
+                    if budget.connections:
+                        from stash_ai.runtime.cleanup import cleanup
+                        cleanup([('close scratch database', db.close)
+                                 for db in list(budget.connections)])
         finally:
             from .profiling import count
             count('scratch_reserved_peak_bytes',budget.peak)
             from .scratch_ledger import reserve
             try:
-                reserve(path, 0, budget.limit)
+                from stash_ai.runtime.cleanup import cleanup
+                cleanup([('release scratch lease', lambda: reserve(path, 0, budget.limit))])
             finally:
                 _active.reset(token)
 
@@ -80,7 +92,6 @@ def _release_paths(budget,path):
 
 class Directory:
     def __init__(self,temporary,budget):
-        import weakref
         self.name=temporary.name
         def finish():
             temporary.cleanup()
@@ -126,11 +137,16 @@ def file(**kwargs):
 class Connection(sqlite3.Connection):
     """Grow private database capacity in leases, avoiding per-row page queries."""
     def __init__(self,*args,**kwargs):
-        import weakref
-        super().__init__(*args,**kwargs)
         self.scratch_cursors=weakref.WeakSet()
         self.budget=_active.get();self.capacity=0;self.estimate=0;self.page_limit=None
-        self.page=super().execute('PRAGMA page_size').fetchone()[0]
+        super().__init__(*args,**kwargs)
+        try:
+            self.page=super().execute('PRAGMA page_size').fetchone()[0]
+            if self.budget:
+                self.budget.connections.add(self)
+        except BaseException:
+            super().close()
+            raise
     def _admit(self,sql,parameters,overhead=4096):
         if not self.budget or sql.lstrip().split(None,1)[0].upper() not in ('INSERT','REPLACE','UPDATE','CREATE','ALTER'):
             return False
@@ -197,7 +213,10 @@ class Connection(sqlite3.Connection):
     def close(self):
         for cursor in tuple(self.scratch_cursors):cursor.close()
         self.scratch_cursors.clear()
-        try:super().close()
+        try:
+            super().close()
+            if self.budget:
+                self.budget.connections.discard(self)
         finally:
             path=getattr(self,'owned_path',None)
             if path is not None:
