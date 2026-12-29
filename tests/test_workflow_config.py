@@ -15,6 +15,14 @@ def test_workflows_parse():
                     assert isinstance(step['run'], str), (path, step)
 
 
+def test_linux_body_replays_run_apart_from_the_desktop_and_benchmark_job():
+    from tests.ci_shards import shard_number
+
+    for module in ('body_solver', 'body_integration', 'cohort_assignment'):
+        assert shard_number(f'tests/test_recognition_{module}.py') == 3
+    assert shard_number('tests/test_recognition_body_collection.py') == 1
+
+
 def test_linux_matrix_covers_every_test_module_once():
     from tests.ci_shards import shard_number
 
