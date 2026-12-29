@@ -68,7 +68,7 @@ def local_policy(config):
     if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'audit':
         inputs.append('vtt-paired-consumers-v1')
     if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'paired_contact':
-        inputs.append('contact-pair-confirmation-v1')
+        inputs.append('contact-pair-confirmation-v2-metered')
         inputs.append('paired-anonymous-fragments-v1')
     inputs.append('unstable-single-witness-v1')
     inputs.append('held-shot-claim-trials-v1')

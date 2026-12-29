@@ -30,3 +30,22 @@ them or transfer one model threshold to the other domain. A changed winner
 is evidence to review and never authorizes switching the owner. Missing
 historical joint tests show up as `not_recorded`. New RF corrections record
 why a joint check was skipped. No second source of frames is used.
+
+## Contact confirmation and comparison limits
+
+With the collection probe set to `paired_contact`, local confirmation and
+anonymous fragments use the same scene comparison allowance as other
+paired decisions. Each evaluated cosine consumes one unit, including a
+failed challenge, a repeated edge or a rival. A completed two-person pair
+with one rival at each endpoint costs six units across RGB and masked
+inputs. The symmetric positive score is calculated once in each domain.
+Both endpoints participate as queries and references. Rivals serve as
+references unless they also initiate comparisons.
+
+The profile includes this work in `paired_comparisons_decision`.
+`paired_use` records participation even if the group was vetoed.
+Exceeding `max_witness_comparisons` during a decision raises a resource
+limit before the next comparison. Diagnostic comparisons have a separate
+allowance. A missing diagnostic result cannot confirm a pair. This
+changes the paired local plan version and can require a local rebuild.
+Stored image measurements and embedding formats are unchanged.

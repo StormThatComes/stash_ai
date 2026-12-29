@@ -7,6 +7,19 @@ from .contact_corroboration import Audit, Views, frame
 from .paired_body_banks import _pair
 
 
+def _charge(query, reference, *, reciprocal=False):
+    """Count one cosine, including a failed challenge or a repeated edge."""
+    from .paired_consumers import compared, reserve
+
+    if not reserve(1):
+        return False
+    compared(query, (reference["id"],))
+    if reciprocal:
+        # The same scalar serves as the positive score in both directions.
+        compared(reference, (query["id"],))
+    return True
+
+
 def retained_views(row):
     if not row.get("_paired_input"):
         return None
@@ -52,6 +65,7 @@ class Confirmation:
         self.audit = Audit(
             retained_views,
             "retained-v1",
+            charge=_charge,
             margin=max(0.03, settings.get("ambiguity_margin", 0)),
         )
 
