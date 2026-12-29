@@ -95,7 +95,23 @@ def contract(config, *, legacy_mask_precision=False, legacy_tile_fit=False, lega
                      legacy_edge_width=legacy_edge_width or legacy_regional or 'max_edge_width_px' not in config.data['sapiensid']['collection'])
 
 
-def compatible_contracts(config):
+def compatible_contracts(config, *, db=None):
+    """Policies usable as frozen rivals, optionally restricted to this database."""
+    if db is not None:
+        # Every retained reference joins scans (including original merge cores).
+        # Seek to either side of the current stamp in the (scan, contract, ...)
+        # index. A single <> test would walk every observation of every scan.
+        expected = contract(config)
+        historical = db.execute(
+            "SELECT 1 FROM scans s WHERE "
+            "EXISTS (SELECT 1 FROM body_observations b WHERE b.scan=s.id AND b.contract<?) OR "
+            "EXISTS (SELECT 1 FROM body_observations b WHERE b.scan=s.id AND b.contract>?) LIMIT 1",
+            (expected, expected),
+        ).fetchone()
+        if historical is None:
+            return [expected]
+    # One different stamp requires the complete history, including veto-only
+    # references. Do not retain this decision across changes to the database.
     from .pose_refinement_config import previous_frame_ownership
     current = _contact_contracts(config)
     mask = config.data['sapiensid']['pose'].get('refinement', {})

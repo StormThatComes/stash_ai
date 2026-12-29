@@ -207,6 +207,6 @@ def test_banks_compute_compatible_contracts_once_per_build(tmp_path, monkeypatch
         contracts = Mock(wraps=body_global_banks.compatible_contracts)
         monkeypatch.setattr(body_global_banks, 'compatible_contracts', contracts)
         assert len(banks(state.connection, config, 'scope', 'ns')) == 8
-        contracts.assert_called_once_with(config)
+        contracts.assert_called_once_with(config, db=state.connection)
     finally:
         state.__exit__(None, None, None)

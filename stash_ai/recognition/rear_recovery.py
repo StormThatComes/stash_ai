@@ -405,12 +405,13 @@ def _recover_scans(db,scope,namespace,scans,config,stamp,gallery,active):
     from .body_global_search import Search
     from .rear_snapshot import apply
     from .assignment_delta import enqueue
+    compatible = compatible_contracts(config, db=db)
     stale = db.execute("""SELECT DISTINCT m.person FROM body_members m JOIN body_observations b ON b.id=m.observation
         JOIN scans s ON s.id=b.scan WHERE s.scope=? AND s.namespace=? AND m.person IS NOT NULL
-        AND """+global_body_anchor_sql()+""" AND b.contract NOT IN (SELECT value FROM json_each(?)) AND """+predicate(),(scope,namespace,encoded(compatible_contracts(config))))
+        AND """+global_body_anchor_sql()+""" AND b.contract NOT IN (SELECT value FROM json_each(?)) AND """+predicate(),(scope,namespace,encoded(compatible)))
     from .identity_merges import canonical
     unavailable = {canonical(db, row[0]) for row in stale}
-    references = _banks(db,config,scope,namespace)
+    references = _banks(db,config,scope,namespace,compatible=compatible)
     unavailable.update(owner for owner, bank in references.items()
                        if bank['stale_policy'] or bank['missing_original'])
     from .rear_pending import Pending

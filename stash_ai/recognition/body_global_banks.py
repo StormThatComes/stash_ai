@@ -3,7 +3,7 @@ from .resource_errors import ResourceLimit
 import json
 
 from .body_identity import independent,policy
-from .body_observations import contract,compatible_contracts
+from .body_observations import compatible_contracts
 from .database import encoded
 from .identity_merges import canonical
 from .memory_size import size
@@ -97,7 +97,7 @@ def diverse_references(witnesses, maximum, reserve=lambda _: None):
     return sorted(chosen.values(), key=lambda row: (row['scan'], row['cue'], row['id']))
 
 
-def banks(db,config,scope,namespace):
+def banks(db,config,scope,namespace,*,compatible=None):
     from .run_cache import current, database_key, MISSING
     from .config import digest, plain
     from .body_cache import matching_settings
@@ -106,24 +106,25 @@ def banks(db,config,scope,namespace):
     key=('body-global-banks',generation,scope,namespace,policy_key)
     found=cache.get(key) if generation is not None else MISSING
     if found is not MISSING:return found
-    found=_banks(db,config,scope,namespace)
+    found=_banks(db,config,scope,namespace,compatible=compatible)
     if generation is not None:
         cache.put(('body-global-banks',database_key(db),scope,namespace,policy_key),found,size(found))
     return found
 
 
-def _banks(db,config,scope,namespace):
+def _banks(db,config,scope,namespace,*,compatible=None):
     from .paged_references import rows as page_rows,cues as page_cues
     from .config import digest
     from . import body_face_witnesses
     plan_limit = config.data['sapiensid']['execution']['plan_bytes']
-    expected=contract(config);settings=config.data['sapiensid']['identities']
+    settings=config.data['sapiensid']['identities']
     limit=config.data['sapiensid']['execution']['reference_bytes']
     where=("s.scope=? AND s.namespace=? AND s.status='complete' AND b.contract IN (SELECT value FROM json_each(?)) AND b.rejected IS NULL "
            "AND m.status IN ('accepted','provisional') AND ("+global_body_anchor_sql()+
            " OR (m.status='provisional' AND m.role='auxiliary' AND json_extract(m.proof,'$.foreground_query')=1 "
            "AND json_extract(m.proof,'$.reference_scope') IS NULL)) AND "+current_scan())
-    compatible = compatible_contracts(config)
+    if compatible is None:
+        compatible = compatible_contracts(config, db=db)
     compatible_json = encoded(compatible)
     args = (scope, namespace, compatible_json)
     source=' FROM body_observations b JOIN body_members m ON m.observation=b.id JOIN scans s ON s.id=b.scan '
