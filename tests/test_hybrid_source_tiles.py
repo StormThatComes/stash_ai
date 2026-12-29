@@ -57,3 +57,21 @@ def test_only_manifest_change_invalidates_the_hybrid_warm_signature(tmp_path):
         same_scope, after = signature(db, selected, cfg)
         assert same_scope == key
         assert after != before
+
+
+@pytest.mark.parametrize('offsets, expected', [([0, 0, 0], 0), ([0, 480, 960], 3)])
+def test_hybrid_strict_face_query_excludes_recrops(tmp_path, offsets, expected):
+    cfg, people = seeded(tmp_path, vectors=[[1., 0, 0, 0]] * 2, clustering=dict(auxiliary_min_support=2))
+    with FaceDatabase(cfg.database) as state:
+        db = state.connection
+        cfg = enable(cfg, db)
+        db.execute('DELETE FROM person_evidence')
+        db.execute('DELETE FROM members WHERE person=?', (people[1],))
+        db.execute("UPDATE candidates SET person=NULL,status='withheld' WHERE person=?", (people[1],))
+        for i in range(3):
+            db.execute("UPDATE observations SET quality=json_set(quality,'$.evidence_pixel_sha256',?) "
+                       "WHERE scan=(SELECT id FROM scans WHERE scene='2') AND cue=?", (str(i) * 64, i))
+        locate(db, 2, offsets)
+        db.commit()
+        selected = [dict(scan=r['id'], scene=r['scene']) for r in db.execute('SELECT * FROM scans')]
+        assert recover(state, selected, cfg) == expected

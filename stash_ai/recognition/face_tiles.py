@@ -6,6 +6,24 @@ from .independent_evidence import stamp
 from .run_cache import metadata
 
 
+def has_pixels(row):
+    """Legacy embedding-only rows retain timestamp and crop matching."""
+    try:
+        quality = metadata(row['quality'])
+    except (ValueError, TypeError):
+        return False
+    return isinstance(quality, Mapping) and bool(
+        quality.get('evidence_pixel_sha256') or quality.get('evidence_crop_sha256'))
+
+
+def first_in_family(row, seen):
+    """Check a pre-addressed face after rejected claims leave its family."""
+    if '_source_tile' not in row.keys() or not has_pixels(row):
+        return True
+    time = stamp(row)
+    return seen.setdefault(row['_source_tile'], time) == time
+
+
 class FaceTiles:
     """Filter repeated source tiles before matching timestamps and crop fingerprints.
 
@@ -19,15 +37,7 @@ class FaceTiles:
         self.owners = {}
 
     def first(self, row, *, owner=None):
-        # Legacy embedding-only rows have no pixel provenance. They continue
-        # through the ordinary independent timestamp and crop checks.
-        try:
-            quality = metadata(row['quality'])
-        except (ValueError, TypeError):
-            return True
-        if not isinstance(quality, Mapping):
-            return True
-        if not (quality.get('evidence_pixel_sha256') or quality.get('evidence_crop_sha256')):
+        if not has_pixels(row):
             return True
         if row['scan'] != self.scan:
             self.scan = row['scan']

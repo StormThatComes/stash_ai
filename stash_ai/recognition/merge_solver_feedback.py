@@ -138,6 +138,8 @@ class QueryFeedback:
         membership.update(body_members(db,config,ids=self.sets))
         owners = destination_owners(self.goals, membership)
 
+        from .face_tiles import first_in_family
+        face_tiles = defaultdict(dict)
         def measure(row, face, body):
             if row['id'] not in self.sets:
                 return
@@ -236,7 +238,8 @@ class QueryFeedback:
                 face_rivals = [v['face']['mean'] for v in choices if v['identity'] != c['identity']]
                 entry['face_gap'] = c['face']['minimum']-max(face_rivals) if face_rivals else None
                 self.entries.append(entry)
-                self.face_votes.setdefault((pass_id, c['identity']), Votes()).add(row)
+                if first_in_family(row, face_tiles[c['identity']]):
+                    self.face_votes.setdefault((pass_id, c['identity']), Votes()).add(row)
                 if c['person'] is not None and not c['missing_original_core']:
                     self.votes.setdefault((pass_id, c['identity']), Votes()).add(body_vote(row))
             self.used += retained_cost
