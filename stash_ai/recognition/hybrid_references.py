@@ -68,7 +68,6 @@ def _select(records,config):
 
 def catalogue_rows(db,config,scope,namespace,owners):
     """Stream each owner through a repeatable disk spool before selection."""
-    from itertools import groupby
     from .disk_body_modes import Records,ComparisonBudget
     from .progress import work
     from .independent_evidence import Votes
@@ -86,28 +85,48 @@ def catalogue_rows(db,config,scope,namespace,owners):
         from .face_landmark_fallback import policy as fallback_policy
         if 'anchor_face_landmark_fallback' in identity:
             identity['anchor_face_landmark_fallback']=fallback_policy(identity['anchor_face_landmark_fallback'])
-        source_policy=digest(['body-source-v4-partial',body['matching'],identity,config.data['clustering']])
+        if store:
+            from .local_dependencies import available as local_clocks
+            from .dependencies import version
+            # The owner clock only captures database changes. Include the
+            # actual admission SQL (scan policy and cross-policy fallback),
+            # the feature contract, scope and collection gates as well.
+            statement, arguments = _query(db, config, scope, namespace, [None])
+            expected, _, *context = arguments
+            policy = digest(['body-source-v5', body['matching'], body['collection'], identity,
+                             config.data['clustering'], statement, arguments, version(db, 'heads')])
+            empty = digest(['no-eligible-body', policy])
+            local = local_clocks(db)
         for owner in sorted(owners):
-            spool=Records();keep=False
+            spool = None
+            keep = False
             try:
                 from .body_mode_cache import load,save,witnesses
-                query=_query(db,config,scope,namespace,[owner]) if store else None
-                from .local_dependencies import available as local_clocks
-                from .dependencies import version
-                policy=digest([source_policy,version(db,'heads')]) if store else source_policy
                 # Fingerprint the complete SQL result, including rows that
                 # fail admission, but spool only eligible rows in that order.
                 scanned = False
                 def collect(row):
+                    nonlocal spool
                     if _eligible(row, config):
+                        if spool is None:
+                            spool = Records()
                         spool.add(row)
                 def scan():
                     nonlocal scanned
+                    query = statement, (expected, owner, *context)
                     value = fingerprint(db, [query], policy, observe=collect)
                     scanned = True
-                    return value
-                signed=cached(db,'body-source',owner,policy,scan,
-                    dependency='owner' if local_clocks(db) else 'global',dependency_key=owner if local_clocks(db) else '*') if store else None
+                    return value if spool is not None else empty
+                signed = None
+                if store:
+                    signed = cached(db, 'body-source', owner, policy, scan,
+                                    dependency='owner' if local else 'global',
+                                    dependency_key=owner if local else '*')
+                    if signed == empty:
+                        result[owner] = BodyRows()
+                        continue
+                    if spool is None:
+                        spool = Records()
                 found=load(spool,signed,config) if store else None
                 saved_witnesses=witnesses(signed) if found is not None else None
                 if found is not None and saved_witnesses is None:
@@ -120,7 +139,13 @@ def catalogue_rows(db,config,scope,namespace,owners):
                     found=None
                 if found is None:
                     if not scanned:
-                        for row in _rows(db,config,scope,namespace,[owner]):spool.add(row)
+                        for row in _rows(db, config, scope, namespace, [owner]):
+                            if spool is None:
+                                spool = Records()
+                            spool.add(row)
+                        if spool is None:
+                            result[owner] = BodyRows()
+                            continue
                     chosen=select(spool.rows(),config.data['clustering']['max_samples_per_person'],
                                   vector_reader=body_vector,quality_reader=body_quality)
                     ids=[i for i,_ in chosen]
@@ -139,7 +164,9 @@ def catalogue_rows(db,config,scope,namespace,owners):
                 if used+2*1024**2>config.data['sapiensid']['execution']['reference_bytes']:
                     raise ResourceLimit('SapiensID reference_bytes budget exceeded by selected witnesses.')
                 result[owner]=selected;keep=bool(selected.modes)
-            finally:spool.close(keep=keep)
+            finally:
+                if spool is not None:
+                    spool.close(keep=keep)
     return result
 
 
