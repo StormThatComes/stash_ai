@@ -21,7 +21,7 @@ class Shards:
 
     def stamp(self,scan):
         from .config import digest
-        return digest(['raw-shard-v1',self.cache.schema_stamp,self.cache.owner,scan,self.cache.stamps[scan],self.shared])
+        return digest(['raw-shard-v2',self.cache.schema_stamp,self.cache.owner,scan,self.cache.stamps[scan],self.shared])
 
     def remove(self,scan):
         self.db.execute('DELETE FROM records WHERE scan=?',(scan,))

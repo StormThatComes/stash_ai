@@ -28,7 +28,7 @@ def frame(scan, row):
     return key('f', (scan['scene'], scan['input_sha'], row['cue'], float(row['seconds'])))
 
 
-def source_frames(db, scan):
+def source_frames(db, scan, *, content_only=False):
     """One bounded manifest read per scan. Never export sheet URLs or rectangles."""
     row = db.execute('SELECT manifest FROM scans WHERE id=?',(scan['id'],)).fetchone()
     manifest = json.loads(row[0]) if row and row[0] else {}
@@ -54,5 +54,12 @@ def source_frames(db, scan):
         digest = by_cue[i] if i<len(by_cue) else digests.get(sheet)
         if (isinstance(digest,str) and digest and isinstance(rect,list) and len(rect)==4
                 and all(type(v) is int for v in rect)):
-            result[i] = key('v',(scan['scene'],start,end,digest,tuple(rect)))
+            if content_only:
+                # The same tile under another name, scene ID or clock is still
+                # one exposure. Different rectangles on a sheet are distinct.
+                if (len(digest) == 64 and all(c in '0123456789abcdef' for c in digest)
+                        and min(rect[:2]) >= 0 and min(rect[2:]) > 0):
+                    result[i] = (digest, tuple(rect))
+            else:
+                result[i] = key('v',(scan['scene'],start,end,digest,tuple(rect)))
     return result

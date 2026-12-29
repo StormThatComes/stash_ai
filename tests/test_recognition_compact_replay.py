@@ -16,7 +16,7 @@ TEXTURE_FIELDS = {'texture_sharpness', 'texture_sharpness_regions'}
 DETAIL_FIELDS = DIRECTIONAL_FIELDS | REGIONAL_FIELDS | TEXTURE_FIELDS | {'detail_sharpness'}
 BASE_FIELDS = {'pose_deviation', 'pixels', 'sharpness', 'roll_deviation', 'alignment_valid', 'alignment_error',
                'alignment_scale', 'alignment_coverage', 'alignment_face_coverage', 'view_shot',
-               'transition_verified', 'face_profile'}
+               'transition_verified', 'face_profile', 'complete', 'landmarks_inside', 'landmark_box_valid'}
 
 
 @pytest.mark.parametrize('sharpness,split,reason', [
@@ -59,7 +59,7 @@ def test_scratch_drops_unused_quality_and_pixels_without_changing_sample_identit
                 kim_fields = {'_kim_measured'} if split else set()
                 retained_split = {key: value for key, value in split.items() if value is not None}
                 assert set(compact) == BASE_FIELDS | set(retained_split) | detail_fields | kim_fields
-                for key in detail_fields:
+                for key in detail_fields | {'complete', 'landmarks_inside', 'landmark_box_valid'}:
                     assert compact[key] == original_quality[key]
                 if split:
                     score = original_quality['directional_sharpness']
