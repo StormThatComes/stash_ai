@@ -1524,3 +1524,14 @@ the unresolved pool. A different rectangle on the same sheet still passes
 through the timestamp and pixel independence checks. Legacy rows without
 pixel evidence keep those checks. Historical replay keys include the source
 manifest so that a changed tile cannot reuse an obsolete support decision.
+
+For a disputed shoulder, the scene-local `mask_pair_evidence` check can use
+the opposite shoulder, both hips and both ears if their measured mask paths
+connect the visible side to the head region. The second exposure needs a
+complete provisional anchor with a confirmed same-frame face link. Both
+views require high-confidence separated masks. The two co-present bodies
+also have to match independently. Competing owners, duplicate evidence,
+other faces inside the silhouette or a failed face guard veto the match.
+The direct body score must clear the configured match and cohesion floors.
+The proof reports `visible_shoulder` and `counterpart_score`. Both decisions
+are auxiliary and local. The rejected face remains rejected.

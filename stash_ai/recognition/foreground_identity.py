@@ -196,6 +196,8 @@ def reconcile(rows, decisions, settings, scores, guard, record, *, roots=None):
     profile(scene, record.get('profile_pixels'))
     from .foreground_contact_profile import confirm as side_views
     side_views(scene, record)
+    from .foreground_counterpart import confirm as counterpart
+    counterpart(scene, record.get('counterpart_pixels'))
     from .foreground_second_head import withdraw
     withdraw(scene, record.get('second_heads'))
 

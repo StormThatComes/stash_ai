@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v113-contact-second-head'
+LOCAL_POLICY_VERSION = 'body-local-v114-counterpart'
 
 
 def defaults():
@@ -483,6 +483,8 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
             record['profile_pixels'] = profiles(db, rows, room)
             from .foreground_contact_profile import collect as side_views
             record['side_pixels'] = side_views(db, rows, room)
+            from .foreground_counterpart import collect as counterpart
+            record['counterpart_pixels'] = counterpart(db, rows, room)
             from .foreground_second_head import collect as extra_heads
             record['second_heads'] = extra_heads(db, rows, room)
         from .foreground_positions import collect as occupants
