@@ -19,7 +19,10 @@ def test_support_uses_independent_times_and_avoids_per_observation_member_reads(
         result = cluster_scene(database, identifier, config)
         assert sorted(row['observations'] for row in result if row['status'] == 'accepted') == [3, 3]
         assert not any(sql.startswith('SELECT person FROM members WHERE observation=') for sql in statements)
-        assert sum(sql.startswith('SELECT c.person,o.scan,o.seconds,o.quality FROM candidates c ') for sql in statements) == 1
+        support = [sql for sql in statements if sql.startswith('SELECT c.person,o.scan,')
+                   and ' FROM candidates c ' in sql]
+        assert len(support) == 1
+        assert support[0].startswith('SELECT c.person,o.scan,o.cue,o.seconds,o.quality FROM candidates c ')
 
 
 def test_bounded_result_collection_keeps_empty_scans_and_null_person_groups(tmp_path):

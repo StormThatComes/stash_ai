@@ -94,7 +94,9 @@ def test_partial_run_reuses_stash_performer_without_creating_duplicate(tmp_path,
     config=changed(config,recognition={'min_identity_support':3},
         clustering={'max_anchor_pose_deviation':.2,'anchor_view_matching':True,'same_scene_match_bonus':0})
     assert run(config,services,'1')==0
+    assert len(client.links['1'])==2 and client.links['1'][0]=='77'
     owner=client.links['1'][-1]
+    assert owner!='77'
     client.profiles[owner]['name']='Keep my manual name'
     assert run(config,services,'2')==0
     assert client.links['2']==[owner]

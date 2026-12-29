@@ -20,6 +20,12 @@ def v(deg):
 def fixture(state, cfg, bad=None):
     sid, _ = scan(state, cfg, '1', [v(x) for x in (0, 68, 3, 70)], count=4)
     db = state.connection
+    # Two distinct exposures, each containing both people. Crops of the
+    # same sprite rectangle cannot independently resolve the veto.
+    manifest = json.loads(db.execute('SELECT manifest FROM scans WHERE id=?', (sid,)).fetchone()[0])
+    manifest['cues'][0][3] = [0, 0, 240, 160]
+    manifest['cues'][1][3] = [0 if bad == 'same_tile' else 240, 0, 240, 160]
+    db.execute('UPDATE scans SET manifest=? WHERE id=?', (json.dumps(manifest), sid))
     ids = [r[0] for r in db.execute('SELECT id FROM observations ORDER BY cue')]
     for i, oid in enumerate(ids):
         x = 25 if i % 2 == 0 or bad == 'overlap' else 150
@@ -71,7 +77,7 @@ def test_separated_reciprocal_faces_do_not_veto_the_first_anchor(tmp_path):
 
 
 @pytest.mark.parametrize('bad', [None, 'non_strict', 'known', 'duplicate', 'same_time', 'overlap', 'missing', 'near',
-                                 'rejected', 'weak', 'auxiliary', 'multiple', 'other_scan'])
+                                 'rejected', 'weak', 'auxiliary', 'multiple', 'other_scan', 'same_tile'])
 def test_proof_requires_two_independent_pairs_in_one_scan(tmp_path, bad):
     from stash_ai.recognition.face_peer_pairs import resolve
     cfg = configuration(tmp_path)
