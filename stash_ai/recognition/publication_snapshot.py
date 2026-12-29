@@ -68,7 +68,7 @@ class Snapshot:
                 return deepcopy(self.value)
             count('publication_snapshot_reads')
             value=snapshot(self.db,self.scope,self.namespace,self.scene,self.config)
-            if self.value is None and key is not None:
+            if committed and self.value is None and key is not None:
                 self.initial_key,self.value,self.hint=key,deepcopy(value),hint
             # Never advance the original certificate: rolled-back transactions
             # may reuse a generation number for different subsequent writes.

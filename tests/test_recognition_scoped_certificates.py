@@ -141,3 +141,19 @@ def test_replay_hashes_reuse_unchanged_scans_and_recheck_modified_inputs(tmp_pat
         db.execute("UPDATE observations SET quality=json_set(quality,'$.sharpness',81) WHERE scan=?", (changed,))
         assert fingerprint(db, 'scope', ns) != original
         assert calls and {scan for _, scan in calls} == {changed}
+
+
+def test_first_publication_read_inside_rolled_back_transaction_is_not_a_certificate(tmp_path):
+    config, _ = seeded(tmp_path)
+    with FaceDatabase(config.database) as state:
+        db = state.connection
+        ns = db.execute('SELECT namespace FROM scans LIMIT 1').fetchone()[0]
+        # Both updates advance the same dependency clocks. Only the second
+        # geometry survives. A speculative read must never authorize that write.
+        db.execute("UPDATE observations SET geometry='[1,2,3,4]'")
+        reader, entry = capture(db, config, ns)
+        db.rollback()
+        with db:
+            db.execute("UPDATE observations SET geometry='[1,2,4,5]'")
+        with pytest.raises(PendingRecognition, match='assignments changed'):
+            validate(db, 'scope', ns, entry, config, snapshot_reader=reader)
