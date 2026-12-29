@@ -57,16 +57,51 @@ def test_failed_private_schema_rolls_back_all_objects(tmp_path, monkeypatch):
         assert check.execute('SELECT count(*) FROM sqlite_master').fetchone()[0] == 0
 
 
-def test_private_schema_respects_disk_page_cap(tmp_path):
+@pytest.mark.parametrize('cap', [128*1024, 512*1024])
+def test_private_schema_respects_disk_page_cap(tmp_path, cap):
     config = configuration(tmp_path)
-    config.data['execution'].update(rebuild_storage='disk', replay_snapshot_bytes=512*1024)
+    config.data['execution'].update(rebuild_storage='disk', replay_snapshot_bytes=cap)
     with scratch_space.scope(config) as budget:
         with pytest.raises(ResourceLimit) as caught:
             with closing(offline.private_target(config)):
                 pytest.fail('oversized schema was admitted')
         assert caught.value.budget == 'execution.rebuild.replay_snapshot_bytes'
-        assert caught.value.limit == 512*1024
+        assert caught.value.limit == cap
         assert budget.used == 0
+
+
+def test_scratch_and_snapshot_limits_remain_distinct(tmp_path):
+    config = configuration(tmp_path)
+    config.data['execution'].update(rebuild_storage='disk', rebuild_scratch_bytes=128*1024)
+    with scratch_space.scope(config) as budget:
+        with pytest.raises(ResourceLimit) as caught:
+            with closing(offline.private_target(config)):
+                pytest.fail('oversized schema was admitted')
+        assert caught.value.budget == 'execution.rebuild.scratch_bytes'
+        assert caught.value.limit == 128*1024
+        assert budget.used == 0
+
+
+@pytest.mark.parametrize('operation', ['executescript', 'execute', 'executemany'])
+def test_scratch_reaches_sqlite_page_limit_after_admission(tmp_path, operation):
+    config = configuration(tmp_path)
+    with scratch_space.scope(config), closing(scratch_space.connect()) as db:
+        db.page_limit = 128*1024
+        with pytest.raises(ResourceLimit) as caught, db:
+            statement = 'INSERT INTO t VALUES (zeroblob(524288))'
+            if operation == 'executescript':
+                db.executescript('BEGIN; CREATE TABLE t(x); ' + statement + ';')
+            else:
+                db.execute('BEGIN')
+                db.execute('CREATE TABLE t(x)')
+                if operation == 'execute':
+                    db.execute(statement)
+                else:
+                    db.executemany(statement, [()])
+        assert caught.value.budget == 'execution.rebuild.replay_snapshot_bytes'
+        assert caught.value.limit == db.page_limit
+        assert not db.in_transaction
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='t'").fetchall()
 
 
 @pytest.mark.parametrize('short', [False, True])
