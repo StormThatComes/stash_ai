@@ -79,6 +79,11 @@ def test_incomplete_cue_does_not_receive_a_synthetic_projection(tmp_path):
         db=state.connection;c=enable(c,db);c.data['sapiensid']['collection']['enabled']=True
         add_bodies_to_faces(db,c,people)
         scan=db.execute('SELECT id FROM scans LIMIT 1').fetchone()[0]
+        # enable() seeded unrelated inline features for the three faces.
+        # Bring the complete cues into agreement before removing one marker.
+        with db:
+            assert repair_projections(db,c,scan)==3
+            assert repair_projections(db,c,scan)==0
         db.execute('DELETE FROM body_cues WHERE scan=? AND cue=0',(scan,))
         db.execute('DELETE FROM person_evidence WHERE observation IN (SELECT id FROM observations WHERE scan=? AND cue=0)',(scan,))
         with db:assert repair_projections(db,c,scan)==0

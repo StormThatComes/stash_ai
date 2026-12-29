@@ -368,7 +368,7 @@ def copy_evidence(source,target,scan,*,donor=None):
 
 
 def repair_projections(db,config,scan,*,cue=None):
-    """Restore missing face views of completed body cues without decoding.
+    """Restore missing or superseded face views of completed body cues without decoding.
 
     The caller owns the transaction. An absent or ambiguous association remains
     unavailable; a body collection rejection cannot become a ready projection.
@@ -381,9 +381,29 @@ def repair_projections(db,config,scan,*,cue=None):
     expected=contract(config);projection=person_contract(config)
     condition='' if cue is None else ' AND o.cue=?'
     parameters=(expected,projection,scan)+(() if cue is None else (cue,))
-    rows=db.execute('SELECT o.id,o.cue FROM observations o JOIN body_cues c ON c.scan=o.scan '
-        'AND c.cue=o.cue AND c.contract=? LEFT JOIN person_evidence e ON e.observation=o.id AND e.contract=? '
-        'WHERE o.scan=? AND o.rejected IS NULL AND e.observation IS NULL'+condition,parameters).fetchall()
+    # Different collection gates can share a person encoder contract. A
+    # completed cue is authoritative even when another pass has populated the
+    # same projection key. Match the precise body address (or legacy inline
+    # feature) and rejection state, without fetching a BLOB into Python.
+    # Pin the face index so a crowded frame cannot trigger a scan of all its
+    # bodies once per face when SQLite prefers the (scan, contract, cue) index.
+    feature = "CAST('body:'||b.id AS BLOB)" if shared else 'b.embedding'
+    rows = db.execute(f"""
+        SELECT o.id, o.cue
+        FROM observations o
+        JOIN body_cues c ON c.scan=o.scan AND c.cue=o.cue AND c.contract=?
+        LEFT JOIN person_evidence e ON e.observation=o.id AND e.contract=?
+        LEFT JOIN body_observations b INDEXED BY body_observations_face ON b.face=o.id AND b.scan=c.scan
+            AND b.contract=c.contract AND b.cue=c.cue
+        WHERE o.scan=? AND o.rejected IS NULL {condition}
+        GROUP BY o.scan, o.cue, o.id
+        HAVING CASE
+            WHEN e.observation IS NULL THEN 1
+            WHEN COUNT(b.id)=1 AND b.rejected IS NULL THEN e.embedding IS NOT {feature}
+            WHEN e.status='ready' THEN 1
+            ELSE json_extract(e.metadata, '$.identity_rejection') IS NOT
+                CASE WHEN COUNT(b.id)=1 THEN b.rejected ELSE 'person_face_association_unavailable' END
+        END""", parameters).fetchall()
     for row in rows:
         bodies=db.execute('SELECT id,quality,rejected FROM body_observations '
             'WHERE scan=? AND cue=? AND contract=? AND face=? LIMIT 2',
