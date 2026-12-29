@@ -4,7 +4,7 @@ import json
 import time
 
 from .body_identity import independent,policy,available
-from .body_observations import contract
+from .body_observations import compatible_contracts, contract
 from .database import encoded
 from .identity_merges import canonical
 from .scan_heads import predicate as current_scan
@@ -48,13 +48,14 @@ def _report(db,config,scope,namespace,*,focus=None,compact=False,decisions_only=
                 pairs=[],decisions=[],nearest_competitors=[],pair_coverage='candidates_and_requested')
     if not result['enabled'] or not available(db):return result
     from .incomplete_rivals import protect
-    bank = banks(db,config,scope,namespace)
+    compatible = compatible_contracts(config, db=db)
+    bank = banks(db,config,scope,namespace,compatible=compatible)
     result = plan(db,config,bank,focus=focus,compact=compact,decisions_only=decisions_only,trace_modes=trace_modes)
     from .endpoint_merges import verified
     verified(db,config,scope,namespace,bank,result)
     result = protect(db,scope,namespace,result)
     from .body_reference_gaps import protect as protect_contracts
-    return protect_contracts(db,config,scope,namespace,result)
+    return protect_contracts(db,config,scope,namespace,result,compatible=compatible)
 
 
 def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False,trace_modes=False):
