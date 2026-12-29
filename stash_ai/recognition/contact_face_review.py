@@ -163,9 +163,7 @@ def review(db, scan, source, config, acquire, visibility, release):
     head_error = head_error_limit(config)
     def inputs(i):
         return _inputs(db, scan, i, expected, source.cues[i].rect[2:], strict, head_error)
-    planned = []
-    for (i,) in crowded:
-        inspected = inputs(i)
+    def revoke(inspected):
         by_face = {body['face']: index for index,body in enumerate(inspected.bodies) if body['face']}
         revoked = False
         for row, face in zip(inspected.rows, inspected.faces):
@@ -182,10 +180,19 @@ def review(db, scan, source, config, acquire, visibility, release):
                            "quality=json_set(quality,'$.face_status','absent') WHERE id=?",
                            (inspected.bodies[assigned]['id'],))
                 revoked = True
-        if revoked:
-            repair_projections(db, config, scan, cue=i)
+        return revoked
+
+    planned = []
+    for (i,) in crowded:
+        inspected = inputs(i)
         if inspected.needed():
             planned.append(i)
+        else:
+            # Even a geometry-only revocation must be atomic with its
+            # replacement projection. Never leave writes for the next cue.
+            with db:
+                if revoke(inspected):
+                    repair_projections(db, config, scan, cue=i)
     if planned:
         with ExitStack() as stack:
             backend = None
@@ -202,7 +209,10 @@ def review(db, scan, source, config, acquire, visibility, release):
                     with image:
                         if i in pending:
                             with db:
-                                _apply(db, scan, i, cue, image, config, model, visibility, inputs(i))
+                                inspected = inputs(i)
+                                if revoke(inspected):
+                                    inspected = inputs(i)
+                                _apply(db, scan, i, cue, image, config, model, visibility, inspected)
                             pending.remove(i)
             if pending:
                 raise ValueError('The VTT source omitted a requested face-contact cue.')

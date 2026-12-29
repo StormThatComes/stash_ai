@@ -185,6 +185,17 @@ class SpriteInput:
             self.manifest['cue_sheets'] = [self.hashes[cue.image] for cue in cues]
         if count and total > count:
             self.manifest['source_cues'] = list(selected)
+            # Multiple samples always include the last cue. A lone middle
+            # sample can refer to two different VTT lengths.
+            if count == 1:
+                self.manifest['source_total'] = total
+            else:
+                # The local timing test uses unselected neighbours. Retain
+                # only its decisions on adjacent samples. Nonadjacent source
+                # positions already imply a gap from source_cues alone.
+                adjacent = [i for i in range(1, count) if selected[i] == selected[i - 1] + 1]
+                if adjacent:
+                    self.manifest['source_timing_gaps'] = [i for i in adjacent if self.origins[i][2]]
         self.fingerprint = digest(self.manifest)
 
     def read(self, url):
