@@ -7,8 +7,8 @@ streamed; older evidence is decoded only to derive metadata in the preview DB.
 from __future__ import annotations
 
 from stash_ai.runtime.console import progress as console_bar
+from stash_ai.runtime.configuration import source_path
 from itertools import groupby
-from pathlib import Path
 import zlib
 
 from tqdm import tqdm
@@ -165,7 +165,7 @@ def run(app, args):
                        ('--temporal-policy', args.temporal_policy),
                        ('--marker-core-exclusions', args.marker_core_exclusions),
                        ('--scene-tag-exclusions', args.scene_tag_exclusions)):
-        context.extend((flag, str(Path(path).expanduser().resolve())))
+        context.extend((flag, str(source_path(path))))
     with report_store(app, args) as store:
         report = build_report(local, store, scene_ids(store, args.scene_id), settings, context)
     destination = write_json_report(report, args.cache_report)

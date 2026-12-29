@@ -14,13 +14,17 @@ FILES = ('model_config', 'temporal_policy', 'hierarchy', 'marker_core_exclusions
 class EffectiveConfiguration:
     files: object
     hashes: object
+    targets: object
     parsed: dict = field(default_factory=dict, compare=False, repr=False)
 
     @classmethod
     def capture(cls, args):
-        files, hashes = {}, {}
+        files, hashes, targets = {}, {}, {}
         for name in FILES:
-            path = Path(getattr(args, name)).expanduser().resolve()
+            requested = Path(getattr(args, name)).expanduser().absolute()
+            if requested not in targets:
+                targets[requested] = requested.resolve()
+            path = targets[requested]
             if path not in files:
                 try:
                     files[path] = path.read_bytes()
@@ -28,7 +32,7 @@ class EffectiveConfiguration:
                     files[path] = error
             value = files[path]
             hashes[name] = hashlib.sha256(value).hexdigest() if isinstance(value, bytes) else None
-        return cls(MappingProxyType(files), MappingProxyType(hashes))
+        return cls(MappingProxyType(files), MappingProxyType(hashes), MappingProxyType(targets))
 
     @contextmanager
     def use(self):
@@ -39,8 +43,20 @@ class EffectiveConfiguration:
             _current.reset(token)
 
 
+def source_path(path):
+    """Keep symlink changes from switching YAML bytes or their relative model paths."""
+    requested = Path(path).expanduser().absolute()
+    snapshot = _current.get()
+    if snapshot is not None:
+        if requested in snapshot.targets:
+            return snapshot.targets[requested]
+        if requested in snapshot.files:
+            return requested
+    return requested.resolve()
+
+
 def read_bytes(path):
-    path = Path(path).expanduser().resolve()
+    path = source_path(path)
     snapshot = _current.get()
     if snapshot is not None and path in snapshot.files:
         value = snapshot.files[path]
@@ -52,7 +68,7 @@ def read_bytes(path):
 
 def is_file(path):
     snapshot = _current.get()
-    resolved = Path(path).expanduser().resolve()
+    resolved = source_path(path)
     return isinstance(snapshot.files[resolved], bytes) if snapshot is not None and resolved in snapshot.files else resolved.is_file()
 
 
@@ -61,7 +77,7 @@ def cached_yaml(path, context, load):
     snapshot = _current.get()
     if snapshot is None:
         return load()
-    key = (Path(path).expanduser().resolve(), context)
+    key = (source_path(path), context)
     if key not in snapshot.parsed:
         snapshot.parsed[key] = load()
     return deepcopy(snapshot.parsed[key])
