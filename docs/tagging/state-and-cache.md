@@ -145,6 +145,13 @@ identity, model-file contents, vocabulary, result completion and
 retained evidence's threshold coverage. Compatible changes to
 batch size, workers or publication thresholds do not force inference.
 
+Tagging and recognition both validate every sprite cue before sampling.
+Each timed cue must contain one image reference and one valid `#xywh`
+rectangle on a single line. A broken timing line, orphaned sprite rectangle
+or extra payload line stops the scene. Regenerate the VTT and sprites to
+restore the full cue sequence. WebVTT comments, style and region blocks
+can coexist with thumbnail cues.
+
 After regenerating VTT/sprites **at the same URLs**, force a fresh
 input verification:
 
