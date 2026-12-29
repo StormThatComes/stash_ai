@@ -90,11 +90,14 @@ class PersonCollector:
         # Old face scans have no durable cue-to-shot map. During their first
         # body backfill, traverse the VTT once but infer only missing poses.
         reconstruct = enabled(self.config) and (not shots or shots[0][0]!=0 or shots[0][1] is None)
+        from .cue_origin import CueSequence
+        indices = range(len(source.cues)) if reconstruct else sorted(missing)
+        sequence = CueSequence(indices)
         if reconstruct:
             shots = []
             frames = source.frames(0)
         else:
-            frames = (source.frames_indices(sorted(missing)) if hasattr(source,'frames_indices')
+            frames = (source.frames_indices(indices) if hasattr(source,'frames_indices')
                       else source.frames(min(missing)))
         starts = [item[0] for item in shots]
         shot = None
@@ -113,6 +116,8 @@ class PersonCollector:
                     with work('Collect SapiensID evidence', len(missing), unit='cue') as progress:
                         for index,cue,image in stream:
                             with image:
+                                if reconstruct or index in missing:
+                                    sequence.consume(index)
                                 if reconstruct:
                                     from .perspective_shots import advance
                                     shot = advance(image,index,shot,evidence=True)
@@ -136,6 +141,7 @@ class PersonCollector:
                                     progress.advance()
                                     if profile is not None:
                                         profile.advance(queued=bool(self.pose_frames))
+                sequence.finish()
                 self.flush()
             if reconstruct and shot is not None and shot[0]+1==len(source.cues):
                 from .database import encoded
@@ -157,7 +163,8 @@ class PersonCollector:
         finally:
             # Only sealed, completely inferred cues enter this buffer. Preserve
             # them even when a later inference fails; never publish partial cues.
-            try:self._flush_resume(db)
+            try:
+                cleanup([('save completed body cues', lambda: self._flush_resume(db))])
             finally:
                 self.resume_rows = None
                 if profile is not None:
@@ -375,10 +382,13 @@ class PersonCollector:
 
     @pipeline_stage('body_sqlite_checkpoint')
     def _flush_resume(self,db):
-        if self.resume_rows:
-            with db:self.write_records(db,self.resume_rows)
-            self.resume_rows.clear()
         self.resume_bytes=self.resume_cues=0
+        if self.resume_rows:
+            # Detach sealed rows before writing. A failed transaction must
+            # resume from durable evidence, never retry during cleanup.
+            rows, self.resume_rows = self.resume_rows, []
+            with db:
+                self.write_records(db, rows)
 
     def _write(self,db,rows):
         if self.deferred is not None:

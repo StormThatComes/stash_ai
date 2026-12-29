@@ -132,7 +132,7 @@ def test_mask_decoder_rejects_truncated_and_oversized_payloads():
             mask_image(payload, 5, 3)
 
 
-def test_cached_run_recovers_only_missing_measured_masks_and_displays_them(tmp_path):
+def test_cached_run_recovers_only_missing_measured_masks_and_displays_them(tmp_path, monkeypatch):
     from contextlib import contextmanager
     import json
 
@@ -231,6 +231,11 @@ def test_cached_run_recovers_only_missing_measured_masks_and_displays_them(tmp_p
             collector.enrich(db, scan_again, source)
         assert calls == []
         source.fingerprint = fingerprint
+        with monkeypatch.context() as patch:
+            patch.setattr(source, 'frames_indices', lambda indices: (x for x in []))
+            with pytest.raises(ValueError, match='Missing VTT cue'):
+                collector.enrich(db, scan_again, source)
+        assert calls == []
         collector.enrich(db, scan_again, source)
         collector.enrich(db, scan_again, source)
         assert calls == ['scalar', 'mask']

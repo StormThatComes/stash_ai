@@ -129,6 +129,8 @@ def restore_masks(collector, db, scan, source):
     expected = db.execute('SELECT input_sha FROM scans WHERE id=?', (scan,)).fetchone()[0]
     if source.fingerprint != expected:
         raise ValueError('VTT source changed before body mask replay.')
+    from .cue_origin import CueSequence
+    sequence = CueSequence(cues)
     wanted = set(cues)
     frames = source.frames_indices(cues) if hasattr(source, 'frames_indices') else source.frames(cues[0])
     collector._load()
@@ -137,6 +139,7 @@ def restore_masks(collector, db, scan, source):
             with image:
                 if cue not in wanted:
                     continue
+                sequence.consume(cue)
                 rows = db.execute('SELECT id,geometry,quality,seconds' + _GAPS + ' AND cue=?',
                                   (*params, cue)).fetchall()
                 if any(row['seconds'] != timing.start for row in rows):
@@ -144,3 +147,4 @@ def restore_masks(collector, db, scan, source):
                 if rows:
                     _restore_cue(collector, db, image, rows, attempt)
                 progress.advance()
+    sequence.finish()

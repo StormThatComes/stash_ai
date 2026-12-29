@@ -77,15 +77,19 @@ def recover(collector, db, scan, source):
               if attempted.get(str(cue))!=stamp}
     if wanted:
         collector._load()
+        from .cue_origin import CueSequence
         indices = sorted(wanted)
+        sequence = CueSequence(indices)
         frames = source.frames_indices(indices) if hasattr(source,'frames_indices') else source.frames(indices[0])
         with closing(frames):
             for cue,timing,image in frames:
                 with image:
                     if cue in wanted:
+                        sequence.consume(cue)
                         rows,shot,support,stamp = wanted[cue]
                         _retry(collector.model,db,config,scan,cue,image,rows,shot,support,seconds=timing.start)
                         attempted[str(cue)] = stamp
+        sequence.finish()
     with db:
         db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)',(key,encoded(dict(
             contract=expected, generation=generation(),attempted=attempted))))

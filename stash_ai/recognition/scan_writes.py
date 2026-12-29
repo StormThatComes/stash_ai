@@ -72,11 +72,17 @@ class Writer:
             self.progress(cursor)
 
     def submit(self, batch):
-        self.drain()
-        if self.executor is None:
-            self.progress(write(self.db, batch, self.collector))
-        else:
-            self.future = self.executor.submit(pipeline_bind(self.write_batch), batch)
+        try:
+            self.drain()
+            if self.executor is None:
+                self.progress(write(self.db, batch, self.collector))
+            else:
+                self.future = self.executor.submit(pipeline_bind(self.write_batch), batch)
+        except BaseException:
+            # Do not retry a rejected write or a committed but unreported
+            # checkpoint in the caller's exception handler.
+            self.failed = True
+            raise
 
     def close(self):
         try:

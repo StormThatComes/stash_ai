@@ -30,6 +30,8 @@ def backfill(db,scan,source,config):
     if not config.data['sapiensid']['storage']['retain_person_crops'] or config.data['storage']['crop_policy']=='selected':return
     cues=sorted({row['cue'] for _,row in rows(db,scan,config)})
     if not cues:return
+    from .cue_origin import CueSequence
+    sequence = CueSequence(cues)
     frames=source.frames_indices(cues) if hasattr(source,'frames_indices') else source.frames(min(cues))
     from .cold_payloads import put
     limit=config.data['storage']['max_crop_bytes'];wanted=set(cues)
@@ -37,6 +39,7 @@ def backfill(db,scan,source,config):
         for index,_,image in frames:
             with image:
                 if index not in wanted:continue
+                sequence.consume(index)
                 # The same measured bounds can serve a body and its face projection.
                 encoded={}
                 with db:
@@ -62,3 +65,4 @@ def backfill(db,scan,source,config):
                             (put(db,crop),status,limit,row['id'],expected))
                     from .shared_person_evidence import compact_cue
                     compact_cue(db,scan,index,body_contract(config),contract(config))
+    sequence.finish()
