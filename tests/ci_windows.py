@@ -21,6 +21,17 @@ FULL_CORE_PLACEMENT = {
 }
 
 
+def _full_video_shard(index, path):
+    # Alternating files put the costly model and portrait suites on runner 2.
+    # Removal alone took 5+ minutes in both complete Windows timing pairs.
+    if path == 'tests/test_recognition_portrait_removal.py':
+        return 1
+    if path in ('tests/test_recognition_aura.py', 'tests/test_recognition_best_available.py',
+                'tests/test_recognition_vtt_portraits.py'):
+        return 2
+    return 1 + index % 2
+
+
 def _full_core_shard(index, path):
     return FULL_CORE_PLACEMENT.get(path, (1, 2, 1, 3)[index % 4])
 
@@ -38,7 +49,7 @@ def selected(suite, shard, root=ROOT, *, profile='full'):
         return paths
     if suite == 'core':
         return [path for index, path in enumerate(paths) if _full_core_shard(index, path) == shard]
-    return paths[shard - 1::2]
+    return [path for index, path in enumerate(paths) if _full_video_shard(index, path) == shard]
 
 
 def main():
