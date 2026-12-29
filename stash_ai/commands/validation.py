@@ -219,6 +219,12 @@ def validate_command_capabilities(parser, args):
 def validate_args(app, parser: argparse.ArgumentParser, args: argparse.Namespace) -> argparse.Namespace:
     args.command = select_command(args)
     validate_command_capabilities(parser, args)
+    if args.scene_id:
+        from stash_ai.storage.selection import canonical_scene_id
+        try:
+            args.scene_id = list(dict.fromkeys(map(canonical_scene_id, args.scene_id)))
+        except ValueError:
+            parser.error('--scene-id requires a positive decimal Stash ID.')
     if args.db_init and (args.command is not Command.INFERENCE or args.markers_only
                         or args.scene_tags_only or args.restart or args.abandon_pending):
         parser.error('--db-init requires normal inference with both outputs; restart/recovery modifiers do not apply.')

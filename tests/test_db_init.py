@@ -175,15 +175,17 @@ def test_successful_zero_detections_remove_old_ai_outputs(pipeline):
         assert all(not item['tags'] for item in store.records('1', 'markers')['wd']['items'])
 
 
-@pytest.mark.parametrize('repeat_flag', [False, True])
-def test_interrupted_init_resumes_checkpoint_without_resetting_it(pipeline, repeat_flag):
+@pytest.mark.parametrize('repeat_flag,first_id', [(False, '1'), (True, '1'), (False, '001')])
+def test_interrupted_init_resumes_checkpoint_without_resetting_it(pipeline, repeat_flag, first_id):
     p = pipeline
     seed_outputs(p.stash)
     before = deepcopy(p.stash.scene)
     p.fail['wd'] = 4
     args = init_args(p)
+    initial = args.copy()
+    initial[initial.index('--scene-id') + 1] = first_id
     with pytest.raises(KeyboardInterrupt):
-        app.main(args)
+        app.main(initial)
     assert p.stash.scene == before and not p.stash.writes
     assert state_rows(p.path, 'checkpoints')[0][4] == 4
     p.fail.clear()

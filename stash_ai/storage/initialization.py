@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 import json
 
 from stash_ai.storage.schema import KNOWN_MODELS, STATE_TABLES
+from stash_ai.storage.selection import canonical_scene_id
 
 
 def initialize(store):
@@ -47,7 +49,21 @@ class InitializationRun:
         if (not models or not set(models) <= KNOWN_MODELS or type(scanned) is not int or scanned not in (0, 1)
                 or selection == ()):
             raise ValueError('Invalid DB initialization scope/models.')
-        return cls(tuple(sorted(models)), None if selection is None else tuple(sorted(selection)), bool(scanned))
+        # Older manifests could keep a zero-padded CLI ID while Stash
+        # returned and enrolled its canonical spelling.
+        if selection is not None:
+            selection = tuple(sorted(set(map(canonical_scene_id, selection))))
+        return cls(tuple(sorted(models)), selection, bool(scanned))
+
+    @cached_property
+    def _selected(self):
+        return frozenset(self.selection or ())
+
+    def includes(self, scene, *, completed=False):
+        # Only a completed row could have been retired under the requested
+        # spelling. Pending rows grant adoption and must match the Stash key.
+        return (self.selection is None or scene in self._selected
+                or bool(completed and canonical_scene_id(scene) in self._selected))
 
 
 def scene_owned_ids(tags):
@@ -81,8 +97,13 @@ class InitializationStore:
                 (store.scope,)):
             if (self.run is None or not isinstance(scene, str) or not scene.strip()
                     or type(completed) is not int or completed not in (0, 1)
-                    or (self.run.selection is not None and scene not in self.run.selection)):
+                    or not self.run.includes(scene, completed=completed)):
                 raise ValueError('Invalid DB initialization scene.')
+            if completed and scene in self.removed:
+                # Earlier versions retired missing scenes under the spelling
+                # supplied on the command line. Never enroll the same ID again.
+                scene = canonical_scene_id(scene)
+                self.removed.add(scene)
             self.scenes[scene] = bool(completed)
             identifiers = string_list(owned)
             if not completed:
@@ -114,18 +135,22 @@ class InitializationStore:
                 raise RuntimeError('--db-init requires a new or empty state DB; choose another --state-db.')
             with self.store.connection:
                 self.store.connection.execute('INSERT INTO db_initializations VALUES (?,?,?,0)',
-                    (self.store.scope, json.dumps(models), json.dumps(selection)))
+                    (self.store.scope, json.dumps(models), json.dumps(planned.selection)))
             self.run = planned
-        if models != self.run.models or selection != self.run.selection:
+        if models != self.run.models or planned.selection != self.run.selection:
             raise RuntimeError('Resume DB initialization with the original --models and --scene-id selection; '
                                'a different initialization requires another --state-db.')
         # Initialization is always resumable, including a repeated --db-init.
         args.resume = True
 
     def enroll(self, scene):
-        if self.run is None or self.run.scanned or str(scene['id']) in self.scenes:
+        if self.run is None or self.run.scanned:
             return
-        scene_id = str(scene['id'])
+        scene_id = canonical_scene_id(str(scene['id']))
+        if scene_id in self.scenes:
+            return
+        if not self.run.includes(scene_id):
+            raise ValueError('Cannot enroll a scene outside the DB initialization selection.')
         owned = scene_owned_ids(scene.get('tags', []))
         with self.store.connection:
             self.store.connection.execute('INSERT INTO db_init_scenes VALUES (?,?,?,0)',
@@ -153,7 +178,11 @@ class InitializationStore:
         """Retire only a scene whose absence was confirmed by a successful API read."""
         if not self.active:
             return
-        scene = str(scene)
+        scene = canonical_scene_id(str(scene))
+        if self.scenes.get(scene) and scene in self.removed:
+            return
+        if not self.run.includes(scene):
+            raise ValueError('Cannot retire a scene outside the DB initialization selection.')
         with self.store.connection:
             self.store.connection.execute('INSERT INTO db_init_scenes VALUES (?,?,?,1) '
                 'ON CONFLICT(scope,scene) DO UPDATE SET completed=1',
