@@ -94,9 +94,17 @@ def plain(value):
     return value
 
 
+def _json_proxy(value):
+    # JSON handles lists, tuples and dicts directly. Only unwrap the current
+    # read-only mapping, leaving its children for the encoder to visit once.
+    if isinstance(value, MappingProxyType):
+        return dict(value)
+    raise TypeError(f'Object of type {type(value).__name__} is not JSON serializable')
+
+
 def digest(value):
-    return hashlib.sha256(json.dumps(plain(value), sort_keys=True, separators=(',', ':'),
-                                    allow_nan=False).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
+                                    default=_json_proxy, allow_nan=False).encode()).hexdigest()
 
 
 def _freeze(value):
