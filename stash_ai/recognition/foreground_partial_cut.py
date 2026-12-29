@@ -4,6 +4,7 @@ import json
 import math
 
 from .body_identity import independent, quality
+from .face_pose_points import pose_points
 from .foreground_clock import ordered
 from .foreground_occupancy import _measured_crop, _read_mask
 from .foreground_scenes import writable
@@ -26,6 +27,11 @@ def check_pixels(db, row, room, *, shoulder=False):
     if shoulder:
         indices.update({1,2})
     elif not {11,12} <= indices:
+        return
+    # A retained support index alone can refer to an occluded, borrowed
+    # or disputed prediction. Verify the original measurements first.
+    indices.update(set(ref['support_indices']) & set(range(5)))
+    if not indices <= pose_points(pose).keys():
         return
     for i in indices:
         if (len(points) <= i or not isinstance(points[i], list) or len(points[i]) < 2

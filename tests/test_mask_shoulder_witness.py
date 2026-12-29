@@ -3,6 +3,8 @@ import json
 
 import pytest
 
+from tests.helpers.mask_point import invalidate
+
 from tests.test_foreground_identity import sample, trial, change
 
 
@@ -63,7 +65,8 @@ def test_half_visible_head_and_shoulder(bad):
         assert all(not r.get('mask_pair',{}).get('partial_shoulder') for r in out.values())
 
 
-@pytest.mark.parametrize('bad',[None,'held','crop','missing','budget','eyes','rival','untested','touch'])
+@pytest.mark.parametrize('bad',[None,'held','crop','missing','budget','eyes','rival','untested','touch',
+                                'conflicted','borrowed','hidden','withheld'])
 def test_boundary_shoulder_must_be_measured_in_the_original_mask(bad):
     import sqlite3
     from contextlib import closing
@@ -90,6 +93,9 @@ def test_boundary_shoulder_must_be_measured_in_the_original_mask(bad):
                 if bad=='crop':
                     g['keypoints'][5]=[88,34]
             r['geometry']=json.dumps(g)
+
+            if not i:
+                invalidate(r, 1, bad)
             change(r,mask_overlap_peak=0.,overlap=0.,unverified_box_peak=0.,pixel_digest=r['id'])
         if bad=='rival':
             db.execute("INSERT INTO observations VALUES ('scene',0,'other','[31,31,20,20]')")

@@ -8,6 +8,8 @@ import zlib
 import numpy as np
 import pytest
 
+from tests.helpers.mask_point import invalidate
+
 from stash_ai.recognition.body_identity import defaults
 from stash_ai.recognition.foreground_body_pair import plans
 from tests.test_foreground_identity import sample, change
@@ -15,7 +17,8 @@ from tests.test_foreground_identity import sample, change
 
 @pytest.mark.parametrize('bad',[None,'split','background','half','alias','claimed','weak','gap','live','stale',
                                 'ear','hip','side','rival','missing','budget','repeat','reset','crowded',
-                                'other','source','unbound','hole','signal','time','retained','distance'])
+                                'other','source','unbound','hole','signal','time','retained','distance',
+                                'conflicted','borrowed','hidden','withheld'])
 def test_profile_support_rechecks_torso_ear_and_foreign_faces(bad):
     with closing(sqlite3.connect(':memory:')) as db:
         db.executescript("""
@@ -68,6 +71,9 @@ def test_profile_support_rechecks_torso_ear_and_foreign_faces(bad):
             r.update(geometry=json.dumps(dict(bounds=bounds,keypoints=points,pose_refinement=dict(
                 bounds=bounds,mask_pixels=int(mask.sum()),mask_valid=True,mask_score=.9,
                 separated=bool(i),support_indices=indices))))
+
+            if not i:
+                invalidate(r, 3, bad)
             if not (bad=='missing' and i):
                 db.execute("INSERT INTO body_quality_masks VALUES (?,?)",
                            (r['id'],zlib.compress(np.packbits(mask).tobytes())))
