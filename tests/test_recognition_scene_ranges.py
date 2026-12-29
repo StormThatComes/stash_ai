@@ -106,3 +106,37 @@ def test_run_snapshots_and_processes_only_the_unique_selected_scenes(
         assert json.loads(history['summary'])['counts'].get('scenes_processed', 0) == len(expected)
     if not expected:
         assert not client.writes and not backends
+
+
+@pytest.mark.parametrize('second', [range(1, 1001), [1000, 1001], [1001, 1001]])
+def test_scene_pagination_rejects_repeated_ids_before_returning_a_partial_selection(second):
+    client = RecognitionStash.__new__(RecognitionStash)
+    pages = []
+
+    def gql(query, variables):
+        pages.append(variables['filter']['page'])
+        values = range(1, 1001) if len(pages) == 1 else second
+        return {'findScenes': {'scenes': [{'id': str(value)} for value in values]}}
+
+    client.gql = gql
+    args = parser().parse_args(['run', '--scene-range', '42-42'])
+    with pytest.raises(RuntimeError, match='repeated scene ID'):
+        list(_scene_ids(args, client))
+    assert pages == [1, 2]
+
+
+def test_scene_pagination_accepts_ten_thousand_distinct_ids_and_enforces_limit():
+    client = RecognitionStash.__new__(RecognitionStash)
+    pages = []
+
+    def gql(query, variables):
+        page = variables['filter']['page']
+        pages.append(page)
+        values = range((page - 1) * 1000, min(page * 1000, 10_000))
+        return {'findScenes': {'scenes': [{'id': str(2 * value + 1)} for value in values]}}
+
+    client.gql = gql
+    assert list(client.scene_ids(maximum=10_000)) == [str(i) for i in range(1, 20_000, 2)]
+    assert pages == list(range(1, 12))
+    with pytest.raises(ValueError, match='supported limit'):
+        list(client.scene_ids(maximum=9_999))
