@@ -338,3 +338,19 @@ def test_publication_check_and_snapshots_share_one_commit(tmp_path):
         state.commit_prepared('1', ['scene'], publication=('p','f'))
         assert checked(state,'1','p','f')
         assert sum(sql == 'COMMIT' for sql in statements) == 1
+
+
+@pytest.mark.parametrize('keyset', [False, True])
+@pytest.mark.parametrize('markers', [False, True])
+def test_sql_nested_relations_remain_arrays_across_scalar_subqueries(database, keyset, markers):
+    """SQLite versions differ in whether scalar subqueries keep JSON subtypes."""
+    mode = ('page_' if keyset else '') + ('ranges' if markers else 'tags')
+    rows = database.execute(SQL[mode], (0, 2) if keyset else ('[1,2]',)).fetchall()
+    full, empty = [json.loads(snapshot) for _, snapshot in rows]
+    assert empty['tags'] == [] and empty['scene_markers'] == []
+    assert full['tags'] == [{'id': '1', 'name': 'ai:core'}, {'id': '3', 'name': 'manual'}]
+    if markers:
+        assert len(full['scene_markers']) == 300
+        assert {tag['id'] for tag in full['scene_markers'][0]['tags']} == {'2', '3', '4'}
+    else:
+        assert full['scene_markers'] == []
