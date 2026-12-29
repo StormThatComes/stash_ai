@@ -138,8 +138,17 @@ def layouts(db, scans, rows, config, limits):
     sources = [(s, groups[s['id']], reservations(db, s['id'], expected)) for s in scans if s['id'] in anchors]
     for scan in scans:
         group = groups[scan['id']]
-        if (scan['selected'] or not group or any(r['status'] == 'accepted' or r['face_person']
-                or r['proof'].get('reason') not in ('indistinguishable_bodies', 'body_scene_core') for r in group)):
+        if scan['selected'] or not group or any(r['status'] == 'accepted' or r['face_person'] for r in group):
+            continue
+        reasons = {r['proof'].get('reason') for r in group}
+        ordinary = {'indistinguishable_bodies', 'body_scene_core'}
+        # A local competition may leave other cues without enough joints.
+        # Those rows can remain bystanders, never the proposed return.
+        if not reasons <= ordinary and not (
+                {'indistinguishable_bodies', 'body_group_competing_identity'} <= reasons
+                and all(r['status'] == 'withheld' and not r['person'] for r in group)
+                and reasons <= ordinary | {'body_group_competing_identity', 'body_anchor_keypoint_rules',
+                                           'body_group_ambiguous'}):
             continue
         if any(not writable(db, p, scan['id']) for p in {r['person'] for r in group if r['person']}):
             continue

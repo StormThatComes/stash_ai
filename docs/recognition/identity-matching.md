@@ -1053,6 +1053,19 @@ number of visible subjects, the detector count and the corroborating rows.
 The other exposure remains unassigned. Neither view trains the gallery or
 gives an identity to a missing person.
 
+A local group can lose a competition before the run sees an independent
+layout in another scene. If both recorded competitors were withheld,
+no query has an owner or a usable face and repeated collisions are
+documented in that view, the layout pass can reconsider the group.
+It requires at least two simultaneous reciprocal matches. Each target
+must have two independent source views and beat the other people across
+all layouts. A repeated tile cannot supply a second witness. An unresolved
+competition, a contradictory proposal or a masking-only veto prevents the
+new path. Inspect records `deferred_competition` under `mask_continuation`
+with the witnesses and margin. The result remains scene-local. A retained
+import can nominate the old query for a joint rebuild. It must pass the
+same checks again.
+
 For incremental runs, `matching.consolidation.scope: selected` keeps previously
 scanned scenes read-only. With `matching.consolidation.scope: retained` a
 direct mask witness or a corroborated profile can nominate a previously
