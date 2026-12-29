@@ -128,6 +128,11 @@ In tagger_models.yml set scene_overrides keyed by quoted scene ID. The optional
 mute_tags list contains raw generated scene labels. Manual links remain intact.
 Use protect_marker_ids for corrected markers. They are excluded from updates
 and deletes, and overlapping proposals with the same primary tag are suppressed.
+Use positive IDs. Quoted marker IDs with leading zeros match their decimal IDs.
+The standalone `--sync-marker-groups-only` command reads these rules from
+`--model-config` (default `tagger_models.yml`) before contacting Stash. It skips
+protected markers in previews and writes and reports the skipped count as
+`markers_protected`. It loads no model weights or vocabularies.
 Protection switches global cleanup to per-scene evaluation. Removing an override
 and running --merge-only restores normal handling using retained predictions.
 
