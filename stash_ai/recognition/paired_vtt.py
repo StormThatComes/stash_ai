@@ -1,4 +1,4 @@
-"""Private alternate input for a measured VTT body. Never included in exports."""
+"""Private alternate input for a measured VTT body. Only the private Replay mode can carry raw features."""
 from hashlib import sha256
 
 SCHEMA = """

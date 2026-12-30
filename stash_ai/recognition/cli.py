@@ -448,7 +448,7 @@ def parser(*, parser_class=RecognitionParser):
     source.add_argument('--latest-run', action='store_true', help='Review the latest retained rebuild without labels.')
     from .extended_review import MODES
     review.add_argument('--export-mode', choices=MODES, type=str.lower, default='standard',
-                        help='Report detail level. Standard preserves the existing ZIP.')
+                        help='Standard keeps the existing ZIP. Replay includes private biometric vectors.')
     review.add_argument('--no-vtt', action='store_true', help='Omit the VTT diagrams and keep the JSON-only archive.')
     review.add_argument('--homogeneity', action='store_true', help='Include labelled splits, exclusions and independent group review hints.')
     review.add_argument('--truth-labels', type=Path, help='Optional observation-to-person JSON for pair metrics. Labels are not exported.')
