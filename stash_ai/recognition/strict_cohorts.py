@@ -51,9 +51,27 @@ def strong(pair, config):
     face, grouping = config.data['recognition'], config.data['clustering']
     match = max(face['match_threshold'], grouping['cohesion_threshold'])
     margin = face['ambiguity_margin']
-    return (pair.mean >= max(.15, threshold(config), match - min(.04, 2 * margin))
-            and pair.tail >= .02 and pair.peak >= match + margin
-            or pair.mean >= threshold(config) and pair.tail >= 0 and pair.peak >= 2 * match)
+    if (pair.mean >= max(.15, threshold(config), match - min(.04, 2 * margin))
+            and pair.tail >= .02 and pair.peak >= match + margin):
+        return True
+    if pair.mean < threshold(config) or pair.tail < 0:
+        return False
+    # A high peak must also have a positive tail or strong support in a
+    # common scan. A single lookalike should not connect two local pairs.
+    same_scene = (grouping['same_scene_match_bonus'] > 0 and
+                  any(mean >= match - min(margin,.02) and min(counts) >= max(
+                      2,grouping['same_scene_min_support'],face['min_merge_support'])
+                      for mean,counts in pair.local))
+    if same_scene:
+        return pair.peak >= 2 * match - min(margin,.02)
+    return pair.tail >= .02 and pair.peak >= 2 * match
+
+
+def _needs_body(pair, config):
+    """Only for a non-nominating pair already linked via redundant neighbours."""
+    from dataclasses import replace
+    return (-min(.075,config.data['clustering']['view_cohesion_threshold']) <= pair.tail < -.05
+            and compatible(replace(pair, tail=-.05), config))
 
 
 def standalone(pair, config):
@@ -119,9 +137,15 @@ def cohorts(pairs, measure, config):
         links = []
         for a,b in combinations(people,2):
             pair = measure(a,b)
-            if pair is None or not (compatible(pair,config) or local_match(pair,config)):
+            if pair is None:
                 break
-            links.append(dict(people=[a,b], decisive=b in graph[a], local_match=local_match(pair, config), **vars(pair)))
+            local = local_match(pair,config)
+            needs_body = not local and not compatible(pair,config)
+            if needs_body and (b in graph[a] or not _needs_body(pair,config)
+                               or any(l['needs_body'] for l in links)):
+                break
+            links.append(dict(people=[a,b], decisive=b in graph[a], local_match=local,
+                              needs_body=needs_body, **vars(pair)))
         else:
             yield tuple(people), links
 
@@ -134,18 +158,32 @@ def corroborated(links, bank, evidence, config):
     for link in links:
         check_cancelled()
         a,b = link['people']
+        required = link.get('needs_body')
         if a not in bank or b not in bank:
+            if required:
+                return False
             continue
         first, second = bank[a], bank[b]
         mean, minimum = evidence.compare(first['refs'], second['refs'])
         if not (mean >= floor and minimum >= -.05):
             return False
+        if required:
+            # Even the weakest body comparison must clear the full person
+            # gate. Never rescue a missing measurement, weak mean or new edge.
+            strict_floor = max(settings['matching']['person_threshold'],
+                               settings['global_matching']['cohesion_threshold'])
+            if (mean < .20 or minimum < strict_floor or min(first['support'],second['support']) < 1
+                    or max(first['support'],second['support']) < max(4,settings['global_matching']['min_support'])
+                    or not first['cores'] or not second['cores']):
+                return False
         for left in first['cores']:
             for right in second['cores']:
                 if not left or not right:
                     return False
                 average, low = evidence.compare(left, right)
                 if not (average >= settings['global_matching']['match_threshold'] and low >= -.05):
+                    return False
+                if required and (low < strict_floor or average < .20):
                     return False
         link['body'] = dict(mean=float(mean), minimum=float(minimum))
         confirmed |= min(first['support'], second['support']) >= 2
