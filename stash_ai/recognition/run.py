@@ -303,12 +303,15 @@ def _execute(args, config, *, services, display):
                     inputs.fill(ordered[:config.data['execution']['prefetch_scene_depth']])
                     selected = _scan_scenes(database, config, scope, model_namespace, ordered, inputs, backend,
                                             visibility, person_collector, display, gpu, ui, run, key)
-                    if selected and not services.publish_results:
-                        # Offline comparisons use a fresh database and never reconcile remote links.
-                        with gpu.phase('rebuild'), ui.phase('Recognition identity rebuild'):
-                            rebuild_selected(database, selected, config)
-                    elif selected:
-                        rebuilt = _rebuild_scenes(database, client, config, scope, selected, display, gpu, ui, run, key)
+                    from .review_history import recording
+                    with recording(getattr(args,'review_trace',False),database,run,selected,config):
+                        if selected and not services.publish_results:
+                            # Offline comparisons use a fresh database and never reconcile remote links.
+                            with gpu.phase('rebuild'), ui.phase('Recognition identity rebuild'):
+                                rebuild_selected(database, selected, config)
+                        elif selected:
+                            rebuilt = _rebuild_scenes(database, client, config, scope, selected, display, gpu, ui, run, key)
+                    if selected and services.publish_results:
                         if rebuilt is not None:
                             _publish_rebuilt_scenes(database, client, report, config, scope, model_namespace,
                                                     selected, rebuilt, ready, counts, key, run, ui)

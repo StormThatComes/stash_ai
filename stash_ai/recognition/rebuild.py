@@ -516,6 +516,7 @@ def _rebuild_generation(database, selected, config, *, progress=None):
     from .stage_checkpoints import scope as stage_checkpoints
     from .scratch_space import scope as scratch_scope
     collect_results = getattr(database, 'collect_publication_results', True)
+    from .review_history import phase as review_phase
     with scratch_scope(config), stage_checkpoints(database,config), atomic(database), derived_cache.scope(database,config), profile(database, config.data['execution'].get('profile_rebuild', False)), run_cache_scope(config), reference_pages(config), compute_scope(config), score_scope(), physical_keys(database, config):
         from .reference_registry import InvalidatedSourceViews
         from .consolidation_queue import expand
@@ -541,7 +542,9 @@ def _rebuild_generation(database, selected, config, *, progress=None):
             if len(expanded)==len(selected):
                 from .body_identity import rebuild as rebuild_bodies
                 database.last_rebuild_selection = [dict(item) for item in selected]
+                review_phase('before_body',database.connection)
                 result = rebuild_bodies(database,selected,config,result)
+                review_phase('after_body',database.connection)
                 expanded = expand(database.connection,selected,config)
                 if not checked_contacts and len(expanded) == len(selected):
                     from .foreground_replay import BoundarySelection, BodySelection, expand as include_contacts
@@ -711,17 +714,22 @@ def _rebuild_selected(database, selected, config, *, progress=None,excluded_view
             else:
                 with addresses(replay), reference_scope(replay, scope, namespace, config), evidence_scope(replay, config):
                     phases.match_scenes(cursor, prefetch_uri, local_keys, checkpoints)
+                    from .review_history import phase as review_phase
+                    review_phase('local_faces',replay)
                     checkpoints.save(replay, len(selected), clock.value, final=True)
                     early, deferred_hints = phases.freeze_selected(hints, prior_strict, excluded_views)
                 replay.commit()
                 if checkpoints.enabled:
                     late.phase_payload = encode_late(early, deferred_hints)
                     late.save(replay, len(selected), clock.value, final=True)
+            from .review_history import phase as review_phase
+            review_phase('frozen_faces',replay)
             mapping, history = phases.recover(
                 early, deferred_hints, hints=hints, previous=previous, excluded_views=excluded_views,
                 external_context=external_context, usage=usage)
             from .face_evidence_review import publish_proofs
             publish_proofs(replay)
+            review_phase('recovered_faces',replay)
             replay.commit()
             from .ready_checkpoint import encode as encode_ready
             if checkpoints.enabled:
