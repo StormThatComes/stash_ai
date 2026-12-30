@@ -6,7 +6,7 @@ import pytest
 from stash_ai.recognition.body_aliases import retire_disabled
 from stash_ai.recognition.body_global import reconcile
 from stash_ai.recognition.database import FaceDatabase, encoded
-from stash_ai.recognition.scene_consensus import Pair, components, finalize, local_match
+from stash_ai.recognition.scene_consensus import Pair, finalize, local_match
 from tests.helpers.recognition import FACE
 from tests.test_recognition_body_identity import configuration, scene
 
@@ -15,6 +15,7 @@ from tests.test_recognition_body_identity import configuration, scene
 def config(tmp_path):
     c = configuration(tmp_path)
     c.data['sapiensid']['global_matching']['enabled'] = True
+    c.data['sapiensid']['matching'].update(face_floor=.04, person_threshold=.075)
     c.data['clustering'].update(strict_appearance_matching=True, anchor_view_matching=True,
         adaptive_view_witnesses=True, view_match_threshold=.125, view_cohesion_threshold=.075,
         view_min_support=2, same_scene_match_bonus=.1, same_scene_min_support=2,
@@ -85,5 +86,7 @@ def test_peak_is_insufficient_without_lower_tail_and_local_support(config):
 
 def test_no_overlapping_proposals_even_with_zero_margin(config):
     config.data['recognition']['ambiguity_margin'] = 0
-    scores = {'a':[(.13,'b'),(.13,'c')], 'b':[(.13,'a')], 'c':[(.13,'a')]}
-    assert not list(components({('a','b'):.13,('a','c'):.13}, scores, config))
+    from stash_ai.recognition.strict_cohorts import cohorts
+    pair = Pair(.13,.01,.05,.45,(2,5),((.13,(2,5)),))
+    pairs = {('a','b'):pair,('a','c'):pair}
+    assert not list(cohorts(pairs,lambda a,b:pairs.get((a,b)),config))

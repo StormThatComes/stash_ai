@@ -1,0 +1,153 @@
+"""Dense, independently supported face cohorts on one immutable catalogue."""
+from collections import defaultdict
+from itertools import combinations
+
+import numpy as np
+
+from .inspection_runtime import check_cancelled
+
+
+def threshold(config):
+    return max(.125, config.data['clustering']['view_match_threshold'])
+
+
+def nominations(groups, sources, config):
+    """The unnormalised mean dot product equals the mean of all pair scores.
+
+    Use it only to nominate distant rivals. Local rivals are always measured
+    and every pair in a proposed component is measured again at full precision.
+    """
+    names = sorted(groups)
+    means = []
+    for name in names:
+        check_cancelled()
+        indices = [i for scan in sources[name].values() for i in scan]
+        samples = np.asarray(groups[name].samples)[indices]
+        means.append(samples.mean(axis=0, dtype=np.float64))
+    floor = threshold(config) - 1e-6
+    for i in range(0, len(names), 128):
+        left = np.asarray(means[i:i+128])
+        for j in range(i, len(names), 128):
+            check_cancelled()
+            scores = left @ np.asarray(means[j:j+128]).T
+            for x, y in zip(*np.nonzero(scores >= floor)):
+                if i+x < j+y:
+                    a, b = names[i+x], names[j+y]
+                    if sources[a].keys().isdisjoint(sources[b]):
+                        yield a, b
+
+
+def compatible(pair, config):
+    face, grouping = config.data['recognition'], config.data['clustering']
+    return (min(pair.support) >= max(2, face['min_merge_support'], grouping['view_min_support'])
+            and pair.mean >= max(.04, config.data['sapiensid']['matching']['face_floor'])
+            and pair.tail >= -.05 and pair.minimum >= -.15
+            and pair.peak >= max(.15, threshold(config)))
+
+
+def strong(pair, config):
+    if not compatible(pair, config):
+        return False
+    face, grouping = config.data['recognition'], config.data['clustering']
+    match = max(face['match_threshold'], grouping['cohesion_threshold'])
+    margin = face['ambiguity_margin']
+    return (pair.mean >= max(.15, threshold(config), match - min(.04, 2 * margin))
+            and pair.tail >= .02 and pair.peak >= match + margin
+            or pair.mean >= threshold(config) and pair.tail >= 0 and pair.peak >= 2 * match)
+
+
+def standalone(pair, config):
+    """Two large isolated banks need substantially stronger direct evidence."""
+    f, g = config.data['recognition'], config.data['clustering']
+    return (strong(pair, config) and min(pair.support) >= max(4, 2*f['min_merge_support'])
+            and pair.mean >= max(.20, f['match_threshold'] + f['ambiguity_margin'])
+            and pair.tail >= max(.075, g['view_cohesion_threshold']))
+
+
+def _reach(graph, start, skip=None):
+    seen, pending = set(), [start]
+    while pending:
+        owner = pending.pop()
+        if owner == skip or owner in seen:
+            continue
+        seen.add(owner)
+        pending.extend(graph[owner] - seen)
+    return seen
+
+
+def dense(graph, people):
+    """A chain, two cliques sharing one face, and a single bridge all fail."""
+    n = len(people)
+    if n < 3 or n > 32 or 3 * sum(len(graph[p]) for p in people) < 2 * n * (n-1):
+        return False
+    if any(b not in graph[a] and not graph[a] & graph[b] for a,b in combinations(people,2)):
+        return False
+    return all(len(_reach(graph, people[1] if p == people[0] else people[0], skip=p)) == n-1
+               for p in people)
+
+
+def cohorts(pairs, measure, config):
+    """Unknown and physically incompatible pairs can never complete a cohort."""
+    from .scene_consensus import local_match
+    graph, rivals = defaultdict(set), defaultdict(list)
+    for (a,b), pair in pairs.items():
+        if pair is None:
+            continue
+        if pair.local or pair.mean >= threshold(config):
+            rivals[a].append((pair.mean,b))
+            rivals[b].append((pair.mean,a))
+        if strong(pair, config) or local_match(pair, config):
+            graph[a].add(b)
+            graph[b].add(a)
+    seen = set()
+    margin = max(1e-6, config.data['recognition']['ambiguity_margin'])
+    for start in sorted(graph):
+        if start in seen:
+            continue
+        people = sorted(_reach(graph,start))
+        seen.update(people)
+        if len(people) == 2:
+            pair = pairs[tuple(people)]
+            if not (local_match(pair,config) or standalone(pair,config)):
+                continue
+        elif not dense(graph,people):
+            continue
+        # Reject the entire connected set on a close outside competitor.
+        if any(max(value for value,q in rivals[p] if q in graph[p]) - value < margin
+               for p in people for value,r in rivals[p] if r not in people):
+            continue
+        links = []
+        for a,b in combinations(people,2):
+            pair = measure(a,b)
+            if pair is None or not (compatible(pair,config) or local_match(pair,config)):
+                break
+            links.append(dict(people=[a,b], decisive=b in graph[a], local_match=local_match(pair, config), **vars(pair)))
+        else:
+            yield tuple(people), links
+
+
+def corroborated(links, bank, evidence, config):
+    """Body anchors may refute even a dense face group. Never use attachments."""
+    settings = config.data['sapiensid']
+    floor = max(.10, settings['global_matching']['match_threshold'], settings['matching']['person_threshold'])
+    confirmed = False
+    for link in links:
+        check_cancelled()
+        a,b = link['people']
+        if a not in bank or b not in bank:
+            continue
+        first, second = bank[a], bank[b]
+        mean, minimum = evidence.compare(first['refs'], second['refs'])
+        if not (mean >= floor and minimum >= -.05):
+            return False
+        for left in first['cores']:
+            for right in second['cores']:
+                if not left or not right:
+                    return False
+                average, low = evidence.compare(left, right)
+                if not (average >= settings['global_matching']['match_threshold'] and low >= -.05):
+                    return False
+        link['body'] = dict(mean=float(mean), minimum=float(minimum))
+        confirmed |= min(first['support'], second['support']) >= 2
+    # Same-scene pairs can be verified without a usable body bank.
+    return confirmed or all(link['local_match'] for link in links)
