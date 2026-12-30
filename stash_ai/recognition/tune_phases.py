@@ -55,6 +55,10 @@ class _PhaseBar(ttk.Frame):
         self.last = len(self.histories[0].phases) if self.histories and self.histories[0] is not None else 0
         self.mesh_index = next((i for i in range(self.last)
                                 if any(p.mesh is not None for h in self.histories for p in h.phases[i].people)), None)
+        if self.mesh_index is None:
+            # A rejected projection or an early skip is also an inspectable outcome.
+            self.mesh_index = next((i for i in range(self.last) if self.histories[0].phases[i].title.startswith(
+                ('Body mesh |', 'Contact Mesh skipped', 'Contact Mesh anatomy'))), None)
         self.slider.configure(to=self.last, state='normal' if self.last else 'disabled')
         self.refresh()
 

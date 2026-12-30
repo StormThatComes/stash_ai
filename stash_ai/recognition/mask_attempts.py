@@ -25,6 +25,10 @@ def contact_review(record):
     trace = record.get('rf_pose') or {}
     retry = trace.get('local_retry') or {}
     summary = numbers(retry, ('control','budget_before'))
+    if 'rf_mesh_anatomy' in record:
+        from .rf_mesh_anatomy import public
+        if anatomy := public(record['rf_mesh_anatomy']):
+            summary['mesh_anatomy'] = anatomy
     for field, choices in (
         ('confirmed_trial_status', ('unique','ambiguous','already_checked','no_separation')),
         ('torso_trial', ('unique','ambiguous','unverified','no_tie')),
@@ -40,7 +44,7 @@ def contact_review(record):
 
 
 def history(record, check, corrected):
-    from .fragmentation_records import code, numeric
+    from .fragmentation_records import code, numeric, numbers
     result = {}
     if isinstance(skip := record.get('rf_negative_skip'), str):
         result['skip'] = ('ineligible_rf_rejection' if skip.startswith('ineligible RF rejection (')
@@ -50,7 +54,11 @@ def history(record, check, corrected):
     mesh = record.get('rf_mesh_generation') or {}
     if mesh:
         result['mesh_generation'] = dict(status=code(mesh.get('mesh')),
+            **numbers(mesh, ('required_jobs', 'remaining_jobs', 'reserved_jobs', 'expanded')),
             selected=variants(mesh.get('mesh_selected')), compare_skip=code(mesh.get('mesh_compare_skip')))
+        if 'anatomy' in mesh:
+            from .rf_mesh_anatomy import public
+            result['mesh_generation']['anatomy'] = public(mesh['anatomy'])
         if isinstance(people := mesh.get('mesh_temporal_support'),list):
             from collections import Counter
             counts = Counter(j.get('status') for person in people[:2] if isinstance(person,dict)
@@ -58,7 +66,6 @@ def history(record, check, corrected):
                              and j.get('status') in ('single','agreed','conflict'))
             result['mesh_generation']['temporal_support'] = dict(counts)
         if isinstance(compare := mesh.get('mesh_comparison'),dict):
-            from .fragmentation_records import numbers
             result['mesh_generation']['comparison'] = dict(policy=code(compare.get('policy')),
                 **numbers(compare,('people','suspect','second_jobs','max_disagreement','second_selected')))
     rows = [r for r in record.get('rf_contact_candidates') or () if isinstance(r, dict)]

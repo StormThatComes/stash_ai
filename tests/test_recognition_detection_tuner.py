@@ -150,6 +150,30 @@ def test_only_run_button_loads_detectors_and_navigation_clears_annotations(root,
     assert not case.stash.writes
 
 
+def test_mesh_button_reaches_skips_and_prefers_real_projection_when_available(root):
+    from types import SimpleNamespace
+    from PIL import Image
+    from stash_ai.recognition import detection_phases as phases
+    from stash_ai.recognition.tune_phases import PhaseNavigation
+    from tests.test_tune_body_mesh import surface
+    seen = []
+    viewer = SimpleNamespace(show=lambda name, im, caption, **kwargs: seen.append(caption))
+    nav = PhaseNavigation(root, viewer)
+    nav.pack()
+    with Image.new('RGB', (120, 60)) as image:
+        for preview in (False, True):
+            with phases.capture(image) as history:
+                phases.mesh_note(image, 0, (0, 0, 120, 60), 'no contact signals', skipped=True)
+                if preview:
+                    surface(image)
+            nav.set_result('A', phases.DetectionResult(image, dict(faces=[], people=[]), history), image)
+            button = nav.bars['A'].mesh
+            assert button.instate(['!disabled'])
+            button.invoke()
+            assert ('Body mesh' if preview else 'Contact Mesh skipped') in seen[-1]
+    nav.destroy()
+
+
 def test_matching_histories_share_one_slider_regardless_of_editor(root, tmp_path, monkeypatch):
     from stash_ai.recognition.detection_session import CueDetector
     from stash_ai.recognition.tune_window import Tuner

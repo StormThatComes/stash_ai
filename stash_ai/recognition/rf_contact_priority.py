@@ -4,6 +4,10 @@ from contextvars import ContextVar
 current = ContextVar('vtt_contact_priority', default=True)
 
 
+def sensitive(settings):
+    return settings.get('rf_contact_mesh') and settings.get('rf_contact_mesh_trigger') == 'sensitive'
+
+
 def enabled(settings):
     return settings.get('rf_mask_first') and any(settings.get(k) for k in (
         'rf_contact_profile','rf_contact_rtmo','rf_contact_roi_retry','rf_contact_parts',

@@ -71,17 +71,21 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
     trace = state.trace[state.indices[i]]
     xy = check.xy[i]
     valid = check.valid[i] & inside(support, xy)
+    from .rf_mesh_audit import skipped
     if not len(check._support(i, support)[0]):
+        skipped(state, check.bounds[i], 'insufficient torso or connected limb support')
         return None
     l, t, r, b = check.bounds[i]
     distance = max(3., .04*np.hypot(r-l, b-t))
     raw = variant[0]
     own = target_points(xy, valid, settings['max_prompt_points'])
     if len(own) < max(2, settings['min_prompt_points']):
+        skipped(state, check.bounds[i], 'too few measured prompt points')
         return None
     reports = []
     options = []
-    if settings.get('rf_contact_parts_candidates') and settings.get('rf_contact_parts'):
+    if (trace.get('contact_priority') not in ('observe', 'local')
+            and settings.get('rf_contact_parts_candidates') and settings.get('rf_contact_parts')):
         from .rf_contact_parts import prompts
         parts = getattr(getattr(state, 'contact_source', state), 'part_labels', None)
         if parts is not None and trace.get('part_regions'):
@@ -105,8 +109,9 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
     options = [(source, pos, neg, None, None) for source, pos, neg in options]
     if settings.get('rf_contact_mesh_candidates') and settings.get('rf_contact_mesh'):
         from .rf_mesh_prompts import propose
-        extra = []
-        proposal = propose(check, i, support, distance, record, alternatives=len(options), extra=extra)
+        extra, surfaces = [], {}
+        proposal = propose(check, i, support, distance, record, alternatives=len(options), extra=extra,
+                           surfaces=surfaces)
         if proposal is not None:
             pos, neg, projected = proposal
             generation = record['rf_mesh_generation']
@@ -147,6 +152,19 @@ def generate(check, i, variant, support, reason, query, assess, positive, negati
                 report['result'] = 'lost_mesh_support'
                 rf_generated(state.image, i, check.bounds[i], report, revised[1][1])
                 continue
+            if generation.get('expanded'):
+                # Use the same native-resolution owner and exclusive peer for both comparisons.
+                from .rf_mesh_anatomy import improves, measure
+                planes = surfaces[tuple(variant_names or ())]
+                peer = planes[1] if len(planes) == 2 else None
+                before = (measure(support, planes[0], (xy, valid), peer) if variant_names
+                          else generation['anatomy'])
+                after = measure(revised[1][1], planes[0], (xy, valid), peer)
+                report['anatomy_before'], report['anatomy_after'] = before, after
+                if not improves(before, after):
+                    report['result'] = 'no_anatomy_gain'
+                    rf_generated(state.image, i, check.bounds[i], report, revised[1][1])
+                    continue
         accepted.append((revised, report))
     if not accepted:
         return None

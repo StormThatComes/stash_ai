@@ -81,6 +81,9 @@ def read(db, config, selector, kind, address):
         if crop := (body.get('pose_refinement') or {}).get('rf_torso_crop'):
             notes.append(f"RF torso crop · recovered after {crop.get('prior')}")
         pose = (body.get('pose_refinement') or {}).get('rf_pose') or {}
+        if anatomy := (body.get('pose_refinement') or {}).get('rf_mesh_anatomy'):
+            from .rf_mesh_anatomy import describe
+            notes.append(describe(anatomy))
         if isinstance(event := pose.get('pose_ownership'), dict):
             from .pose_anchor_rules import POINTS
             shared = event.get('shared', ())

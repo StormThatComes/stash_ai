@@ -52,10 +52,11 @@ for the extra-leg signal. `rf_contact_parts` contributes duplicate parts
 signals independently of its candidate switch. `rf_contact_rtmo` can
 identify a missing peer from unmasked RGB.
 
-Each cue examines at most one group of two bodies. A distinct second pose
-allows negative prompts inside the rival's exclusive projection. For a
-single body we require independent evidence of extra legs, feet or heads
-and take deep prompts beyond the padded owner. A proposal must retain at
+Each scan cue fits at most one group of one or two bodies. A distinct second
+pose allows negative prompts inside the rival's exclusive projection. With
+the default `strict` trigger a single body needs independent evidence of
+extra legs, feet or heads, or confirmed widening. The generator takes
+deep prompts beyond the padded owner. A proposal must retain at
 least 90% of the covered owner projection as well as satisfying the ordinary
 joint and mask checks. Neither backend paints the fitted body into RF.
 
@@ -188,8 +189,10 @@ foreign samples. These sparse probes can miss changes between points.
 
 Run detection and click **Mesh** next to **Final result**. A shared
 **Phase A/B** bar jumps to the same phase in both views. With separate
-bars, use **Mesh** on the side you want to inspect. The button is active
-when a run on that bar captured a valid projection. The mesh
+bars, use **Mesh** on the side you want to inspect. The button prefers a
+valid projection. If none was captured it opens the attempted fit or a
+**Contact Mesh skipped** phase with the reason and available retry jobs.
+The mesh
 phase uses cyan and amber for the fitted bodies, in fit order. These
 are hypotheses before ownership checks, including fits subsequently
 rejected. The edges are sampled from actual projected triangles.
@@ -203,6 +206,62 @@ proposed masks. A red cross marks a negative prompt, a white ring a
 positive prompt. The ownership phase reports rejection and budget
 decisions. Navigation reads the bounded CPU snapshot without loading
 weights or running detection again. Switching cues clears the preview.
+
+### Trigger policy and mask anatomy
+
+These settings can be edited independently in the Tuner. This example assumes
+an RF-DETR-Seg mask backend and a top-down pose estimator.
+
+```yaml
+pose:
+  mask:
+    enabled: true
+    rf_mask_first: true
+    rf_contact_mesh: true
+    rf_contact_mesh_preview: always
+    rf_contact_mesh_trigger: sensitive
+    rf_contact_mesh_candidates: true
+    rf_negative_mask:
+      enabled: true
+      mode: adaptive
+```
+
+* `rf_contact_mesh_preview` defaults to `auto`. Select `always` and click
+  **Run detection** to fit each remaining person, even with no peer or
+  no retry jobs left. Extra fits appear as **Preview only** after the
+  scan decisions. They cost model time in the Tuner and have a separate
+  allowance. They do not change output masks, the scan budget or cached
+  scan decisions. Backend requirements, RF frame limits and the phase
+  history limit still apply.
+* `rf_contact_mesh_trigger` defaults to `strict`. Select `sensitive` to
+  investigate unsupported foreground without a peer and weak signals
+  such as local overhang or a wide limb. The scan keeps its shared job
+  limits and pose retry reservations. When candidate generation is off,
+  spare jobs can still check a suspect final mask without editing it.
+* `rf_contact_mesh_mode` still chooses how to compare RF-conditioned and
+  box fits. It does not force the initial fit.
+
+**Contact Mesh anatomy** overlays the final mask in purple and the projected
+body in cyan. Red segments mark gaps between measured joints. Inspect and
+the anonymous review expose the final `rf_mesh_anatomy` results. A check
+needs at least five measured joints, including two shoulders or hips, and
+a projection anchored to the person. The check ignores hidden endpoints,
+short segments and uncertain shared pixels. Missing projected area alone
+cannot invalidate a mask.
+
+`coverage` measures the fraction of the projection covered by the mask.
+`outside` measures the largest connected excess as a fraction of mask
+area, with room for contour error and measured limbs. In pairs, only
+exclusive rival pixels count. A gap requires strong support along the
+projected limb but less than 60% support along the same mask segment.
+Incomplete evidence is reported separately.
+
+The additional correction path requires a connected excess of at least
+12% and 32 raster pixels, without limb gaps. A SAM proposal must pass
+all existing checks, reduce the excess by at least five percentage points,
+lose at most three points of projection coverage and preserve supported
+segments. An ambiguous rival among several detections permits inspection
+only. No mesh can add pixels or reject an observation by itself.
 
 ### Occluded torso prompts
 

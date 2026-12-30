@@ -324,8 +324,16 @@ pose:
     # Protect measured limb segments corroborated by adjacent cues in Negative Mask and local pair
     # recovery.
     rf_contact_mesh: false
-    # Use a body mesh for close RF pair rankings and Negative Mask ownership checks. With ANNY off, SAM 3D Body
-    # DINOv3 requires CUDA and approved Hugging Face access. Missing files download on first use when permitted.
+    # Use a body mesh for RF ownership and mask anatomy checks. Requires RF mask-first. With ANNY off, SAM 3D
+    # Body DINOv3 requires CUDA and approved Hugging Face access. Missing files download on first use when
+    # permitted.
+    rf_contact_mesh_trigger: strict
+    # strict keeps the original contact rules. sensitive also checks unexplained foreground and weak limb
+    # signals within the shared retry budget. Only independently validated SAM proposals can change a mask.
+    rf_contact_mesh_preview: auto
+    # Tune Detection only. auto shows actual fits and skip reasons. always also fits remaining people after
+    # detection for visual inspection. Requires rf_contact_mesh. Extra previews never change the scan or its
+    # budget.
     rf_contact_reserve_jobs: 0
     # Keep part of the shared cue budget available after the first pose rotations for contact
     # checks. Preserve rotations of weak unmatched primary poses. Zero disables reservation.

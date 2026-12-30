@@ -257,21 +257,24 @@ class Workflow:
                     # Only use jobs still free after contact, split and limb verification.
                     from .rf_head_retry import recover_heads
                     recover_heads(self, window, rows)
-                for (image, _), row in zip(window, rows, strict=True):
+                for (image, _), row, skipped in zip(window, rows, fallback, strict=True):
                     if len(row) > 3 and row[3] and ('rf_recovered_score' in row[3][0]
                             or 'rf_local_score' in row[3][0] or 'rf_additional_score' in row[3][-1]
                             or row[3][0].get('rf_limb_check', {}).get('result') == 'recovered'):
                         from .pose_deduplication_audit import selected_retry
                         selected_retry(image, row)
-                    if self.settings.get('rf_contact_recovery') and len(row) > 3 and row[3]:
-                        allowance = budget(image, self.settings)
-                        for record in row[3]:
-                            record['retry_budget'] = dict(remaining=allowance.remaining,
-                                used=dict(allowance.used), skipped=dict(allowance.skipped))
                     state = getattr(image, '_rf_state', None)
                     if getattr(state, 'dedup_settings', None) and len(row) > 3 and row[3]:
                         from .rf_pose_guard import finalize
                         finalize(state, row[:3], row[3])
+                    if self.settings.get('rf_contact_mesh') or self.settings.get('rf_contact_mesh_preview') == 'always':
+                        from .rf_mesh_audit import finish
+                        finish(self, image, state, row, skipped)
+                    if (self.settings.get('rf_contact_recovery') or self.settings.get('rf_contact_mesh')) and len(row) > 3 and row[3]:
+                        allowance = budget(image, self.settings)
+                        for record in row[3]:
+                            record['retry_budget'] = dict(remaining=allowance.remaining,
+                                used=dict(allowance.used), skipped=dict(allowance.skipped))
                     if phases.active(image) is not None:
                         phases.rf_result(image, row)
                 results.extend(rows)

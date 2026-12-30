@@ -51,6 +51,7 @@ _GROUPS = (
      'rf_contact_parts '
      'rf_contact_temporal '
      'rf_contact_mesh '
+     'rf_contact_mesh_trigger rf_contact_mesh_preview '
      'rf_contact_reserve_jobs '
      'rf_contact_parts_candidates '
      'rf_contact_mesh_mask_conditioning '

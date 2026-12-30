@@ -20,6 +20,16 @@ def test_tune_contact_yaml_roundtrip_and_bounds():
     assert len(names) >= 10
     for name in names:
         path = 'pose.mask.' + name
+        if name in ('rf_contact_mesh_trigger', 'rf_contact_mesh_preview'):
+            from stash_ai.recognition.tune_editor import CHOICES
+            choices = ('strict', 'sensitive') if name.endswith('trigger') else ('auto', 'always')
+            assert editor.value(path) == choices[0] and CHOICES[path] == choices
+            assert len(parameter_help(path, editor).splitlines()) >= 2
+            editor.edit(path, 'unknown')
+            with pytest.raises(ValueError, match=name):
+                editor.effective()
+            editor.edit(path, choices[1])
+            continue
         if name == 'rf_contact_mesh_mode':
             assert editor.value(path) == 'single' and parameter_help(path, editor)
             from stash_ai.recognition.tune_editor import CHOICES
@@ -209,6 +219,7 @@ def test_tune_mesh_switches_and_mode_clipboard(root):
                 'parts_limb_check', 'contour_edge_check', 'mesh_temporal')
     expected = {'rf_contact_' + key: True for key in switches}
     expected['rf_contact_mesh_mode'] = 'dual'
+    expected.update(rf_contact_mesh_trigger='sensitive', rf_contact_mesh_preview='always')
     for name, value in expected.items():
         path = 'pose.mask.' + name
         editor.tree.selection_set(path)
@@ -218,7 +229,8 @@ def test_tune_mesh_switches_and_mode_clipboard(root):
             assert editor.toggle.grid_info()
             editor.toggle.invoke()
         else:
-            assert tuple(editor.value_input.cget('values')) == ('single', 'adaptive', 'dual')
+            from stash_ai.recognition.tune_editor import CHOICES
+            assert tuple(editor.value_input.cget('values')) == CHOICES[path]
             editor.commit(value)
     editor.copy_diff()
     assert yaml.safe_load(root.clipboard_get()) == {'pose': {'mask': expected}}

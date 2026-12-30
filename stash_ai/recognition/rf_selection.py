@@ -165,6 +165,9 @@ class Decoder:
         correction = getattr(state, 'negative_mask', None)
         if capture is not None and (correction is None or conflict):
             phases.rf_skip(state.image, i, 'retry conflict' if conflict else 'disabled')
+            if s.get('rf_contact_mesh'):
+                from .rf_mesh_audit import skipped
+                skipped(state, record['detector_bounds'], 'retry conflict' if conflict else 'Negative Mask disabled')
         if correction is not None and not conflict:
             revised = correction.correct(i, variants[0], assessments[0], assess, positive, negative, record)
             if revised is not None and locked:
