@@ -161,6 +161,8 @@ def _scene_ids(args, client):
 
 def _run(args, config, services):
     from .profiling import pipeline_scope
+    from .review_profile import sampling
+    trace=getattr(args,'review_trace',False)
     from tqdm import tqdm
     from .run_display import RunDisplay
     from .runtime import shared_cpu_sessions
@@ -170,7 +172,8 @@ def _run(args, config, services):
     pose_batch = (body['pose']['sapiens_batch_size']
                   if body['enabled'] and body['pose']['backend'] == 'sapiens' else None)
     try:
-        with shared_cpu_sessions(), present(report, args.progress_style, status_position=2), pipeline_scope(config.data['execution']['profile_rebuild'],
+        with shared_cpu_sessions(), present(report, args.progress_style, status_position=2), sampling(trace,config), pipeline_scope(
+                trace or config.data['execution']['profile_rebuild'],
                 cuda_sample_every=config.data['execution']['profile_cuda_every'], sapiens_pose_batch_size=pose_batch):
             _execute(args, config, services=services, display=display)
     except BaseException as error:
@@ -492,6 +495,9 @@ def _execute(args, config, *, services, display):
                     # fail independently; only refresh telemetry after its attempt.
                     report.optional('recognition_profile_finalize', _finish_pipeline_profile,
                                     database, run, display.retention)
+                    if getattr(args,'review_trace',False):
+                        from .review_profile import persist
+                        report.optional('recognition_review_profile',persist,database,run)
 
 
 
