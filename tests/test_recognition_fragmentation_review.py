@@ -244,11 +244,14 @@ def test_gui_export_uses_unsaved_snapshot_in_real_worker(tmp_path, monkeypatch):
     button = SimpleNamespace(state=lambda value: None, configure=lambda **kwargs: None)
     builder = SimpleNamespace(window=None, catalogue=Catalogue(config), plan=plan, export_worker=worker,
                               export_button=button, export_vtt=SimpleNamespace(get=lambda: True),
+                              export_mode=SimpleNamespace(get=lambda: 'Standard'), baseline=lambda:None,
+                              export_hint=lambda:None,
                               message=SimpleNamespace(set=messages.append))
     builder.export_caption = lambda: GoalBuilder.export_caption(builder)
     try:
         assert builder.export_caption() == 'Export fragmentation…'
         GoalBuilder.export_review(builder)
+        builder.export_mode.get=lambda:'Replay'
         plan.groups.clear()
         assert builder.export_caption() == 'Export latest run…'
         deadline = time.monotonic()+10
@@ -256,6 +259,7 @@ def test_gui_export_uses_unsaved_snapshot_in_real_worker(tmp_path, monkeypatch):
             time.sleep(.01)
         worker.poll()
         assert messages[-1].startswith('Exported'), messages
+        assert builder.last_zip==str(out)
         data = read(out)
         assert data['summary']['fragmented_groups'] == 1
         assert 'vtt.html' in messages[-1] and data['summary']['vtt']['faces'] == 6

@@ -34,10 +34,7 @@ class GoalBuilder:
         for label, action in [('Open draft…', self.open_draft), ('Save draft…', self.save),
                               ('Settings…', self.settings), ('VTT groups…', self.preview_groups)]:
             ttk.Button(bar, text=label, command=action).pack(side='left', padx=2)
-        self.export_button = ttk.Button(bar, text='Export fragmentation…', command=self.export_review)
-        self.export_button.pack(side='left', padx=2)
-        self.export_vtt = tk.BooleanVar(window, True)
-        ttk.Checkbutton(bar, text='VTT diagrams', variable=self.export_vtt).pack(side='left', padx=2)
+        self.export_controls(window)
         ttk.Button(bar, text='Local groups…', command=self.local_groups).pack(side='left', padx=2)
         ttk.Button(bar, text='No body assignments…', command=partial(self.local_groups, True)).pack(side='left', padx=2)
         self.source = ttk.Label(bar)
@@ -378,6 +375,59 @@ class GoalBuilder:
         self.worker.request(partial(self.catalogue.validate, deepcopy(self.plan), full=copy), done,
                             lambda error: self.message.set(str(error)))
 
+    def export_controls(self,window):
+        from .extended_review import MODES
+        row=ttk.Frame(window,padding=(6,0,6,4))
+        row.pack(fill='x')
+        ttk.Label(row,text='Export mode').pack(side='left')
+        self.export_mode=tk.StringVar(window,'Standard')
+        self.mode_choice=ttk.Combobox(row,textvariable=self.export_mode,state='readonly',
+                                      values=tuple(m.title() for m in MODES),width=10)
+        self.mode_choice.pack(side='left',padx=5)
+        self.export_vtt=tk.BooleanVar(window,True)
+        ttk.Checkbutton(row,text='VTT diagrams',variable=self.export_vtt).pack(side='left',padx=2)
+        self.export_button=ttk.Button(row,text=self.export_caption(),command=self.export_review)
+        self.export_button.pack(side='left',padx=5)
+        self.previous_zip=self.last_zip=None
+        self.compare_last=tk.BooleanVar(window,True)
+        self.compare_toggle=ttk.Checkbutton(row,text='Compare last',variable=self.compare_last,
+                                            command=self.export_hint)
+        self.compare_toggle.pack(side='left',padx=3)
+        ttk.Button(row,text='Choose ZIP…',command=self.choose_previous).pack(side='left')
+        self.clear_previous=ttk.Button(row,text='Clear',command=self.reset_previous)
+        self.clear_previous.pack(side='left',padx=2)
+        self.mode_hint=ttk.Label(row,wraplength=390)
+        self.mode_hint.pack(side='left',padx=5)
+        self.export_mode.trace_add('write',lambda *_: self.export_hint())
+        self.export_hint()
+
+    def baseline(self):
+        if self.previous_zip:
+            return self.previous_zip
+        if self.export_mode.get()!='Standard' and self.compare_last.get():
+            return self.last_zip
+
+    def choose_previous(self):
+        path=filedialog.askopenfilename(parent=self.window,title='Compare against this Builder report',
+                                        filetypes=[('Fragmentation report','*.zip')])
+        if path:
+            self.previous_zip=path
+            self.export_hint()
+
+    def reset_previous(self):
+        self.previous_zip=None
+        self.compare_last.set(False)
+        self.export_hint()
+
+    def export_hint(self):
+        mode=self.export_mode.get()
+        self.compare_toggle.state(['disabled' if self.previous_zip or mode=='Standard' else '!disabled'])
+        previous=self.baseline()
+        self.clear_previous.state(['!disabled' if previous else 'disabled'])
+        hint={'Standard':'Compact report','Extended':'All pairs and retained diagnostics',
+              'Replay':'Private · includes biometric vectors'}[mode]
+        self.mode_hint.configure(text=hint+(' · vs '+Path(previous).name if previous else ''))
+
     def export_caption(self):
         return 'Export fragmentation…' if self.plan.groups or self.plan.splits else 'Export latest run…'
 
@@ -407,10 +457,19 @@ class GoalBuilder:
         from .fragmentation_review import export
         plan = deepcopy(self.plan) if self.plan.groups or self.plan.splits else None
         vtt = self.export_vtt.get()
-        title = 'New report with VTT diagrams (no source images)' if vtt else 'New JSON-only fragmentation report'
+        mode = self.export_mode.get().lower()
+        previous = self.baseline()
+        if mode=='replay' and not messagebox.askyesno('Private Replay export',
+                'This ZIP contains reusable biometric vectors. Keep it private. '
+                'Use Extended when sharing diagnostics without raw vectors. Continue?',
+                parent=self.window,default='no'):
+            return
+        title = 'New report with VTT diagrams (no source images)' if vtt else 'New report without VTT diagrams'
+        filename = {'standard':'fragmentation.zip','extended':'fragmentation-extended.zip',
+                    'replay':'fragmentation-private-replay.zip'}[mode]
         path = filedialog.asksaveasfilename(parent=self.window, title=title,
             defaultextension='.zip', filetypes=[('Fragmentation report', '*.zip')],
-            initialfile='fragmentation.zip', confirmoverwrite=False)
+            initialfile=filename, confirmoverwrite=False)
         if not path:
             return
         self.export_button.state(['disabled'])
@@ -424,13 +483,19 @@ class GoalBuilder:
             self.message.set(message)
 
         def done(summary):
+            self.last_zip=path
+            self.export_hint()
             hint = ' · Open vtt.html after extraction' if vtt else ''
+            if 'comparison' in summary:
+                hint += ' · See comparison.json' if summary['comparison']['same_complete_scenes'] else ' · Different scene coverage'
+            if mode!='standard' and not summary['inference']['counts'].get('cues'):
+                hint += ' · No inference history. Use --review-trace on a fresh scan.'
             finish(f"Exported {Path(path).name} · {summary['groups']} groups · {summary['scenes']} scenes{hint}")
 
         def checked_export():
             if plan is not None:
                 self.catalogue.validate(plan, full=True)
-            return export(self.catalogue.config, self.catalogue.context, plan, path, vtt=vtt)
+            return export(self.catalogue.config, self.catalogue.context, plan, path, vtt=vtt, mode=mode, previous=previous)
 
         self.export_worker.request(checked_export, done,
                                    lambda error: finish(f'Export failed · {error}'))
