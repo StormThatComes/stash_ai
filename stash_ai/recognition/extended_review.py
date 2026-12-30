@@ -4,7 +4,7 @@ import re
 
 from .config import defaults, plain
 
-MODES = ('standard', 'extended')
+MODES = ('standard', 'extended', 'replay')
 
 
 def effective(data):
@@ -20,7 +20,9 @@ def effective(data):
             return value if re.fullmatch(r'[A-Za-z0-9_+.-]{1,96}', value) else None
         return value if type(value) in (float,int,bool) else None
 
-    return clean('',plain(data),defaults())
+    schema=defaults()
+    schema['sapiensid']['pose']['vitpose_batch_size']=4
+    return clean('',plain(data),schema)
 
 
 def history(db, scans):
@@ -45,6 +47,9 @@ def write(archive, records, scans, labels, summary, comparisons, mode):
     summary['relations'] = geometry(archive, records, scans)
     from .review_similarity import write as similarities
     summary['similarity_rows'] = similarities(archive, records, scans)
+    if mode=='replay':
+        from .portable_inputs import write as replay
+        summary['replay'] = replay(archive, records, scans)
     summary['export_mode'] = mode
     summary['pair_selection'] = 'all_labelled_fragments'
     summary['interpretation'] = [s for s in summary['interpretation']
