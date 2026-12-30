@@ -68,8 +68,8 @@ def local_policy(config):
     if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'audit':
         inputs.append('vtt-paired-consumers-v1')
     if config.data['sapiensid'].get('collection', {}).get('foreground_probe') == 'paired_contact':
-        inputs.append('contact-pair-confirmation-v2-metered')
-        inputs.append('paired-anonymous-fragments-v1')
+        inputs.append('contact-pair-confirmation-v3-continuity')
+        inputs.append('paired-anonymous-fragments-v2-continuity')
     inputs.append('unstable-single-witness-v1')
     inputs.append('held-shot-claim-trials-v1')
     inputs.append('unique-pixel-pair-v2')
@@ -702,7 +702,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     pairs = None
     if config.data['sapiensid'].get('collection',{}).get('foreground_probe') == 'paired_contact':
         from .contact_pair_confirmation import Confirmation
-        pairs = Confirmation(rows,settings)
+        pairs = Confirmation(rows,settings,record=record)
     used=set(labels.values())
     for index,group in enumerate(groups):
         # Exact source observation origins, not previous assignments, preserve
