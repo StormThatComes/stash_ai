@@ -162,7 +162,7 @@ def _scene_ids(args, client):
 def _run(args, config, services):
     from .profiling import pipeline_scope
     from .review_profile import sampling
-    trace=getattr(args,'review_trace',False)
+    trace=getattr(args,'review_trace',False) or getattr(args,'review_body_variants',False)
     from tqdm import tqdm
     from .run_display import RunDisplay
     from .runtime import shared_cpu_sessions
@@ -185,6 +185,8 @@ def _run(args, config, services):
 
 
 def _execute(args, config, *, services, display):
+    variants=getattr(args,'review_body_variants',False)
+    trace=getattr(args,'review_trace',False) or variants
     services = services or Services()
     retry_images = bool(getattr(args, 'retry_unresolved_images', False))
     portraits_only = getattr(args, 'command', 'run') == 'portraits'
@@ -305,11 +307,11 @@ def _execute(args, config, *, services, display):
                     require_idle()
                     inputs.fill(ordered[:config.data['execution']['prefetch_scene_depth']])
                     from .review_inference import recording as inference
-                    with inference(getattr(args,'review_trace',False),database,run,config):
+                    with inference(trace,database,run,config,variants=variants):
                         selected = _scan_scenes(database, config, scope, model_namespace, ordered, inputs, backend,
                                             visibility, person_collector, display, gpu, ui, run, key)
                     from .review_history import recording
-                    with recording(getattr(args,'review_trace',False),database,run,selected,config):
+                    with recording(trace,database,run,selected,config):
                         if selected and not services.publish_results:
                             # Offline comparisons use a fresh database and never reconcile remote links.
                             with gpu.phase('rebuild'), ui.phase('Recognition identity rebuild'):
@@ -495,7 +497,7 @@ def _execute(args, config, *, services, display):
                     # fail independently; only refresh telemetry after its attempt.
                     report.optional('recognition_profile_finalize', _finish_pipeline_profile,
                                     database, run, display.retention)
-                    if getattr(args,'review_trace',False):
+                    if trace:
                         from .review_profile import persist
                         report.optional('recognition_review_profile',persist,database,run)
 

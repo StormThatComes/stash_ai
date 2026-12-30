@@ -200,6 +200,10 @@ class PreparedCollector:
     def publish(self, rows):
         # A checkpoint writer can combine multiple cues. Resolve probes
         # while this cue is isolated and release their temporary vectors.
+        if any('_review_vectors' in record[1] for record in rows):
+            from .review_inference import variant_context
+            from .review_domains import resolve as compare
+            compare(rows,variant_context())
         if any('_probe' in record[1] for record in rows):
             from .body_probe import resolve
             resolve(rows)
