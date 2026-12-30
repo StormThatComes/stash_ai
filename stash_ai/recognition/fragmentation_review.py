@@ -198,7 +198,7 @@ def write_report(archive, db, config, context, plan, *, homogeneity=False, truth
     return summary
 
 
-def export(config, context, plan, output, *, homogeneity=False, truth=None, vtt=True, mode='standard'):
+def export(config, context, plan, output, *, homogeneity=False, truth=None, vtt=True, mode='standard', previous=None):
     """Publish a completed private archive only if the destination is still free."""
     path = Path(output).expanduser().absolute()
     if path.suffix.lower() != '.zip':
@@ -212,6 +212,9 @@ def export(config, context, plan, output, *, homogeneity=False, truth=None, vtt=
                             budget=config.data['clustering']['max_reference_bytes']), \
                 ZipFile(stream, 'w', compression=ZIP_DEFLATED) as archive:
             summary = write_report(archive, db, config, context, plan, homogeneity=homogeneity, truth=truth, vtt=vtt, mode=mode)
+        if previous is not None:
+            from .review_compare import append
+            summary['comparison']=append(previous,staging)
         check_cancelled()
         os.link(staging, path)
         return summary
@@ -230,6 +233,7 @@ def execute(args, config):
         truth=read_json(args.truth_labels)
         truth_split(truth)  # same validation as tune
     summary = export(config, context, plan, args.output, homogeneity=getattr(args, 'homogeneity', False),
-                     truth=truth, vtt=not getattr(args, 'no_vtt', False), mode=getattr(args,'export_mode','standard'))
+                     truth=truth, vtt=not getattr(args, 'no_vtt', False), mode=getattr(args,'export_mode','standard'),
+                     previous=getattr(args,'compare_with',None))
     print(f"Fragmentation report written to {args.output} ({summary['groups']} groups, {summary['scenes']} scenes).")
     return 0
