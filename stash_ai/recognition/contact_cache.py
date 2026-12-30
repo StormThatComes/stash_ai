@@ -1,6 +1,6 @@
 """Cache CPU contact evidence before model acquisition, never the final mask owner."""
 from . import inference_cache
-from .profiling import pipeline_timing
+from .contact_residency import borrow
 
 
 def cacheable(image):
@@ -31,20 +31,17 @@ def fit(state, boxes, masks, poses, confidence, report, *, allowance, reserve, s
     def compute():
         nonlocal inferred
         inferred = True
-        if workflow.contact_mesh is None:
-            with pipeline_timing('contact_sam3d_load'):
-                workflow.contact_mesh = mesh.Mesh(workflow.config, workflow.device, estimate_fov=fov)
-        model = workflow.contact_mesh
-        details = {}
-        if ranked:
-            result = review.review(state, boxes, poses, masks, details, context, reserve=reserve, suspect=suspect)
-        else:
-            options = {} if masks is None else dict(masks=masks)
-            result = mesh.exclusive(model.predict(image, boxes, **options), len(boxes))
-        estimator = getattr(model, 'estimator', None)
-        calibrated = bool(fov and getattr(getattr(estimator, 'fov_estimator', None), 'calibrated', False))
-        jobs = {k: v - used.get(k, 0) for k, v in allowance.used.items() if v > used.get(k, 0)}
-        return result, details, getattr(state, 'mesh_alternatives', None), calibrated, jobs
+        with borrow(workflow, fov) as model:
+            details = {}
+            if ranked:
+                result = review.review(state, boxes, poses, masks, details, context, reserve=reserve, suspect=suspect)
+            else:
+                options = {} if masks is None else dict(masks=masks)
+                result = mesh.exclusive(model.predict(image, boxes, **options), len(boxes))
+            estimator = getattr(model, 'estimator', None)
+            calibrated = bool(fov and getattr(getattr(estimator, 'fov_estimator', None), 'calibrated', False))
+            jobs = {k: v - used.get(k, 0) for k, v in allowance.used.items() if v > used.get(k, 0)}
+            return result, details, getattr(state, 'mesh_alternatives', None), calibrated, jobs
 
     if cacheable(image):
         settings = plain(state.settings)

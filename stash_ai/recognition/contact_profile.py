@@ -36,15 +36,20 @@ def summary(profile):
     for model, jobs in BUDGET.items():
         name = 'contact_' + model
         calls = [(profile.get(k) or {}).get(name, {}) for k in ('stages', 'worker_stages')]
+        loads = [(profile.get(k) or {}).get(name+'_load', {}) for k in ('stages', 'worker_stages')]
         gpu = (cuda.get('stages') or {}).get(name, {})
         units = {job: counts.get('refinement_retry_jobs_' + job, 0) for job in jobs}
         if model == 'sam3d':
             units['rf_contact_mesh'] -= counts.get('contact_anny_units', 0)
         hits = counts.get('inference_' + name + '_hits', 0)
-        if not any(calls) and not any(units.values()) and not hits:
+        if not any(calls) and not any(loads) and not any(units.values()) and not hits:
             continue
         result[model] = dict(calls=sum(c.get('calls', 0) for c in calls),
             errors=sum(c.get('errors', 0) for c in calls),
+            model_loads=sum(c.get('calls', 0) for c in loads),
+            load_seconds=sum(c.get('seconds', 0.) for c in loads),
+            restores=counts.get(name + '_restores', 0),
+            unsafe_residency=counts.get(name + '_unsafe_residency', 0),
             host_seconds=sum(c.get('seconds', 0.) for c in calls),
             thread_cpu_seconds=counts.get(name + '_thread_ns', 0) / 1e9,
             retry_units=sum(units.values()), jobs=units, cache_hits=hits,

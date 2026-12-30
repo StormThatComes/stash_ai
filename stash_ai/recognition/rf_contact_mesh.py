@@ -21,6 +21,10 @@ class Mesh:
             with pipeline_timing('contact_fov_load'):
                 self.estimator.fov_estimator = MoGeFov(config, device)
 
+    def resident_modules(self):
+        from .contact_residency import modules
+        return modules(self.estimator)
+
     def options(self, image, boxes, masks):
         options = {}
         if masks is not None:
