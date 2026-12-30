@@ -213,10 +213,47 @@ holdout paths and checkpoint paths have no effect. Both modes use a single
 read-only SQLite snapshot. They require no rescan, inference, Stash access,
 solver search or rebuild. Existing output files are preserved.
 
+### VTT diagrams
+
+**VTT diagrams** is on by default for both exports. Extract the ZIP, open
+`vtt.html` in a browser and select a scene. Each scene works offline on its
+own. Use the arrow keys, slider or thumbnails to move between cues. Search by
+exact cue number, observation key, identity key or decision reason. Filters
+pick out multiple poses, unlinked detections, missing masks, empty cues,
+Builder labels and withheld or rejected observations.
+
+Each diagram starts blank. The viewer draws the saved binary silhouettes,
+final pose boxes, detector boxes, COCO17 joints and skeletons, face boxes
+and five face landmarks. **Isolate** shows a detection and its recorded
+links in that cue. Matching colours help follow a link. Check the identity
+keys for actual assignments. The two can differ. Open **Coordinates and
+confidence** for scores, visibility, presence and joint states. Enable
+**First pass** or **Mask prompts** to compare earlier measurements. Red
+crosses mark withheld joint positions. Missing measurements stay absent.
+
+The viewer uses the tile width and height from the scan manifest or face
+record. An estimated extent means only the coordinate ranges survived.
+The viewer keeps different timestamps separate, labels historical pose
+contracts, and identifies poses retained only with face evidence. A missing
+or unusable mask has a status instead of a substitute silhouette. For future
+runs, `storage.retain_body_masks` retains measured quality masks.
+
+For programmatic analysis, follow `scenes.json` → `vtt.file` and parse the
+JSON array in the scene page's `<script id="frames" type="application/json">`
+element. Each record contains `cue`, `seconds`, `size` (width and height),
+`faces` and `bodies`. Join `id`, `face` and `member` to `observations.jsonl`.
+Boxes use left, top, right, bottom in cue pixels. A missing point is `null`.
+`mask.runs` encodes alternating background and foreground lengths starting
+with background, possibly zero. Expand rows left to right at the width of
+the final pose box and place them at its top left.
+
+Clear **VTT diagrams** or pass `--no-vtt` to keep the smaller JSON-only export.
+
 ### Reading the archive
 
 | File | How to use it |
 | --- | --- |
+| `vtt.html` | Browse the included scenes and check counts of cues, poses, faces, masks and empty cues. |
 | `summary.json` | Start with excess fragments and blockers ranked by the number of distinct affected groups. Check policy mismatches, missing run history and measurement coverage before interpreting pair counts. |
 | `goals.json` | Match the zero-based group index to the Builder. Inspect resolved fragments, scenes, independent support, reference roles, splits, physical labels, exclusions and cast limits. |
 | `runs.json` | Compare selected effective settings in the loaded YAML and each relevant rebuild. Keys use internal recognition paths. Check the original selection counts, expanded rebuild size, cache modes and face decision totals. |
@@ -250,7 +287,8 @@ valid, `face_fraction` measures coverage of the entire face rectangle.
 When its center lies in the mask, `landmarks_same`, `joints_same` and
 `shoulders_same` count points in the same eight-connected component.
 Two people can share one foreground. These measurements never authorize a
-match. The archive excludes the mask bytes, coordinates and raw IDs.
+match. The `face_pose` check contains counts and hashed keys. The optional
+VTT diagrams store the measured positions and silhouettes separately.
 See `face_pose.unlinked_pair`, `face_pose.unlinked_without_head` and
 `face_pose.mask_measured` in the body counts for each scene and the summary.
 
@@ -285,11 +323,13 @@ Each pair can have several blockers, and passing one gate cannot establish
 that a full replay will merge the group. Verify a proposed change with the
 solver and check exclusions and outside impact before applying it.
 
-**Sharing.** The ZIP contains only JSON and JSON Lines. It excludes photos,
-crops, thumbnails, masks, raw vectors, coordinates, names, URLs, paths,
-credentials and full configuration files. Internal keys use stable digests
-for joins. Numeric scene and requested performer IDs, cue times, quality and
-similarity scores remain sensitive. Review the archive before sharing it.
+**Sharing.** The ZIP excludes source photos, VTT tiles, crops, thumbnails,
+raw vectors, names, media URLs, local paths, credentials and full configuration
+files. Internal observation and identity keys use stable digests for joins.
+Diagrams include silhouettes and point coordinates. These can be identifying.
+Even without diagrams the report retains numeric scene and requested performer
+IDs, cue times, detector controls, quality and similarity scores. Review the
+archive before sharing it.
 The draft itself contains local paths and is unnecessary for reviewing the ZIP.
 
 ## Offline scene fragmentation report

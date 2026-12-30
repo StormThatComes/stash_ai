@@ -36,6 +36,8 @@ class GoalBuilder:
             ttk.Button(bar, text=label, command=action).pack(side='left', padx=2)
         self.export_button = ttk.Button(bar, text='Export fragmentation…', command=self.export_review)
         self.export_button.pack(side='left', padx=2)
+        self.export_vtt = tk.BooleanVar(window, True)
+        ttk.Checkbutton(bar, text='VTT diagrams', variable=self.export_vtt).pack(side='left', padx=2)
         ttk.Button(bar, text='Local groups…', command=self.local_groups).pack(side='left', padx=2)
         ttk.Button(bar, text='No body assignments…', command=partial(self.local_groups, True)).pack(side='left', padx=2)
         self.source = ttk.Label(bar)
@@ -404,7 +406,9 @@ class GoalBuilder:
     def export_review(self):
         from .fragmentation_review import export
         plan = deepcopy(self.plan) if self.plan.groups or self.plan.splits else None
-        path = filedialog.asksaveasfilename(parent=self.window, title='New text-only fragmentation report',
+        vtt = self.export_vtt.get()
+        title = 'New report with VTT diagrams (no source images)' if vtt else 'New JSON-only fragmentation report'
+        path = filedialog.asksaveasfilename(parent=self.window, title=title,
             defaultextension='.zip', filetypes=[('Fragmentation report', '*.zip')],
             initialfile='fragmentation.zip', confirmoverwrite=False)
         if not path:
@@ -420,12 +424,13 @@ class GoalBuilder:
             self.message.set(message)
 
         def done(summary):
-            finish(f"Exported {Path(path).name} · {summary['groups']} groups · {summary['scenes']} scenes")
+            hint = ' · Open vtt.html after extraction' if vtt else ''
+            finish(f"Exported {Path(path).name} · {summary['groups']} groups · {summary['scenes']} scenes{hint}")
 
         def checked_export():
             if plan is not None:
                 self.catalogue.validate(plan, full=True)
-            return export(self.catalogue.config, self.catalogue.context, plan, path)
+            return export(self.catalogue.config, self.catalogue.context, plan, path, vtt=vtt)
 
         self.export_worker.request(checked_export, done,
                                    lambda error: finish(f'Export failed · {error}'))

@@ -1,4 +1,4 @@
-"""One text-only ZIP from a consistent, read-only recognition snapshot."""
+"""One offline ZIP from a consistent, read-only recognition snapshot."""
 from collections import Counter, defaultdict
 from contextlib import closing
 from itertools import chain
@@ -96,7 +96,7 @@ def observations(archive, records, scans, memberships, summary, excluded, owners
     return results
 
 
-def write_report(archive, db, config, context, plan, *, homogeneity=False, truth=None):
+def write_report(archive, db, config, context, plan, *, homogeneity=False, truth=None, vtt=True):
     scope, ns = context['scope'], context['namespace']
     if plan is None:
         goals = dict(groups=[])
@@ -149,6 +149,9 @@ def write_report(archive, db, config, context, plan, *, homogeneity=False, truth
     scenes = observations(archive, records, scans, memberships, summary, excluded, labels.setdefault('_excluded_owners', set()),review)
     if review is not None:
         document(archive,'homogeneity',review.report())
+    if vtt:
+        from .fragmentation_vtt import write
+        summary['vtt'] = write(archive, records, scans, scenes, memberships, excluded)
     document(archive, 'scenes', scenes)
     del memberships
     comparisons = Comparisons(db, config, scope, ns, focus, labels=labels)
@@ -179,7 +182,7 @@ def write_report(archive, db, config, context, plan, *, homogeneity=False, truth
     return summary
 
 
-def export(config, context, plan, output, *, homogeneity=False, truth=None):
+def export(config, context, plan, output, *, homogeneity=False, truth=None, vtt=True):
     """Publish a completed private archive only if the destination is still free."""
     path = Path(output).expanduser().absolute()
     if path.suffix.lower() != '.zip':
@@ -192,7 +195,7 @@ def export(config, context, plan, output, *, homogeneity=False, truth=None):
                 alias_scope(db, context['scope'], context['namespace'],
                             budget=config.data['clustering']['max_reference_bytes']), \
                 ZipFile(stream, 'w', compression=ZIP_DEFLATED) as archive:
-            summary = write_report(archive, db, config, context, plan, homogeneity=homogeneity, truth=truth)
+            summary = write_report(archive, db, config, context, plan, homogeneity=homogeneity, truth=truth, vtt=vtt)
         check_cancelled()
         os.link(staging, path)
         return summary
@@ -210,6 +213,7 @@ def execute(args, config):
         from .threshold_tuning import read_json, truth_split
         truth=read_json(args.truth_labels)
         truth_split(truth)  # same validation as tune
-    summary = export(config, context, plan, args.output, homogeneity=getattr(args,'homogeneity',False),truth=truth)
+    summary = export(config, context, plan, args.output, homogeneity=getattr(args, 'homogeneity', False),
+                     truth=truth, vtt=not getattr(args, 'no_vtt', False))
     print(f"Fragmentation report written to {args.output} ({summary['groups']} groups, {summary['scenes']} scenes).")
     return 0
