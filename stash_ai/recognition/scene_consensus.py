@@ -31,10 +31,17 @@ def local_match(pair, config):
     margin = face['ambiguity_margin']
     floor = max(.10, config.data['sapiensid']['matching']['face_floor'],
                 max(face['match_threshold'], grouping['cohesion_threshold']) - bonus + margin / 2)
-    if (bonus <= 0 or min(pair.support) > 2 * required or pair.mean < floor
-            or pair.minimum < -min(.02, margin)
-            or pair.tail < max(.03, grouping['view_cohesion_threshold'] - bonus / 2)):
+    if bonus <= 0 or min(pair.support) > 2 * required or pair.mean < floor or pair.minimum < -min(.02,margin):
         return False
+    # A rare weak tail needs both bank and local means above the full view
+    # threshold, plus a clear peak. A strong isolated frame is insufficient.
+    tail_floor = grouping['view_cohesion_threshold'] - bonus / 2
+    if pair.tail < max(.03, tail_floor):
+        if pair.tail < max(.02, tail_floor) or pair.peak < face['match_threshold'] + 2 * margin:
+            return False
+        floor = max(floor,grouping['view_match_threshold'],.125)
+        if pair.mean < floor:
+            return False
     # Two small banks need support on both sides even at their weakest edge.
     balanced = min(pair.support) >= 2 * required and pair.minimum >= margin
     if not balanced and pair.peak < face['match_threshold'] + margin:

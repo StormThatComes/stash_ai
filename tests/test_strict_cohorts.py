@@ -81,3 +81,42 @@ def test_frozen_multi_scene_reconciliation_and_budget(config,storage):
         assert len(decisions) == 1 and decisions[0]['people'] == list('abc')
         assert len(decisions[0]['strict_consensus']['links']) == 3
         assert all('body' in link for link in decisions[0]['strict_consensus']['links'])
+
+
+def test_local_support_is_required_for_an_isolated_peak(config):
+    from dataclasses import replace
+    from stash_ai.recognition.strict_cohorts import strong
+    from stash_ai.recognition.scene_consensus import local_match
+    weak = Pair(.14,-.04,.01,.37,(2,20))
+    assert not strong(replace(weak,peak=.48),config)
+    assert not strong(replace(weak,local=((.18,(1,10)),)),config)
+    assert strong(replace(weak,local=((.18,(2,10)),)),config)
+    local = Pair(.14,-.01,.026,.29,(2,18),((.14,(2,18)),))
+    assert local_match(local,config)
+    assert not local_match(replace(local,local=((.11,(2,18)),)),config)
+    assert not local_match(replace(local,peak=.20),config)
+    assert not local_match(replace(local,tail=.012),config)
+
+
+def test_one_borderline_non_edge_needs_every_body_core(config):
+    config.data['sapiensid']['global_matching'].update(match_threshold=.11,cohesion_threshold=.075)
+    from dataclasses import replace
+    pairs = dict.fromkeys(combinations('abcd',2), STRONG)
+    pairs['a','b'] = replace(WEAK,tail=-.06)
+    ((people,links),) = cohorts(pairs,lambda a,b:pairs[a,b],config)
+    assert people == tuple('abcd')
+    assert [l['people'] for l in links if l['needs_body']] == [['a','b']]
+    class Evidence:
+        def compare(self, a, b):
+            return (.28,.01) if 'conflict' in (a,b) else (.28,.18)
+    evidence = Evidence()
+    bank = {p:dict(refs=p,cores=[p],support=6) for p in people}
+    assert corroborated(links,bank,evidence,config)
+    assert not corroborated(links,{p:bank[p] for p in 'bcd'},evidence,config)
+    bank['a']['cores'].append('conflict')
+    assert not corroborated(links,bank,evidence,config)
+    pairs['c','d'] = pairs['a','b']
+    assert not evaluate(pairs,config)
+    pairs['a','b'] = STRONG
+    pairs['c','d'] = replace(WEAK,tail=-.06,mean=.02)
+    assert not evaluate(pairs,config)
