@@ -123,7 +123,7 @@ def frame(r):
 class Audit:
     """One audit per replay. The adapter supplies the frozen encoder and crop identities."""
 
-    def __init__(self, source, model, *, margin=0.03, face_floor=0.246071):
+    def __init__(self, source, model, *, margin=0.03, face_floor=0.246071, charge=None):
         if not model or not 0 <= margin <= 2 or not -1 <= face_floor <= 1:
             raise ValueError("invalid contact audit settings")
         self.source, self.model, self.margin, self.face_floor = (
@@ -132,6 +132,7 @@ class Audit:
             margin,
             face_floor,
         )
+        self.charge = charge
         self.records = []
         self.cache = {}
         self.calls = 0
@@ -190,6 +191,8 @@ class Audit:
 
             va, sa = get(a)
             vb, sb = get(b)
+            if self.charge and not self.charge(a, b, reciprocal=True):
+                return dict(result, reason="comparison_limit")
             score = cosine(va, vb)
             detail.update(score=score, sources=[sa, sb])
             if score is None or score < floor:
@@ -202,6 +205,9 @@ class Audit:
                     if not views.get(peer["id"]):
                         return dict(result, reason="unmeasured_rival")
                     vec, src = get(peer)
+                    query = a if side == "forward" else b
+                    if self.charge and not self.charge(query, peer):
+                        return dict(result, reason="comparison_limit")
                     value = cosine(v, vec)
                     if value is None:
                         return dict(result, reason="unmeasured_rival")

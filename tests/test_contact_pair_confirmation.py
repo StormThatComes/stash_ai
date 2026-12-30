@@ -122,3 +122,52 @@ def test_prepare_queues_extra_rgb_or_mask_only_in_contact():
             submit([p, {}])
             assert meta["_pending_probe"] == 7
             assert meta["quality"]["foreground_probe"]["alternate"] == expected
+
+
+def test_contact_scores_count_both_domains_and_rivals(check):
+    from stash_ai.recognition.paired_consumers import comparisons, observe, report
+
+    rows = scene()
+    decisions = {r["id"]: {} for r in rows}
+    with comparisons(6) as budget, observe() as usage:
+        assert check(rows)["confirmed"]
+        report(rows, decisions, usage)
+    # One symmetric comparison and two directed rivals, on each input.
+    assert budget == {"audit": 0, "decision": 6}
+    assert [v["paired_use"] for v in decisions.values()] == [
+        "both", "reference", "both", "reference"
+    ]
+
+
+def test_rejected_contact_scores_count_only_actual_work(check):
+    from stash_ai.recognition.paired_consumers import comparisons
+
+    rows = scene()
+    rows[2]["_vector"] = rows[1]["_vector"]
+    # The second cue has a masked primary, so the veto is after RGB.
+    with comparisons(4) as budget:
+        assert check(rows)["reason"] == "below_floor_or_unmeasured"
+        assert budget == {"audit": 0, "decision": 4}
+        assert check(rows, contact_max_cues=1)["reason"] == "window_limit"
+        assert budget["decision"] == 4
+
+
+def test_contact_cannot_skip_or_overdraw_the_last_rival(check):
+    from stash_ai.recognition.paired_consumers import comparisons
+    from stash_ai.recognition.resource_errors import ResourceLimit
+
+    with comparisons(5) as budget:
+        with pytest.raises(ResourceLimit, match="max_witness_comparisons"):
+            check(scene())
+        assert budget == {"audit": 0, "decision": 5}
+
+
+def test_diagnostic_exhaustion_cannot_confirm_or_charge_decision_work(check):
+    from stash_ai.recognition.paired_consumers import comparisons, diagnostics
+
+    with comparisons(6) as budget:
+        with diagnostics():
+            assert check(scene())["confirmed"]
+            assert check(scene())["reason"] == "comparison_limit"
+        assert check(scene())["confirmed"]
+        assert budget == {"audit": 6, "decision": 6}

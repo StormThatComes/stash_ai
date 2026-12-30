@@ -83,3 +83,13 @@ def test_endpoints_must_agree_even_when_both_adjacent_edges_pass(monkeypatch):
 
     monkeypatch.setattr(Audit, "pair", compare)
     assert all("anonymous_fragment" not in d for d in replay(clip()).values())
+
+
+def test_anonymous_fragment_edges_share_the_scene_comparison_limit():
+    from stash_ai.recognition.paired_consumers import comparisons
+    from stash_ai.recognition.resource_errors import ResourceLimit
+
+    with comparisons(1) as budget:
+        with pytest.raises(ResourceLimit, match="max_witness_comparisons"):
+            replay(clip())
+        assert budget == {"audit": 0, "decision": 1}
