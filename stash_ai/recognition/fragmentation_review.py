@@ -57,7 +57,7 @@ def scene_hints(records, scan):
     return dict(candidates=list(map(hint, candidates)), rivals=list(map(hint, rivals)))
 
 
-def observations(archive, records, scans, memberships, summary, excluded, owners, review=None):
+def observations(archive, records, scans, memberships, summary, excluded, owners, review=None, impact=None):
     results = []
     with archive.open('observations.jsonl', 'w', force_zip64=True) as out:
         for scene, scan in scans.items():
@@ -89,6 +89,8 @@ def observations(archive, records, scans, memberships, summary, excluded, owners
                 tally(summary['counts'], record)
                 if review is not None:
                     review.add(record)
+                if impact is not None:
+                    impact.add(record)
                 out.write(line(record))
             item['fragment_boundaries'] = list(boundaries(timeline))
             if records.has_body and 'body' in item['counts'] and scan['complete'] and scan['policy_matches_current']:
@@ -150,7 +152,14 @@ def write_report(archive, db, config, context, plan, *, homogeneity=False, truth
             excluded[i].add(group['index'])
     from .fragmentation_homogeneity import Review
     review=Review(labels,truth or {}) if extended or homogeneity or truth is not None else None
-    scenes = observations(archive, records, scans, memberships, summary, excluded, labels.setdefault('_excluded_owners', set()),review)
+    from .review_geometry import Impact
+    impact = Impact() if extended else None
+    scenes = observations(archive, records, scans, memberships, summary, excluded, labels.setdefault('_excluded_owners', set()),review,impact)
+    if impact is not None:
+        with archive.open('withdrawals.jsonl','w',force_zip64=True) as out:
+            for row in impact.results(labels):
+                out.write(line(row))
+        del impact
     if review is not None:
         document(archive,'homogeneity',review.report())
     if vtt:

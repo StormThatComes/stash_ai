@@ -41,6 +41,8 @@ def write(archive, records, scans, labels, summary, comparisons, mode):
 
     document(archive, 'effective', dict(current=effective(records.config.data),
              retained=dict(history(records.db, scans))))
+    from .review_geometry import write as geometry
+    summary['relations'] = geometry(archive, records, scans)
     from .review_similarity import write as similarities
     summary['similarity_rows'] = similarities(archive, records, scans)
     summary['export_mode'] = mode
