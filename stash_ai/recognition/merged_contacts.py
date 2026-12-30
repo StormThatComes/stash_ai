@@ -55,6 +55,8 @@ def recheck(db, selected, config):
                 return None
         return target
 
+    from .connected_attachment import resolve
+    resolve(db, selected, config, current, stamp)
     for item in recoverable(db, selected, {'unconfirmed_contact_face'}):
         scan = item['scan']
         pending = []
