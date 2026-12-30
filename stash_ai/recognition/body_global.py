@@ -92,6 +92,8 @@ def plan(db,config,bank,*,focus=None,compact=False,decisions_only=False,trace_mo
                 a,b=pair['people']
                 from .face_link_review import adjudicate
                 adjudicate(pair, bank, config, search.evidence)
+                from .linked_recovery import adjudicate as check_scene_links
+                check_scene_links(pair, bank, config, search.evidence)
                 if decisions_only:
                     reserve(0 if pair['blockers'] else 512)
                 else:
