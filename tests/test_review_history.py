@@ -27,6 +27,9 @@ def test_new_recording_exports_stages_and_full_medoids(tmp_path):
         assert [x['stage'] for x in records if x['kind']=='checkpoint' and x['scene']=='1']==[
             'input','face_recovery','final']
         claim=next(r for r in records if r['kind']=='current')['routes']['final_recovery']
+        change=next(x for x in records if x.get('stage')=='face_recovery')['evidence_changes'][0]
+        assert [x['observation'] for x in change['routes']['final_recovery']['references']]==[obs(str(i)) for i in range(25)]
+        assert not next(x for x in records if x.get('stage')=='final')['evidence_changes']
         assert claim['candidate']==person(target)
         assert claim['medoids']==[obs(str(i)) for i in range(25)]
         assert target.encode() not in z.read('decisions.jsonl')

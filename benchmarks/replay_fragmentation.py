@@ -47,11 +47,34 @@ def baseline(path):
     return groups,original,goals
 
 
-def run(path, *, omit=(), timeline=False):
+def remove(db,tokens,observation):
+    """Withdraw one measurement and dependent projections before any matching."""
+    from stash_ai.recognition.portable_replay import address
+    oid=address(observation)
+    if oid not in tokens:
+        raise ValueError('Observation not in the Replay measurements.')
+    with db:
+        row=db.execute('SELECT face FROM body_observations WHERE id=?',(oid,)).fetchone()
+        if row:
+            if row[0]:
+                db.execute('DELETE FROM person_evidence WHERE observation=?',(row[0],))
+            db.execute('DELETE FROM body_observations WHERE id=?',(oid,))
+        else:
+            db.execute('DELETE FROM person_evidence WHERE observation=?',(oid,))
+            db.execute('UPDATE body_observations SET face=NULL WHERE face=?',(oid,))
+            db.execute('DELETE FROM observations WHERE id=?',(oid,))
+    del tokens[oid]
+
+
+def run(path, *, omit=(), timeline=False, without=(), leave_one_out=False):
     from stash_ai.recognition.group_interventions import changes
     from contextlib import nullcontext
     groups,original,goals=baseline(path)
-    output=dict(scope='selected cold rebuild',recorded=metrics(groups,original),experiments={})
+    with ZipFile(path) as z:
+        history=json.loads(z.read('summary.json')).get('decision_history',{})
+    outside=history.get('external_labelled_references',{})
+    output=dict(scope='selected cold rebuild',recorded=metrics(groups,original),experiments={},
+                outside_labelled_references=sum(map(len,outside.values())),withdrawals={})
     for stage in [None,*dict.fromkeys(omit)]:
         with sandbox(path) as (state,selected,tokens,config):
             visits={}
@@ -68,6 +91,18 @@ def run(path, *, omit=(), timeline=False):
             else:
                 output['experiments'][stage]=dict(result=score,visits=visits,
                     changed=changes(output['assignments'],owners))
+    # Each withdrawal starts from the same immutable measurements. Remove the
+    # withdrawn row itself from both sides of the collateral change counts.
+    controls=output['assignments'] if leave_one_out else dict.fromkeys(without)
+    for observation in controls:
+        with sandbox(path) as (state,selected,tokens,config):
+            remove(state.connection,tokens,observation)
+            rebuild_selected(state,selected,config)
+            owners=assignments(state.connection,tokens)
+            previous=output['assignments'].copy()
+            prior=previous.pop(observation)
+            output['withdrawals'][observation]=dict(previously_assigned=bool(prior),result=metrics(groups,owners),
+                                                     collateral=changes(previous,owners))
     return output
 
 
@@ -77,6 +112,12 @@ if __name__=='__main__':
     parser.add_argument('--omit',action='append',choices=sorted(STAGES),default=[])
     parser.add_argument('--ablate',action='store_true',help='Omit each registered stage separately.')
     parser.add_argument('--timeline',action='store_true',help='Include cold assignment checkpoints.')
+    controls=parser.add_mutually_exclusive_group()
+    controls.add_argument('--without',action='append',default=[],metavar='OBSERVATION',
+                          help='Rebuild once per specified observation without that measurement.')
+    controls.add_argument('--leave-one-out',action='store_true',
+                          help='Expensive. Run a fresh rebuild per observation and measure collateral changes.')
     args=parser.parse_args()
     print(json.dumps(run(args.archive,omit=sorted(STAGES) if args.ablate else args.omit,
-                         timeline=args.timeline),sort_keys=True))
+                         timeline=args.timeline,without=args.without,leave_one_out=args.leave_one_out),
+                     sort_keys=True))

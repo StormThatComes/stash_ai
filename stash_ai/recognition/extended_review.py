@@ -51,7 +51,7 @@ def write(archive, records, scans, labels, summary, comparisons, mode):
     summary['kim_reasons'] = kim(archive,records,scans)
     summary['profiles'] = profiles(archive,records,scans,summary['inference']['runs'])
     from .review_history import write as decisions
-    summary['decision_history'] = decisions(archive,records,scans)
+    summary['decision_history'] = decisions(archive,records,scans,comparisons.references())
     from .review_geometry import write as geometry
     summary['relations'] = geometry(archive, records, scans)
     from .review_similarity import write as similarities

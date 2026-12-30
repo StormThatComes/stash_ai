@@ -51,10 +51,12 @@ class History:
         self.stages=[]
         self.truncated=False
         self.used=0
+        self.previous={}
 
     def capture(self,name,db):
         if self.truncated:
             return
+        from .decision_contexts import unpack
         has_body=db.execute("SELECT 1 FROM sqlite_master WHERE name='body_members'").fetchone()
         stage=dict(stage=name,scans={})
         for item in self.selected:
@@ -64,9 +66,17 @@ class History:
                 continue
             owners=set()
             content=[]
+            evidence=[]
             for body in ([False,True] if has_body else [False]):
                 for oid,owner,status,role,raw in rows(db,scan,body):
-                    payload=json.loads(raw or '{}')
+                    payload=(json.loads if body else lambda x:unpack(db,x))(raw or '{}')
+                    stamp=key('d',raw or '{}')
+                    if self.previous.get(oid)!=stamp:
+                        detail=provenance(db,payload,self.token,body=body)
+                        if oid in self.previous or payload:
+                            evidence.append(dict(observation=self.token(oid),**detail))
+                            self.used+=512+5*len(json.dumps(detail))
+                        self.previous[oid]=stamp
                     if owner:
                         owners.add(owner)
                     content.append([self.token(oid),person(owner),code(status),code(role),code(payload.get('reason'))])
@@ -79,7 +89,7 @@ class History:
             if self.used>self.limit:
                 self.truncated=True
                 return
-            stage['scans'][key('s',scan)]=dict(assignments=content,aliases=edges)
+            stage['scans'][key('s',scan)]=dict(assignments=content,aliases=edges,evidence_changes=evidence)
         self.stages.append(stage)
 
     @contextmanager
@@ -120,11 +130,19 @@ def safe(value):
     return code(value)
 
 
-def provenance(db,payload,token=obs):
+def provenance(db,payload,token=obs,*,body=False):
     from .body_attempts import terminal
+    from .assignment_explanation import FACE_PROOF, references
+    from .fragmentation_records import comparison
+    def support(proof):
+        if not proof:
+            return []
+        return [dict(kind=code(r['kind']),observation=token(r['observation']),
+                     role=code(r['label'].lower().replace(' ','_')))
+                for r in references(proof,'body' if body else 'face')]
     routes={}
-    for name in ('final_recovery','pose_recovery','global_view_merge','same_scene_merge',
-                 'hybrid_query','anchor_view','global_merge','body_merge_origin','strict_partition'):
+    for name in sorted(set(FACE_PROOF.values()) | {'global_view_merge','same_scene_merge','global_merge',
+                       'body_merge_origin','strict_partition','final_subcomponent_merge','cohort_resolution'}):
         item=payload.get(name)
         if not isinstance(item,dict):
             continue
@@ -133,24 +151,44 @@ def provenance(db,payload,token=obs):
         for field in ('medoids','scoring_references','support_ids','witness_ids'):
             if isinstance(item.get(field),list):
                 evidence[field]=[token(v) for v in item[field] if isinstance(v,str)]
+        evidence.update(references=support(item),measurements=comparison(item))
         routes[name]=evidence
     attempts=[]
-    for item in [*terminal(payload).get('previous_attempts',()),payload]:
+    current=terminal(payload) if body else payload
+    for item in [*current.get('previous_attempts',()),current]:
         if not isinstance(item,dict):
             continue
         attempts.append(dict(owner=person(item.get('person')),reason=code(item.get('reason')),
+            references=support(item),measurements=comparison(item),
+            candidate=person(item.get('candidate_owner')),query_owner=person(item.get('query_owner')),
             rival=person(item.get('rival')),status=code(item.get('status')),
             witnesses=[token(v) for v in item.get('witness_ids') or () if isinstance(v,str)],
             **numbers(item,('score','minimum','runner','required_margin','threshold','independent_support'))))
-    return dict(routes=routes, attempts=attempts, prior_reason=code(payload.get('prior_reason')))
+    ranking=[dict(owner=person(r.get('owner')),**numbers(r,('score','minimum','support')))
+             for r in payload.get('owner_ranking') or () if isinstance(r,dict)]
+    addresses=payload.get('compared_references')
+    compared=[token(v) for v in addresses if isinstance(v,str)] if isinstance(addresses,list) else []
+    selected=payload.get('reference_selected')
+    return dict(routes=routes,attempts=attempts,prior_reason=code(payload.get('prior_reason')),ranking=ranking,
+                reference_selected=selected if type(selected) is bool else None,compared=compared)
 
 
-def write(archive,records,scans):
+def write(archive,records,scans,catalogue=None):
     from .decision_contexts import unpack
     from .fragmentation_review import line
     db=records.db
     runs={key('r',r[0]):r[0] for r in db.execute('SELECT id FROM runs')}
     coverage=Counter()
+    outside={}
+    by_reference={}
+    for owner,bank in (catalogue or {}).items():
+        addresses=set(bank['strict'])
+        for view in bank['views']:
+            addresses.add(view['medoid'])
+            addresses.update(view['witnesses'])
+        outside[owner]=addresses
+        for address in addresses:
+            by_reference.setdefault(address,[]).append(owner)
     owners=set()
     with archive.open('decisions.jsonl','w',force_zip64=True) as out:
         for scene,scan in scans.items():
@@ -169,12 +207,18 @@ def write(archive,records,scans):
             for body in ([False,True] if records.has_body else [False]):
                 for oid,owner,state,role,raw in rows(db,scan['id'],body):
                     check_cancelled()
+                    address=obs(oid)
+                    for bank in by_reference.get(address,()):
+                        outside[bank].discard(address)
                     if owner:
                         owners.add(owner)
                     payload=(json.loads if body else lambda x:unpack(db,x))(raw or '{}')
                     out.write(line(dict(scene=scene,kind='current',observation=obs(oid),
                                         owner=person(owner),role=code(role),status=code(state),
-                                        **provenance(db,payload))))
+                                        **provenance(db,payload,body=body))))
         for link in aliases(db,owners):
             out.write(line(dict(kind='alias',**link)))
-    return dict(scenes=coverage,columns=['observation','owner','status','role','reason'])
+    omitted={k:sorted(v) for k,v in outside.items() if v}
+    return dict(scenes=coverage,external_labelled_references=omitted,
+                evidence='Full first checkpoint then changed proofs by observation',
+                columns=['observation','owner','status','role','reason'])
