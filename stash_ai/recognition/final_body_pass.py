@@ -35,6 +35,12 @@ def confirmed_components(body, hybrid, changed):
 
 
 def after_changes(db, config, scope, namespace, selected, initial, applied, result):
+    from .scene_consensus import finalize
+    yield from _ordinary(db, config, scope, namespace, selected, initial, applied, result)
+    yield from finalize(db, config, scope, namespace, selected, result)
+
+
+def _ordinary(db, config, scope, namespace, selected, initial, applied, result):
     from .body_global import _report, _scenes
     from .hybrid_evidence import report
     from .replay_intervention import allow

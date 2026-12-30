@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v53-repeated-link-recovery'
+GLOBAL_POLICY_VERSION = 'body-global-v54-scene-consensus'
 
 
 def key(selected,config):

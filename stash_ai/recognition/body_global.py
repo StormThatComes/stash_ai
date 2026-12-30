@@ -286,6 +286,10 @@ def reconcile(database,selected,config):
         queries = decision.get('foreground_queries', ())
         if queries:
             rows.sort(key=lambda r: r['id'] in queries)
+        if consensus := decision.get('strict_consensus'):
+            # Preserve the richest strict bank. A weak fragment cannot become
+            # the sole authority merely because its label is older.
+            rows.sort(key=lambda r: -consensus['support'][r['id']])
         target=rows[0]['id']
         provisional=bool(db.execute("SELECT 1 FROM body_members WHERE status='provisional' AND person IN (SELECT value FROM json_each(?)) LIMIT 1",(encoded(people),)).fetchone())
         proof=dict(decision,complete_body_witnesses=True,body_witness_format=2,provisional_confirmation=provisional,route='body_global',scenes=sorted(scenes,key=int),contract=contract(config),policy=policy(config))
