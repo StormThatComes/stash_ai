@@ -85,3 +85,16 @@ def test_windows_rejects_partitions_outside_the_selected_profile(suite, shard, p
 
     with pytest.raises(ValueError):
         selected(suite, shard, profile=profile)
+
+
+def test_windows_video_keeps_removal_separate_from_expensive_model_suites():
+    from tests.ci_windows import selected
+
+    first = selected('video', 1)
+    second = selected('video', 2)
+    assert 'tests/test_recognition_portrait_removal.py' in first
+    assert 'tests/test_recognition_aura.py' in second
+    assert 'tests/test_recognition_best_available.py' in second
+    assert 'tests/test_recognition_vtt_portraits.py' in second
+    focused = (Path(__file__).resolve().parents[1] / '.github/ci/windows-video-pr.txt').read_text().splitlines()
+    assert selected('video', 1, profile='pr') == focused
