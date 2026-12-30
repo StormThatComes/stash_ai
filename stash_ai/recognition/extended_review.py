@@ -25,6 +25,28 @@ def effective(data):
     return clean('',plain(data),schema)
 
 
+def write_yaml(archive,data):
+    """Render policy and execution using public v2 units, without local resources."""
+    import yaml
+    from .config_layout import PUBLIC_PATHS, get, put, v2_document, VITPOSE_BATCH
+    redacted=effective(data)
+    public=v2_document(data)
+    policy={'version':2,'execution_file':'facial_recognition_execution.yml'}
+    put(policy,'pose.point_quality',public['pose']['point_quality'])
+    for path,internal in PUBLIC_PATHS.items():
+        if path not in ('pose.mask.apply_to.pose_refinement',VITPOSE_BATCH):
+            try:
+                allowed=get(redacted,internal)
+            except KeyError:
+                continue
+            if allowed is None and get(data,internal) is not None:
+                continue
+        put(policy,path,get(public,path))
+    execution={'version':2,'execution':policy.pop('execution')}
+    for name,value in (('facial_recognition.yml',policy),('facial_recognition_execution.yml',execution)):
+        archive.writestr('config/'+name,yaml.safe_dump(value,sort_keys=False,allow_unicode=True))
+
+
 def history(db, scans):
     from .fragmentation_records import key
     retained = {s['rebuild'] for s in scans.values() if s.get('rebuild')}
@@ -41,6 +63,7 @@ def history(db, scans):
 def write(archive, records, scans, labels, summary, comparisons, mode):
     from .fragmentation_review import document
 
+    write_yaml(archive,records.config.data)
     document(archive, 'effective', dict(current=effective(records.config.data),
              retained=dict(history(records.db, scans))))
     from .review_domains import write as variants
