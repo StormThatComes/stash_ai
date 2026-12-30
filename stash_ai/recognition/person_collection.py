@@ -186,7 +186,9 @@ class PersonCollector:
             if self.factory is None:
                 from .sapiensid_backend import SapiensIDFaces
                 self.factory=lambda config,paths: SapiensIDFaces(config,paths,load_detector=False)
-            self.model=self.factory(self.config,self.paths)
+            from .profiling import pipeline_timing
+            with pipeline_timing('sapiensid_model_load'):
+                self.model=self.factory(self.config,self.paths)
 
     def abort(self):
         self.deferred=None

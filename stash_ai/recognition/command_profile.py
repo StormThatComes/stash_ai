@@ -91,6 +91,7 @@ class Capture:
         self.inference_profile = None
         self.run_diagnostics = None
         self.sapiens_pose = None
+        self.review = None
 
     @staticmethod
     def key(table, name):
@@ -114,6 +115,8 @@ class Capture:
             failed = True
             gauges, delta = {}, {}
         with self.lock:
+            if self.review is not None:
+                self.review.sample(gauges,active,failed)
             self.stages['Profile resource sampling'].finish(perf_counter() - started, failed)
             for name in active:
                 if gauges:
@@ -169,6 +172,8 @@ class Capture:
                 with self.lock:
                     if not self.closed:
                         row.finish(elapsed, failed)
+                        if self.review is not None:
+                            self.review.finish(key,elapsed,failed)
                         if key.startswith(('pixel_wait/', 'pixel_work/', 'thread/pixel_work/', 'thread/pixel_wait/')):
                             row.pixel_times[bisect_left(_PIXEL_SECONDS, elapsed)] += 1
                     self.active[key] -= 1

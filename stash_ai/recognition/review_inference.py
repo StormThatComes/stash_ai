@@ -144,6 +144,7 @@ def write(archive,records,scans):
     selected={key('s',s['id']):(k,s.get('rebuild')) for k,s in scans.items() if not s.get('superseded_since_run')}
     counts=Counter()
     seen=set()
+    origins=set()
     # Reuse an earlier capture only for the identical immutable scan and cue.
     with archive.open('inference.jsonl','w',force_zip64=True) as out:
         for run, in records.db.execute('SELECT id FROM runs ORDER BY started DESC'):
@@ -157,11 +158,12 @@ def write(archive,records,scans):
                 data,=records.db.execute('SELECT data FROM progress WHERE run=? AND phase=?',(run,phase)).fetchone()
                 row=project(json.loads(data))
                 origin=key('r',run)
+                origins.add(origin)
                 counts['cues']+=1
                 counts['different_run']+=origin!=linked
                 counts['omitted_events']+=row['omitted']
                 counts['empty']+=not row['events']
                 out.write(line(dict(scene=scene,cue=int(cue),origin=origin,same_run=origin==linked,**row)))
-    return dict(counts=counts,status='recorded' if seen else 'unavailable',
+    return dict(counts=counts,runs=sorted(origins),status='recorded' if seen else 'unavailable',
                 masks='row-major background-first alternating lengths, indexed from zero',
                 triangles='screen xy, representative subset, at most 6000 per fit')

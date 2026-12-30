@@ -25,6 +25,7 @@ class Estimator:
     def close(self):
         self.model = None
 
+    @pipeline_stage('kim_model_load')
     def _load(self):
         from . import kim_network
         from .models import verified_bytes

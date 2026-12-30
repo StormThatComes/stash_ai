@@ -45,6 +45,9 @@ def write(archive, records, scans, labels, summary, comparisons, mode):
              retained=dict(history(records.db, scans))))
     from .review_inference import write as inference
     summary['inference'] = inference(archive,records,scans)
+    from .review_profile import kim, profiles
+    summary['kim_reasons'] = kim(archive,records,scans)
+    summary['profiles'] = profiles(archive,records,scans,summary['inference']['runs'])
     from .review_history import write as decisions
     summary['decision_history'] = decisions(archive,records,scans)
     from .review_geometry import write as geometry
