@@ -269,6 +269,8 @@ def parser(*, parser_class=RecognitionParser):
     run.add_argument('--contact-cue', action='append', type=int, help='After a successful run, recover two local tracks at these original VTT indices (repeat 2 to 12 times).')
     run.add_argument('--contact-output', type=Path, help='New contact JSON file for the selected cues of one scene.')
     profile_help = 'Write aggregate stage timings and measured resource usage to a new JSON file.'
+    run.add_argument('--review-body-variants',action='store_true',
+                     help='Include review trace and run extra SapiensID controls on valid full, masked and unshared crops.')
     run.add_argument('--review-trace', action='store_true',
                      help='Retain per-stage review evidence for Extended and private Replay exports.')
     run.add_argument('--profile-json', metavar='FILE', type=Path, help=profile_help)

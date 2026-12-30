@@ -144,6 +144,9 @@ class EncoderPass:
         def publish():
             infer()
             for rows in pending:
+                if any('_review_vectors' in r[1] for r in rows):
+                    from .review_domains import restore
+                    restore(self,rows)
                 pipeline.publish(rows)
             pending.clear()
 

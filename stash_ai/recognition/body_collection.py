@@ -371,6 +371,10 @@ def collect(pipeline,db,model,config,scan,cue,seconds,image,rows,faces, *, expec
             from .body_probe import prepare
             prepare(probe, model, image, value, person, people, masks, metadata, resize,
                     queue=getattr(pipeline,'queue_probe',None))
+        from .review_inference import variant_context
+        if variant_context() is not None:
+            from .review_domains import prepare as challenge
+            challenge(pipeline,image,value,person,people,masks,metadata,resize)
         items.append((record,value))
     marker=[None,dict(_body_cue=(scan,expected,cue)),None,None]
     pipeline.collect_items(db,image,items+[ (marker,None) ])

@@ -103,12 +103,17 @@ class Trace(History):
 
 
 @contextmanager
-def recording(enabled,database,run,config):
-    token=_current.set((database,run,config) if enabled else None)
+def recording(enabled,database,run,config,*,variants=False):
+    token=_current.set((database,run,config,variants) if enabled or variants else None)
     try:
         yield
     finally:
         _current.reset(token)
+
+
+def variant_context():
+    state=_current.get()
+    return state if state and state[3] else None
 
 
 @contextmanager
@@ -117,7 +122,7 @@ def observe(frames):
     if context is None:
         yield
         return
-    database,run,config=context
+    database,run,config,_=context
     frames=list(frames)
     limit=min(8*1024**2,config.data['execution']['scan_queue_bytes']//max(1,len(frames))//4)
     attached=[]
