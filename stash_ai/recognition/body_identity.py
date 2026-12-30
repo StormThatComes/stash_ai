@@ -53,7 +53,7 @@ def local_policy(config):
     inputs = [LOCAL_POLICY_VERSION, contract(config), matching_policy(config), 'three-head-points-v1',
               identities, VIEW_POLICY, 'anonymous-track-lineage-v2', 'separate-untracked-v1', 'singleton-rival-proof-v3']
     inputs.append('independent-body-core-review-v2-query-pixels')
-    inputs.append('committed-contact-rival-v1')
+    inputs.append('committed-contact-rival-v2-connected')
     inputs.append('single-anchor-influence-v1')
     if config.data['sapiensid']['pose'].get('refinement', {}).get('rf_separated_probe'):
         inputs.append('separated-probe-bracket-v2')

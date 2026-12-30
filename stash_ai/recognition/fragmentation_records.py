@@ -451,6 +451,9 @@ def decision(row, payload, expected, *, body):
         export_trials(proof, result)
         if proof.get('claim_review'):
             result['claim_review'] = code(proof['claim_review'])
+        if isinstance(link := proof.get('connected_face'), dict) and isinstance(link.get('face'),str):
+            result['connected_face'] = dict(face=obs(link['face']), **numbers(link,
+                ('face_fraction','landmarks_same','joints_same','joints_total','shoulders_same')))
         result['role'] = code(row['role'])
         result['track'] = person(proof.get('anonymous_fragment') or proof.get('fragment'))
         result['scene_fragment'] = person(row['decision_owner'] or proof.get('anonymous_fragment') or row['id'])
