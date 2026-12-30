@@ -78,6 +78,7 @@ def test_windows_rebuild_and_checkpoint_suites_use_separate_runners():
               for path in selected('core', row['shard'])}
     assert owners['tests/test_recognition_rebuild.py'] == 2
     assert owners['tests/test_recognition_replay_checkpoints.py'] == 3
+    assert owners['tests/test_recognition_retained_benchmark.py'] == 1
     assert owners['tests/test_recognition_identity_inspector.py'] == 1
     solver_progress = 'tests/test_recognition_solver_progress.py'
     assert owners[solver_progress] == 3

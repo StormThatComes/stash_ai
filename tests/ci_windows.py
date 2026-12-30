@@ -16,7 +16,9 @@ FULL_CORE_PLACEMENT = {
     'tests/test_recognition_command_profile.py': 2,
     'tests/test_recognition_rebuild_cache.py': 2,
     'tests/test_recognition_publication_ownership.py': 3,
-    'tests/test_recognition_retained_benchmark.py': 3,
+    # Leave replay checkpoint recovery room on runner 3. The retained
+    # benchmark alone took 103-303 s in five full Windows jobs.
+    'tests/test_recognition_retained_benchmark.py': 1,
     'tests/test_recognition_solver_progress.py': 3,
 }
 
