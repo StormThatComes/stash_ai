@@ -40,3 +40,17 @@ def test_audit_caps_only_complete_components():
     data = project([decision]*513,{})
     assert data['truncated'] and len(data['components'])==512
     assert 'raw-observation' not in json.dumps(data)
+
+
+def test_consensus_paths_retain_counts_only():
+    from stash_ai.recognition.global_body_audit import _safe_details
+    base = dict(people=['one','two'],outcome='merge')
+    proof = dict(links=[dict(decisive=True,body={'mean':.3},private='RAW')])
+    decision = dict(base,strict_consensus=proof)
+    review = dict(base,link_reviews=[dict(origin='unassigned_scene_links',independent_matches=4,confirmed=True)])
+    first,second = project([decision,review],{})['components']
+    assert _safe_details(first)==dict(route='strict_consensus',verified_pairs=1,direct_pairs=1,body_pairs=1)
+    assert _safe_details(second)==dict(route='unassigned_scene_links',independent_matches=4)
+    assert not _safe_details(dict(second,independent_matches='RAW'))
+    assert not _safe_details(dict(first,route='RAW'))
+    assert 'RAW' not in json.dumps(first)

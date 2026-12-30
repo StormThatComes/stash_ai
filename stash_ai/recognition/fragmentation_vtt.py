@@ -139,6 +139,8 @@ def _rows(records, scan, has_masks, tiles):
         join = 'LEFT JOIN body_quality_masks q ON q.observation=b.id' if has_masks else ''
         bodies = records.db.execute(
             f"SELECT b.cue,b.seconds,b.id,b.geometry,b.rejected,b.face,b.contract,{payload} AS mask,"
+            "json_extract(b.quality,'$.quality.collection_failures','$.quality.keypoints',"
+            "'$.quality.kim_blur.status') AS checks,"
             "json_extract(b.quality,'$.mask_replay') AS replay,m.status,json_extract(m.proof,'$.reason') AS reason,"
             "CASE WHEN m.status='accepted' THEN m.person END AS person FROM body_observations b "
             f"LEFT JOIN body_members m ON m.observation=b.id {join} WHERE b.scan=? ORDER BY b.cue,b.id",
@@ -155,6 +157,21 @@ def _manifest(db, scan):
     if not isinstance(value, dict):
         return [], []
     return _list(value.get('cues')), _list(value.get('source_cues'))
+
+
+def _diagnosis(rejected, raw):
+    """Match Inspect using the recorded gates only. Never copy arbitrary metadata."""
+    from .body_diagnostics import classify, RAW
+    if rejected not in RAW or not raw:
+        return {}
+    failures, points, status = json.loads(raw)
+    primary, flags = classify(rejected, failures, points, status)
+    result = dict(diagnosis=code(primary))
+    if flags:
+        result['evidence_gaps'] = flags
+    if status == 'mask_unavailable':
+        result['kim_missing_mask'] = True
+    return result
 
 
 def _frame(cue, seconds, rows, entry, source, contract, memberships, excluded):
@@ -188,6 +205,8 @@ def _frame(cue, seconds, rows, entry, source, contract, memberships, excluded):
                 associated[oid] = row['associated']
         else:
             body = _body(data if isinstance(data, dict) else {}, row['mask'], row['replay'])
+            if 'checks' in row.keys():
+                item.update(_diagnosis(row['rejected'], row['checks']))
             frame['bodies'].append(dict(item, **body, face=obs(row['face']), historical=row['contract'] != contract))
     # A hybrid-only run can retain a pose with the face and no independent body.
     # A historical pose must not hide a different, current associated pose.
