@@ -21,7 +21,9 @@ Schema 19 stores the alternate VTT feature and a digest of its primary
 feature in a private child row (16 KiB plus 32 bytes before SQLite overhead).
 Deleting the observation removes the pair. Audit mode uses a new collection
 contract, requiring a fresh VTT scan. Missing pairs cannot trigger the
-disagreement rule. No alternate embedding or image enters the report.
+disagreement rule. Standard and Extended omit raw embeddings. Private
+[Replay exports](builder-export.md) can retain the verified alternate
+embedding. All three modes omit the input images.
 The optional run-local audit buffer alone cannot trigger abstention.
 
 Use a matching fragmentation archive and optional profile from the same run.
