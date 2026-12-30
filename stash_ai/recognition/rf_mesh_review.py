@@ -1,5 +1,6 @@
 """Bounded evaluation of SAM 3D Body projections. Keep only CPU geometry."""
 from . import detection_phases
+from .refinement_budget import mesh_budget
 from .rf_mesh_quality import Candidate, coco, measure
 
 
@@ -52,24 +53,22 @@ def full_support(rows):
 
 
 def references(state, boxes, poses, confidence, report, reserve):
-    from .refinement_budget import budget
     from .rf_mesh_rgb import references as rgb, checked_confidence
     from . import rf_mesh_temporal
     temporal = rf_mesh_temporal.references(state, boxes, poses, report)
-    refs = rgb(state, boxes, poses, budget(state.image, state.settings), reserve, report)
+    refs = rgb(state, boxes, poses, mesh_budget(state), reserve, report)
     return refs, temporal, checked_confidence(confidence, poses, refs, boxes)
 
 
 def review(state, boxes, poses, masks, report, context, *, reserve, suspect):
     from . import sam_3d_body_passes
-    from .refinement_budget import budget
     from .rf_mesh_pairs import combinations
 
     model = state.workflow.contact_mesh
     faces = model.estimator.faces
     camera = getattr(model.estimator, 'fov_estimator', None)
     policy = mode(state.settings) if masks is not None else 'single'
-    allowance = budget(state.image, state.settings)
+    allowance = mesh_budget(state)
     refs, temporal, confidence = context
     groups = []
     comparison = report['mesh_comparison'] = dict(policy=policy, people=len(boxes),

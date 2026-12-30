@@ -9,7 +9,7 @@ from .rf_mesh_masks import for_people
 EXTRA = {'extra_limb_regions', 'wide_limb', 'extra_leg_bands', 'extra_foot_regions', 'multiple_face_regions', 'extra_head'}
 
 
-def _peer(check, i, mask, own, distance):
+def _peer(check, i, mask, own, distance, *, reserve=2):
     """Prefer a unique measured neighbour. A second RF query is not necessary."""
     from .rf_contact_rtmo import anchors, views
     peers = []
@@ -24,7 +24,7 @@ def _peer(check, i, mask, own, distance):
     if peers or not check.settings.get('rf_contact_rtmo'):
         return None
     options = []
-    for angle, xy, conf, scores in views(check.state):
+    for angle, xy, conf, scores in views(check.state, reserve=reserve):
         hit = anchors(mask, xy, conf, scores, own, distance)
         if hit is None:
             continue
@@ -62,21 +62,17 @@ def _deep(region, avoid, distance):
     return np.asarray(points, np.float32).reshape(-1, 2)
 
 
-def propose(check, i, mask, distance, record, *, alternatives=0, extra=None):
+def propose(check, i, mask, distance, record, *, alternatives=0, extra=None, surfaces=None):
+    from .rf_contact_priority import sensitive
+    from .rf_mesh_audit import skipped
     state = check.state
-    signals = set(state.trace[state.indices[i]].get('contact_signals', ()))
+    trace = state.trace[state.indices[i]]
+    signals = set(trace.get('contact_signals', ()))
     if not signals:
+        skipped(state, check.bounds[i], 'no contact signals')
         return None
     xy, valid = check.xy[i], check.valid[i]
     own = xy[valid]
-    peer = _peer(check, i, mask, own, distance)
-    boxes, poses = [check.bounds[i]], [(xy, valid)]
-    if peer:
-        boxes.append(peer[0])
-        poses.append(peer[1])
-    elif not signals.intersection(EXTRA):
-        return None
-    report = record['rf_mesh_generation'] = dict(peer=peer[2] if peer else 'single', boxes=boxes)
     # A speculative fit must not crowd out three rotated/cropped views, the
     # pair's two pose checks or the ordinary two-way Negative Mask decode.
     s = state.settings
@@ -86,7 +82,22 @@ def propose(check, i, mask, distance, record, *, alternatives=0, extra=None):
     reserve = 1
     if pair_retry or local_retry:
         reserve += 7 + alternatives
-    report['reserved_jobs'] = reserve
+    # Avoid spending the last viable fit on speculative RTMO views.
+    floor = reserve + 2 + int(bool(s.get('rf_contact_mesh_fov') and not s.get('rf_contact_mesh_anny')))
+    peer = _peer(check, i, mask, own, distance, reserve=floor if sensitive(s) else 2)
+    boxes, poses = [check.bounds[i]], [(xy, valid)]
+    if peer:
+        boxes.append(peer[0])
+        poses.append(peer[1])
+    expanded = (trace.get('contact_priority') in ('observe', 'local')
+                or (not peer and not signals.intersection(EXTRA)))
+    if expanded and not sensitive(s):
+        skipped(state, boxes[0], 'no independent peer or extra body evidence')
+        return None
+    report = record['rf_mesh_generation'] = dict(peer=peer[2] if peer else 'single', boxes=boxes,
+                                               reserved_jobs=reserve)
+    if expanded:
+        report['expanded'] = True
     masks = for_people(state, i, mask, [i, peer[3]] if peer else [i])
     scores = getattr(check, 'confidence', None)
     confidence = None
@@ -98,6 +109,16 @@ def propose(check, i, mask, distance, record, *, alternatives=0, extra=None):
                    confidence=confidence, suspect=bool(signals.intersection(EXTRA)))
     if fit is None:
         return None
+    if expanded:
+        from .rf_mesh_anatomy import measure
+        summary = measure(mask, fit[0], (xy, valid & inside(mask, xy)), fit[1] if peer else None)
+        report['anatomy'] = summary
+        if (summary['status'] != 'excess_foreground' or summary['gaps']
+                or (not peer and len(check.bounds) > 1)):
+            report['mesh'] = 'anatomy_only'
+            return None
+        if surfaces is not None:
+            surfaces[()] = fit
     source = getattr(state, 'contact_source', state)
     variants = getattr(source, 'mesh_alternatives', ()) if extra is not None else ()
     if len(variants) < 2:
@@ -120,6 +141,8 @@ def propose(check, i, mask, distance, record, *, alternatives=0, extra=None):
             attempt['mesh'] = 'duplicate_prompts'
             continue
         tried.add(key)
+        if expanded and surfaces is not None:
+            surfaces[tuple(names)] = planes
         if first is None:
             first = proposal
             report.update(prompt_count=len(negative), variant=list(names))
@@ -145,8 +168,8 @@ def _seeds(fit, poses, mask, state, distance, report):
     if len(fit) == 2:
         unexplained = mask & _plane(fit[1], mask)
     else:
-        # Without a second fit, require an independent duplicate-body signal
-        # and a thick region completely outside a padded owner silhouette.
+        # A single fit also needs a thick region outside the padded owner.
+        # The sensitive path additionally checks anatomy before and after SAM.
         radius = max(2, round(distance))
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*radius+1,)*2)
         unexplained = mask & ~cv2.dilate(projected.astype(np.uint8), kernel).astype(bool)

@@ -47,8 +47,12 @@ def fit(state, boxes, masks, poses, confidence, report, *, allowance, reserve, s
         return result, details, getattr(state, 'mesh_alternatives', None), calibrated, jobs
 
     if cacheable(image):
+        settings = plain(state.settings)
+        # Trigger selection runs before this cache. Neither switch changes a requested fit.
+        settings.pop('rf_contact_mesh_preview', None)
+        settings.pop('rf_contact_mesh_trigger', None)
         contract = ('fit-v1', assets.REVISION, assets.SOURCES, camera.SOURCE, camera.WEIGHTS,
-                    str(workflow.device), plain(state.settings))
+                    str(workflow.device), settings)
         # Integer-keyed reference maps contain arrays. Hash them as ordered
         # input tuples so dtype, shape, precision and missing entries all matter.
         references = None

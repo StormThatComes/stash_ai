@@ -4,7 +4,7 @@ import hashlib
 import numpy as np
 
 from . import rf_mesh_masks
-from .refinement_budget import budget
+from .refinement_budget import mesh_budget
 from .sam_3d_body_assets import verify as verify
 
 
@@ -120,6 +120,7 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confide
         report['fov_used'] = getattr(state, 'mesh_fov_used', False)
         previous, fit = state.mesh_fit
         if key == previous[::-1] and key != previous:
+            report['mesh'] = 'cached' if fit is not None else 'ambiguous'
             return fit[::-1] if fit is not None else None
         if previous != key:
             report['mesh'] = 'other_pair'
@@ -130,14 +131,22 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confide
     if rig:
         from .rf_contact_anny import Anny, usable
         if poses is None or not all(usable(*pose) for pose in poses):
+            from .rf_mesh_audit import skipped
+            for box in boxes:
+                skipped(state, box, 'ANNY requires a measured torso')
             report['mesh'] = 'insufficient_pose'
             return None
-    allowance = budget(state.image, state.settings)
+    allowance = mesh_budget(state)
     fov = not rig and state.settings.get('rf_contact_mesh_fov', False)
-    if allowance.remaining < reserve + len(boxes) + int(fov) or not allowance.admit('rf_contact_mesh', len(boxes)):
+    required = reserve + len(boxes) + int(fov)
+    if allowance.remaining < required or not allowance.admit('rf_contact_mesh', len(boxes)):
+        from .rf_mesh_audit import skipped
+        report.update(required_jobs=required, remaining_jobs=allowance.remaining, reserved_jobs=reserve)
+        for box in boxes:
+            skipped(state, box, f'budget needs {required} jobs, {reserve} reserved', budget_blocked=True)
         report['mesh'] = 'budget'
         return None
-    if rig:
+    if rig and not hasattr(state, 'mesh_allowance'):
         from .profiling import pipeline_count
         pipeline_count('contact_anny_units', len(boxes))
     if fov:
@@ -152,6 +161,7 @@ def evidence(state, boxes, report, *, reserve=0, poses=None, masks=None, confide
         result = fit(state, boxes, inputs.get('masks'), poses, confidence, report, allowance=allowance,
                      reserve=reserve, suspect=suspect, fov=fov, ranked=ranked)
     state.mesh_fit = key, result
+    state.mesh_boxes = tuple(tuple(box) for box in boxes)
     report['mesh'] = 'ambiguous' if result is None else 'single' if len(result) == 1 else 'distinct'
     return result
 
@@ -194,6 +204,7 @@ def choose(state, ranked, report, *, original=None, replaced=()):
         return a
     second, b = ranked[1]
     if first[0] != second[0] or first[1]-second[1] > .05 or abs(first[2]-second[2]) > .12:
+        report['mesh_rank_skip'] = 'clear_winner'
         return a
     masks = rf_mesh_masks.consensus(a, b) if rf_mesh_masks.enabled(state) else None
     poses = confidence = None

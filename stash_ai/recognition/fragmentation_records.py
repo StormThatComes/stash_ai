@@ -50,7 +50,8 @@ def settings(data):
     enums = {'metric', 'sharpness_mode', 'anchor_sharpness_mode', 'auxiliary_sharpness_mode',
              'scene_bonus_mode', 'alignment_filter', 'detector', 'recognizer', 'backend', 'mode',
              'visibility_region', 'sharpness_metric', 'first_pass_resize', 'first_pass_padding',
-             'variant', 'first_pass_upscale', 'first_pass_downscale', 'upscale', 'downscale'}
+             'variant', 'first_pass_upscale', 'first_pass_downscale', 'upscale', 'downscale',
+             'rf_contact_mesh_mode', 'rf_contact_mesh_trigger'}
     for path in ('models', 'detection', 'recognition', 'clustering', 'sapiensid', 'sapiensid.pose',
                  'sapiensid.pose.refinement', 'sapiensid.pose.deduplication', 'sapiensid.collection',
                  'sapiensid.identities', 'sapiensid.identities.anchor_face_landmark_fallback',

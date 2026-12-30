@@ -33,6 +33,8 @@ class Person:
     point_reasons: tuple = ()
     alignment: tuple = ()
     mesh: tuple | None = None  # sampled screen triangles and a packed silhouette
+    projection: tuple | None = None  # final comparison, at rasterizer resolution
+    limb_gaps: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ class History:
         self.backend = backend
         self.phases = []
         self.samples_only = samples_only
+        self.mesh_preview = None
         self.samples = []
         self.samples_omitted = 0
         self.people = ()
@@ -189,6 +192,9 @@ def _contact_details(record):
         fields.append(f"{candidate['source']} proposal={candidate['result']}")
     if generation := record.get('rf_mesh_generation'):
         fields.append(f"mesh prompts={generation['peer']} ({generation.get('mesh', 'unavailable')})")
+    if anatomy := record.get('rf_mesh_anatomy'):
+        from .rf_mesh_anatomy import describe
+        fields.append(describe(anatomy))
     mesh = report.get('mesh') or record.get('rf_negative_check', {}).get('mesh')
     if mesh:
         fields.append(f'3D fit={mesh}')
@@ -385,6 +391,8 @@ def _preview(history, title, rows):
     # A probe can have a different person count and order. The next mask
     # snapshot must still refer to the current detector/pose slots.
     saved = history.people
+    if history.mesh_preview is not None:
+        title += f' | Preview only P{history.mesh_preview}'
     try:
         history.save(title, rows)
     finally:
@@ -431,6 +439,22 @@ def rf_skip(image, index, reason):
         person = history.people[index]
         note = f'Negative Mask skipped | {reason}'
         _preview(history, f'{person.label} | {note}', [replace(person, note=note)])
+
+
+@_snapshot
+def mesh_note(image, index, box, message, *, skipped=False, mask=None, plane=None, gaps=()):
+    import numpy as np
+    history = active(image)
+    if history.omitted:
+        history.omitted += 1
+        return
+    label = f'P{index}' if index is not None else 'Frame'
+    title = 'Contact Mesh skipped' if skipped else 'Contact Mesh anatomy'
+    def pack(pixels):
+        return (pixels.shape, np.packbits(pixels).tobytes()) if pixels is not None else None
+    row = Person(label, tuple(box if box is not None else (0, 0, *image.size)), note=message,
+                 mask=pack(mask), projection=pack(plane), limb_gaps=tuple(_xy(segment) for segment in gaps))
+    _preview(history, f'{title} | {label} | {message}', [row])
 
 
 @_snapshot

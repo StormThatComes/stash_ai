@@ -262,6 +262,9 @@ class NegativeMask:
         """One paired decode per person, including on an already admitted merged query."""
         def skip(reason):
             from .detection_phases import rf_skip
+            if self.settings.get('rf_contact_mesh'):
+                from .rf_mesh_audit import skipped
+                skipped(self.state, self.bounds[i], reason)
             if self.settings.get('rf_contact_recovery'):
                 record['rf_negative_skip'] = reason
             rf_skip(self.state.image, i, reason)
@@ -279,7 +282,16 @@ class NegativeMask:
         support = clean if clean is not None else raw
         generate_masks = self.settings.get('rf_contact_parts_candidates') or self.settings.get('rf_contact_mesh_candidates')
         priority = self.state.trace[self.state.indices[i]].get('contact_priority')
-        if generate_masks and priority not in ('observe','local') and 'rf_contact_candidates' not in record:
+        from .rf_contact_priority import sensitive
+        weak = priority in ('observe', 'local')
+        try_mesh = self.settings.get('rf_contact_mesh_candidates') and sensitive(self.settings)
+        if self.settings.get('rf_contact_mesh'):
+            from .rf_mesh_audit import skipped
+            if not self.settings.get('rf_contact_mesh_candidates'):
+                skipped(self.state, self.bounds[i], 'mesh candidates disabled')
+            elif weak and not try_mesh:
+                skipped(self.state, self.bounds[i], f'strict trigger, contact priority={priority}')
+        if generate_masks and (not weak or try_mesh) and 'rf_contact_candidates' not in record:
             from .rf_contact_candidates import generate
             revised = generate(self, i, variant, support, reason, query, assess, positive, negative, record)
             if revised is not None:

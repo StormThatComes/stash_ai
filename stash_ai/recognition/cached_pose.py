@@ -58,6 +58,8 @@ class Pose:
             changed = refinement.get('rf_mask_first') and any(refinement.get(k) for k in (
                 'rf_local_retry','rf_contact_recovery','rf_negative_enabled','rf_contact_mesh'))
             version = 'local-rf-v2' if changed else 'local-rf-v1'
+            if refinement.get('rf_mask_first') and refinement.get('rf_contact_mesh'):
+                version = 'local-rf-mesh-anatomy-v1'
             self.contract = self.contract, version, settings['keypoint_score_threshold']
     def __getattr__(self,name):return getattr(self.model,name)
     def predict(self,image,bounds):return self.predict_many([(image,bounds)])[0]

@@ -45,7 +45,15 @@ def render_frame(image, detector, scene_id, index, cue, *, mask_options=None, qu
         from .contact_measurements import capture
         with capture() as trials:
             faces = detector.detect(image, force_pose=True)
-        from .detection_phases import finish
+        from .detection_phases import active, finish, mesh_note
+        history = active(image)
+        if quality_settings is not None and history is not None and not history.samples_only:
+            policy = quality_settings.get('sapiensid', {}).get('pose', {}).get('refinement', {})
+            requested = policy.get('rf_contact_mesh') or policy.get('rf_contact_mesh_preview') == 'always'
+            if requested and not any(p.title.startswith(('Body mesh |', 'Contact Mesh')) for p in history.phases):
+                reason = ('enable masks and rf_mask_first' if not (policy.get('enabled') and policy.get('rf_mask_first'))
+                          else 'no people' if not detector.frame_people else 'RF mask-first did not run')
+                mesh_note(image, None, None, reason, skipped=True)
         finish(image)
         people = detector.frame_people
         deduplication = dedup_reports[0] if dedup_reports else None

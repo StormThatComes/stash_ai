@@ -48,6 +48,8 @@ LEGACY_CLEANUP = dict(min_island_pixels=4, min_island_fraction=.001,
 
 
 MESH_MODES = ('single', 'adaptive', 'dual')
+MESH_TRIGGERS = ('strict', 'sensitive')
+MESH_PREVIEWS = ('auto', 'always')
 RF_ROTATIONS = ('off', 'targeted', 'quarter', 'adaptive', 'all')
 
 NEGATIVE_DEFAULTS = dict(
@@ -71,6 +73,8 @@ RF_DEFAULTS = dict(
     rf_contact_parts=False,
     rf_contact_temporal=False,
     rf_contact_mesh=False,
+    rf_contact_mesh_trigger='strict',
+    rf_contact_mesh_preview='auto',
     rf_contact_reserve_jobs=0,
     rf_contact_parts_candidates=False,
     rf_contact_mesh_mask_conditioning=False,
@@ -159,8 +163,10 @@ def validate(pose):
     for key, choices in NEGATIVE_CHOICES.items():
         if settings['rf_negative_' + key] not in choices:
             raise ValueError('pose.mask.rf_negative_mask.' + key + ' must be one of ' + ', '.join(choices))
-    if settings['rf_contact_mesh_mode'] not in MESH_MODES:
-        raise ValueError('pose.mask.rf_contact_mesh_mode must be one of ' + ', '.join(MESH_MODES))
+    for key, values in (('rf_contact_mesh_mode', MESH_MODES), ('rf_contact_mesh_trigger', MESH_TRIGGERS),
+                        ('rf_contact_mesh_preview', MESH_PREVIEWS)):
+        if settings[key] not in values:
+            raise ValueError('pose.mask.' + key + ' must be one of ' + ', '.join(values))
     if settings['rf_rotation'] not in RF_ROTATIONS:
         raise ValueError(prefix + 'rf_rotation must be one of ' + ', '.join(RF_ROTATIONS) + '.')
     if settings['enabled'] and settings['rf_mask_first']:
@@ -259,6 +265,10 @@ def contract(settings, *, generic=False):
             if key.startswith('rf_contact_') and not active.get(key):
                 active.pop(key, None)
         from . import rf_contact_priority
+        # A Tuner-only preview must never invalidate a scan. Strict keeps historical decisions.
+        active.pop('rf_contact_mesh_preview', None)
+        if not active.get('rf_contact_mesh') or active.get('rf_contact_mesh_trigger') == 'strict':
+            active.pop('rf_contact_mesh_trigger', None)
         if rf_contact_priority.enabled(active) and rf_contact_priority.current.get():
             active['contact_priority_version'] = 1
         if not active.get('rf_limb_guard'):

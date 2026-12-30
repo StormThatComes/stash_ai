@@ -5,7 +5,8 @@ class Exhausted(Exception):pass
 
 
 class Budget:
-    def __init__(self,image,settings):
+    def __init__(self,image,settings,*,preview=False):
+        self.preview = preview
         self.remaining=settings.get('max_retry_jobs_per_cue',16)
         source=getattr(image,'_recognition_pose_source',None)
         signature=getattr(image,'_recognition_cue_signature',None)
@@ -23,13 +24,15 @@ class Budget:
         from .profiling import pipeline_count
         if amount>self.remaining:
             self.skipped[stage]=self.skipped.get(stage,0)+amount
-            pipeline_count('refinement_budget_skipped_'+stage,amount)
+            if not self.preview:
+                pipeline_count('refinement_budget_skipped_'+stage,amount)
             if hasattr(self, 'quartile'):
                 pipeline_count('refinement_skipped_quartile_'+str(self.quartile+1), amount)
             if record is not None:record['retry_skip_reason']='shared_retry_budget'
             return False
         self.remaining-=amount;self.used[stage]=self.used.get(stage,0)+amount
-        pipeline_count('refinement_retry_jobs_'+stage,amount)
+        if not self.preview:
+            pipeline_count('refinement_retry_jobs_'+stage,amount)
         return True
 
 
@@ -44,3 +47,8 @@ def budget(image,settings):
     if current is None:
         current=image._recognition_retry_budget=Budget(image,settings)
     return current
+
+
+def mesh_budget(state):
+    """Only post-detection Tuner previews carry a separate allowance."""
+    return getattr(state, 'mesh_allowance', None) or budget(state.image, state.settings)
