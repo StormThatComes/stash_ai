@@ -74,3 +74,31 @@ def test_v2_split_vitpose_batch_and_config_isolation(tmp_path):
     assert c.data['sapiensid']['pose']['vitpose_batch_size']==4
     assert c.database.parent==tmp_path
     assert c.data['execution']['rebuild_scratch_directory']==str(tmp_path)
+
+
+def test_single_withdrawals_are_isolated_and_not_counted_as_collateral(tmp_path):
+    cfg, plan=example(tmp_path)
+    output=tmp_path/'leave.zip'
+    export(cfg,Catalogue(cfg).context,plan,output,mode='replay')
+    before=cfg.database.read_bytes()
+    result=run(output,leave_one_out=True)
+    assert len(result['withdrawals'])==12
+    assert result['baseline']['assigned']==12
+    assert all(r['previously_assigned'] for r in result['withdrawals'].values())
+    assert all(r['result']['assigned']==11 and not r['collateral']['lost'] for r in result['withdrawals'].values())
+    with pytest.raises(ValueError,match='Observation not in'):
+        run(output,without=['unknown'])
+    assert cfg.database.read_bytes()==before
+
+
+def test_withdraw_both_sides_of_body_projection_independently(tmp_path):
+    from stash_ai.recognition.fragmentation_records import obs
+    cfg,faces,bodies,_=masked_fixture(tmp_path)
+    plan=Plan()
+    plan.add_members(['900','901'])
+    path=tmp_path/'paired.zip'
+    export(cfg,Catalogue(cfg).context,plan,path,mode='replay')
+    target=[obs(faces[0]),obs(bodies[0][0])]
+    result=run(path,without=target)
+    assert set(result['withdrawals'])==set(target)
+    assert set(target)<=set(result['assignments'])
