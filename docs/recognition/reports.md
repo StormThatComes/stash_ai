@@ -194,6 +194,11 @@ separate. Mark known wrong observations and absent scenes as exclusions. Use
 **Export fragmentation…** before applying any fixes. The export snapshots the
 open plan and writes a new ZIP in the background. You can keep editing the plan.
 
+**Export mode** defaults to **Standard**. Choose **Extended** for exhaustive
+labelled pairs, similarity matrices and retained diagnostic history. **Replay**
+adds private biometric vectors. See [Builder export modes](builder-export.md)
+for recording options, comparisons and private CPU experiments.
+
 To repeat the export from the command line, choose **Save draft…** first.
 
 ```powershell
@@ -247,7 +252,9 @@ Boxes use left, top, right, bottom in cue pixels. A missing point is `null`.
 with background, possibly zero. Expand rows left to right at the width of
 the final pose box and place them at its top left.
 
-Clear **VTT diagrams** or pass `--no-vtt` to keep the smaller JSON-only export.
+Clear **VTT diagrams** or pass `--no-vtt` to omit the HTML files. Standard then
+contains only JSON and JSON Lines. Extended and Replay still include numeric
+geometry, binary similarity matrices and redacted configuration.
 
 ### Reading the archive
 
@@ -315,7 +322,7 @@ describe their original selection, which can include additional scenes.
 
 Pair diagnostics use the current reference catalogue, including competitors
 outside the plan. For confirmed views the report keeps the comparison with the
-fewest blockers and then the highest score. Controls include the nearest
+fewest blockers and then the highest score. Standard controls include the nearest
 available other-group identity per fragment by strict face mean, measured
 global body score and measured hybrid body mean. They are deliberately
 difficult examples. They cannot estimate library-wide false merge rates.
@@ -323,9 +330,11 @@ Each pair can have several blockers, and passing one gate cannot establish
 that a full replay will merge the group. Verify a proposed change with the
 solver and check exclusions and outside impact before applying it.
 
-**Sharing.** The ZIP excludes source photos, VTT tiles, crops, thumbnails,
-raw vectors, names, media URLs, local paths, credentials and full configuration
-files. Internal observation and identity keys use stable digests for joins.
+**Sharing.** All modes exclude source photos, VTT tiles, crops, thumbnails,
+names, media URLs, local paths and credentials. Standard and Extended exclude
+raw vectors. **Keep Replay private. It contains reusable biometric vectors.**
+Extended and Replay include reconstructed configuration with local resources
+removed. Internal observation and identity keys use stable digests for joins.
 Diagrams include silhouettes and point coordinates. These can be identifying.
 Even without diagrams the report retains numeric scene and requested performer
 IDs, cue times, detector controls, quality and similarity scores. Review the

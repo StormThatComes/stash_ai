@@ -80,7 +80,7 @@ When you reopen a draft after a rescan, the builder can move an **Include** or *
 
 Older drafts may lack fingerprints for those samples. Reopen the draft while the original scan is current and save it again to record the links. If a label still needs review, the builder keeps the original ID and marks each affected row in red with an exclamation mark. Check those observations before copying the command.
 
-Choose **Export fragmentation…** to review your merge groups against retained run decisions before running the solver. The [offline ZIP](reports.md#review-builder-groups-against-recognition-runs) includes the current plan, even if you have unsaved edits. Open `vtt.html` after extraction to see [VTT diagrams](reports.md#vtt-diagrams) without source frames. Clear **VTT diagrams** for JSON only. With no merge or split goals the button reads **Export latest run…** and exports the last retained rebuild without labels.
+Choose **Export fragmentation…** to review your merge groups against retained run decisions before running the solver. The [offline ZIP](reports.md#review-builder-groups-against-recognition-runs) includes the current plan, even if you have unsaved edits. Open `vtt.html` after extraction to see [VTT diagrams](reports.md#vtt-diagrams) without source frames. Clear **VTT diagrams** to omit the HTML viewer. Choose [Standard, Extended or Replay](builder-export.md) and optionally compare a previous ZIP. Keep Replay private because it contains biometric vectors. With no merge or split goals the button reads **Export latest run…** and exports the last retained rebuild without labels.
 
 ## Split a performer containing different people
 
