@@ -1,4 +1,4 @@
-"""Offline cross-checks for the image-free Builder and recognition run export."""
+"""Offline cross-checks for the source-free Builder and recognition run export."""
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,10 +19,13 @@ from tests.test_recognition_merge_report import seeded
 def read(path):
     with ZipFile(path) as archive:
         assert archive.testzip() is None
-        assert set(archive.namelist()) == {'summary.json', 'goals.json', 'scenes.json', 'runs.json',
-                                         'catalogue.json', 'observations.jsonl', 'pairs.jsonl'}
+        records = {'summary.json', 'goals.json', 'scenes.json', 'runs.json',
+                   'catalogue.json', 'observations.jsonl', 'pairs.jsonl'}
+        scenes = json.loads(archive.read('scenes.json'))
+        diagrams = {f"vtt/scene-{s['scene']}.html" for s in scenes if not s.get('superseded_since_run')}
+        assert set(archive.namelist()) == records | diagrams | {'vtt.html'}
         return {Path(name).stem: (json.loads(archive.read(name)) if name.endswith('.json') else
-                [json.loads(line) for line in archive.read(name).splitlines()]) for name in archive.namelist()}
+                [json.loads(line) for line in archive.read(name).splitlines()]) for name in records}
 
 
 def command(config, output):
@@ -240,7 +243,8 @@ def test_gui_export_uses_unsaved_snapshot_in_real_worker(tmp_path, monkeypatch):
     worker = Worker('test-export')
     button = SimpleNamespace(state=lambda value: None, configure=lambda **kwargs: None)
     builder = SimpleNamespace(window=None, catalogue=Catalogue(config), plan=plan, export_worker=worker,
-                              export_button=button, message=SimpleNamespace(set=messages.append))
+                              export_button=button, export_vtt=SimpleNamespace(get=lambda: True),
+                              message=SimpleNamespace(set=messages.append))
     builder.export_caption = lambda: GoalBuilder.export_caption(builder)
     try:
         assert builder.export_caption() == 'Export fragmentation…'
@@ -252,7 +256,9 @@ def test_gui_export_uses_unsaved_snapshot_in_real_worker(tmp_path, monkeypatch):
             time.sleep(.01)
         worker.poll()
         assert messages[-1].startswith('Exported'), messages
-        assert read(out)['summary']['fragmented_groups'] == 1
+        data = read(out)
+        assert data['summary']['fragmented_groups'] == 1
+        assert 'vtt.html' in messages[-1] and data['summary']['vtt']['faces'] == 6
     finally:
         worker.close()
 
