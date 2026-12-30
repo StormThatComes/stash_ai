@@ -45,3 +45,20 @@ def test_no_arbitrary_config_or_unknown_modes(tmp_path):
     with pytest.raises(ValueError,match='mode'):
         export(cfg,Catalogue(cfg).context,plan,tmp_path/'unknown.zip',mode='unknown')
     assert not (tmp_path/'unknown.zip').exists()
+
+
+def test_public_yaml_has_effective_settings_and_no_local_resources(tmp_path):
+    import yaml
+    cfg,plan=example(tmp_path)
+    output=tmp_path/'public.zip'
+    export(cfg,Catalogue(cfg).context,plan,output,mode='extended')
+    with ZipFile(output) as z:
+        a,b=(z.read('config/'+n) for n in ('facial_recognition.yml','facial_recognition_execution.yml'))
+        policy,profile=yaml.safe_load(a),yaml.safe_load(b)
+        assert policy['version']==profile['version']==2
+        assert 'execution' not in policy and 'names' not in policy
+        assert policy['execution_file']=='facial_recognition_execution.yml'
+        assert 'directory' not in profile['execution']['models']
+        assert 'database' not in policy['storage'] and str(tmp_path).encode() not in a+b
+        assert 'scratch_directory' not in profile['execution']['rebuild']
+        assert profile['execution']['rebuild']['memory_mb']==cfg.data['execution']['rebuild_memory_bytes']/1048576
