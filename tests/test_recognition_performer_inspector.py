@@ -190,6 +190,25 @@ def test_solver_builder_shares_inspector_goals_and_copies_validated_command(tmp_
         assert builder.message.get().startswith('Exported'), builder.message.get()
         with ZipFile(review) as archive:
             assert 'goals.json' in archive.namelist()
+            assert 'effective.json' not in archive.namelist()
+        assert builder.mode_choice.instate(['readonly'])
+        assert builder.export_mode.get()=='Standard'
+        builder.mode_choice.current(1)
+        assert builder.export_mode.get()=='Extended' and builder.baseline()==str(review)
+        extended=tmp_path/'extended.zip'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **_:str(extended))
+        builder.export_button.invoke()
+        wait(lambda: builder.export_button.instate(['!disabled']))
+        assert builder.message.get().startswith('Exported'), builder.message.get()
+        with ZipFile(extended) as archive:
+            assert 'comparison.json' in archive.namelist() and 'effective.json' in archive.namelist()
+        builder.mode_choice.current(2)
+        assert builder.export_mode.get()=='Replay'
+        with monkeypatch.context() as patch:
+            patch.setattr('tkinter.messagebox.askyesno',lambda *args,**kwargs:False)
+            builder.export_button.invoke()
+            assert builder.export_button.instate(['!disabled']) and builder.last_zip==str(extended)
+        builder.mode_choice.current(0)
         draft = tmp_path / 'draft.json'
         monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_: str(draft))
         monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_: str(draft))
