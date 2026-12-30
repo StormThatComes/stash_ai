@@ -259,6 +259,7 @@ def pipeline_scope(enabled, *, cuda_sample_every=0, sapiens_pose_batch_size=None
                                   'cigpose_batch_', 'inference_raw_cigpose_',
                                   'pmpose_batch_', 'vitpose_batch_', 'rf_', 'refinement_retry_jobs_rf_',
                                   'refinement_budget_skipped_rf_', 'inference_raw_pmpose_', 'inference_pose_',
+                                  'inference_contact_', 'contact_sam3d_',
                                   'inference_body_embedding_', 'inference_kim_measurement_', 'inference_body_quality_',
                                   'inference_person_detection_', 'sprite_', 'portrait_sheet_',
                                   'body_foreground_probe_'))}

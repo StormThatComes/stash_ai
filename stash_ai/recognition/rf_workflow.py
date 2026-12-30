@@ -125,8 +125,8 @@ class Workflow:
 
         sam, self.sam = self.sam, None
         self.verifier = None
-        release(self.contact_mesh)
-        self.contact_mesh = None
+        from .contact_residency import close as close_contact
+        close_contact(self)
         release(self.contact_parts)
         self.contact_parts = None
         if self.contact_rtmo is not None:
