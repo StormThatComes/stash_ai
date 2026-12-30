@@ -7,6 +7,9 @@ class Exhausted(Exception):pass
 class Budget:
     def __init__(self,image,settings,*,preview=False):
         self.preview = preview
+        import weakref
+        trace=getattr(image,'_review_phases',None)
+        self.review=weakref.ref(trace) if trace is not None and not preview else None
         self.remaining=settings.get('max_retry_jobs_per_cue',16)
         source=getattr(image,'_recognition_pose_source',None)
         signature=getattr(image,'_recognition_cue_signature',None)
@@ -22,6 +25,8 @@ class Budget:
 
     def admit(self,stage,amount=1,record=None):
         from .profiling import pipeline_count
+        if self.review and (trace := self.review()) is not None:
+            trace.admission(stage,amount,self.remaining)
         if amount>self.remaining:
             self.skipped[stage]=self.skipped.get(stage,0)+amount
             if not self.preview:

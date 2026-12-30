@@ -129,7 +129,7 @@ def _prune_bridges(mask, labels, stats, keep, support, radius, fraction, cuts, r
                     cuts.append((int(x) + px, int(y) + py))
 
 
-def clean_mask(mask, box, settings, *, prompts, own, foreign, limbs, edits, replay, cuts, replay_cuts, details=None):
+def clean_mask(mask, box, settings, *, prompts, own, foreign, limbs, edits, replay, cuts, replay_cuts, details=None, steps=None):
     import cv2
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
     areas = stats[:, cv2.CC_STAT_AREA]
@@ -156,6 +156,8 @@ def clean_mask(mask, box, settings, *, prompts, own, foreign, limbs, edits, repl
                        own=np.bincount(_labels_at(labels, own), minlength=count),
                        foreign=np.bincount(_labels_at(labels, foreign), minlength=count))
     cleaned = keep[labels]
+    if steps is not None:
+        steps('islands',cleaned)
     radius = settings['bridge_radius_pixels']
     fraction = settings['max_bridge_lobe_fraction']
     if radius and fraction and (replay_cuts is None or len(replay_cuts)):

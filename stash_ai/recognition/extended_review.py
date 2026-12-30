@@ -43,6 +43,8 @@ def write(archive, records, scans, labels, summary, comparisons, mode):
 
     document(archive, 'effective', dict(current=effective(records.config.data),
              retained=dict(history(records.db, scans))))
+    from .review_inference import write as inference
+    summary['inference'] = inference(archive,records,scans)
     from .review_history import write as decisions
     summary['decision_history'] = decisions(archive,records,scans)
     from .review_geometry import write as geometry

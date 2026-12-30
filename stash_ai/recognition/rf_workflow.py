@@ -275,7 +275,7 @@ class Workflow:
                         for record in row[3]:
                             record['retry_budget'] = dict(remaining=allowance.remaining,
                                 used=dict(allowance.used), skipped=dict(allowance.skipped))
-                    if phases.active(image) is not None:
+                    if phases.observing(image):
                         phases.rf_result(image, row)
                 results.extend(rows)
             window.clear()
@@ -409,7 +409,7 @@ class Frame:
                 pool=len(self.pool), query=int(initial.query) if initial else None,
                 score=float(initial.score) if initial else None,
                 margin=float(self.margins[i]) if initial else None)
-        if phases.active(image) is not None:
+        if phases.observing(image):
             phases.rf_pool(image, self.seg_angle, self.pool, {p.query for p in self.matches.values()},
                            description='initial assignment')
         contact = [
@@ -552,7 +552,7 @@ class Frame:
     def select(self, pose, outputs, raw, temporal, searches):
         for i, view, angles in searches:
             box, target, rivals = self.bounds[i], self.matches.get(i), self.others(i)
-            if target and phases.active(self.image) is not None:
+            if target and phases.observing(self.image):
                 phases.mask(
                     self.image,
                     f'RF instance D{i} · margin {self.margins[i]:.3f}',

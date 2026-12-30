@@ -187,7 +187,7 @@ class DeduplicatedPMPose:
         selected_frames, selected_predictions, reports, fallbacks = [], [], [], []
         for (image, bounds), prediction in zip(frames, predictions):
             from . import detection_phases as phases
-            if phases.active(image) is not None:
+            if phases.observing(image):
                 phases.pose(image, 'Initial keypoints (before deduplication)', bounds, prediction,
                             labels=[f'D{i}' for i in range(len(bounds))], reset=True)
             reserves = getattr(image, '_pose_reserves', {})
@@ -228,7 +228,7 @@ class DeduplicatedPMPose:
             if state is not None:
                 from .rf_pose_guard import guard
                 guard(state, selected_bounds, selected, report)
-            if phases.active(image) is not None:
+            if phases.observing(image):
                 from .pose_fragment_ownership import describe
                 notes = [{} for _ in selected_bounds]
                 for fragment in report.get('copied_fragments', ()):
