@@ -16,7 +16,18 @@ def pytest_addoption(parser):
     parser.addoption('--ci-shard', choices=choices, help='Linux CI shard to collect')
 
 
+# Shard 1 also runs the desktop checks, storage trace and benchmarks.
+# Move whole modules to 3, which has spare time across full Linux runs.
+BODY_REPLAYS = frozenset({
+    'tests/test_recognition_body_solver.py',
+    'tests/test_recognition_body_integration.py',
+    'tests/test_recognition_cohort_assignment.py',
+})
+
+
 def shard_number(relative_path):
+    if relative_path in BODY_REPLAYS:
+        return 3
     return 1 + bisect_right(BOUNDARIES, relative_path)
 
 
