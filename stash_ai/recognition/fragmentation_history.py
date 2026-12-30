@@ -53,6 +53,7 @@ def select(db, config, context, scenes, *, latest_scans=None):
 def history(db, config, scope, scans, *, latest_scans=None):
     remaining = latest_scans.copy() if latest_scans is not None else {s['id']: scene for scene, s in scans.items()}
     policy = matching_policy(config)
+    current = settings(config.data)
     result = []
     for row, data, requested, addresses in rebuilds(db, scope):
         hits = [i for i in remaining.keys() & addresses.keys() if remaining[i] == addresses[i]]
@@ -81,13 +82,15 @@ def history(db, config, scope, scans, *, latest_scans=None):
         import re
         source = summary.get('recognition_source_sha256')
         source = source if isinstance(source, str) and re.fullmatch('[a-f0-9]{64}', source) else None
+        previous = settings(effective) if effective else None
+        differences = sorted(k for k in current.keys() & previous.keys() if current[k] != previous[k]) if previous else None
         result.append(dict(run=run, recorded_source_sha256=source, status=code(row['status']), matched_scenes=sorted((addresses[i] for i in hits), key=int),
                            selected_count=len(requested), rebuilt_count=len(addresses),
                            contact_profile=contact_summary(summary.get('pipeline_profile')),
                            **({'body_rejection_details': details} if details else {}),
                            modes={k: code(data.get(k)) for k in ('face_mode', 'body_mode', 'hybrid_mode')},
                            policy=key('m', recorded), policy_matches_current=recorded == policy if recorded else None,
-                           settings=settings(effective) if effective else None,
+                           settings=previous, changed_shared_settings=differences,
                            counts=numbers(counters, ('scenes_failed', 'publication_selected', 'scenes_scanned',
                                                      'scenes_reused', 'people_failed', 'scenes_processed', 'vtt_complete',
                                                      'face_cues', 'pose_cues', 'pose_backfilled', 'groups_withheld',

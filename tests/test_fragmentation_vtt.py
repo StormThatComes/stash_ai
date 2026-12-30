@@ -183,3 +183,25 @@ def test_partial_manifest_and_legacy_mask_schema_need_no_media_reads(tmp_path):
     for row in rows[:-1]:
         body, = row['bodies']
         assert body['historical'] and body['mask'] == dict(status='not_retained')
+
+
+def test_vtt_separates_raw_kim_failure_from_recorded_admission_reason(tmp_path):
+    cfg, _, bodies, _ = masked_fixture(tmp_path)
+    raw = 'person_kim_blur_unavailable'
+    with FaceDatabase(cfg.database) as state, state.connection as db:
+        for i,reason in enumerate(('person_overlap','person_keypoints',None)):
+            failures = [raw] + ([reason] if reason else [])
+            metadata = dict(quality=dict(collection_failures=failures,keypoints=0,private='SECRET_FIELD',
+                                         kim_blur=dict(status='mask_unavailable',debug='SECRET_FIELD')))
+            db.execute("UPDATE body_observations SET rejected=?,quality=? WHERE id=?",
+                       (raw,encoded(metadata),bodies[0][i]))
+    path = tmp_path/'explained.zip'
+    plan = Plan()
+    plan.add_members(['900','901'])
+    export(cfg, Catalogue(cfg).context, plan, path)
+    with ZipFile(path) as archive:
+        rows = [f['bodies'][0] for f in frames(archive,1) if f['bodies']]
+    assert [r['diagnosis'] for r in rows[:3]] == ['person_overlap','person_insufficient_evidence','person_mask_unavailable']
+    assert all(r['kim_missing_mask'] and r['rejection'] == raw for r in rows[:3])
+    assert rows[1]['evidence_gaps'] == ['no_pose_evidence']
+    assert 'SECRET_FIELD' not in json.dumps(rows)

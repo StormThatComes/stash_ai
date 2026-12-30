@@ -228,9 +228,13 @@ function card(item,items){
   if(item.member)node(block,'p','Identity '+item.member);
   if(item.member&&related.some(s=>s.member&&s.member!==item.member))
     node(block,'p','Linked observations have different identities').className='warn';
-  const status=[item.rejection?'Rejected':item.status,item.rejection||item.reason,
+  const status=[item.rejection?'Rejected':item.status,item.diagnosis||item.rejection||item.reason,
       item.group!=null?'Group '+item.group:null,item.excluded?'Excluded by '+item.excluded.join(', '):null].filter(Boolean);
   if(status.length)node(block,'p',status.join(' · ')).className=item.rejection||item.status==='withheld'?'warn':'';
+  if(item.diagnosis&&item.diagnosis!==item.rejection)
+    node(block,'p','Recorded rejection · '+item.rejection);
+  if(item.evidence_gaps?.length)node(block,'p','Evidence · '+item.evidence_gaps.join(', '));
+  if(item.kim_missing_mask)node(block,'p','KIM skipped · no usable mask for this measurement');
   const points=item.isFace?item.landmarks:item.keypoints;
   node(block,'p','Score '+fmt(item.score)+' · '+(points?.filter(Boolean).length||0)+' / '+(item.isFace?5:17)+' points');
   if(item.mask){
@@ -293,7 +297,7 @@ function filter(){
     const all=[...f.faces,...f.bodies];
     if(/^[0-9]+$/.test(q)){
       if(Number(q)!==f.cue)return false;
-    }else if(q&&!all.some(s=>[s.id,s.member,s.status,s.reason,s.rejection,s.refinement_reason].some(v=>v?.includes(q))))return false;
+    }else if(q&&!all.some(s=>[s.id,s.member,s.status,s.reason,s.rejection,s.diagnosis,s.refinement_reason,...(s.evidence_gaps||[])].some(v=>v?.includes(q))))return false;
     switch($('filter').value){
       case 'many':return f.bodies.length>1;
       case 'unlinked':return f.faces.some(s=>!f.bodies.some(b=>b.face===s.id))||f.bodies.some(b=>!f.faces.some(s=>s.id===b.face));

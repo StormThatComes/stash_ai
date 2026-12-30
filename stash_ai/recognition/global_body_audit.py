@@ -9,6 +9,32 @@ def _key(scope, namespace):
     return 'last-global-body-plan:' + digest([scope, namespace])
 
 
+def _corroboration(decision):
+    """Summarise the extra verification separately from the compact body search."""
+    if strict := decision.get('strict_consensus'):
+        links = strict['links']
+        return dict(route='strict_consensus', verified_pairs=len(links),
+                    direct_pairs=sum(bool(pair.get('decisive')) for pair in links),
+                    body_pairs=sum('body' in pair for pair in links))
+    votes = [entry['independent_matches'] for entry in decision.get('link_reviews', ())
+             if entry.get('origin') == 'unassigned_scene_links' and entry.get('confirmed')]
+    if votes:
+        return dict(route='unassigned_scene_links', independent_matches=min(votes))
+    return {}
+
+
+def _safe_details(item):
+    if item.get('route') == 'strict_consensus':
+        fields = ('verified_pairs','direct_pairs','body_pairs')
+    elif item.get('route') == 'unassigned_scene_links':
+        fields = ('independent_matches',)
+    else:
+        return {}
+    if not all(type(item.get(k)) is int and 0 <= item[k] <= 1024 for k in fields):
+        return {}
+    return dict(route=item['route'], **{k:item[k] for k in fields})
+
+
 def project(decisions, applied, *, replay=False):
     from .fragmentation_records import code, person, obs
     rows = []
@@ -20,7 +46,7 @@ def project(decisions, applied, *, replay=False):
         remaining -= len(people)
         target = applied.get(tuple(people))
         cores = d.get('cores', {})
-        rows.append(dict(people=[person(p) for p in people],
+        rows.append(dict(people=[person(p) for p in people], **_corroboration(d),
                          outcome=code(d['outcome']), blockers=[code(b) for b in d.get('blockers', ())[:8]],
                          applied_to=person(target), order=len(rows),
                          core_sizes=[len(cores.get(p, ())) for p in people],
@@ -57,7 +83,7 @@ def compare(db, config, scope, namespace, scans):
             def token(value, prefix):
                 return value if isinstance(value,str) and re.fullmatch(prefix+'[0-9a-f]{20}',value) else None
             previous = dict(status='recorded', truncated=bool(saved['truncated']), components=[
-                dict(people=[token(p,'p') for p in item['people']], outcome=code(item['outcome']),
+                dict(people=[token(p,'p') for p in item['people']], outcome=code(item['outcome']), **_safe_details(item),
                      status=code(item['status']), applied_to=token(item.get('applied_to'),'p'),
                      blockers=[code(b) for b in item['blockers']], order=i,
                      core_sizes=[int(v) for v in item['core_sizes']],
