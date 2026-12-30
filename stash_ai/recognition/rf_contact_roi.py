@@ -104,7 +104,7 @@ def search(state, owner, pool, report):
         if candidates is None:
             report['limited'] = True
             return
-        if phases.active(state.image) is not None:
+        if phases.observing(state.image):
             phases.rf_pool(state.image, angle, candidates, set(), description='local contact trial')
         report['views'].append(dict(angle=angle, count=len(candidates), roi=roi))
         for pair in rotation.pairs(candidates, ref, angle):

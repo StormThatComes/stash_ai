@@ -27,7 +27,7 @@ def decoded_masks(limit=8*1024**2):
 
 @pipeline_stage('mask_validation')
 def check_mask(mask, score, prompts, foreign, box, settings, size, *, observe=None, own=(), limbs=(),
-               edits=None, replay=None, cuts=None, replay_cuts=None, details=None):
+               edits=None, replay=None, cuts=None, replay_cuts=None, details=None, steps=None):
     """Return an admitted mask/box or an explicit, auditable rejection reason."""
     width, height = size
     if mask.dtype != np.bool_ or mask.shape != (height, width):
@@ -48,10 +48,12 @@ def check_mask(mask, score, prompts, foreign, box, settings, size, *, observe=No
             clipped = np.zeros_like(mask)
             clipped[t:b, l:r] = mask[t:b, l:r]
             mask = clipped
+            if steps is not None:
+                steps('clipped',mask)
     if not mask.any():
         return None, None, 'empty_mask'
     mask = clean_mask(mask, box, settings, prompts=prompts, own=own, foreign=foreign, limbs=limbs,
-                      edits=edits, replay=replay, cuts=cuts, replay_cuts=replay_cuts, details=details)
+                      edits=edits, replay=replay, cuts=cuts, replay_cuts=replay_cuts, details=details, steps=steps)
     if observe is not None:
         observe('cleaned', mask)
     if not mask.any():
@@ -248,11 +250,11 @@ def regional_seeds(points, indices, temporal):
 
 
 def _assessment(raw, score, i, indices, positive, foreign, bounds, peers, points,
-                reliable, evidence, record, settings, size, limbs, observe=None):
+                reliable, evidence, record, settings, size, limbs, observe=None, steps=None):
     box = bounds[i]
     island_edits, bridge_cuts = [], []
     clean, crop, reason = check_mask(raw, score, positive, foreign, box, settings, size,
-                                     observe=observe, own=evidence[i], limbs=limbs, edits=island_edits, cuts=bridge_cuts)
+                                     observe=observe, own=evidence[i], limbs=limbs, edits=island_edits, cuts=bridge_cuts, steps=steps)
     edits = {}
     if island_edits:
         edits['component_edits'] = island_edits
@@ -440,10 +442,23 @@ def select_masks(owner, image, bounds, points, cores, jobs, records, initial_mas
                 reliable = np.flatnonzero(valid[i]) if valid is not None else cores[i]
                 limbs = [(points[i,p],points[i,k]) for p,k in ((7,9),(8,10),(13,15),(14,16))
                          if p in reliable and k in reliable]
+                variant_number=0
+                trace=getattr(image,'_review_phases',None)
                 def assess(variant, observe=None, *, sam=False):
+                    nonlocal variant_number
+                    steps=None
+                    if trace is not None and observe is None:
+                        variant_number+=1
+                        def steps(name,pixels):
+                            trace.change(i,attempt,variant_number,name,pixels,variant[1])
+                        observe=steps
                     policy = dict(settings, min_mask_score=settings['rf_sam_score']) if sam else settings
-                    return _assessment(*variant, i, indices, positive, foreign, bounds, peers, points,
-                                       reliable, evidence, record, policy, image.size, limbs, observe)
+                    result = _assessment(*variant, i, indices, positive, foreign, bounds, peers, points,
+                                       reliable, evidence, record, policy, image.size, limbs, observe, steps)
+                    if steps is not None:
+                        trace.change(i,attempt,variant_number,'result',variant[0] if result[1] is None else result[1],
+                                     variant[1],result[3])
+                    return result
                 if instance_source is not None:
                     if supplied is not None:
                         next(supplied)

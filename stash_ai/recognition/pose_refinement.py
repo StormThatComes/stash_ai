@@ -180,7 +180,7 @@ class RefinedPMPose:
                 else:
                     indices = spread_indices(points[i], indices, limit, initial=minimum)
                 jobs.append((i, indices, foreign))
-        if phases.active(image) is not None:
+        if phases.observing(image):
             planned = {i for i, _, _ in jobs}
             phases.notes(image, 'Prompt eligibility / recovery', [
                 dict(r, reason=None, status='eligible for mask prompts') if i in planned else r

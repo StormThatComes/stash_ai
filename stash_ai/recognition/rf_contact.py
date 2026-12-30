@@ -228,7 +228,7 @@ def recover_local(workflow, image, bounds, original):
                 return original
             report.update(angle=pair.angle, support_iou=pair.iou, replaced=replaced, selected_roi=pair.roi)
             boxes = [list(p.extent()) for p in pair.proposals]
-            if phases.active(image) is not None:
+            if phases.observing(image):
                 phases.rf_pool(image, pair.angle, pair.proposals, {p.query for p in pair.proposals},
                                description='contact pair for pose verification')
             # A trial shares the cue budget with pose rotations, SAM and other

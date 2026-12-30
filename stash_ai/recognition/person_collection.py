@@ -277,18 +277,24 @@ class PersonCollector:
                     return
             frames = [(image, [checked_detection(json.loads(r['geometry'])) for r in rows])
                       for _, _, _, image, rows, _, _, _ in self.pose_frames]
-            self.model.detect_many(frames)
-            # Only the owner runs models and records cues. Consume all CPU
-            # results for the previous window before activating these frames.
-            ready = enabled(self.config) and all(frame[6] for frame in self.pose_frames)
-            self._finish_quality(gather=ready)
-            if ready:
-                self._collect_body_batch()
-                return
-            for db, scan, index, image, rows, seconds, fresh, _ in self.pose_frames:
-                self._collect_frame(db, scan, index, image, rows=rows,fresh=fresh, seconds=seconds)
+            from .review_inference import observe
+            with observe((f[1],f[2],f[3]) for f in self.pose_frames):
+                self._consume_pose_batch(frames)
         finally:
             self._close_pose_frames()
+
+    def _consume_pose_batch(self,frames):
+        from .body_observations import enabled
+        self.model.detect_many(frames)
+        # Only the owner runs models and records cues. Consume all CPU
+        # results for the previous window before activating these frames.
+        ready = enabled(self.config) and all(frame[6] for frame in self.pose_frames)
+        self._finish_quality(gather=ready)
+        if ready:
+            self._collect_body_batch()
+            return
+        for db, scan, index, image, rows, seconds, fresh, _ in self.pose_frames:
+            self._collect_frame(db, scan, index, image, rows=rows,fresh=fresh, seconds=seconds)
 
     def _collect_body_batch(self):
         from .body_collection import quality
@@ -429,7 +435,9 @@ class PersonCollector:
         if enabled(self.config):
             from .crowd_context import attach_context
             attach_context(self.model,image,scan,index,seconds,db=db,contract=self.body_contract)
-            self.model.detect(image,faces=faces)
+            from .review_inference import observe
+            with observe([(scan,index,image)]):
+                self.model.detect(image,faces=faces)
             from .body_collection import collect
             if self.pipeline is None:
                 from .person_pipeline import PreparedCollector
@@ -438,7 +446,9 @@ class PersonCollector:
                 return faces, tuple(self.model.frame_people), tuple(self.model.face_matches)
             collect(self.pipeline,db,self.model,self.config,scan,index,seconds,image,rows,faces, expected=self.body_contract)
             return
-        self.model.detect(image,faces=faces)
+        from .review_inference import observe
+        with observe([(scan,index,image)]):
+            self.model.detect(image,faces=faces)
         if callable(getattr(self.model,'person_input',None)) and callable(getattr(self.model,'embed_inputs',None)):
             if self.pipeline is None:
                 from .person_pipeline import PreparedCollector

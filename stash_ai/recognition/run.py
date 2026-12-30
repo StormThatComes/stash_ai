@@ -301,7 +301,9 @@ def _execute(args, config, *, services, display):
                     from stash_ai.runtime.shutdown import require_idle
                     require_idle()
                     inputs.fill(ordered[:config.data['execution']['prefetch_scene_depth']])
-                    selected = _scan_scenes(database, config, scope, model_namespace, ordered, inputs, backend,
+                    from .review_inference import recording as inference
+                    with inference(getattr(args,'review_trace',False),database,run,config):
+                        selected = _scan_scenes(database, config, scope, model_namespace, ordered, inputs, backend,
                                             visibility, person_collector, display, gpu, ui, run, key)
                     from .review_history import recording
                     with recording(getattr(args,'review_trace',False),database,run,selected,config):

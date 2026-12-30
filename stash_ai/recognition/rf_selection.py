@@ -119,7 +119,7 @@ class Decoder:
         index = state.indices[i]
         self.review_instance = None
         capture = phases.active(getattr(state, 'image', None))
-        if capture is not None and not capture.samples_only:
+        if (capture is not None and not capture.samples_only) or getattr(getattr(state,'image',None),'_review_phases',None):
             def review(query, variant, reason):
                 phases.rf_candidate(state.image, i, query, variant[0], variant[1], reason)
             self.review_instance = review

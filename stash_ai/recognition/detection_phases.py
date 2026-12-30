@@ -107,6 +107,10 @@ def active(image):
     return history if history is not None and history.image is image else None
 
 
+def observing(image):
+    return active(image) is not None or getattr(image, '_review_phases', None) is not None
+
+
 def finish(image):
     """Freeze the final interval before audit annotations or UI rendering begin."""
     history = active(image)
@@ -118,6 +122,14 @@ def _snapshot(function):
     @wraps(function)
     def call(image, *args, **kwargs):
         history = active(image)
+        if history is None and (trace := getattr(image, '_review_phases', None)) is not None:
+            # Activate only inside the snapshot, never inside inference or cache checks.
+            token = _CURRENT.set(trace)
+            try:
+                with trace.clock.snapshot():
+                    return function(image, *args, **kwargs)
+            finally:
+                _CURRENT.reset(token)
         if history is None or history.samples_only or history.clock.final is not None:
             return
         with history.clock.snapshot():
@@ -337,13 +349,13 @@ def notes(image, title, records):
 
 
 def masked_pose(image, jobs, prediction):
-    if active(image) is not None:
+    if observing(image):
         pose(image, 'Masked pose pass (before acceptance / joint fusion)',
              [box for _, box, _, _ in jobs], prediction, indices=[i for i, _, _, _ in jobs])
 
 
 def refined_pose(image, title, prediction, records):
-    if active(image) is not None:
+    if observing(image):
         pose(image, title, [r['bounds'] for r in records], prediction, records=records)
 
 
