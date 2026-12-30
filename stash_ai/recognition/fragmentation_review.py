@@ -96,7 +96,11 @@ def observations(archive, records, scans, memberships, summary, excluded, owners
     return results
 
 
-def write_report(archive, db, config, context, plan, *, homogeneity=False, truth=None, vtt=True):
+def write_report(archive, db, config, context, plan, *, homogeneity=False, truth=None, vtt=True, mode='standard'):
+    from .extended_review import MODES
+    if mode not in MODES:
+        raise ValueError('Unknown fragmentation export mode.')
+    extended = mode != 'standard'
     scope, ns = context['scope'], context['namespace']
     if plan is None:
         goals = dict(groups=[])
@@ -145,7 +149,7 @@ def write_report(archive, db, config, context, plan, *, homogeneity=False, truth
         for i in restrictions(labels, group['index'])[0]:
             excluded[i].add(group['index'])
     from .fragmentation_homogeneity import Review
-    review=Review(labels,truth or {}) if homogeneity or truth is not None else None
+    review=Review(labels,truth or {}) if extended or homogeneity or truth is not None else None
     scenes = observations(archive, records, scans, memberships, summary, excluded, labels.setdefault('_excluded_owners', set()),review)
     if review is not None:
         document(archive,'homogeneity',review.report())
@@ -172,17 +176,20 @@ def write_report(archive, db, config, context, plan, *, homogeneity=False, truth
                                         subgroup_search=comparisons.subgroups))
     affected = defaultdict(set)
     with archive.open('pairs.jsonl', 'w', force_zip64=True) as out:
-        for row in comparisons.rows(sources):
+        for row in comparisons.rows(sources, exhaustive=extended):
             pair_counts(summary['pairs'], affected, row)
             out.write(line(row))
     summary['blockers_by_affected_group'] = [
         dict(blocker=name, groups=sorted(ids), count=len(ids))
         for name, ids in sorted(affected.items(), key=lambda item: (-len(item[1]), item[0]))]
+    if extended:
+        from .extended_review import write
+        write(archive, records, scans, labels, summary, comparisons, mode)
     document(archive, 'summary', summary)
     return summary
 
 
-def export(config, context, plan, output, *, homogeneity=False, truth=None, vtt=True):
+def export(config, context, plan, output, *, homogeneity=False, truth=None, vtt=True, mode='standard'):
     """Publish a completed private archive only if the destination is still free."""
     path = Path(output).expanduser().absolute()
     if path.suffix.lower() != '.zip':
@@ -195,7 +202,7 @@ def export(config, context, plan, output, *, homogeneity=False, truth=None, vtt=
                 alias_scope(db, context['scope'], context['namespace'],
                             budget=config.data['clustering']['max_reference_bytes']), \
                 ZipFile(stream, 'w', compression=ZIP_DEFLATED) as archive:
-            summary = write_report(archive, db, config, context, plan, homogeneity=homogeneity, truth=truth, vtt=vtt)
+            summary = write_report(archive, db, config, context, plan, homogeneity=homogeneity, truth=truth, vtt=vtt, mode=mode)
         check_cancelled()
         os.link(staging, path)
         return summary
@@ -214,6 +221,6 @@ def execute(args, config):
         truth=read_json(args.truth_labels)
         truth_split(truth)  # same validation as tune
     summary = export(config, context, plan, args.output, homogeneity=getattr(args, 'homogeneity', False),
-                     truth=truth, vtt=not getattr(args, 'no_vtt', False))
+                     truth=truth, vtt=not getattr(args, 'no_vtt', False), mode=getattr(args,'export_mode','standard'))
     print(f"Fragmentation report written to {args.output} ({summary['groups']} groups, {summary['scenes']} scenes).")
     return 0

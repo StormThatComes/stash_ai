@@ -382,13 +382,18 @@ class Comparisons:
         result['face_experiments'] = self.experiments.pair(a,b,guards)
         return result
 
-    def rows(self, scenes):
+    def rows(self, scenes, *, exhaustive=False):
         by_group = defaultdict(list)
         for p, label in self.focus.items():
             by_group[label].append(p)
         for members in by_group.values():
             for a, b in combinations(members, 2):
                 yield self.compare(a, b, 'same_person_goal', scenes)
+        if exhaustive:
+            for a,b in combinations(sorted(self.focus), 2):
+                if self.focus[a] != self.focus[b]:
+                    yield self.compare(a, b, 'different_group_control', scenes)
+            return
         controls = strongest_other_groups(self.cores, self.focus)
         for pairs, score in ((self.body, lambda p: p.get('score')),
                              (self.hybrid, lambda p: p['body'].get('mean'))):

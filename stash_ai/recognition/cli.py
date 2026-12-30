@@ -446,6 +446,9 @@ def parser(*, parser_class=RecognitionParser):
     source = review.add_mutually_exclusive_group(required=True)
     source.add_argument('--draft', type=Path, help='Solver Builder draft for this database, YAML and scope.')
     source.add_argument('--latest-run', action='store_true', help='Review the latest retained rebuild without labels.')
+    from .extended_review import MODES
+    review.add_argument('--export-mode', choices=MODES, type=str.lower, default='standard',
+                        help='Report detail level. Standard preserves the existing ZIP.')
     review.add_argument('--no-vtt', action='store_true', help='Omit the VTT diagrams and keep the JSON-only archive.')
     review.add_argument('--homogeneity', action='store_true', help='Include labelled splits, exclusions and independent group review hints.')
     review.add_argument('--truth-labels', type=Path, help='Optional observation-to-person JSON for pair metrics. Labels are not exported.')
