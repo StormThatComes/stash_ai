@@ -112,6 +112,7 @@ def body_key(db, scan, config):
         ('SELECT COUNT(*) FROM body_cues WHERE scan=? AND contract=?',(scan,expected)),
         ('SELECT o.id,o.cue,o.geometry,m.person FROM observations o JOIN members m ON m.observation=o.id '
          'WHERE o.scan=? AND o.rejected IS NULL ORDER BY o.id', (scan,)),
+        ('SELECT cue,geometry FROM observations WHERE scan=? ORDER BY id',(scan,)),
         ('SELECT cue FROM body_observations WHERE scan=? AND contract=? UNION '
          'SELECT cue FROM observations WHERE scan=? ORDER BY cue',(scan,expected,scan)),
         ('SELECT b.id,b.cue,b.seconds,b.geometry,b.quality,b.rejected,b.embedding,b.face,'
@@ -148,7 +149,7 @@ def body_key(db, scan, config):
     face_roots = [(p, canonical(db, p)) for p, in db.execute(
         'SELECT DISTINCT m.person FROM observations o JOIN members m ON m.observation=o.id '
         'WHERE o.scan=? AND o.rejected IS NULL ORDER BY m.person', (scan,))]
-    local=signed('body-scene-input-v5-source-tiles',digest([scan,expected]),queries,'scene',scene_key(db,scan))
+    local=signed('body-scene-input-v6-face-regions',digest([scan,expected]),queries,'scene',scene_key(db,scan))
     shot_map = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-view-shots:'+scan,)).fetchone()
     motion = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-continuity:'+scan,)).fetchone()
     from .body_input_dependencies import digests
