@@ -15,7 +15,7 @@ from .database import FaceDatabase, encoded
 from .evaluation_scenarios import copy_history
 from .fragmentation_report import _open_readonly
 from .models import namespace
-from .offline_evaluation import _ram, _selection
+from .offline_evaluation import _create_private_schema, _ram, _selection
 from .rebuild import rebuild_selected
 from .scanning import scan_identity
 from .person_signal import coverage, same_contract
@@ -49,7 +49,6 @@ def prepared_history(db, config, scope, ns, installation, *, excluded_scenes=())
     if not excluded_scenes and any(source is db and key == (scope, ns, installation) for source, key in _prepared_sources.get()):
         yield db
         return
-    from .database import SCHEMA
     from .scratch_space import scope as scratch_scope, directory as owned_directory
     from .disk_budget import reserve_file
     from pathlib import Path
@@ -63,25 +62,26 @@ def prepared_history(db, config, scope, ns, installation, *, excluded_scenes=())
                 if grant < 65536:
                     raise ResourceLimit(f'Insufficient space for the replay snapshot at {seed_path}: {grant} bytes.')
                 seed.execute(f"PRAGMA max_page_count={grant//page_size}")
-                seed.executescript(SCHEMA)
-                seed.execute('INSERT INTO metadata VALUES (?,?)', ('installation', installation))
                 try:
+                    _create_private_schema(seed)
+                    seed.execute('INSERT INTO metadata VALUES (?,?)', ('installation', installation))
                     from .snapshot_import import bulk
                     with bulk(seed):
                         hidden = [dict(scene=scene) for scene in excluded_scenes]
                         copy_history(db, seed, hidden, scope, ns, commit=False, pack_revisions=True)
+                    from .snapshot_vectors import install as expose_vectors
+                    expose_vectors(seed)
+                    statistics = dict(embedding_bytes=sum(seed.execute(
+                        f'SELECT COALESCE(SUM(length(embedding)),0) FROM {table}').fetchone()[0]
+                        for table in ('observations','person_evidence','body_observations')))
+                    seed.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)', ('replay-input-statistics', encoded(statistics)))
+                    seed.commit()
+                    size = seed.execute('PRAGMA page_count').fetchone()[0]*seed.execute('PRAGMA page_size').fetchone()[0]
                 except sqlite3.OperationalError as error:
                     if getattr(error, 'sqlite_errorcode', None) == sqlite3.SQLITE_FULL:
-                        raise ResourceLimit(f'Retained snapshot exceeds the admitted {grant} bytes at {seed_path}.') from error
+                        raise ResourceLimit(f'Retained snapshot exceeds the admitted {grant} bytes at {seed_path}.',
+                            limit=grant) from error
                     raise
-                from .snapshot_vectors import install as expose_vectors
-                expose_vectors(seed)
-                statistics = dict(embedding_bytes=sum(seed.execute(
-                    f'SELECT COALESCE(SUM(length(embedding)),0) FROM {table}').fetchone()[0]
-                    for table in ('observations','person_evidence','body_observations')))
-                seed.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)', ('replay-input-statistics', encoded(statistics)))
-                seed.commit()
-                size = seed.execute('PRAGMA page_count').fetchone()[0]*seed.execute('PRAGMA page_size').fetchone()[0]
                 if size > config.data['execution']['replay_snapshot_bytes']:
                     raise ResourceLimit(f'Retained snapshot exceeds the admitted {grant} bytes at {seed_path}.')
             work_budget.set(str(seed_path), size)

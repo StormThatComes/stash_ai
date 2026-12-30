@@ -173,17 +173,25 @@ class Connection(sqlite3.Connection):
             self.capacity=capacity;self.estimate=actual
             super().execute('PRAGMA max_page_count='+str(capacity//self.page))
             if capacity<actual+needed and not bulk:
+                if self.page_limit is not None and capacity == self.page_limit:
+                    raise self._capacity_error(requested=actual+needed)
                 raise ResourceLimit('Recognition scratch cannot admit the next database batch.',
                     budget='execution.rebuild.scratch_bytes',limit=self.budget.limit,requested=self.budget.used+needed)
         self.estimate+=needed
         return bulk
+    def _capacity_error(self, *, requested=None):
+        if self.page_limit is not None and self.capacity == self.page_limit:
+            return ResourceLimit(f'Replay snapshot exceeds the admitted {self.page_limit} bytes.',
+                budget='execution.rebuild.replay_snapshot_bytes', limit=self.page_limit, requested=requested)
+        return ResourceLimit('Recognition scratch SQLite capacity exceeded.',
+            budget='execution.rebuild.scratch_bytes', limit=self.budget.limit)
     def execute(self,sql,parameters=()):
         bulk=self._admit(sql,parameters)
         try:
             cursor=super().execute(sql,parameters);self.scratch_cursors.add(cursor);return cursor
         except sqlite3.OperationalError as error:
             if self.budget and getattr(error,'sqlite_errorcode',None)==sqlite3.SQLITE_FULL:
-                raise ResourceLimit('Recognition scratch SQLite capacity exceeded.',budget='execution.rebuild.scratch_bytes',limit=self.budget.limit) from error
+                raise self._capacity_error() from error
             raise
         finally:
             if bulk:
@@ -201,13 +209,24 @@ class Connection(sqlite3.Connection):
                 yield from batch
         try:
             cursor=super().executemany(sql,admitted());self.scratch_cursors.add(cursor);return cursor
+        except sqlite3.OperationalError as error:
+            if self.budget and getattr(error, 'sqlite_errorcode', None) == sqlite3.SQLITE_FULL:
+                raise self._capacity_error() from error
+            raise
         finally:
             if bulk:
                 actual=super().execute('PRAGMA page_count').fetchone()[0]*self.page
                 self.budget.set(self,2*actual);self.capacity=self.estimate=actual
     def executescript(self,sql):
         self._admit('CREATE script',(sql,))
-        cursor=super().executescript(sql);self.scratch_cursors.add(cursor);return cursor
+        try:
+            cursor = super().executescript(sql)
+        except sqlite3.OperationalError as error:
+            if self.budget and getattr(error, 'sqlite_errorcode', None) == sqlite3.SQLITE_FULL:
+                raise self._capacity_error() from error
+            raise
+        self.scratch_cursors.add(cursor)
+        return cursor
     def cursor(self,*args,**kwargs):
         cursor=super().cursor(*args,**kwargs);self.scratch_cursors.add(cursor);return cursor
     def close(self):

@@ -25,6 +25,12 @@ from .scanning import scan_identity
 from .scan_heads import predicate as current_scan
 
 
+def _create_private_schema(db):
+    """Only for a fresh connection. executescript commits any prior transaction."""
+    with db:
+        db.executescript('BEGIN;\n' + SCHEMA)
+
+
 def private_target(config):
     """Use the selected rebuild medium for the outer mutable trial as well."""
     if config.data['execution'].get('rebuild_storage') != 'disk':
@@ -42,7 +48,7 @@ def private_target(config):
         db.execute('PRAGMA mmap_size=0')
         pages = min(settings['rebuild_sqlite_cache_bytes'],settings['rebuild_memory_bytes']//16)
         db.execute('PRAGMA cache_size=-'+str(max(32,pages//1024)))
-        db.executescript(SCHEMA)
+        _create_private_schema(db)
         return db
     except BaseException:
         db.close()
@@ -56,7 +62,7 @@ def _ram(config):
     db.execute('PRAGMA foreign_keys=ON')
     db.execute('PRAGMA temp_store=MEMORY')
     try:
-        db.executescript(SCHEMA)
+        _create_private_schema(db)
     except BaseException:
         db.close()
         raise
