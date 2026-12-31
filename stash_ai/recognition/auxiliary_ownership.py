@@ -3,10 +3,12 @@ from collections import Counter, defaultdict
 
 from .body_attempts import transition
 
+WEAK_MEAN = .15
+
 
 def weak(proof):
     score, low = proof.get('score'), proof.get('minimum')
-    return score is not None and low is not None and score < .15 and low < .075
+    return score is not None and low is not None and score < WEAK_MEAN and low < .075
 
 
 def risk(proof, *, face_region, foreign_face, rejected_link, overlap, joints, switched):
@@ -41,20 +43,43 @@ def distinct_positions(boxes):
         for axis in (0, 1))
 
 
+def unresolved_partner(proof, quality, eligible):
+    # A rejected partner has no body row in the local plan. Track construction
+    # can also be unavailable when replaying without thumbnail signatures.
+    return ((quality.get('detected_people') or 0) > eligible
+            or (proof.get('track_blocker') or {}).get('reason') == 'unresolved_partner')
+
+
 def contact_risk(proof, quality, boxes, pending, eligible):
-    if proof['reason'] != 'frozen_face_body_bank' or not distinct_positions(boxes):
+    if proof['reason'] != 'frozen_face_body_bank':
+        return
+    joints = quality.get('keypoints')
+    sparse = joints is not None and joints <= 5
+    unresolved = unresolved_partner(proof, quality, eligible)
+    if ((sparse or unresolved) and unopposed_closeup(proof, quality)):
+        return 'unverified_body_closeup'
+    if not distinct_positions(boxes):
         return
     if (quality.get('query_only_reason') == 'rf_limb_conflict'
             and proof['person'] in pending):
         return 'contested_face_position'
-    joints = quality.get('keypoints')
-    # A rejected partner has no body row in the local plan. Track construction
-    # can also be unavailable when replaying without thumbnail signatures.
-    unresolved = ((quality.get('detected_people') or 0) > eligible
-                  or (proof.get('track_blocker') or {}).get('reason') == 'unresolved_partner')
-    if (unresolved and joints is not None and joints <= 5 and proof.get('score', 1.) < .15
+    if (unresolved and sparse and proof.get('score', 1.) < WEAK_MEAN
             and (proof.get('rival_evidence') or {}).get('owner_admissible')):
         return 'unresolved_face_positions'
+
+
+def unopposed_closeup(proof, quality):
+    """A frame-wide crop can match the scene background shared by a minimal bank."""
+    frame = quality.get('frame_size')
+    width = quality.get('width')
+    required = proof.get('required_support')
+    return (not proof.get('rival') and proof.get('runner', -1.) == -1.
+            and not proof.get('endpoint_review') and not proof.get('claim_review')
+            and required is not None and required > 0 and proof.get('independent_support') == required
+            and proof.get('score', 1.) < WEAK_MEAN and (quality.get('border_edges') or 0) >= 3
+            and isinstance(frame, (list, tuple)) and len(frame) == 2
+            and isinstance(frame[0], (float, int)) and frame[0] > 0
+            and isinstance(width, (float, int)) and width >= .9 * frame[0])
 
 
 def review(rows, decisions, record, frozen, *, roots=None):
