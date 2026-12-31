@@ -679,7 +679,10 @@ def _rebuild_selected(database, selected, config, *, progress=None,excluded_view
         late = Checkpoints(database, selected, config, scope, namespace,
                            phase='selected', context=late_context)
         with read_only_dependencies():
-            ready_context = digest([late_context, rebuild_cache.binding_context(db,scope,namespace)]) if late_context is not None else None
+            # A legacy ready image lost insertion order. Its earlier, independent
+            # selected-phase checkpoint remains eligible for reuse.
+            ready_context = digest(['ordered-bindings-v1', late_context,
+                                    rebuild_cache.binding_context(db,scope,namespace)]) if late_context is not None else None
         ready = Checkpoints(database, selected, config, scope, namespace,
                             phase='ready', context=ready_context)
         with stage('Restore rebuild checkpoint'):
