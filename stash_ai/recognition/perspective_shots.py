@@ -80,17 +80,21 @@ def boundaries(by_cue, geometry):
     shots, boundary = {}, {}
     previous = None
     for cue in sorted(by_cue):
-        signature = geometry[by_cue[cue][0]['id']][2].reshape(-1, 3)
+        quality, _, raw = geometry[by_cue[cue][0]['id']]
+        signature = raw.reshape(-1,3) if raw is not None else None
         kind = 'start'
         if previous is not None:
-            before, earlier = previous
-            kind = change(earlier,signature,cue==before+1)
-            quality = geometry[by_cue[cue][0]['id']][0]
-            if cue==before+1 and quality.get('transition_verified'):
-                kind = 'continuous'
+            before, earlier, prior = previous
+            if earlier is None or signature is None:
+                from .cue_continuity import adjacent
+                kind = 'continuous' if cue==before+1 and adjacent(prior,quality) else 'uncertain'
+            else:
+                kind = change(earlier,signature,cue==before+1)
+                if cue==before+1 and quality.get('transition_verified'):
+                    kind = 'continuous'
             if kind == 'cut':
                 shot += 1
         captured = geometry[by_cue[cue][0]['id']][0].get('view_shot')
         shots[cue], boundary[cue] = (('captured',captured) if captured is not None else ('retained',shot)), kind
-        previous = cue, signature
+        previous = cue, signature, quality
     return shots, boundary

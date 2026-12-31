@@ -7,7 +7,7 @@ import uuid
 import numpy as np
 
 from .perspective_shots import change
-from .cue_continuity import continuous as cue_continuous
+from .cue_continuity import adjacent, continuous as cue_continuous, recorded
 from .track_geometry import rejection, torso_points, translation
 
 
@@ -21,8 +21,9 @@ def paths(rows, settings, scores, occupied=(), *, extended=False, gap_boxes=None
         person = json.loads(row['geometry'])
         cues[row['cue']].append(row)
         physical[row['id']] = person
-        if q.get('frame_signature') and person.get('bounds') and q.get('view_shot') is not None:
-            signature = np.frombuffer(bytes.fromhex(q['frame_signature']),np.uint8).astype(float).reshape(-1,3)
+        if (q.get('frame_signature') or recorded(q)) and person.get('bounds') and q.get('view_shot') is not None:
+            signature = (np.frombuffer(bytes.fromhex(q['frame_signature']),np.uint8).astype(float).reshape(-1,3)
+                         if q.get('frame_signature') else None)
             geometry[row['id']] = q,person['bounds'],torso_points(person),signature
     threshold = settings.get('track_similarity_threshold')
     threshold = settings['cohesion_threshold'] if threshold is None else threshold
@@ -66,8 +67,12 @@ def paths(rows, settings, scores, occupied=(), *, extended=False, gap_boxes=None
         from .cue_origin import consecutive
         if not consecutive(qa,qb,gap):
             continue
-        offset = translation(qa,qb,sa,sb)
-        continuous = (np.abs(sa-sb).mean()<=8 or offset is not None) if skipped else cue_continuous(qa['frame_signature'],qb['frame_signature'],verified=qb.get('transition_verified',False))
+        if sa is None or sb is None:
+            offset = None
+            continuous = not skipped and adjacent(qa,qb)
+        else:
+            offset = translation(qa,qb,sa,sb)
+            continuous = (np.abs(sa-sb).mean()<=8 or offset is not None) if skipped else cue_continuous(qa['frame_signature'],qb['frame_signature'],verified=qb.get('transition_verified',False))
         if qa['view_shot']!=qb['view_shot'] or not (continuous or verified):
             continue
         edges = {}

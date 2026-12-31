@@ -1,6 +1,7 @@
 """Scene-local body appearances derived from disjoint, face-rooted VTT tracks."""
 from . import body_attempts
 from .body_numeric import body_similarity
+from .cue_continuity import recorded
 from collections import defaultdict
 from dataclasses import dataclass
 import math
@@ -90,7 +91,7 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
     root = {r['id']: owner for owner, bank in seeds.items() for r in bank}
     for row in rows:
         q = quality(row)
-        if not q.get('frame_signature'):
+        if not (q.get('frame_signature') or recorded(q)):
             continue
         person = json.loads(row['geometry'])
         box = person.get('bounds')
@@ -100,7 +101,8 @@ def recover(rows, decisions, seeds, settings, scores, guard, *, occupied=(), cut
             measurement = orientation_measurement(person)
             q['orientation'] = measurement['label']
             decisions[row['id']]['orientation_measurement'] = measurement
-        signature = np.frombuffer(bytes.fromhex(q['frame_signature']), dtype=np.uint8).astype(float)
+        signature = (np.frombuffer(bytes.fromhex(q['frame_signature']), dtype=np.uint8).astype(float)
+                     if q.get('frame_signature') else None)
         geometry[row['id']] = (q, box, signature)
         if person.get('keypoints'):
             from .track_geometry import torso_points
@@ -339,23 +341,28 @@ def _build_track_links(scene, settings, scores, torsos, occupied, cut_starts, gr
         skipped = b['cue'] - a['cue'] > 1
         from .track_geometry import rejection, translation
         pair = a['cue'],b['cue']
+        pixels = sa is not None and sb is not None
         if pair not in camera_offsets:
-            camera_offsets[pair] = translation(qa,qb,sa,sb)
+            camera_offsets[pair] = translation(qa,qb,sa,sb) if pixels else None
         if skipped:
-            continuous = (shot_ids[a['cue']] == shot_ids[b['cue']] and
+            continuous = (pixels and shot_ids[a['cue']] == shot_ids[b['cue']] and
                           (np.abs(sa-sb).mean() <= 8 or camera_offsets[pair] is not None))
         else:
             continuous = shot_ids[a['cue']]==shot_ids[b['cue']] and boundary[b['cue']] == 'continuous'
         if (not continuous and qa.get('view_shot') is not None and qa['view_shot']==qb.get('view_shot')
                 and 0<=a['cue']<b['cue']<len(motion)):
-            continuous = all(bit=='1' for bit in motion[a['cue']+1:b['cue']+1])
+            from .cue_origin import consecutive
+            continuous = ((pixels or consecutive(qa,qb,b['cue']-a['cue']))
+                          and all(bit=='1' for bit in motion[a['cue']+1:b['cue']+1]))
         if not continuous:
             if not diagnose:
                 return None
             from .perspective_shots import measurements
-            difference,structure,colour = measurements(sa.reshape(-1,3),sb.reshape(-1,3))
             if shot_ids[a['cue']]!=shot_ids[b['cue']]:
                 return fail(1,'shot_change',1,0)
+            if not pixels:
+                return fail(1,'unverified_transition',0,1)
+            difference,structure,colour = measurements(sa.reshape(-1,3),sb.reshape(-1,3))
             if structure>16:
                 return fail(1,'cut_structure',structure,16)
             if colour>30:

@@ -45,7 +45,7 @@ def decode(value, dims):
 
 
 def populate(z,db,config):
-    from . import body_observations, person_signal
+    from . import body_observations, person_signal, portable_continuity
     from .portable_contacts import translate, recover_legacy
     from .models import namespace
     from .scanning import scan_identity
@@ -72,12 +72,17 @@ def populate(z,db,config):
             kind=row['kind']
             oid=address(row.get('id'))
             if kind=='scan':
+                if scan:
+                    portable_continuity.restore(db,scan,header,votes)
+                header,votes=row,{}
                 scan=oid
                 scene=row['scene']
                 if not scene.isascii() or not scene.isdecimal() or not scan:
                     raise ValueError('Invalid scene in Replay.')
                 selected.append(dict(scan=scan,scene=scene))
                 total=row['total']
+                if type(total) is not int or total<0:
+                    raise ValueError('Invalid Replay cue count.')
                 db.execute("INSERT INTO scans VALUES (?,?,?,?,?,?,?,?,?,?,'complete')",
                            (scan,'offline',scene,ns,scan,policy,'{}','{}',total,total))
                 continue
@@ -94,6 +99,10 @@ def populate(z,db,config):
                 raise ValueError('Duplicate or missing Replay address.')
             tokens[oid]=row['id']
             args=(oid,scan,row['cue'],row['seconds'])
+            quality=row['quality']
+            if type(row['cue']) is not int or not 0<=row['cue']<total:
+                raise ValueError('Invalid Replay observation cue.')
+            portable_continuity.record(votes,row['cue'],quality.get('quality',{}) if kind=='body' else quality)
             if kind=='body' and meta.get('contact_links') == 1:
                 translate(row['quality'],row['quality'],address)
             extra=(encoded(row['geometry']),encoded(row['quality']),row['rejected'])
@@ -115,6 +124,7 @@ def populate(z,db,config):
                 raise ValueError('Unknown Replay measurement.')
     if digest.hexdigest()!=meta['sha256'] or not selected:
         raise ValueError('Incomplete Replay input.')
+    portable_continuity.restore(db,scan,header,votes)
     if 'contact_links' not in meta:
         recover_legacy(db, config)
     return selected,tokens

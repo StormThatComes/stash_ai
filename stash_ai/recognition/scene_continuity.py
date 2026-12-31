@@ -53,6 +53,10 @@ def recover_turns(rows, decisions, seeds, settings, scores, guard, retained, *, 
                 anchors[oid] = owner
         if q.get('frame_signature'):
             signals[oid] = np.frombuffer(bytes.fromhex(q['frame_signature']),np.uint8).astype(float).reshape(-1,3)
+        else:
+            from .cue_continuity import recorded
+            if recorded(q):
+                signals[oid] = None
     lookup = {r['id']:r for r in rows}
     # A previous, independently established performer can be the entrant
     # even when their lane has no assigned ID at the disputed cue.
