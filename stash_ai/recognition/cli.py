@@ -383,13 +383,21 @@ def parser(*, parser_class=RecognitionParser):
         help='Only this Stash performer ID; repeat for multiple people. Uses all their retained scenes unless --scene-id limits the evidence.')
     _arguments(portraits, retained=True)
     cleanup = commands.add_parser('cleanup', allow_abbrev=False,
-        help='Preview recognition orphans or verified duplicates from a retired database.',
-        description='Compare Stash recognition profiles with the face SQLite. '
-                    'Default mode targets local orphans. --duplicates-from selects a separate cleanup '
-                    'for one retired installation. Deletion requires --apply in either mode.')
-    cleanup.add_argument('--duplicates-from', type=UUID, metavar='UUID',
-        help='Only exact duplicates from this retired installation (first UUID in the Stash token). '
+        help='Preview or remove local orphans and verified cross-installation duplicates.',
+        description='Default cleanup finds local orphans and exact duplicates from all other '
+                    'recognition databases. Preview is the default. Deletion requires --apply.')
+    selection = cleanup.add_mutually_exclusive_group()
+    selection.add_argument('--orphans-only', action='store_true',
+        help='Only clean up local orphans. Leave profiles from every other installation alone.')
+    selection.add_argument('--duplicates-from', type=UUID, metavar='UUID',
+        help='Only exact duplicates from this installation (first UUID in the Stash token). '
              'Keep the current database profile. Skip ordinary orphans and other installations.')
+    selection.add_argument('--keep-current', action='store_true',
+        help='After a reset, keep ALL profiles of the current database, including historical ones. '
+             'Remove generated profiles from other installations even without a matching portrait or scenes.')
+    cleanup.add_argument('--allow-empty-current', action='store_true',
+        help='With --keep-current --apply, allow clearing old results before the new database '
+             'has published any profiles to this Stash.')
     mode = cleanup.add_mutually_exclusive_group()
     mode.add_argument('--apply', action='store_true',
         help='Delete verified candidates in the selected mode. Default preview writes local history and reconciles prior deletions.')

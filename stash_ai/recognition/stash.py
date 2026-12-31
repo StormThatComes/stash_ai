@@ -10,6 +10,10 @@ PROFILE_ATTRIBUTES = (
     'fake_tits penis_length circumcised career_start career_end tattoos piercings '
     'rating100 death_date hair_color weight'
 ).split()
+CLEANUP_FIELDS = PERFORMER_FIELDS + ' updated_at scene_count scenes { id }'
+CLEANUP_SOURCE_FIELDS = (
+    CLEANUP_FIELDS + ' favorite ignore_auto_tag alias_list urls tags { id } stash_ids { stash_id } '
+    'custom_fields image_count gallery_count ' + ' '.join(PROFILE_ATTRIBUTES))
 
 
 def checked_id(value, expected=None):
@@ -228,18 +232,23 @@ class RecognitionStash(StashTransport):
                 return
             page += 1
 
+    def cleanup_profile(self, source):
+        """Check edits and associations when there is no replacement performer."""
+        checked_id({'id': source})
+        result = self.gql('query StashAIRecognitionCleanupProfile($source:ID!) {'
+                          'source: findPerformer(id:$source) { ' + CLEANUP_SOURCE_FIELDS + ' } }',
+                          {'source': source})
+        return checked_id(result['source'], source)
+
     def cleanup_pair(self, source, keeper):
         """Read the complete scene sets and edits that deleting the source would lose."""
         for identifier in (source, keeper):
             checked_id({'id': identifier})
         if source == keeper:
             raise ValueError('Duplicate cleanup requires two different performer IDs.')
-        shared = PERFORMER_FIELDS + ' updated_at scene_count scenes { id }'
-        edits = (' favorite ignore_auto_tag alias_list urls tags { id } stash_ids { stash_id } '
-                 'custom_fields image_count gallery_count ' + ' '.join(PROFILE_ATTRIBUTES))
         result = self.gql('query StashAIRecognitionCleanupPair($source:ID!,$keeper:ID!) {'
-                          'source: findPerformer(id:$source) { ' + shared + edits + ' } '
-                          'keeper: findPerformer(id:$keeper) { ' + shared + ' } }',
+                          'source: findPerformer(id:$source) { ' + CLEANUP_SOURCE_FIELDS + ' } '
+                          'keeper: findPerformer(id:$keeper) { ' + CLEANUP_FIELDS + ' } }',
                           {'source': source, 'keeper': keeper})
         return checked_id(result['source'], source), checked_id(result['keeper'], keeper)
 

@@ -1,5 +1,5 @@
-"""Exact, opt-in Stash duplicates left by one retired recognition installation."""
-from collections import Counter, defaultdict
+"""Validate cross-installation cleanup, including exact duplicate evidence."""
+from collections import defaultdict
 from dataclasses import dataclass
 import hashlib
 import json
@@ -24,16 +24,35 @@ class Keeper:
 
 
 @dataclass(frozen=True)
-class Duplicate:
+class ForeignProfile:
     source: str
     token: str
-    keeper: Keeper
     scenes: frozenset[str]
     data_version: int
+    updated_at: str
+    image_path: str | None
+    keeper: Keeper | None = None
+
+    @property
+    def reason(self):
+        return 'retired_installation_duplicate' if self.keeper else 'outside_current_installation'
 
     def evidence(self):
-        return dict(keeper=self.keeper.performer, keeper_token=self.keeper.token,
-                    portrait_sha256=self.keeper.digest, scenes=sorted(self.scenes, key=int))
+        proof = dict(scenes=sorted(self.scenes, key=int), updated_at=self.updated_at)
+        if self.keeper:
+            proof.update(keeper=self.keeper.performer, keeper_token=self.keeper.token,
+                         portrait_sha256=self.keeper.digest)
+        return proof
+
+    def description(self, result=None):
+        action = f'{self.source} {result}' if result else f'would delete {self.source}'
+        owner = self.token.split(':')[1]
+        count = '1 scene' if len(self.scenes) == 1 else f'{len(self.scenes)} scenes'
+        if self.keeper:
+            keep = 'kept' if result else 'keep'
+            return (f'Exact duplicate: {action}, {keep} {self.keeper.performer} '
+                    f'({count}, identical portrait, installation {owner})')
+        return f'Other installation: {action} ({count}, installation {owner})'
 
 
 def _keepers(database, scope, bound):
@@ -123,35 +142,33 @@ def _pair(client, source, token, keeper):
     return old, live, scenes
 
 
-def plan(database, client, config, scope, retired, profiles, counts, report):
-    """Join by acknowledged image, then check both live profiles and all their scenes."""
+def plan(database, client, config, scope, sources, occurrences, bound, counts, report, *,
+         keep_current, version):
+    """Only explicit reset mode can skip the unique keeper and portrait checks."""
     db = database.connection
-    version = db.execute('PRAGMA data_version').fetchone()[0]
-    bound = Counter(row[0] for row in db.execute(
-        'SELECT performer FROM people WHERE scope=? AND performer IS NOT NULL', (scope,)))
-    by_digest = _keepers(database, scope, bound)
+    by_digest = {} if keep_current else _keepers(database, scope, bound)
 
     def protect(performer, reason):
         counts[reason] += 1
+        counts['protected_foreign_or_mixed'] += 1
         report.optional('recognition_duplicate', report.detail, f'Protected performer {performer} ({reason})')
 
-    occurrences, sources = Counter(), []
-    for row, tokens in profiles:
-        occurrences.update(tokens)
-        if not any(token.split(':')[1] == retired for token in tokens):
-            continue
-        counts['retired_profiles'] += 1
-        if len(tokens) != 1 or row['id'] in bound:
-            protect(row['id'], 'protected_mixed_or_bound')
-            continue
-        sources.append((row, next(iter(tokens))))
     result = []
-    with tracking(sources, 'Verify retired recognition profiles', unit='performer') as tracked:
+    with tracking(sources, 'Verify other recognition installations', unit='performer') as tracked:
         for row, token in tracked:
             source = row['id']
-            if (occurrences[token] != 1 or row['details'] != token
-                    or row['name'] != generated_name(token.split(':')[2])):
+            if (occurrences[token] != 1 or row.get('details') != token
+                    or row.get('name') != generated_name(token.split(':')[2])):
                 protect(row['id'], 'protected_edited_or_ambiguous')
+                continue
+            if keep_current:
+                old = checked_id(client.cleanup_profile(source), source)
+                if (not _plain_source(old, token) or not old.get('updated_at')
+                        or old.get('image_path') != row.get('image_path')):
+                    protect(source, 'protected_metadata_or_edits')
+                    continue
+                proof = ForeignProfile(source, token, _scenes(old), version, old['updated_at'], old.get('image_path'))
+                result.append((source, frozenset({token}), proof))
                 continue
             matches = by_digest.get(_portrait(client, config, row), ()) if by_digest else ()
             if len(matches) != 1 or occurrences[matches[0].token] != 1:
@@ -167,21 +184,32 @@ def plan(database, client, config, scope, retired, profiles, counts, report):
                     or not _managed(db, scope, keeper, scenes)):
                 protect(row['id'], 'protected_unverified_keeper')
                 continue
-            proof = Duplicate(source, token, keeper, scenes, version)
+            proof = ForeignProfile(source, token, scenes, version, old['updated_at'], old['image_path'], keeper)
             result.append((source, frozenset({token}), proof))
-    counts['duplicates'] = len(result)
+    counts['outside_current' if keep_current else 'duplicates'] = len(result)
     return result
 
 
 def recheck(database, client, config, scope, proof):
     """Run inside before_dispatch, after the delete intent has been committed."""
     db, keeper = database.connection, proof.keeper
-    for token, expected in ((proof.token, proof.source), (keeper.token, keeper.performer)):
+    identities = [(proof.token, proof.source)]
+    if keeper:
+        identities.append((keeper.token, keeper.performer))
+    for token, expected in identities:
         hits = client.find_token(token)
         if len(hits) != 1 or checked_id(hits[0])['id'] != expected:
-            raise PendingRecognition('Duplicate cleanup ownership is no longer unique.')
+            raise PendingRecognition('Recognition cleanup ownership is no longer unique.')
+    if keeper is None:
+        old = checked_id(client.cleanup_profile(proof.source), proof.source)
+        if (not _plain_source(old, proof.token) or _scenes(old) != proof.scenes
+                or old.get('updated_at') != proof.updated_at or old.get('image_path') != proof.image_path
+                or db.execute('PRAGMA data_version').fetchone()[0] != proof.data_version):
+            raise PendingRecognition('Other installation profile or local database changed before deletion.')
+        return
     pair = _pair(client, proof.source, proof.token, keeper)
-    if not pair or pair[2] != proof.scenes or not _managed(db, scope, keeper, proof.scenes):
+    if (not pair or pair[2] != proof.scenes or pair[0]['updated_at'] != proof.updated_at
+            or pair[0]['image_path'] != proof.image_path or not _managed(db, scope, keeper, proof.scenes)):
         raise PendingRecognition('Duplicate cleanup profile or scene evidence changed.')
     for row in pair[:2]:
         if _portrait(client, config, row) != keeper.digest:
