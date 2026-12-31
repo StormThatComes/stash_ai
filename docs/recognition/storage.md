@@ -231,73 +231,105 @@ same-model stale-link cleanup, even a manually added association to an owned
 uncertain unlink results fail the selected scene's publication rather than blindly
 removing unrelated links. `recognition portraits` does not change scene links.
 
-### Ordinary orphan cleanup
+### Default cleanup
 
-Use the latest complete face database. A stale copy can lack recently created
-identities. The preview prints the selected file, its installation UUID and the
-other protected installations. Add `--progress-style verbose` to see orphan IDs.
+Select the latest complete face database. The default preview and apply both
+look for local orphans and exact duplicates from **all** other recognition
+installations. No old UUID is needed. The preview prints the selected file,
+installation UUID and both Stash IDs for each exact duplicate. Add
+`--progress-style verbose` to see individual orphan IDs and protection reasons.
 
 ```powershell
 python stash_ai.py recognition cleanup --faces-db faces_state.sqlite3 --no-history
 python stash_ai.py recognition cleanup --faces-db faces_state.sqlite3 --apply
 ```
 
-Ordinary cleanup only considers profiles with recognition tokens from the current
-installation. An exact identity token still in this database protects the profile
-even if the same Stash server now has a different URL. Numeric performer IDs are
-local to a server, so the binding check uses the configured Stash URL. Mixed
-ownership and profiles without recognized tokens remain protected.
+A new face database generates a new installation UUID. Running recognition on
+the same Stash scenes can publish a second profile with an identical portrait
+and scene links, even when both UUIDs differ. In
+`stash-ai-recognition:<installation>:<person>` the first UUID identifies the
+database. A relative `storage.database` path resolves beside the face YAML.
+Keep the same database path across configurations.
 
-### Duplicate profiles from a retired database
+| Selection | Local orphans | Exact copies from other databases | Other generated profiles from other databases |
+| --- | --- | --- | --- |
+| Default | Remove | Remove | Keep |
+| `--orphans-only` | Remove | Keep | Keep |
+| `--duplicates-from UUID` | Keep | Remove only from the selected installation | Keep |
+| `--keep-current` | Keep | Remove | Remove |
 
-A new face database generates a new installation UUID. Running recognition on the
-same Stash scenes can publish another profile with a different token, identical
-portrait and identical scene links. In `stash-ai-recognition:<installation>:<person>`
-the first UUID identifies the database. A relative `storage.database` path resolves
-beside the selected face YAML. Keep the same database path across configurations.
+All removals require `--apply`. Choose at most one selection flag. If another
+database still publishes to this server, use `--orphans-only` or restrict duplicate
+cleanup to a retired installation with `--duplicates-from UUID`. A different
+database can still have local bindings to the profiles you delete.
 
-Use `--duplicates-from` only after retiring the old database. If it still publishes
-to this server, removing its profiles can break its saved bindings. Select the
-current database with `--faces-db` and supply the **old installation UUID** shown
-by ordinary cleanup. The preview prints the Stash ID to remove and the ID to keep
-for every eligible pair. Add `--progress-style verbose` to see why individual
-profiles were protected.
+Local orphan cleanup considers only profiles with recognition tokens from the
+current installation. Any exact identity token still in this database protects
+the profile even if the same Stash server now has a different URL. Numeric
+performer IDs are server-local, so the binding check uses the configured Stash
+URL. A stale copy of the database can lack recently created identities.
+
+### Automatic duplicate checks
+
+The command reads the entire recognition performer inventory before deleting
+anything. All cross-installation removals require a single unique recognition
+token, the generated name, the token alone in the details, no extra profile
+metadata and no attached images or galleries. Mixed ownership, unmarked
+profiles and current database bindings are protected.
+
+For both default and `--duplicates-from` cleanup, these additional checks apply.
+
+- Both live portraits must match a single acknowledged SHA-256 digest belonging
+  to one published identity in the current database. Missing images, default
+  avatars and visually similar re-encodings do not qualify.
+- The retained token must uniquely identify the bound performer. Both full,
+  nonempty sets of scene IDs must match. Recognition must manage every retained
+  link with no pending synchronization for those scenes.
+
+Cleanup rechecks both profiles, both portraits and the scene sets before deleting
+the copy. It preserves the current performer, scene links and portrait. It never
+merges profiles or copies metadata.
+
+### After resetting the face database
+
+Use `--keep-current` when the selected database is the only one whose published
+results you want to keep on this server. It protects **every** profile bearing
+its installation UUID, including historical profiles, other recognizers, profiles
+without any scenes and even tokens absent from local identity rows. The last
+run, software version and scan selection have no effect.
 
 ```powershell
-$old = Read-Host "Retired installation UUID"
-python stash_ai.py recognition cleanup --faces-db faces_state.sqlite3 --duplicates-from $old --no-history
-python stash_ai.py recognition cleanup --faces-db faces_state.sqlite3 --duplicates-from $old --apply
+python stash_ai.py recognition cleanup --faces-db faces_state.sqlite3 --keep-current --no-history
+python stash_ai.py recognition cleanup --faces-db faces_state.sqlite3 --keep-current --apply
 ```
 
-This mode skips ordinary orphans and all other installations. It requires all of
-the following checks.
+**This mode can remove unique results.** It deletes eligible profiles from all
+other installations with all their scene associations and portraits, even when
+the new database has no equivalent. It skips portrait comparisons entirely,
+so a replaced portrait or a manually added scene link alone does not protect
+a profile. The preview lists each candidate, installation and number of scenes.
+Review the preview and back up Stash before applying.
 
-- Each token resolves to one profile. The retired profile has its generated name,
-  the token alone in its details, no extra profile metadata and no attached images
-  or galleries. The current database has no binding to the retired profile in
-  this Stash instance.
-- Both live portraits match the same unique, acknowledged SHA-256 digest in the
-  current database. Missing images, default avatars and visually similar
-  re-encodings do not qualify.
-- Both full, nonempty sets of scene IDs match. Recognition must manage every
-  retained link, with no pending synchronization for those scenes.
-
-The command reads both profiles again before deleting the retired copy. It
-preserves the current performer, scene links and portrait. It never merges
-profiles or copies metadata. Avoid concurrent edits during cleanup because Stash
-can still change between the last check and the delete request.
+If no unique local binding matches a live profile on this server, the preview
+warns and apply refuses to delete. Check the selected file and `STASH_URL`.
+For an intentional reset **before** the new database publishes any profiles,
+add `--allow-empty-current` to `--keep-current --apply`. This can remove every
+eligible old profile. The selected SQLite file must already have an installation
+UUID, even with this override.
 
 ### Cleanup history and recovery
 
-Both modes require an existing database and run separately from `recognition run`.
-They load no recognition models. Only `--apply` deletes Stash profiles and their
-associations. Preview with `--no-history` opens SQLite read-only and skips
-reconciliation. Ordinary previews and apply record counts in the run history.
+All modes require an existing database and run separately from `recognition run`.
+They load no recognition models. Preview with `--no-history` opens SQLite
+read-only and skips reconciliation. Ordinary previews and apply record counts
+in the run history.
 
 Cleanup journals the intent before dispatch. A failed final check marks the
 operation `failed`. A later explicit apply inventories the profiles again.
 A `pending` or `unknown` deletion stays blocked while the performer exists. When
-a later cleanup observes its absence, the journal records `observed`.
+a later cleanup observes its absence, the journal records `observed`. Avoid
+concurrent edits because Stash can still change between the last check and
+the delete request.
 
 Schema 14 separates retained image payloads from frequently read face/body rows.
 New crops use immutable SHA-256 addresses in `crop_payloads`; identical bytes are
