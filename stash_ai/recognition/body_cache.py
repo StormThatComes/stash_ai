@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v57-direct-local-support'
+GLOBAL_POLICY_VERSION = 'body-global-v58-local-bank-corroboration'
 
 
 def key(selected,config):

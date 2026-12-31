@@ -95,7 +95,7 @@ class _Incomplete(Exception):
 
 
 def direct_support(groups, sources, source, target, core, pair, config):
-    """Every original query must independently match the surviving strict bank."""
+    """Every original query must independently match the original local bank."""
     face, grouping = config.data['recognition'], config.data['clustering']
     if not grouping['same_scene_match_bonus'] or len(sources[source]) != 1:
         return
@@ -103,14 +103,21 @@ def direct_support(groups, sources, source, target, core, pair, config):
     required = max(2, grouping['same_scene_min_support'], grouping['view_min_support'],
                    face['min_merge_support'])
     queries, witnesses = sources[source][scan], sources[target].get(scan, ())
-    # The leaf cannot become the survivor. Do not select among tied core banks.
+    # The leaf cannot become the survivor.
     if (not required <= len(queries) <= 2 * required
-            or len(queries) != len(groups[source].samples) or len(witnesses) < 2 * required
-            or any(len(groups[p].samples) >= len(groups[target].samples) for p in core if p != target)):
+            or len(queries) != len(groups[source].samples) or len(witnesses) < 2 * required):
         return
     match = max(face['match_threshold'], grouping['cohesion_threshold'], grouping['view_match_threshold'])
     margin = max(face['ambiguity_margin'], grouping['view_ambiguity_margin'], 1e-6)
-    if pair.tail < 0 or not any(mean >= match for mean, _ in pair.local):
+    largest = all(len(groups[p].samples)<len(groups[target].samples) for p in core if p!=target)
+    if not largest:
+        # A local bank can be smaller than the eventual cross-scene survivor.
+        # Require strong body corroboration and direct local evidence before any alias exists.
+        if (len(queries) < max(3,required) or len(witnesses) < 4*required
+                or not local_match(pair,config) or pair.minimum < margin
+                or pair.tail < max(.05,2*margin) or pair.peak < 2*match):
+            return
+    elif pair.tail < 0 or not any(mean >= match for mean, _ in pair.local):
         return
     votes = []
     for i in queries:
@@ -121,15 +128,16 @@ def direct_support(groups, sources, source, target, core, pair, config):
         low = best[-1][0]
         if low < match + margin:
             return
-        # A single close outsider vetoes the entire proposal, including a
-        # rival that could not nominate a pair or lacks a confirmed cohort.
+        # The best competing sample is considered even for a non-nominated owner.
         rival = max((float(query @ v) for p,g in groups.items() if p not in (source,target)
                      for v in g.samples), default=-1.)
-        if low - rival <= margin:
+        mean = sum(v for v,_ in best)/required
+        if (low if largest else mean) - rival <= margin:
             return
         votes.append(dict(observation=groups[source].sample_ids[i], witnesses=[oid for _,oid in best],
-                          minimum=low, rival=rival))
-    return dict(source=source, target=target, threshold=match, margin=margin, votes=votes)
+                          minimum=low, mean=mean, rival=rival))
+    return dict(source=source, target=target, threshold=match, margin=margin, votes=votes,
+                require_local_body=not largest, scan=scan)
 
 
 def _plans(db, config, scope, namespace):

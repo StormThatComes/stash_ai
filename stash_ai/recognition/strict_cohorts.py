@@ -178,7 +178,8 @@ def corroborated(links, bank, evidence, config):
     for link in links:
         check_cancelled()
         a,b = link['people']
-        required = link.get('needs_body')
+        local_body = (link.get('direct_local_support') or {}).get('require_local_body')
+        required = link.get('needs_body') or local_body
         if a not in bank or b not in bank:
             if required:
                 return False
@@ -192,6 +193,11 @@ def corroborated(links, bank, evidence, config):
             # gate. Never rescue a missing measurement, weak mean or new edge.
             strict_floor = max(settings['matching']['person_threshold'],
                                settings['global_matching']['cohesion_threshold'])
+            if local_body:
+                strict_floor = max(strict_floor,.20,settings['global_matching']['match_threshold'])
+                local_scan = link['direct_local_support']['scan']
+                if not all(any(r['scan']==local_scan for r in side['refs']) for side in (first,second)):
+                    return False
             if (mean < .20 or minimum < strict_floor or min(first['support'],second['support']) < 1
                     or max(first['support'],second['support']) < max(4,settings['global_matching']['min_support'])
                     or not first['cores'] or not second['cores']):

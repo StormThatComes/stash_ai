@@ -85,3 +85,30 @@ def test_local_extension_needs_two_direct_witnesses_per_query_and_a_dense_core(c
         proof, = [l['direct_local_support'] for l in links if 'direct_local_support' in l]
         assert proof['target']=='a' and proof['source']=='d'
         assert len(proof['votes'])==2 and all(len(v['witnesses'])==2 for v in proof['votes'])
+
+
+@pytest.mark.parametrize('block', ['none','outside','missing','weak_body','wrong_scan','weak_core','small'])
+def test_smaller_local_bank_must_have_strong_body_support_and_direct_face_votes(config,block):
+    from stash_ai.recognition.strict_cohorts import corroborated
+    config.data['clustering']['view_ambiguity_margin']=.02
+    config.data['sapiensid']['global_matching'].update(match_threshold=.15,cohesion_threshold=.1)
+    groups=dict(a=bank([.7,.6]+[.15]*7), b=bank([.2]*10), c=bank([.15]*4),
+                d=bank([1.]*(2 if block=='small' else 3)), e=bank([.64 if block=='outside' else .59]))
+    sources={p:{'here':list(range(len(g.samples)))} for p,g in groups.items()}
+    pair=Pair(.185,.03,.07,.5,(9,3),((.185,(9,3)),))
+    proof=direct_support(groups,sources,'d','a','abc',pair,config)
+    if block in ('outside','small'):
+        assert proof is None
+        return
+    assert proof and proof['require_local_body']
+    banks={p:dict(refs=[dict(scan='here')],cores=[[p]],support=5) for p in 'ad'}
+    if block=='missing':
+        del banks['a']
+    if block=='wrong_scan':
+        banks['d']['refs'][0]['scan']='other'
+    link=dict(people=['a','d'],direct_local_support=proof,local_match=True)
+    def compare(first,second):
+        if block=='weak_body' or block=='weak_core' and first==['a']:
+            return .4,.12
+        return .4,.32
+    assert corroborated([link],banks,SimpleNamespace(compare=compare),config) is (block=='none')
