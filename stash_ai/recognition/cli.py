@@ -1,6 +1,7 @@
 """Explicit finite recognition and retained-identity portrait refresh commands."""
 import argparse
 from pathlib import Path
+from uuid import UUID
 
 from .config import load
 from stash_ai.byte_units import mb_argument
@@ -382,13 +383,16 @@ def parser(*, parser_class=RecognitionParser):
         help='Only this Stash performer ID; repeat for multiple people. Uses all their retained scenes unless --scene-id limits the evidence.')
     _arguments(portraits, retained=True)
     cleanup = commands.add_parser('cleanup', allow_abbrev=False,
-        help='Find recognition-owned Stash performers missing from the face database; deletion requires --apply.',
-        description='Compare Stash recognition-owned performers with the face SQLite. '
-                    'Report orphan candidates by default; --apply deletes only verified orphans. '
-                    'Never delete unmarked/manual performers.')
+        help='Preview recognition orphans or verified duplicates from a retired database.',
+        description='Compare Stash recognition profiles with the face SQLite. '
+                    'Default mode targets local orphans. --duplicates-from selects a separate cleanup '
+                    'for one retired installation. Deletion requires --apply in either mode.')
+    cleanup.add_argument('--duplicates-from', type=UUID, metavar='UUID',
+        help='Only exact duplicates from this retired installation (first UUID in the Stash token). '
+             'Keep the current database profile. Skip ordinary orphans and other installations.')
     mode = cleanup.add_mutually_exclusive_group()
     mode.add_argument('--apply', action='store_true',
-        help='Delete verified orphans in Stash. Default preview writes local history and reconciles prior deletions.')
+        help='Delete verified candidates in the selected mode. Default preview writes local history and reconciles prior deletions.')
     mode.add_argument('--no-history', action='store_true',
         help='Preview with read-only SQLite access, without recording a run or reconciling prior deletions.')
     cleanup.add_argument('--face-config', type=Path, help='Face-only YAML; default facial_recognition.yml.')

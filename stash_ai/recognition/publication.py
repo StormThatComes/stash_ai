@@ -87,6 +87,10 @@ def perform(database, client, report, *, scope, scene, person, kind, target, pay
     return result
 
 
+def generated_name(person):
+    return 'AI Person ' + person.replace('-', '')[:12]
+
+
 def ensure_person(database, client, report, scope, scene, person,*,guard=None):
     if guard:guard()
     from .identity_merges import canonical
@@ -113,7 +117,7 @@ def ensure_person(database, client, report, scope, scene, person,*,guard=None):
         pending = database.connection.execute('SELECT status FROM publications WHERE id=?', (identifier,)).fetchone()
         if pending and pending['status'] in ('pending', 'unknown', 'confirmed'):
             raise PendingRecognition('Earlier performer creation is unresolved; no blind create retry.')
-        name = 'AI Person ' + person.replace('-', '')[:12]
+        name = generated_name(person)
         def create():
             with before_dispatch():
                 if guard:guard()
