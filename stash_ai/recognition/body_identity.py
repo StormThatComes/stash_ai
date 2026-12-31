@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v120-joint-fallback'
+LOCAL_POLICY_VERSION = 'body-local-v121-contact-positions'
 
 
 def defaults():
@@ -901,7 +901,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     from .foreground_identity import reconcile as reconcile_masks
     reconcile_masks(rows, decisions, settings, scores, guard, record, roots=roots)
     from .auxiliary_ownership import review as review_ownership
-    review_ownership(rows, decisions, record, frozen)
+    review_ownership(rows, decisions, record, frozen, roots=roots)
     return record,rows,decisions
 
 

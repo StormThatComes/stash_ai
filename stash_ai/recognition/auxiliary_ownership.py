@@ -1,5 +1,5 @@
 """Final per-observation abstentions for ambiguous full-frame body queries."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from .body_attempts import transition
 
@@ -34,17 +34,47 @@ def risk(proof, *, face_region, foreign_face, rejected_link, overlap, joints, sw
             return 'unsupported_contact_rival'
 
 
-def review(rows, decisions, record, frozen):
+def distinct_positions(boxes):
+    """Two disjoint projections prove occupancy even when neither face can train."""
+    return len(boxes) >= 2 and any(
+        max(box[axis] for box in boxes) >= min(box[axis+2] for box in boxes)
+        for axis in (0, 1))
+
+
+def contact_risk(proof, quality, boxes, pending, eligible):
+    if proof['reason'] != 'frozen_face_body_bank' or not distinct_positions(boxes):
+        return
+    if (quality.get('query_only_reason') == 'rf_limb_conflict'
+            and proof['person'] in pending):
+        return 'contested_face_position'
+    joints = quality.get('keypoints')
+    # A rejected partner has no body row in the local plan. Track construction
+    # can also be unavailable when replaying without thumbnail signatures.
+    unresolved = ((quality.get('detected_people') or 0) > eligible
+                  or (proof.get('track_blocker') or {}).get('reason') == 'unresolved_partner')
+    if (unresolved and joints is not None and joints <= 5 and proof.get('score', 1.) < .15
+            and (proof.get('rival_evidence') or {}).get('owner_admissible')):
+        return 'unresolved_face_positions'
+
+
+def review(rows, decisions, record, frozen, *, roots=None):
     from .body_identity import quality
     from .owner_probe import _prepared_bank, _prepared_row, challenge
 
     faces = defaultdict(set)
+    pending = defaultdict(set)
+    eligible = Counter()
     for cue, person, _ in record.get('unlinked_faces', ()):
         faces[cue].add(person)
     # A linked peer still competes when its own body already occupies this
     # cue. Keep this snapshot immutable while individual claims are withdrawn.
     for row in rows:
+        eligible[row['cue']] += 1
         other = decisions[row['id']]
+        if (row.get('face_person') and other.get('status') == 'withheld'
+                and other.get('reason') == 'unconfirmed_contact_face'):
+            owner = row['face_person']
+            pending[row['cue']].add((roots or {}).get(owner, owner))
         if (row.get('face_person') and other.get('reason') == 'measured_face_association'
                 and other.get('status') == 'accepted' and other.get('person')):
             faces[row['cue']].add(other['person'])
@@ -71,10 +101,12 @@ def review(rows, decisions, record, frozen):
                 bank = _prepared_bank(frozen)
             vote = challenge(_prepared_row(row), row['_paired_input'], bank)
             switched = vote['status'] == 'changed'
-        reason = risk(proof, face_region=bool(regions.get(cue)),
-                      foreign_face=bool(faces.get(cue, set()) - {proof['person']}),
-                      rejected_link=bool(row.get('face_rejected')), overlap=q.get('box_overlap') or 0.,
-                      joints=q.get('keypoints'), switched=switched)
+        reason = contact_risk(proof, q, regions.get(cue, ()), pending.get(cue, ()), eligible[cue])
+        if not reason:
+            reason = risk(proof, face_region=bool(regions.get(cue)),
+                          foreign_face=bool(faces.get(cue, set()) - {proof['person']}),
+                          rejected_link=bool(row.get('face_rejected')), overlap=q.get('box_overlap') or 0.,
+                          joints=q.get('keypoints'), switched=switched)
         if reason:
             proof.pop('retry_when', None)
             transition(proof, person=None, status='withheld', role='auxiliary', reason=reason)

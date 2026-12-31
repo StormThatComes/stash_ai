@@ -67,3 +67,41 @@ def test_measured_peer_occupies_cue_even_when_no_face_is_unlinked():
     review([query, peer], claims, {}, None)
     assert claims['q']['status'] == 'withheld'
     assert claims['peer']['person'] == 'other'
+
+
+@pytest.mark.parametrize('positions,blocked', [
+    ([[1,2,10,12],[11,2,20,12]],True),
+    ([[1,2,10,12],[1,14,10,24]],True),
+    ([[1,2,10,12],[2,3,11,13]],False),
+    ([[1,2,10,12]],False),
+])
+def test_unresolved_weak_crop_needs_distinct_face_positions_and_an_admitted_rival(positions,blocked):
+    for rival in (True,False):
+        proof = claim(track_blocker=dict(reason='unresolved_partner'), minimum=.06,
+                      rival_evidence=dict(owner_admissible=rival,independent_support=5))
+        review([sample()], {'q':proof}, dict(face_regions={0:positions}), None)
+        assert (proof['reason'] == 'unresolved_face_positions') == (blocked and rival)
+
+
+def test_missing_partner_can_be_detected_without_a_track():
+    record = dict(face_regions={0:[[0,0,10,10],[20,0,30,10]]})
+    for people,score,held in [(2,.14,True),(1,.14,False),(2,.4,False)]:
+        proof = claim(score=score, minimum=.1, rival_evidence=dict(owner_admissible=True))
+        review([sample(detected_people=people)],dict(q=proof),record,None)
+        assert (proof['reason']=='unresolved_face_positions') == held
+
+
+@pytest.mark.parametrize('owner,cue,conflict,held', [
+    ('prior',0,True,True), ('other',0,True,False), ('prior',1,True,False), ('prior',0,False,False),
+])
+def test_pending_face_link_blocks_only_a_conflicting_same_owner_claim(owner,cue,conflict,held):
+    peer = dict(sample('peer',cue),face_person=owner)
+    row = sample(query_only_reason='rf_limb_conflict' if conflict else None)
+    proof = claim(score=.7, minimum=.6)
+    link = claim(person=None,status='withheld',reason='unconfirmed_contact_face')
+    record = dict(face_regions={0:[[0,0,10,10],[20,0,30,10]]})
+    review([row,peer],dict(q=proof,peer=link),record,None,roots={'prior':'a'})
+    assert (proof['reason']=='contested_face_position') == held
+    assert link['reason']=='unconfirmed_contact_face' and link['person'] is None
+    if held:
+        assert proof['previous_attempts'][-1]['score']==.7 and 'retry_when' not in proof

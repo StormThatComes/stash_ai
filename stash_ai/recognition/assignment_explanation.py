@@ -134,6 +134,8 @@ BODY_REASONS = {
     'disputed_body_input': 'The full crop and foreground crop favor different people for a weak body match.',
     'unlinked_face_competition': 'Too few joints support this weak body match beside an unlinked face.',
     'unsupported_contact_rival': 'The weak whole-crop match lacks a reliable comparison against the other person.',
+    'contested_face_position': 'The pose has a limb conflict and the same identity already has a disputed face link on another body.',
+    'unresolved_face_positions': 'Two separate face positions and a viable rival leave too little pose evidence for this weak body match.',
     'joint_body_claim': 'Joint resolution assigned the body among competing claims in the same cue.',
     'scene_body_attachment': 'The body matched an owner with independently supported evidence in this scene.',
     'anonymous_body_track': 'A provisional track groups body observations without an identified owner.',
