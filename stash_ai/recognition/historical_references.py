@@ -296,19 +296,24 @@ def rank(rows,history,config,*,decisions=None,potential=None,relaxed_pose=False,
                     gate = reference_floor(group, grouping, threshold) if len(rows) == 1 else threshold
                     choices[group.identifier]=(score,'strict',None,score>=gate,None,low,group.sample_ids,gate)
         strict_rows.append(dict(choices))
+        pose_checks={}
+        fallbacks={}
         for group,score,low in compare(views,query,effective_view_threshold-margin,effective_view_cohesion):
+            if low < effective_view_cohesion:
+                continue
             view=by_group[id(group)]
-            ordinary_pose = pose_matches(row['geometry'], view.pose)
+            if view.pose not in pose_checks:
+                pose_checks[view.pose]=pose_matches(row['geometry'],view.pose)
             premium, required = 0., 2
-            if not ordinary_pose:
+            if not pose_checks[view.pose]:
                 if not relaxed_pose:
                     continue
                 from .view_prototypes import pose_fallback
-                premium, required = pose_fallback(row['geometry'], view.pose)
+                if view.pose not in fallbacks:
+                    fallbacks[view.pose]=pose_fallback(row['geometry'],view.pose)
+                premium, required = fallbacks[view.pose]
                 if view.support_count < required:
                     continue
-            if low < effective_view_cohesion:
-                continue
             previous=choices.get(group.identifier)
             if previous is not None and previous[3] and score<effective_view_threshold:
                 continue

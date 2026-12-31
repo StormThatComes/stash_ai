@@ -12,6 +12,29 @@ from tests.test_recognition_identity_merges import changed
 from tests.test_recognition_score_blocks import groups, immutable
 
 
+def test_pose_cache_retains_raw_measurement_and_never_ownership(tmp_path,monkeypatch):
+    from stash_ai.recognition import view_prototypes as views
+    calls=[]
+    raw=json.dumps([0,0,100,100,20,20,80,20,65,50,24,76,76,76,.99])
+    real=views._measure_pose
+    def measure(geometry):
+        calls.append(geometry)
+        return real(geometry)
+    monkeypatch.setattr(views,'_measure_pose',measure)
+    with run_cache.scope(setup(tmp_path)) as cache:
+        assert views.pose_view(raw)=='right'
+        assert views.pose_view(raw,neutral=.3)=='neutral'
+        assert views.pose_view('[]')==views.pose_view('[]')=='unknown'
+        assert calls==[raw,'[]']
+        mutable=json.loads(raw)
+        assert views.pose_view(mutable)=='right'
+        mutable[8]=35
+        assert views.pose_view(mutable)=='left'
+        assert cache.size<=cache.limit
+    assert views.pose_view(raw)=='right'
+    assert len(calls)==5
+
+
 def test_vectors_validate_once_per_content_not_observation_label(tmp_path, monkeypatch):
     config = setup(tmp_path)
     row = dict(id='same', dimensions=4, embedding=immutable([1,0,0,0]).base)

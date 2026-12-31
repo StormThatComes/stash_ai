@@ -18,6 +18,20 @@ from .replay_addresses import address
 
 
 def _signed_pose(geometry):
+    """Cache only the immutable measurement. Pose thresholds remain caller-owned."""
+    from .run_cache import current, MISSING
+    cache = current()
+    if cache is None or not isinstance(geometry,str):
+        return _measure_pose(geometry)
+    key = ('signed_pose',geometry)
+    value = cache.get(key)
+    if value is MISSING:
+        value = _measure_pose(geometry)
+        cache.put(key,value,4*len(geometry)+384)
+    return value
+
+
+def _measure_pose(geometry):
     """Coarse left/right/other hint; embed similarity determines subclusters."""
     try:
         row = metadata(geometry) if isinstance(geometry, str) else geometry
