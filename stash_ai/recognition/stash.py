@@ -4,6 +4,13 @@ from stash_ai.stash_api.transport import StashTransport
 PERFORMER_FIELDS = 'id name details image_path'
 SCENE_FIELDS = 'id title paths { vtt sprite stream } performers { id }'
 
+# Optional fields whose presence indicates metadata outside recognition's writes.
+PROFILE_ATTRIBUTES = (
+    'disambiguation gender birthdate ethnicity country eye_color height_cm measurements '
+    'fake_tits penis_length circumcised career_start career_end tattoos piercings '
+    'rating100 death_date hair_color weight'
+).split()
+
 
 def checked_id(value, expected=None):
     if (not isinstance(value, dict) or not isinstance(value.get('id'), str) or
@@ -220,6 +227,21 @@ class RecognitionStash(StashTransport):
             if len(rows) < 100:
                 return
             page += 1
+
+    def cleanup_pair(self, source, keeper):
+        """Read the complete scene sets and edits that deleting the source would lose."""
+        for identifier in (source, keeper):
+            checked_id({'id': identifier})
+        if source == keeper:
+            raise ValueError('Duplicate cleanup requires two different performer IDs.')
+        shared = PERFORMER_FIELDS + ' updated_at scene_count scenes { id }'
+        edits = (' favorite ignore_auto_tag alias_list urls tags { id } stash_ids { stash_id } '
+                 'custom_fields image_count gallery_count ' + ' '.join(PROFILE_ATTRIBUTES))
+        result = self.gql('query StashAIRecognitionCleanupPair($source:ID!,$keeper:ID!) {'
+                          'source: findPerformer(id:$source) { ' + shared + edits + ' } '
+                          'keeper: findPerformer(id:$keeper) { ' + shared + ' } }',
+                          {'source': source, 'keeper': keeper})
+        return checked_id(result['source'], source), checked_id(result['keeper'], keeper)
 
     def delete_person(self, performer):
         checked_id({'id': str(performer)})
