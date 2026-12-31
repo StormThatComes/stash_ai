@@ -53,9 +53,11 @@ def feature(blob, dims):
 def faces(db,scan,records):
     from .evidence_pixels import canonical_pixel
     from .pose_policy import compact_quality
+    from .portable_contacts import face_context
     for row in db.execute('SELECT id,cue,seconds,geometry,quality,rejected,dimensions,embedding '
                           'FROM observations WHERE scan=? ORDER BY cue,id',(scan,)):
         quality = measurements(json.loads(compact_quality(row['quality'])))
+        face_context(json.loads(row['quality']),quality,obs)
         if pixel := quality.get('evidence_pixel_sha256'):
             quality['evidence_pixel_sha256'] = canonical_pixel(pixel)
         yield dict(kind='face',id=obs(row['id']),cue=row['cue'],seconds=row['seconds'],
@@ -142,6 +144,6 @@ def write(archive,records,scans):
                 counts[row['kind']]+=1
                 digest.update(data)
                 out.write(data)
-    return dict(format=1,contact_links=1,private=True, scope='selected cold rebuild', counts=counts, bytes=used,
+    return dict(format=1,contact_links=1,head_sources=1,private=True, scope='selected cold rebuild', counts=counts, bytes=used,
                 sha256=digest.hexdigest(), excludes=['source media','thumbnails','published identities',
                 'external reference catalogue','pre-existing labels and aliases'])

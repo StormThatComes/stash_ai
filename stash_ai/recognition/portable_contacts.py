@@ -7,6 +7,37 @@ from .database import encoded
 from .inspection_runtime import check_cancelled
 
 
+HEAD_SOURCES = ('rotated_head_source', 'contact_head_source')
+
+
+def face_context(raw, projected, token):
+    """Keep provenance outside the compact admission fields, using archive-local links."""
+    for field in HEAD_SOURCES:
+        if isinstance(raw.get(field), str) and raw[field]:
+            projected[field] = token(raw[field])
+    for field, kind in (('source_cue',int), ('source_gap',bool)):
+        if type(raw.get(field)) is kind:
+            projected[field] = raw[field]
+
+
+def legacy_head_checks(db):
+    """A check can schedule a fresh geometric test. It cannot certify the link."""
+    for body, face in db.execute("""
+        SELECT b.id,o.id FROM body_observations b JOIN observations o
+        ON b.face=o.id AND b.scan=o.scan AND b.cue=o.cue
+        WHERE b.face IS NOT NULL AND o.rejected IS NULL
+        AND json_extract(b.quality,'$.rotated_face_checked')=1
+        AND json_extract(b.quality,'$.quality.detected_people')>1
+        AND json_type(b.quality,'$.quality.contact_face_evidence') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM body_observations rival
+                        WHERE rival.scan=b.scan AND rival.cue=b.cue
+                        AND rival.id!=b.id AND rival.face=b.face)"""):
+        check_cancelled()
+        db.execute("""UPDATE observations SET quality=json_set(quality,'$.replay_head_check',?)
+            WHERE id=? AND json_type(quality,'$.contact_head_source') IS NULL
+                       AND json_type(quality,'$.rotated_head_source') IS NULL""", (body,face))
+
+
 def translate(raw, projected, token):
     """Only copy readable contracts, remapping the original link even if it is stale."""
     source = (raw.get('quality') or {}).get('contact_face_evidence')

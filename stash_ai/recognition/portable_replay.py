@@ -46,7 +46,7 @@ def decode(value, dims):
 
 def populate(z,db,config):
     from . import body_observations, person_signal, portable_continuity
-    from .portable_contacts import translate, recover_legacy
+    from .portable_contacts import translate, recover_legacy, face_context, legacy_head_checks
     from .models import namespace
     from .scanning import scan_identity
     from .paired_vtt import save
@@ -105,6 +105,8 @@ def populate(z,db,config):
             portable_continuity.record(votes,row['cue'],quality.get('quality',{}) if kind=='body' else quality)
             if kind=='body' and meta.get('contact_links') == 1:
                 translate(row['quality'],row['quality'],address)
+            if kind=='face' and meta.get('head_sources') == 1:
+                face_context(quality,quality,address)
             extra=(encoded(row['geometry']),encoded(row['quality']),row['rejected'])
             if kind=='face':
                 db.execute("INSERT INTO observations VALUES (?,?,?,?,'vtt','[]',?,?,?,?,?,NULL)",
@@ -127,6 +129,8 @@ def populate(z,db,config):
     portable_continuity.restore(db,scan,header,votes)
     if 'contact_links' not in meta:
         recover_legacy(db, config)
+    if 'head_sources' not in meta:
+        legacy_head_checks(db)
     return selected,tokens
 
 
