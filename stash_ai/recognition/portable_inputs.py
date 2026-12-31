@@ -76,6 +76,7 @@ def faces(db,scan,records):
 
 def bodies(db,scan,records,counts):
     import numpy as np
+    from .portable_contacts import translate
     from .retained_body_masks import mask_pixels
     if not records.has_body:
         return
@@ -88,8 +89,11 @@ def bodies(db,scan,records,counts):
         oid = row['id']
         raw = row['embedding']
         geometry = measurements(json.loads(row['geometry']))
+        original = json.loads(row['quality'])
+        quality = measurements(original)
+        translate(original, quality, obs)
         entry = dict(kind='body',id=obs(oid),face=obs(row['face']),cue=row['cue'],seconds=row['seconds'],
-                     geometry=geometry,quality=measurements(json.loads(row['quality'])),
+                     geometry=geometry,quality=quality,
                      rejected=code(row['rejected']),feature=feature(raw,4096))
         if 'body_input_pairs' in tables:
             pair=db.execute('SELECT original,alternate FROM body_input_pairs WHERE observation=?',(oid,)).fetchone()
@@ -136,6 +140,6 @@ def write(archive,records,scans):
                 counts[row['kind']]+=1
                 digest.update(data)
                 out.write(data)
-    return dict(format=1,private=True, scope='selected cold rebuild', counts=counts, bytes=used,
+    return dict(format=1,contact_links=1,private=True, scope='selected cold rebuild', counts=counts, bytes=used,
                 sha256=digest.hexdigest(), excludes=['source media','thumbnails','published identities',
                 'external reference catalogue','pre-existing labels and aliases'])

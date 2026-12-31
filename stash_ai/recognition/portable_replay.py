@@ -46,6 +46,7 @@ def decode(value, dims):
 
 def populate(z,db,config):
     from . import body_observations, person_signal
+    from .portable_contacts import translate, recover_legacy
     from .models import namespace
     from .scanning import scan_identity
     from .paired_vtt import save
@@ -93,6 +94,8 @@ def populate(z,db,config):
                 raise ValueError('Duplicate or missing Replay address.')
             tokens[oid]=row['id']
             args=(oid,scan,row['cue'],row['seconds'])
+            if kind=='body' and meta.get('contact_links') == 1:
+                translate(row['quality'],row['quality'],address)
             extra=(encoded(row['geometry']),encoded(row['quality']),row['rejected'])
             if kind=='face':
                 db.execute("INSERT INTO observations VALUES (?,?,?,?,'vtt','[]',?,?,?,?,?,NULL)",
@@ -112,6 +115,8 @@ def populate(z,db,config):
                 raise ValueError('Unknown Replay measurement.')
     if digest.hexdigest()!=meta['sha256'] or not selected:
         raise ValueError('Incomplete Replay input.')
+    if 'contact_links' not in meta:
+        recover_legacy(db, config)
     return selected,tokens
 
 
