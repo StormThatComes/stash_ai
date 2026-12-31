@@ -40,16 +40,16 @@ class FrozenSeeds:
                 self.support[id(mode)] = len(independent(mode,settings))
                 self.digests[id(mode)] = {p for ref in mode if (p := pixel(ref))}
 
-    def add_scene_anchors(self, additions):
-        banks = {owner: [*self.seeds[owner], *extra] for owner, extra in additions.items()}
+    def add_scene_anchors(self, additions, *, minimum=0):
+        banks = {owner: [*self.seeds.get(owner,()), *extra] for owner, extra in additions.items()}
         expanded = FrozenSeeds(banks, self.scores, self.settings)
         self.seeds = {**self.seeds, **banks}
         for owner, extra in additions.items():
             local_ids = {row['id'] for row in extra}
             for mode in expanded.modes[owner]:
-                if any(row['id'] in local_ids for row in mode):
+                if expanded.support[id(mode)]>=minimum and any(row['id'] in local_ids for row in mode):
                     # Also retain the original strict mode as a scoring option.
-                    self.modes[owner].append(mode)
+                    self.modes.setdefault(owner,[]).append(mode)
                     self.support[id(mode)] = expanded.support[id(mode)]
                     self.digests[id(mode)] = expanded.digests[id(mode)]
 
