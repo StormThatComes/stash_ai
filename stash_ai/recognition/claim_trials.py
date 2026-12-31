@@ -34,7 +34,7 @@ def separated(a, b):
 def assignments(members, decisions, rankings, settings, reflection):
     """Return persistently separated winners, never changing a membership."""
     from .body_identity import quality
-    from .contact_anchors import _distinct
+    from .contact_anchors import _distinct, joint_options
     from .joint_claims import partial
     if not 2 <= len(members) <= MAX_PARTICIPANTS:
         return {}, 'crowd_limit'
@@ -64,8 +64,8 @@ def assignments(members, decisions, rankings, settings, reflection):
     margin = max(1e-6, settings['ambiguity_margin'])
     domains = []
     for r in active:
-        candidates = [(owner,mean,low) for mean,low,owner,_,valid,_ in rankings[r['id']]
-                      if valid and owner not in locked and mean >= settings['match_threshold']
+        candidates = [(owner,mean,low) for mean,low,owner,_,_,_ in joint_options(rankings[r['id']],settings)
+                      if owner not in locked and mean >= settings['match_threshold']
                       and low >= settings['cohesion_threshold']]
         domains.append(candidates)
     trace = {}

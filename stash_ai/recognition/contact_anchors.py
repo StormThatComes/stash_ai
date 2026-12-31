@@ -204,6 +204,20 @@ def body_pair_queries(rows,decisions):
     return eligible
 
 
+def joint_options(ranking, settings):
+    """Keep a contested fallback only if the crop itself supports that choice."""
+    valid = [entry for entry in ranking if entry[4]]
+    if not valid:
+        return []
+    best = max(entry[0] for entry in valid)
+    floor = settings['match_threshold']
+    margin = max(1e-6, settings['ambiguity_margin'])
+    # Occupancy can resolve close calls. It cannot turn a marginal bank
+    # with a sub-threshold witness into a substitute for a clear winner.
+    return [entry for entry in valid
+            if entry[1] >= floor or best - entry[0] <= max(margin, entry[0] - floor)]
+
+
 def joint_body_claims(rows, decisions, rankings, settings, *, reflection_threshold=1.):
     """Resolve a physical pair against frozen face-seeded body banks."""
     from .crowd_context import pair
@@ -228,7 +242,7 @@ def joint_body_claims(rows, decisions, rankings, settings, *, reflection_thresho
         margin = max(.000001,settings['ambiguity_margin'])
         domains = []
         for r in members:
-            options = [(p,mean,mode) for mean,_,p,mode,valid,_ in rankings[r['id']] if valid]
+            options = [(p,mean,mode) for mean,_,p,mode,_,_ in joint_options(rankings[r['id']],settings)]
             domains.append([*options,(None,settings['match_threshold']-margin,())])
         winner = solve(domains,lambda i,a,j,b:a[0] is None or a[0]!=b[0],margin)
         if not winner:
