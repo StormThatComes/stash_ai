@@ -2,6 +2,20 @@
 import numpy as np
 
 
+def recorded(q):
+    """Replay retains the cut decision and source position, never RGB thumbnails."""
+    return (type(q.get('transition_verified')) is bool
+            and type(q.get('view_shot')) is int and q['view_shot'] >= 0
+            and type(q.get('source_cue')) is int and q['source_cue'] >= 0
+            and type(q.get('source_gap')) is bool)
+
+
+def adjacent(a, b):
+    from .cue_origin import consecutive
+    return (recorded(a) and recorded(b) and b['transition_verified']
+            and a['view_shot'] == b['view_shot'] and consecutive(a, b))
+
+
 def continuous(left,right,*,verified=False):
     from .perspective_shots import change
     def decode(value):

@@ -84,9 +84,12 @@ def questionable_links(rows,settings,scores,graph=(), *, evidence=None):
                     if gap<=0:
                         reject('same_timestamp')
                         continue
-                    if shoulders_only and not (q.get('frame_signature') and other.get('frame_signature')):
-                        reject('missing_shot_evidence')
-                        continue
+                    if not (q.get('frame_signature') and other.get('frame_signature')):
+                        from .cue_continuity import adjacent, recorded
+                        prior, later = (q,other) if cue>row['cue'] else (other,q)
+                        if (shoulders_only or recorded(q) or recorded(other)) and not adjacent(prior,later):
+                            reject('missing_shot_evidence')
+                            continue
                     geom = json.loads(peer['geometry'])
                     offset = None
                     if q.get('frame_signature') and other.get('frame_signature'):

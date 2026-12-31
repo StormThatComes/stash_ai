@@ -30,9 +30,17 @@ def transitions(by_cue, geometry, metadata, signals, anchors, angles, settings, 
         first,last = left[0]['id'],right[0]['id']
         qa,qb = metadata[first],metadata[last]
         sa,sb = signals[first],signals[last]
-        if qa.get('view_shot') is None or qa['view_shot']!=qb.get('view_shot') or change(sa,sb,True)!='continuous':
+        if qa.get('view_shot') is None or qa['view_shot']!=qb.get('view_shot'):
             continue
-        offset = translation(qa,qb,sa,sb)
+        if sa is None or sb is None:
+            from .cue_continuity import adjacent
+            if gap!=1 or not adjacent(qa,qb):
+                continue
+            offset = None
+        else:
+            if change(sa,sb,True)!='continuous':
+                continue
+            offset = translation(qa,qb,sa,sb)
         if gap>1 and ((np.abs(sa-sb).mean()>8 and offset is None) or len(left)!=len(right)):
             continue
         def separated(member,side):

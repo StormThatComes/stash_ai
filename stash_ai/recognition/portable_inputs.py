@@ -117,6 +117,7 @@ def bodies(db,scan,records,counts):
 
 
 def write(archive,records,scans):
+    from . import portable_continuity
     from collections import Counter
     from itertools import chain
     from .fragmentation_review import line
@@ -131,6 +132,7 @@ def write(archive,records,scans):
                 raise ValueError('Replay needs complete, current scans matching the loaded collection policy.')
             scan=s['id']
             header=dict(kind='scan',id=key('s',scan),scene=scene,total=s['total'])
+            portable_continuity.export(db,scan,header)
             for row in chain([header], faces(db,scan,records), bodies(db,scan,records,counts)):
                 check_cancelled()
                 data=line(row)
