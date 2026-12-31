@@ -34,7 +34,7 @@ def metrics(groups, mapping):
                 mixed=sum(len(v)>1 for v in owners.values()))
 
 
-def baseline(path):
+def baseline(path, *, scenes=None):
     groups, original={}, {}
     with ZipFile(path) as z:
         goals=json.loads(z.read('goals.json'))
@@ -42,6 +42,8 @@ def baseline(path):
             if not row.get('contract_matches_current',True):
                 continue
             original[row['id']]=row['member']
+            if scenes is not None:
+                scenes[row['id']]=row['scene']
             if label:=row.get('solver_member'):
                 groups[row['id']]=label['group']
     return groups,original,goals
@@ -67,13 +69,17 @@ def remove(db,tokens,observation):
 
 
 def run(path, *, omit=(), timeline=False, without=(), leave_one_out=False):
+    from benchmarks.replay_checks import controls as checks
     from stash_ai.recognition.group_interventions import changes
     from contextlib import nullcontext
-    groups,original,goals=baseline(path)
+    scenes={}
+    groups,original,goals=baseline(path,scenes=scenes)
+    def evaluate(mapping):
+        return dict(metrics(groups,mapping),controls=checks(groups,mapping,goals,scenes))
     with ZipFile(path) as z:
         history=json.loads(z.read('summary.json')).get('decision_history',{})
     outside=history.get('external_labelled_references',{})
-    output=dict(scope='selected cold rebuild',recorded=metrics(groups,original),experiments={},
+    output=dict(scope='selected cold rebuild',recorded=evaluate(original),experiments={},
                 outside_labelled_references=sum(map(len,outside.values())),withdrawals={})
     for stage in [None,*dict.fromkeys(omit)]:
         with sandbox(path) as (state,selected,tokens,config):
@@ -82,7 +88,7 @@ def run(path, *, omit=(), timeline=False, without=(), leave_one_out=False):
             with trial(stage,visits), trace.track(state.connection) if timeline and not stage else nullcontext():
                 rebuild_selected(state,selected,config)
             owners=assignments(state.connection,tokens)
-            score=metrics(groups,owners)
+            score=evaluate(owners)
             if stage is None:
                 output.update(scenes=len(selected),assignments=owners,baseline=score,
                               change_from_recorded=changes(original,owners),visits=visits)
@@ -101,7 +107,7 @@ def run(path, *, omit=(), timeline=False, without=(), leave_one_out=False):
             owners=assignments(state.connection,tokens)
             previous=output['assignments'].copy()
             prior=previous.pop(observation)
-            output['withdrawals'][observation]=dict(previously_assigned=bool(prior),result=metrics(groups,owners),
+            output['withdrawals'][observation]=dict(previously_assigned=bool(prior),result=evaluate(owners),
                                                      collateral=changes(previous,owners))
     return output
 

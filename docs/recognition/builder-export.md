@@ -77,3 +77,20 @@ python -m benchmarks.replay_fragmentation private-replay.zip --ablate
 Use `--without OBSERVATION` with an observation key from `observations.jsonl`. Repeat it for independent trials. `--leave-one-out` runs one rebuild for every measurement and can be very expensive. Each withdrawal also removes its dependent projections. Upstream detections, quality and remaining input vectors stay fixed. The collateral counts exclude the withdrawn row itself.
 
 Compare `recorded` with `baseline` before interpreting interventions. Replay starts from selected measurements in an empty catalogue. External references, earlier aliases, publication state and prior labels are absent. The report counts known labelled references outside the selection. Other changes can also affect the cold rebuild. Trials compare against the cold baseline, so a change from the recorded result alone cannot establish its cause.
+
+### Isolating a body rebuild
+
+When the archive contains a complete decision history, run
+`python -m benchmarks.replay_body_checkpoint private-replay.zip` to hold the
+recorded face decisions fixed and recompute body assignment, global reconciliation
+and recovery. The command restores the `before_body` face roles and withheld
+recovery references. It ignores later decisions. It cannot verify the face
+clustering stage or reconstruct prior alias proofs and external references.
+Missing or truncated checkpoints stop this comparison.
+
+Both benchmarks use Solver Builder labels only to evaluate the result. Inspect
+`controls` alongside `excess`, `missing` and `mixed`. The counters include
+labelled coverage, scene exclusions and cast limits. Observation exclusions
+count each physical sample once even when both its face and body are present.
+An unassigned sample is distinct from a missing input, an unresolved target
+group and a positive match to another group. Keep benchmark output private.
