@@ -17,6 +17,8 @@ from tests.test_recognition_goal_builder import masked_fixture
 def test_replay_preserves_contact_links_and_stale_veto_without_internal_ids(tmp_path):
     cfg, faces, bodies, _ = masked_fixture(tmp_path)
     with FaceDatabase(cfg.database) as state, state.connection as db:
+        db.execute("""UPDATE observations SET quality=json_set(quality,'$.rotated_head_source',?,
+            '$.source_cue',5,'$.source_gap',json('false')) WHERE id=?""",(bodies[0][0],faces[0]))
         for oid in bodies[0][:2]:
             proof = dict(version=VERSION, face=faces[0], reason='same_frame_head_torso',
                          confirmed=True, peers=[dict(observation=bodies[0][2])])
@@ -32,6 +34,10 @@ def test_replay_preserves_contact_links_and_stale_veto_without_internal_ids(tmp_
     with sandbox(path) as (state, _, tokens, _):
         from stash_ai.recognition.fragmentation_records import obs
         ids = {token:oid for oid,token in tokens.items()}
+        raw, = state.connection.execute('SELECT quality FROM observations WHERE id=?',(ids[obs(faces[0])],)).fetchone()
+        context=json.loads(raw)
+        assert context['rotated_head_source']==ids[obs(bodies[0][0])]
+        assert context['source_cue']==5 and context['source_gap'] is False
         for i in (0,1):
             row = dict(state.connection.execute('SELECT face,quality FROM body_observations WHERE id=?',
                                                 (ids[obs(bodies[0][i])],)).fetchone())
@@ -42,6 +48,23 @@ def test_replay_preserves_contact_links_and_stale_veto_without_internal_ids(tmp_
             else:
                 assert proof['confirmed'] and proof['face'] == ids[obs(faces[0])]
                 assert proof['peers'][0]['observation'] == ids[obs(bodies[0][2])]
+
+
+@pytest.mark.parametrize('kind',['unique','rival','other_cue','unverified','already_measured'])
+def test_legacy_recheck_only_nominates_unique_same_cue_links(tmp_path,kind):
+    from stash_ai.recognition.portable_contacts import legacy_head_checks
+    cfg=configuration(tmp_path)
+    with FaceDatabase(cfg.database) as state, state.connection as db:
+        _,ids=setup_scene(db,cfg,[LEFT,RIGHT],['0','0' if kind=='rival' else '1'])
+        q=dict(rotated_face_checked=int(kind!='unverified'),quality=dict(detected_people=2))
+        if kind=='already_measured':
+            q['quality']['contact_face_evidence']=dict(version='future')
+        db.execute('UPDATE body_observations SET quality=? WHERE id=?',(encoded(q),ids[0]))
+        if kind=='other_cue':
+            db.execute("UPDATE observations SET cue=1 WHERE id='0'")
+        legacy_head_checks(db)
+        raw,=db.execute("SELECT quality FROM observations WHERE id='0'").fetchone()
+        assert json.loads(raw).get('replay_head_check')==(ids[0] if kind=='unique' else None)
 
 
 @pytest.mark.parametrize('case', ['match','changed','incomplete','unknown_version'])

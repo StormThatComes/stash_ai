@@ -38,19 +38,19 @@ def _inputs(db, scan, contract, cue):
 
 def refresh(db, rows, limit):
     pending = defaultdict(list)
+    sources = ('contact_head_source','rotated_head_source','replay_head_check')
     for row in rows:
         if not row.get('face_person') or not row.get('face') or row.get('face_rejected'):
             continue
         face_raw = row.get('face_quality') or '{}'
-        if 'contact_head_source' not in face_raw and 'rotated_head_source' not in face_raw:
+        if not any(field in face_raw for field in sources):
             continue
         meta = json.loads(row['quality'])
         q = meta.get('quality', {})
         if q.get('query_only') or q.get('detected_people', 1) < 2:
             continue
         face_meta = json.loads(face_raw)
-        source = next((name for name in ('contact_head_source','rotated_head_source')
-                       if face_meta.get(name) == row['id']), None)
+        source = next((name for name in sources if face_meta.get(name) == row['id']), None)
         proof = q.get('contact_face_evidence')
         # Don't reinterpret an existing historical measurement on an unrelated policy change.
         if not source or (isinstance(proof, dict) and proof.get('face') == row['face']):

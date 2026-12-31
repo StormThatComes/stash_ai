@@ -11,7 +11,7 @@ from tests.test_contact_body_claims import body
 from tests.test_recognition_contact_confirmation import sample, mask
 
 
-@pytest.mark.parametrize('source', ['contact_head_source', 'rotated_head_source'])
+@pytest.mark.parametrize('source', ['contact_head_source', 'rotated_head_source','replay_head_check'])
 def test_rebuild_uses_the_final_face_and_all_stored_competitors(source):
     db = sqlite3.connect(':memory:')
     db.executescript('''CREATE TABLE observations(id,geometry,scan,cue);
