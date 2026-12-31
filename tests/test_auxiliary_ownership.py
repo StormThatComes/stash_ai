@@ -105,3 +105,22 @@ def test_pending_face_link_blocks_only_a_conflicting_same_owner_claim(owner,cue,
     assert link['reason']=='unconfirmed_contact_face' and link['person'] is None
     if held:
         assert proof['previous_attempts'][-1]['score']==.7 and 'retry_when' not in proof
+
+
+@pytest.mark.parametrize('quality,extra,held', [
+    ({},{},True), ({'keypoints':9,'detected_people':2},{},True),
+    ({'keypoints':9},{},False), ({'width':300},{},False), ({'border_edges':2},{},False),
+    ({'frame_size':None},{},False), ({'embedding_foreground':'masked'},{},False),
+    ({},{'independent_support':5},False), ({},{'required_support':None},False),
+    ({},{'endpoint_review':{'scores':[.4,.4]}},False), ({},{'score':.3},False),
+    ({},{'runner':.04},False), ({},{'rival':'b'},False), ({},{'role':'anchor'},False),
+])
+def test_weak_closeup_requires_minimal_unopposed_bank_and_unresolved_pose(quality,extra,held):
+    q = dict(embedding_foreground='full',width=390,frame_size=[400,220],border_edges=3,
+             keypoints=4,detected_people=1)
+    q.update(quality)
+    proof = claim(**dict(dict(required_support=4,independent_support=4,score=.14,minimum=.09),**extra))
+    review([dict(id='q',cue=0,quality=json.dumps(dict(quality=q)))],{'q':proof},{},None)
+    assert (proof['reason']=='unverified_body_closeup') == held
+    if held:
+        assert proof['person'] is None and proof['previous_attempts'][0]['independent_support']==4
