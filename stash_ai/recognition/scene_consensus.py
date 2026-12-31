@@ -94,6 +94,44 @@ class _Incomplete(Exception):
     """Stop the optional pass instead of accepting a partial rival set."""
 
 
+def direct_support(groups, sources, source, target, core, pair, config):
+    """Every original query must independently match the surviving strict bank."""
+    face, grouping = config.data['recognition'], config.data['clustering']
+    if not grouping['same_scene_match_bonus'] or len(sources[source]) != 1:
+        return
+    scan, = sources[source]
+    required = max(2, grouping['same_scene_min_support'], grouping['view_min_support'],
+                   face['min_merge_support'])
+    queries, witnesses = sources[source][scan], sources[target].get(scan, ())
+    # The leaf cannot become the survivor. Do not select among tied core banks.
+    if (not required <= len(queries) <= 2 * required
+            or len(queries) != len(groups[source].samples) or len(witnesses) < 2 * required
+            or any(len(groups[p].samples) >= len(groups[target].samples) for p in core if p != target)):
+        return
+    match = max(face['match_threshold'], grouping['cohesion_threshold'], grouping['view_match_threshold'])
+    margin = max(face['ambiguity_margin'], grouping['view_ambiguity_margin'], 1e-6)
+    if pair.tail < 0 or not any(mean >= match for mean, _ in pair.local):
+        return
+    votes = []
+    for i in queries:
+        check_cancelled()
+        query = groups[source].samples[i]
+        best = sorted(((float(query @ groups[target].samples[j]), groups[target].sample_ids[j])
+                       for j in witnesses), reverse=True)[:required]
+        low = best[-1][0]
+        if low < match + margin:
+            return
+        # A single close outsider vetoes the entire proposal, including a
+        # rival that could not nominate a pair or lacks a confirmed cohort.
+        rival = max((float(query @ v) for p,g in groups.items() if p not in (source,target)
+                     for v in g.samples), default=-1.)
+        if low - rival <= margin:
+            return
+        votes.append(dict(observation=groups[source].sample_ids[i], witnesses=[oid for _,oid in best],
+                          minimum=low, rival=rival))
+    return dict(source=source, target=target, threshold=match, margin=margin, votes=votes)
+
+
 def _plans(db, config, scope, namespace):
     from .clustering import _groups
     from .global_views import _cooccurs
@@ -110,7 +148,7 @@ def _plans(db, config, scope, namespace):
     # budget. Never make a rival vanish by truncating a sorted list of pairs.
     if len(groups) < 2 or any(len(g.samples) > 256 for g in groups.values()):
         return ()
-    from .strict_cohorts import nominations, cohorts
+    from .strict_cohorts import nominations, cohorts, strong
     from itertools import chain
     from .memory_size import size
 
@@ -140,11 +178,22 @@ def _plans(db, config, scope, namespace):
             pairs[a,b] = pair
         return pairs[a,b]
 
+    def verify(source, target, core):
+        nonlocal remaining
+        pair = pairs[tuple(sorted((source, target)))]
+        if not strong(pair, config):
+            return
+        cost = len(groups[source].samples) * sum(len(g.samples) for g in groups.values())
+        remaining -= cost
+        if remaining < 0:
+            raise _Incomplete
+        return direct_support(groups, sources, source, target, core, pair, config)
+
     proposals = []
     try:
         for a,b in chain(_local_pairs(groups,sources), nominations(groups,sources,config)):
             check(a,b)
-        for people, links in cohorts(pairs,check,config):
+        for people, links in cohorts(pairs,check,config,verify=verify):
             usage += size(links)
             if usage > budget:
                 raise _Incomplete

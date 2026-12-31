@@ -104,7 +104,22 @@ def dense(graph, people):
                for p in people)
 
 
-def cohorts(pairs, measure, config):
+def supported_extension(graph, people, verify):
+    """At most one small leaf may query an independently dense component."""
+    if verify is None or not 4 <= len(people) <= 32:
+        return
+    leaves = [p for p in people if len(graph[p]) == 1]
+    if len(leaves) != 1:
+        return
+    leaf = leaves[0]
+    core = [p for p in people if p != leaf]
+    if not dense({p:graph[p] - {leaf} for p in core}, core):
+        return
+    target, = graph[leaf]
+    return verify(leaf, target, core)
+
+
+def cohorts(pairs, measure, config, *, verify=None):
     """Unknown and physically incompatible pairs can never complete a cohort."""
     from .scene_consensus import local_match
     graph, rivals = defaultdict(set), defaultdict(list)
@@ -124,12 +139,15 @@ def cohorts(pairs, measure, config):
             continue
         people = sorted(_reach(graph,start))
         seen.update(people)
+        extension = None
         if len(people) == 2:
             pair = pairs[tuple(people)]
             if not (local_match(pair,config) or standalone(pair,config)):
                 continue
         elif not dense(graph,people):
-            continue
+            extension = supported_extension(graph, people, verify)
+            if not extension:
+                continue
         # Reject the entire connected set on a close outside competitor.
         if any(max(value for value,q in rivals[p] if q in graph[p]) - value < margin
                for p in people for value,r in rivals[p] if r not in people):
@@ -141,11 +159,13 @@ def cohorts(pairs, measure, config):
                 break
             local = local_match(pair,config)
             needs_body = not local and not compatible(pair,config)
-            if needs_body and (b in graph[a] or not _needs_body(pair,config)
+            if needs_body and (extension or b in graph[a] or not _needs_body(pair,config)
                                or any(l['needs_body'] for l in links)):
                 break
             links.append(dict(people=[a,b], decisive=b in graph[a], local_match=local,
                               needs_body=needs_body, **vars(pair)))
+            if extension and {a,b} == {extension['source'],extension['target']}:
+                links[-1]['direct_local_support'] = extension
         else:
             yield tuple(people), links
 
