@@ -137,6 +137,7 @@ BODY_REASONS = {
     'contested_face_position': 'The pose has a limb conflict and the same identity already has a disputed face link on another body.',
     'unresolved_face_positions': 'Two separate face positions and a viable rival leave too little pose evidence for this weak body match.',
     'unverified_body_closeup': 'A weak, frame-wide body crop matched only the minimum reference set without a competing identity or confirmed endpoints.',
+    'disconnected_body_closeup': 'A weak full-crop match lacks shoulder support and its only head point is far from the visible face.',
     'joint_body_claim': 'Joint resolution assigned the body among competing claims in the same cue.',
     'scene_body_attachment': 'The body matched an owner with independently supported evidence in this scene.',
     'anonymous_body_track': 'A provisional track groups body observations without an identified owner.',

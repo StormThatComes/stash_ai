@@ -68,18 +68,45 @@ def contact_risk(proof, quality, boxes, pending, eligible):
         return 'unresolved_face_positions'
 
 
-def unopposed_closeup(proof, quality):
-    """A frame-wide crop can match the scene background shared by a minimal bank."""
+def frame_wide(quality):
     frame = quality.get('frame_size')
     width = quality.get('width')
+    return ((quality.get('border_edges') or 0) >= 3
+            and isinstance(frame, (list, tuple)) and len(frame) == 2
+            and isinstance(frame[0], (float, int)) and frame[0] > 0
+            and isinstance(width, (float, int)) and width >= .9 * frame[0])
+
+
+def unopposed_closeup(proof, quality):
+    """A frame-wide crop can match the scene background shared by a minimal bank."""
     required = proof.get('required_support')
     return (not proof.get('rival') and proof.get('runner', -1.) == -1.
             and not proof.get('endpoint_review') and not proof.get('claim_review')
             and required is not None and required > 0 and proof.get('independent_support') == required
-            and proof.get('score', 1.) < WEAK_MEAN and (quality.get('border_edges') or 0) >= 3
-            and isinstance(frame, (list, tuple)) and len(frame) == 2
-            and isinstance(frame[0], (float, int)) and frame[0] > 0
-            and isinstance(width, (float, int)) and width >= .9 * frame[0])
+            and proof.get('score', 1.) < WEAK_MEAN and frame_wide(quality))
+
+
+def disconnected_head(row, proof, quality, boxes):
+    """Withhold an unsupported full-crop guess. Never transfer it to the visible face."""
+    import json
+    from .face_pose_points import pose_points
+    from .unopposed_claims import WEAK_COSINE
+    if (proof['reason'] != 'frozen_face_body_bank' or row.get('face')
+            or quality.get('detected_people') != 1 or not frame_wide(quality)
+            or len(boxes) != 1 or not row.get('geometry')
+            or proof.get('score', 1.) >= WEAK_COSINE
+            or proof.get('minimum', 1.) >= proof.get('threshold', 0.)
+            or proof.get('endpoint_review') or proof.get('claim_review')):
+        return False
+    pose = json.loads(row['geometry'])
+    if not pose.get('bounds'):
+        return False
+    points = pose_points(pose, count=7)
+    if len(points) != 1 or min(points) > 2:
+        return False
+    x,y = next(iter(points.values()))
+    l,t,r,b = boxes[0]
+    return max(l-x, x-r, t-y, y-b) > max(r-l, b-t)
 
 
 def review(rows, decisions, record, frozen, *, roots=None):
@@ -127,6 +154,9 @@ def review(rows, decisions, record, frozen, *, roots=None):
             vote = challenge(_prepared_row(row), row['_paired_input'], bank)
             switched = vote['status'] == 'changed'
         reason = contact_risk(proof, q, regions.get(cue, ()), pending.get(cue, ()), eligible[cue])
+        if (not reason and eligible[cue] == 1 and faces.get(cue, set()) - {proof['person']}
+                and disconnected_head(row, proof, q, regions.get(cue, ()))):
+            reason = 'disconnected_body_closeup'
         if not reason:
             reason = risk(proof, face_region=bool(regions.get(cue)),
                           foreign_face=bool(faces.get(cue, set()) - {proof['person']}),
