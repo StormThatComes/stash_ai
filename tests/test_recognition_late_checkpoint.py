@@ -51,6 +51,39 @@ def test_ready_checkpoint_skips_late_analysis_after_commit_interruption(tmp_path
             assert rebuild.rebuild_selected(state,selected,config)
 
 
+def test_ready_checkpoint_preserves_publication_order_across_sorted_json():
+    import sqlite3
+    from contextlib import closing
+    from types import SimpleNamespace
+    from stash_ai.recognition import ready_checkpoint as ready, replay_checkpoint as checkpoint
+
+    state = SimpleNamespace(_rebuild_corroboration_pending=False, _rebuild_corroborated_plan=set())
+    # The earliest new identity remains the hybrid target, even when its
+    # temporary UUID sorts last. Multiple sources can also share an owner.
+    mapping = {'z-first':'oldest', 'a-second':'newer', 'b-third':'oldest'}
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.executescript(checkpoint.SCHEMA)
+        db.executemany("INSERT INTO people VALUES (?,'scope','ns',?,NULL,?)",
+                       [(key,i,key) for i,key in enumerate(mapping)])
+        db.executemany('INSERT INTO members(observation,person) VALUES (?,?)',
+                       [(str(i),key) for i,key in enumerate(mapping)])
+        payload = ready.encode(state, mapping, SimpleNamespace(actions=()))
+        checkpoint._write_header(db, {'phase_payload':payload})
+        restored, _ = ready.restore(state, db, checkpoint._header(db)['phase_payload'])
+        assert list(restored.items()) == list(mapping.items())
+        assert list(dict.fromkeys(restored.values())) == ['oldest','newer']
+
+
+@pytest.mark.parametrize('bad', [
+    {'a':'first'}, [['a','first'], ['a','changed']], [['a']], [['a', 1]], ['xy'], [[[], 'first']],
+])
+def test_unordered_or_invalid_ready_bindings_are_rejected(bad):
+    from stash_ai.recognition.ready_checkpoint import validate
+    with pytest.raises(ValueError,match='checkpoint bindings'):
+        validate(None, dict(mapping=bad,actions=[],corroboration_pending=False,
+                            optional_budget_fallback=False,corroborated_plan=[]))
+
+
 def test_convergence_detects_cycles_instead_of_repeating_forever():
     import sqlite3
     from stash_ai.recognition.recovery_convergence import converge
