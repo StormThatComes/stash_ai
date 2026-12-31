@@ -20,6 +20,31 @@ def test_kim_absent_bad_channels_conflict_and_skip():
     assert detail(q)['attempts']==['skip.pose_required']
     assert detail(q,dict(mask_conflict=True))['reason']=='mask_conflict'
     assert detail(q)['other_failures']==['person_keypoints']
+    q['rf_quality'].update(reason='weak_recovery_mask',kim_retry_skip='unsupported_rejection')
+    row=detail(q)
+    assert row['reason']=='weak_recovery_mask'
+    assert row['retry_skip']=='unsupported_rejection'
+    assert row['attempts']==['skip.unsupported_rejection']
+    assert detail(q,dict(mask_conflict=True))['reason']=='mask_conflict'
+
+
+def test_missing_capture_distinguishes_cache_hits_from_unknown_history():
+    from stash_ai.recognition.review_profile import activity, coverage
+    run=dict(counts=dict(scenes_processed=2, scenes_reused=2,face_cues=0,pose_cues=0))
+    scenes={'1':dict(total=7),'2':dict(total=3,superseded_since_run=True)}
+    info=dict(profiles={},inference=dict(counts={}),body_variants={})
+    def result(*runs):
+        info['profiles']['linked_activity']=activity(runs)
+        return coverage(info,scenes)
+    assert result(run)==dict(eligible_cues=7,traced_cues=0,variant_observations=0,
+                             inference='no_new_inference',variants='no_new_inference')
+    assert result(run,{})['inference']=='unavailable'
+    assert result()['variants']=='unavailable'
+    run['timeline']=dict(body_variants_requested=False)
+    assert result(run)['variants']=='not_requested'
+    info['inference']['counts']['cues']=3
+    info['body_variants']['observations']=1
+    assert result(run)['inference']=='partial' and result(run)['variants']=='recorded'
 
 
 def test_resource_history_limit_and_selection():
