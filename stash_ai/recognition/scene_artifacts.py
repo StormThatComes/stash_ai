@@ -153,5 +153,6 @@ def body_key(db, scan, config):
     shot_map = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-view-shots:'+scan,)).fetchone()
     motion = db.execute('SELECT value FROM metadata WHERE key=?', ('cue-continuity:'+scan,)).fetchone()
     from .body_input_dependencies import digests
-    return digest(['contact-proof-graph-v3',digests(db, [scan])[scan],motion[0] if motion else None,scan,local_policy(config),plain(config.data['sapiensid']['execution']),sorted(roots),face_roots,local,banks,
+    from .hybrid_scene_support import witnesses
+    return digest(['contact-proof-graph-v4',sorted(witnesses(db,scan,config).items()),digests(db, [scan])[scan],motion[0] if motion else None,scan,local_policy(config),plain(config.data['sapiensid']['execution']),sorted(roots),face_roots,local,banks,
                    shot_map[0] if shot_map else None])

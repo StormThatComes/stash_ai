@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v124-recorded-transitions'
+LOCAL_POLICY_VERSION = 'body-local-v125-hybrid-scene-cores'
 
 
 def defaults():
@@ -427,6 +427,11 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
             or config.data['sapiensid']['pose']['refinement'].get('rf_separated_probe')):
         from .paired_vtt import supply as paired_inputs
         cost += paired_inputs(db, scan, expected, rows, config.data['sapiensid']['execution']['reference_bytes']-cost)
+    from .hybrid_scene_support import witnesses
+    local = witnesses(db,scan,config)
+    for row in rows:
+        if row.get('face') in local:
+            row['_hybrid_local'] = local[row['face']]
     from .late_contact import refresh
     from .person_association import head_error_limit
     refresh(db, rows, head_error_limit(config))
@@ -580,6 +585,9 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     if contextual:
         from .scene_body_anchors import corroborate
         corroborate(contextual, rows, decisions, frozen, guard)
+    if queries and any(r.get('_hybrid_local') for r in rows):
+        from .hybrid_scene_support import extend
+        extend(rows,decisions,frozen)
     remaining=[]
     borderline=[]
     cue_choices={}
