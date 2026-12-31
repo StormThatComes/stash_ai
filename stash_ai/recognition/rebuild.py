@@ -565,6 +565,8 @@ def _rebuild_generation(database, selected, config, *, progress=None):
                 if len(expanded)==len(selected):
                     if boundary:
                         return _replay_boundary(database, selected, boundary, config, first, result, collect_results)
+                    from .hybrid_merge import remember_settled
+                    remember_settled(database,selected,config)
                     return result
                 require_complete(database.connection,*first,selected=expanded)
             selected=expanded
