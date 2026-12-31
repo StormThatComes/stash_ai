@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v119-auxiliary-ownership'
+LOCAL_POLICY_VERSION = 'body-local-v120-joint-fallback'
 
 
 def defaults():
