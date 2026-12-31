@@ -70,9 +70,10 @@ def write(archive, records, scans, labels, summary, comparisons, mode):
     summary['body_variants'] = variants(archive,records,scans)
     from .review_inference import write as inference
     summary['inference'] = inference(archive,records,scans)
-    from .review_profile import kim, profiles
+    from .review_profile import coverage, kim, profiles
     summary['kim_reasons'] = kim(archive,records,scans)
     summary['profiles'] = profiles(archive,records,scans,summary['inference']['runs'])
+    summary['capture_coverage'] = coverage(summary,scans)
     from .review_history import write as decisions
     summary['decision_history'] = decisions(archive,records,scans,comparisons.references())
     from .review_geometry import write as geometry

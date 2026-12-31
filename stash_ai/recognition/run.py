@@ -499,7 +499,7 @@ def _execute(args, config, *, services, display):
                                     database, run, display.retention)
                     if trace:
                         from .review_profile import persist
-                        report.optional('recognition_review_profile',persist,database,run)
+                        report.optional('recognition_review_profile',persist,database,run,variants)
 
 
 

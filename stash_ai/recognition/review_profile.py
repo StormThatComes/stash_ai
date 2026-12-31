@@ -54,7 +54,7 @@ def sampling(enabled,config):
                 capture.review=None
 
 
-def persist(database,run):
+def persist(database,run,variants=False):
     from .profiling import file_profile
     capture=file_profile.get()
     if getattr(capture,'review',None) is None:
@@ -63,6 +63,7 @@ def persist(database,run):
         capture.sample()
         with capture.lock:
             profile=capture.review.snapshot(capture)
+    profile['body_variants_requested']=bool(variants)
     database.progress(run,'review_profile',profile)
 
 
@@ -97,7 +98,33 @@ def profiles(archive,records,scans,origins):
     document(archive,'profile',dict(runs=result,interval_unit='seconds',
         scope='Host timings overlap. Timeline ends before profile publication. Memory is sampled. '
               'Device usage may include other processes. Missing sensors are unknown.'))
-    return dict(runs=len(result),timelines=sum(r['timeline'] is not None for r in result.values()))
+    linked={s.get('rebuild') for s in scans.values() if not s.get('superseded_since_run')}
+    return dict(runs=len(result),timelines=sum(r['timeline'] is not None for r in result.values()),
+                linked_activity=activity([result.get(token,{}) for token in linked]))
+
+
+def activity(runs):
+    """Only make a negative claim if every linked rebuild has a recorded counter."""
+    counts=[r.get('counts') or {} for r in runs]
+    def idle(field):
+        return bool(counts) and all(c.get(field)==0 for c in counts)
+    reused=bool(counts) and all(c.get('scenes_processed',0)>0 and
+                                c['scenes_processed']==c.get('scenes_reused') for c in counts)
+    requested={(r.get('timeline') or {}).get('body_variants_requested') for r in runs}
+    return dict(all_scans_reused=reused, no_face_or_pose_jobs=idle('face_cues') and idle('pose_cues'),
+                variants_requested=requested.pop() if len(requested)==1 else None)
+
+
+def coverage(summary,scans):
+    activity=summary['profiles']['linked_activity']
+    traced=summary['inference']['counts'].get('cues',0)
+    variants=summary['body_variants'].get('observations',0)
+    total=sum(s['total'] for s in scans.values() if not s.get('superseded_since_run'))
+    missing='no_new_inference' if activity['no_face_or_pose_jobs'] else 'unavailable'
+    return dict(eligible_cues=total, traced_cues=traced, variant_observations=variants,
+                inference=('partial' if traced<total else 'recorded') if traced else missing,
+                variants='recorded' if variants else
+                         'not_requested' if activity['variants_requested'] is False else missing)
 
 
 def explain(quality,geometry,rejected,settings,source,kind):
@@ -125,7 +152,7 @@ def explain(quality,geometry,rejected,settings,source,kind):
         elif pose.get('mask_conflict'):
             cause='mask_conflict'
         else:
-            cause=(rf.get('kim_retry_skip') or code(pose.get('reason')) or rf.get('reason')
+            cause=(rf.get('reason') or code(pose.get('reason'))
                    or ('foreground_unavailable' if rf.get('mask_valid') else 'mask_unavailable'))
     elif status=='empty_region' and record.get('region') in ('sam_mask','faceocc_mask','face_ellipse'):
         cause='empty_weighted_region'
@@ -137,7 +164,7 @@ def explain(quality,geometry,rejected,settings,source,kind):
         missing=[k for k,v in channels.items() if v is None],required=required,source=source,
         caps=numbers(settings,CAPS) if policy_known else None,
         rejection=code(rejected),other_failures=[v for v in q.get('collection_failures',[]) if '_kim_' not in v],
-        recovery=q.get('kim_recovery'),rf=rf,retry=q.get('rf_local_retry'),
+        recovery=q.get('kim_recovery'),rf=rf,retry=q.get('rf_local_retry'),retry_skip=rf.get('kim_retry_skip'),
         attempts=list(stages(dict(kind=kind,quality=q,rejection=rejected))))
 
 
