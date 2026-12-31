@@ -119,6 +119,7 @@ BODY_REASONS = {
     'contact_birth_pending': 'Waiting for independent evidence outside contact before establishing this body group.',
     'body_owner_unconfirmed': 'This uncertain crop or weak unopposed match lacks two independent measured endpoints.',
     'unconfirmed_contact_face': 'The overlapping body/face link lacks independent ownership confirmation or has conflicting evidence.',
+    'disputed_body_birth': 'Both unassigned face links and their body scores favor the same existing person. Neither link can authorize a new identity.',
     'measured_face_association': 'This body was associated with an assigned face in the same cue.',
     'face_rooted_body_view': 'The body matched a view supported by tracks with identified face endpoints.',
     'face_rooted_crossing': 'The body was recovered through a crossing between identified face endpoints.',

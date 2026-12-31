@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v125-hybrid-scene-cores'
+LOCAL_POLICY_VERSION = 'body-local-v126-disputed-body-birth'
 
 
 def defaults():
@@ -705,6 +705,17 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     core_checks = {}
     if mean_only:
         groups = verify(groups, mean_only, scores, settings, decisions, core_checks)
+    from .disputed_body_birth import dispute
+    eligible=[]
+    for group in groups:
+        votes=dispute(group,seeds,scores,config)
+        if not votes:
+            eligible.append(group)
+            continue
+        for row,vote in zip(group,votes):
+            decisions[row['id']]=dict(person=None,status='withheld',role='auxiliary',
+                                       reason='disputed_body_birth',**vote)
+    groups=eligible
     from .body_origins import physical_key, labels_for_groups
     labels=labels_for_groups(record,groups,origins_by_key,settings,owners)
     pairs = None
@@ -797,7 +808,7 @@ def _plan_once(db,config,record,rows,roots,origins_by_key,owners,frozen_faces,ca
     # the original competitors still participate in every subsequent replay.
     for oid,track in anonymous.items():
         d = decisions[oid]
-        if d['status']!='accepted' and d.get('reason')!='different_face_root':
+        if d['status']!='accepted' and d.get('reason') not in ('different_face_root','disputed_body_birth'):
             transition(d, person=track,role='auxiliary',status='provisional',reason='anonymous_body_track')
     from .scene_fragments import preserve_fragments, attach_with_scene_support
     preserve_fragments(record,borderline,decisions,settings,scores,guard)
