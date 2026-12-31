@@ -150,6 +150,35 @@ def apply(database,selected,config,*,compact=False):
     return result
 
 
+def _settled(db, selected, config, key, fingerprint):
+    """Require both the final hybrid evidence and the exact body generation."""
+    from .body_cache import cached, key as body_key
+    from .body_identity import enabled
+    from .contact_corroboration import active as auditing
+    from .dependencies import version
+    from .replay_intervention import controlled
+    from .staged_aliases import waiting
+    if (not selected or not enabled(config) or controlled() or auditing()
+            or not cached(db,selected,config) or waiting(db,selected,config)):
+        return None
+    return ('hybrid-settled:'+key,
+            digest([fingerprint,body_key(selected,config),version(db)]))
+
+
+def remember_settled(database,selected,config):
+    """Record the post-body state only after the selection has stopped expanding."""
+    from .replay_intervention import controlled
+    if (not selected or controlled() or database.body_rebuild_mode not in ('cold','partial')
+            or getattr(database,'hybrid_rebuild_mode',None) not in ('warm','cold','partial')):
+        return
+    db=database.connection
+    marker=_settled(db,selected,config,*signature(db,selected,config))
+    if marker:
+        db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)',marker)
+        db.execute("DELETE FROM metadata WHERE key LIKE 'hybrid-settled:%' AND rowid NOT IN "
+                   "(SELECT rowid FROM metadata WHERE key LIKE 'hybrid-settled:%' ORDER BY rowid DESC LIMIT 8)")
+
+
 def rebuild(database,selected,config,ordinary,results):
     database.hybrid_rebuild_mode='disabled'
     if not selected or not config.data['sapiensid']['enabled']:
@@ -160,7 +189,11 @@ def rebuild(database,selected,config,ordinary,results):
         key,before=signature(db,selected,config)
     record=db.execute('SELECT value FROM metadata WHERE key=?',('hybrid-rebuild:'+key,)).fetchone()
     from .replay_intervention import allow, controlled
-    if not controlled() and record is not None and record[0]==before:
+    reuse = record is not None and record[0]==before
+    if not reuse and not controlled():
+        marker = _settled(db,selected,config,key,before)
+        reuse = marker and db.execute('SELECT 1 FROM metadata WHERE key=? AND value=?',marker).fetchone()
+    if not controlled() and reuse:
         database.hybrid_rebuild_mode=database.face_rebuild_mode='warm'
         return results()
     existing={row[0] for row in db.execute('SELECT id FROM people')}
