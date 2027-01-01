@@ -299,6 +299,9 @@ def reconcile(database,selected,config):
         proof_bytes+=len(saved_proof)*(len(rows)-1)
         if proof_bytes>plan_limit:
             raise ResourceLimit('Body alias proofs exceed sapiensid.execution.plan_bytes.')
+        if consensus and any(link.get('withdrawals') for link in consensus['links']):
+            from .consensus_occupancy import apply as withdraw
+            withdraw(db, consensus, target)
         for source in (r['id'] for r in rows[1:]):
             db.execute('INSERT INTO identity_merges VALUES (?,?,?,?,?)',(source,target,time.time(),saved_proof,'local'))
             db.execute("UPDATE body_members SET person=?,role='auxiliary',proof=json_set(proof,'$.global_merge',json(?)) WHERE person=?",
