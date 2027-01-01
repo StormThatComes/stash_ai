@@ -17,6 +17,23 @@ def _device_state(value, depth=0):
     return False
 
 
+def release_batch(estimator):
+    """Discard only the pinned estimator's per-forward person mask on return."""
+    model = getattr(estimator, 'model', None)
+    if not callable(getattr(model, '_initialize_batch', None)):
+        return
+    # Both process_one_image and shared() call _initialize_batch before the
+    # next forward. Its mask is a plain attribute, so Module.to cannot park it.
+    # Do not touch registered buffers, parameters or aliases to the same tensor.
+    mask = vars(model).get('_person_valid')
+    if mask is None:
+        return
+    import torch
+    if isinstance(mask, torch.Tensor) and mask.dtype == torch.bool and not mask.requires_grad:
+        model._person_valid = None
+        pipeline_count('contact_sam3d_batch_masks_released')
+
+
 def modules(estimator):
     camera = getattr(estimator,'fov_estimator',None)
     owners = [estimator] if camera is None else [estimator,camera]
@@ -26,12 +43,14 @@ def modules(estimator):
     for owner in owners:
         if any(_device_state(v) for k,v in vars(owner).items() if k not in ('model','fov_estimator')):
             pipeline_count('contact_sam3d_unsafe_residency')
+            pipeline_count('contact_sam3d_unsafe_estimator')
             return []
     for root in roots:
         for module in root.modules():
             if any(_device_state(v) for k,v in vars(module).items()
                    if k not in ('_parameters','_buffers','_modules')):
                 pipeline_count('contact_sam3d_unsafe_residency')
+                pipeline_count('contact_sam3d_unsafe_module')
                 return []
     return roots
 

@@ -92,3 +92,67 @@ def test_unregistered_device_tensors_are_not_retained():
     assert modules(estimator) == [model,camera]
     model[0].temporary = dict(batch=[torch.empty(1,device='meta')])
     assert not modules(estimator)
+
+
+def test_sam_batch_mask_is_cleared_on_return_and_recreated_on_reuse():
+    torch = pytest.importorskip('torch')
+
+    class BatchModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.register_buffer('static', torch.ones(3, dtype=torch.bool))
+            self._person_valid = None
+
+        def _initialize_batch(self, size):
+            self._person_valid = torch.ones(size, dtype=torch.bool, device='meta')
+
+        def to(self, device):
+            assert self._person_valid is None
+            return self
+
+    pool = resident_models.Pool(32)
+    mesh = object.__new__(rf_contact_mesh.Mesh)
+    model = BatchModel()
+    mesh.estimator = NS(model=model)
+    with profiling.pipeline_scope(True):
+        model._initialize_batch(2)
+        assert not modules(mesh.estimator)
+        assert model._person_valid.numel() == 2
+        pool.put('mesh', mesh, 'cuda:0')
+        assert pool.used == 3 and model._person_valid is None
+        other = pool.take('mesh', lambda: pytest.fail('unexpected reload'), 'cuda:0')
+        assert other is mesh and pool.used == 0
+        other.estimator.model._initialize_batch(4)
+        assert model._person_valid.numel() == 4
+        pool.put('mesh', other, 'cuda:0')
+        assert profiling.pipeline_snapshot()['counts']['contact_sam3d_batch_masks_released'] == 2
+        pool.close()
+
+
+@pytest.mark.parametrize('case', ['unrelated', 'alias', 'registered', 'non_mask', 'other_model'])
+def test_sam_return_never_exempts_untracked_device_state(case):
+    torch = pytest.importorskip('torch')
+    model = torch.nn.Linear(2, 2)
+    if case != 'other_model':
+        model._initialize_batch = lambda: None
+    mask = torch.ones(2, dtype=torch.bool, device='meta')
+    mesh = object.__new__(rf_contact_mesh.Mesh)
+    mesh.estimator = NS(model=model)
+    if case == 'registered':
+        model.register_buffer('_person_valid', mask)
+        assert mesh.resident_modules() == [model] and model._person_valid is mask
+        return
+    model._person_valid = mask.float() if case == 'non_mask' else mask
+    if case == 'alias':
+        model.cached = [mask]
+    if case == 'unrelated':
+        mesh.estimator.pending = torch.empty(3, device='meta')
+    with profiling.pipeline_scope(True):
+        profiling.pipeline_count('contact_sam3d_thread_ns', 1)
+        profiling.pipeline_count('refinement_retry_jobs_rf_contact_mesh', 1)
+        assert not mesh.resident_modules()
+        profile = contact_profile.summary(profiling.pipeline_snapshot())['models']['sam3d']
+        assert profile['unsafe_residency'] == 1
+        assert profile['unsafe_estimator'] == int(case == 'unrelated')
+        assert profile['unsafe_module'] == int(case != 'unrelated')
+        assert profile['batch_masks_released'] == int(case in ('alias', 'unrelated'))

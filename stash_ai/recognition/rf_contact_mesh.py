@@ -22,7 +22,8 @@ class Mesh:
                 self.estimator.fov_estimator = MoGeFov(config, device)
 
     def resident_modules(self):
-        from .contact_residency import modules
+        from .contact_residency import modules, release_batch
+        release_batch(self.estimator)
         return modules(self.estimator)
 
     def options(self, image, boxes, masks):
