@@ -16,7 +16,7 @@ from .person_anchor import pixel_gate,body_gate
 from .face_landmark_fallback import body_face_sql
 
 
-LOCAL_POLICY_VERSION = 'body-local-v126-disputed-body-birth'
+LOCAL_POLICY_VERSION = 'body-local-v127-peer-occupancy'
 
 
 def defaults():
@@ -461,6 +461,9 @@ def _load_scene(db,scan,config, *, prepare_vectors=True):
     record['masked_face_claims'] = reservations(db, scan, expected)
     from .fragment_claim_review import unlinked_faces
     record['unlinked_faces'] = unlinked_faces(db, scan, rows)
+    from .peer_occupancy import reservations as occupied_masks
+    record['peer_masks'] = occupied_masks(db, scan, expected, rows, record['unlinked_faces'],
+        config.data['sapiensid']['execution']['reference_bytes'] - cost)
     record['face_regions'] = {}
     record['gap_boxes'] = blockers(db,scan,expected,face_regions=record['face_regions'])
     from .foreground_identity import active as foreground_active
