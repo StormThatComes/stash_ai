@@ -590,6 +590,8 @@ def _rebuild_selected(database, selected, config, *, progress=None,excluded_view
     if first is None:
         raise ValueError('Identity rebuild requires a selected scan.')
     scope, namespace = first['scope'], first['namespace']
+    from .hybrid_replay import reopen
+    reopen(db, selected, config, scope, namespace)
     from . import historical_references
     from .dependencies import read_only as read_only_dependencies
     with stage('Validate external identity dependencies'), read_only_dependencies():
