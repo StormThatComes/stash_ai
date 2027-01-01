@@ -202,6 +202,12 @@ def _plans(db, config, scope, namespace):
         for a,b in chain(_local_pairs(groups,sources), nominations(groups,sources,config)):
             check(a,b)
         for people, links in cohorts(pairs,check,config,verify=verify):
+            for link in links:
+                if challenge := link.get('local_challenge'):
+                    a, b = link['people']
+                    common = sources[a].keys() & sources[b].keys()
+                    if len(common) == 1:
+                        challenge['scan'] = next(iter(common))
             usage += size(links)
             if usage > budget:
                 raise _Incomplete
