@@ -17,8 +17,8 @@ from .view_prototypes import confirmed_views, pose_view, pose_matches
 from .replay_addresses import address
 
 
-def contested_entry(db, row, ranked, settings, qualifying=None):
-    """A sole, just-above-threshold remote witness needs corroboration."""
+def contested_entry(db, row, ranked, settings, qualifying=None, eligible_scores=None):
+    """A borderline or locally contested remote witness needs corroboration."""
     if not ranked:
         return False
     score, owner, group, _ = ranked[0]
@@ -32,13 +32,22 @@ def contested_entry(db, row, ranked, settings, qualifying=None):
         return False
     from .reference_roles import strict_sql
     rival = ranked[1][1] if close_rival else None
+    # rank_person retains two owners. The runner-up can itself be remote
+    # and hide a competitive local identity just below it. Only consider
+    # alternatives which passed the actual match and cohesion checks.
+    contenders = {owner}
+    if close_rival:
+        contenders.add(rival)
+        contenders.update(p for p, mean in (eligible_scores or {}).items()
+                          if mean >= threshold and score - mean < 2 * margin)
     local = {r[0] for r in db.execute(
         'SELECT DISTINCT m.person FROM observations o JOIN members m ON m.observation=o.id '
-        'WHERE o.scan=? AND o.id!=? AND o.rejected IS NULL AND m.person IN (?,?) AND ' + strict_sql(),
-        (row['scan'], row['id'], owner, rival))}
+        'WHERE o.scan=? AND o.id!=? AND o.rejected IS NULL AND '
+        'm.person IN (SELECT value FROM json_each(?)) AND ' + strict_sql(),
+        (row['scan'], row['id'], encoded(sorted(contenders))))}
     if owner in local:
         return False
-    if rival in local:
+    if local:
         return True
     if not borderline:
         return False
@@ -110,6 +119,7 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
                     query = cache.vector(row) if cache is not None else vector(row)
                     ranked = []
                     qualifying = {}
+                    eligible_scores = {}
                     for group, mean, low in contributions(
                             groups, query, frozen, len(groups),
                             settings['match_threshold'] - settings['ambiguity_margin'],
@@ -121,13 +131,14 @@ def apply_auxiliary(database, selected, config, *, progress=None, reference_grou
                         if low >= grouping['cohesion_threshold']:
                             if mean >= settings['match_threshold']:
                                 qualifying.setdefault(group.identifier, set()).update(group.sample_ids)
+                                eligible_scores[group.identifier] = max(mean, eligible_scores.get(group.identifier, -1.))
                             from .global_views import rank_person
                             rank_person(ranked, (mean, group.identifier, group, low))
                     scores = [entry[0] for entry in ranked[:2]]
                     if ranked and ranked[0][0] >= settings['match_threshold']:
                         if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < settings['ambiguity_margin']:
                             reason = 'auxiliary_ambiguous'
-                        elif contested_entry(db, row, ranked, settings, qualifying):
+                        elif contested_entry(db, row, ranked, settings, qualifying, eligible_scores):
                             reason = 'auxiliary_unconfirmed_entrant'
                         elif co_presence_allows(db, row, ranked[0][2], groups, query, config):
                             from .anchor_views import _competing_anchor

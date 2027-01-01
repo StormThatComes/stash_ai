@@ -35,11 +35,11 @@ def test_one_remote_reference_needs_independent_or_local_confirmation():
     """)
     row = dict(id='query', scan='here')
     settings = dict(match_threshold=.19, ambiguity_margin=.02)
-    def blocked(score=.20, ids=('one',), runner=None, extra=()):
+    def blocked(score=.20, ids=('one',), runner=None, extra=(), eligible=None):
         ranked = [(score, 'A', Group('A', [], True, ids), score)]
         if runner is not None:
             ranked.append((runner, 'B', None, runner))
-        return contested_entry(db, row, ranked, settings, {'A':extra})
+        return contested_entry(db, row, ranked, settings, {'A':extra}, eligible)
 
     assert blocked()
     assert not blocked(.22)
@@ -49,6 +49,15 @@ def test_one_remote_reference_needs_independent_or_local_confirmation():
     assert not blocked(extra=['other'])
     db.execute("INSERT INTO members VALUES ('near','B')")
     assert blocked(.22, runner=.195)
+    db.execute("UPDATE members SET person='C'")
+    # A second remote owner should not push local evidence out of the guard.
+    assert blocked(.32, runner=.29, eligible={'C':.285})
+    assert not blocked(.32, runner=.29, eligible={'C':.27})
+    assert not blocked(.32, runner=.29, eligible={})
+    assert not blocked(.32, ids=('one','other'), runner=.29, eligible={'C':.285})
+    db.execute("INSERT INTO candidates VALUES ('{\"observation\":\"near\",\"reason\":\"auxiliary_identity\"}', 'accepted','C')")
+    assert not blocked(.32, runner=.29, eligible={'C':.285})
+    db.execute("DELETE FROM candidates")
     db.execute("UPDATE members SET person='A'")
     assert not blocked()
     db.close()
