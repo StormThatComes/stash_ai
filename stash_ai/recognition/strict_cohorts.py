@@ -200,6 +200,12 @@ def cohorts(pairs, measure, config, *, verify=None):
             local = local_match(pair,config)
             needs_body = not local and not compatible(pair,config)
             distant = False
+            support = None
+            if needs_body and not extension:
+                from .consensus_support import sparse_pair
+                support = sparse_pair(pair, a, b, graph, people, pairs, config)
+                if support:
+                    needs_body = False
             if needs_body:
                 if extension or b in graph[a] or any(l['needs_body'] for l in links):
                     break
@@ -209,6 +215,8 @@ def cohorts(pairs, measure, config, *, verify=None):
                         break
             links.append(dict(people=[a,b], decisive=b in graph[a], local_match=local,
                               needs_body=needs_body, **vars(pair)))
+            if support:
+                links[-1]['sparse_support'] = support
             if distant:
                 links[-1]['shared_neighbours'] = len(graph[a] & graph[b])
             if challenges:
@@ -224,6 +232,7 @@ def corroborated(links, bank, evidence, config):
     settings = config.data['sapiensid']
     floor = max(.10, settings['global_matching']['match_threshold'], settings['matching']['person_threshold'])
     confirmed = False
+    reviewed = False
     for link in links:
         check_cancelled()
         a,b = link['people']
@@ -235,9 +244,20 @@ def corroborated(links, bank, evidence, config):
                 return False
             continue
         first, second = bank[a], bank[b]
-        mean, minimum = evidence.compare(first['refs'], second['refs'])
-        if not (mean >= floor and minimum >= -.05):
+        score = evidence.compare(first['refs'], second['refs'])
+        mean, minimum = score
+        if not mean >= floor:
             return False
+        exception = None
+        if not minimum >= -.05:
+            from .consensus_support import MIN_DENSE_OWNERS, isolated_minimum
+            if required or reviewed or len(links) < MIN_DENSE_OWNERS * (MIN_DENSE_OWNERS - 1) // 2:
+                return False
+            exception = isolated_minimum(link, first, second, score, evidence, config)
+            if not exception:
+                return False
+            reviewed = True
+            link['isolated_body_minimum'] = exception
         if required:
             # Even the weakest body comparison must clear the full person
             # gate. Never rescue a missing measurement, weak mean or new edge.
@@ -267,7 +287,8 @@ def corroborated(links, bank, evidence, config):
                 if not left or not right:
                     return False
                 average, low = evidence.compare(left, right)
-                if not (average >= settings['global_matching']['match_threshold'] and low >= -.05):
+                if not (average >= settings['global_matching']['match_threshold']
+                        and (low >= -.05 or (exception and low >= minimum))):
                     return False
                 if required and (low < strict_floor or average < .20):
                     return False
