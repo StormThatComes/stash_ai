@@ -74,6 +74,19 @@ def _needs_body(pair, config):
             and compatible(replace(pair, tail=-.05), config))
 
 
+def _distant_views(pair, shared, config):
+    """Test a single non-edge using both directions of the frozen face matrix."""
+    face, grouping = config.data['recognition'], config.data['clustering']
+    required = max(2, face['min_merge_support'], grouping['view_min_support'])
+    margin = face['ambiguity_margin']
+    floor = max(.04, config.data['sapiensid']['matching']['face_floor'])
+    match = max(face['match_threshold'], grouping['cohesion_threshold'])
+    return (shared >= 3 and min(pair.support) >= 4 * required
+            and pair.mean >= floor - min(.01, margin / 2)
+            and pair.minimum >= -.15 and pair.tail >= -min(.075, grouping['view_cohesion_threshold'])
+            and pair.peak >= match + 2 * margin and pair.reciprocal >= threshold(config))
+
+
 def standalone(pair, config):
     """Two large isolated banks need substantially stronger direct evidence."""
     f, g = config.data['recognition'], config.data['clustering']
@@ -186,11 +199,18 @@ def cohorts(pairs, measure, config, *, verify=None):
                 break
             local = local_match(pair,config)
             needs_body = not local and not compatible(pair,config)
-            if needs_body and (extension or b in graph[a] or not _needs_body(pair,config)
-                               or any(l['needs_body'] for l in links)):
-                break
+            distant = False
+            if needs_body:
+                if extension or b in graph[a] or any(l['needs_body'] for l in links):
+                    break
+                if not _needs_body(pair, config):
+                    distant = _distant_views(pair, len(graph[a] & graph[b]), config)
+                    if not distant:
+                        break
             links.append(dict(people=[a,b], decisive=b in graph[a], local_match=local,
                               needs_body=needs_body, **vars(pair)))
+            if distant:
+                links[-1]['shared_neighbours'] = len(graph[a] & graph[b])
             if challenges:
                 links[-1]['local_challenge'] = dict(rival=challenges[0][1], mean=remote.mean, peak=remote.peak)
             if extension and {a,b} == {extension['source'],extension['target']}:
@@ -223,6 +243,9 @@ def corroborated(links, bank, evidence, config):
             # gate. Never rescue a missing measurement, weak mean or new edge.
             strict_floor = max(settings['matching']['person_threshold'],
                                settings['global_matching']['cohesion_threshold'])
+            if link.get('shared_neighbours') and min(first['support'], second['support']) < max(
+                    2, settings['global_matching']['min_support']):
+                return False
             if challenge:
                 strict_floor = max(strict_floor, .10, settings['global_matching']['match_threshold'])
                 minimum_support = max(2, settings['global_matching']['min_support'])

@@ -22,6 +22,7 @@ class Pair:
     support: tuple
     # (mean, independent support on each side) per common scan
     local: tuple = ()
+    reciprocal: float = -1.
 
 
 def local_match(pair, config):
@@ -75,7 +76,8 @@ def measure(left, right, a, b):
                     (len(a[key]), len(b[key]))) for key in sorted(a.keys() & b.keys()))
     unique = values[np.ix_([i for scan in a.values() for i in scan], [i for scan in b.values() for i in scan])]
     return Pair(float(unique.mean(dtype=np.float64)), float(values.min()), float(np.quantile(unique, .05)),
-                float(unique.max()), (sum(map(len,a.values())), sum(map(len,b.values()))), shared)
+                float(unique.max()), (sum(map(len,a.values())), sum(map(len,b.values()))), shared,
+                min(float(np.median(unique.max(axis=axis))) for axis in (0, 1)))
 
 
 def _local_pairs(groups, sources):

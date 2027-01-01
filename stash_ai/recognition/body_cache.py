@@ -5,7 +5,7 @@ from .database import encoded
 from .dependencies import version, supported
 
 
-GLOBAL_POLICY_VERSION = 'body-global-v59-compact-rivals'
+GLOBAL_POLICY_VERSION = 'body-global-v60-reciprocal-views'
 
 
 def key(selected,config):
