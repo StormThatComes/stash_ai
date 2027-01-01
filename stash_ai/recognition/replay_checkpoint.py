@@ -405,6 +405,10 @@ class Checkpoints:
         try:
             return self._restore(replay)
         except _PolicyMiss:
+            # Preserve the existing rejection totals. The policy counter is
+            # the subset rejected due to normal policy changes.
+            count('checkpoint_rejections')
+            count('checkpoint_rejected_dependencies')
             count('checkpoint_policy_misses')
             return 0, 1
         except _ContextMiss:

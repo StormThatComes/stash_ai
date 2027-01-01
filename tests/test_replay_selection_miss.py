@@ -81,7 +81,8 @@ def test_new_policy_is_a_cold_miss_in_all_three_phases(tmp_path, monkeypatch, mo
         assert calls == [row['scan'] for row in rows]
         profile = state.last_rebuild_profile
         assert profile['counts']['checkpoint_policy_misses'] == 3
-        assert not profile['counts'].get('checkpoint_rejections')
+        assert profile['counts']['checkpoint_rejections'] == 3
+        assert profile['counts']['checkpoint_rejected_dependencies'] == 3
         assert not profile['counts'].get('checkpoint_resumed_scenes')
         assert profile['stages']['checkpoint_restore']['calls'] == 3
         assert profile['stages']['checkpoint_restore']['errors'] == 0
@@ -107,6 +108,8 @@ def test_corrupt_content_is_still_an_error_across_policies(tmp_path, monkeypatch
         rebuild.rebuild_selected(state, rows, next_config)
         profile = state.last_rebuild_profile
         assert profile['counts']['checkpoint_policy_misses'] == 2
+        assert profile['counts']['checkpoint_rejected_dependencies'] == 2
+        assert profile['counts']['checkpoint_rejections'] == 3
         stage = 'delta_checksum' if mode == 'incremental' else 'checksum'
         assert profile['counts']['checkpoint_rejected_' + stage] == 1
         assert profile['stages']['checkpoint_restore']['errors'] == 1
