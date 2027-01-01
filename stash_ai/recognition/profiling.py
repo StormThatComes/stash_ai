@@ -254,7 +254,12 @@ def pipeline_scope(enabled, *, cuda_sample_every=0, sapiens_pose_batch_size=None
             if capture is not None:
                 with state.lock:
                     counts = {key: value for key, value in state.counts.items()
-                              if key in ('cuda_oom_retries', 'refinement_retry_jobs_masked_pose') or key.startswith((
+                              if key in ('cuda_oom_retries', 'refinement_retry_jobs_masked_pose',
+                                         'media_http_requests', 'media_http_not_modified', 'media_downloaded_bytes',
+                                         'media_read_retries', 'media_read_recovered', 'media_read_cancelled',
+                                         'media_read_timeout', 'media_read_tls_failure', 'media_read_http_failure',
+                                         'media_read_interrupted', 'media_read_invalid', 'media_read_other_failure')
+                              or key.startswith((
                                   'sapiens_pose_', 'inference_raw_sapiens_', 'sapiensid_batch_',
                                   'cigpose_batch_', 'inference_raw_cigpose_',
                                   'pmpose_batch_', 'vitpose_batch_', 'rf_', 'refinement_retry_jobs_rf_',

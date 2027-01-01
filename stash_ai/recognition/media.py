@@ -100,14 +100,19 @@ def bounded_media(client, url, limit, timeout, *, cache=None,verify_only=False):
                 return data
         raise ValueError('Too many recognition media redirects.')
 
+    retried = False
+
     def read():
-        import requests
+        nonlocal retried
         from stash_ai.runtime.cancellation import current
         retries = getattr(client, 'http_retries', 0)
         for attempt in range(retries + 1):
             token = current()
             if token:
                 token.check()
+            if attempt:
+                retried = True
+                pipeline_count('media_read_retries')
             try:
                 return acquire()
             except requests.HTTPError as error:
@@ -128,7 +133,36 @@ def bounded_media(client, url, limit, timeout, *, cache=None,verify_only=False):
             else:
                 time.sleep(delay)
 
-    return call_with_deadline(pipeline_bind(read), deadline)
+    # One terminal outcome at the caller boundary. A worker can outlive a
+    # cancelled or timed-out request and nested timers may count it twice.
+    from stash_ai.runtime.cancellation import Cancelled
+    import requests
+    try:
+        result = call_with_deadline(pipeline_bind(read), deadline)
+    except Cancelled:
+        pipeline_count('media_read_cancelled')
+        raise
+    except (TimeoutError, requests.Timeout):
+        pipeline_count('media_read_timeout')
+        raise
+    except requests.exceptions.SSLError:
+        pipeline_count('media_read_tls_failure')
+        raise
+    except requests.HTTPError:
+        pipeline_count('media_read_http_failure')
+        raise
+    except (requests.ConnectionError, requests.exceptions.ChunkedEncodingError):
+        pipeline_count('media_read_interrupted')
+        raise
+    except ValueError:
+        pipeline_count('media_read_invalid')
+        raise
+    except Exception:
+        pipeline_count('media_read_other_failure')
+        raise
+    if retried:
+        pipeline_count('media_read_recovered')
+    return result
 
 
 class SpriteInput:
