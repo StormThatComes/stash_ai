@@ -54,3 +54,19 @@ def test_consensus_paths_retain_counts_only():
     assert not _safe_details(dict(second,independent_matches='RAW'))
     assert not _safe_details(dict(first,route='RAW'))
     assert 'RAW' not in json.dumps(first)
+
+
+def test_consensus_exceptions_and_distinct_withdrawals_have_counts_only():
+    from stash_ai.recognition.global_body_audit import _safe_details
+    proof = dict(links=[
+        dict(decisive=True, isolated_body_minimum={'observations':['PRIVATE']}),
+        dict(sparse_support=['PRIVATE'], withdrawals=[('PRIVATE','one')]),
+        dict(shared_neighbours=4, local_challenge={'rival':'PRIVATE'}, withdrawals=[('PRIVATE','one')])])
+    decision = dict(people=['one','two','three'], outcome='merge', strict_consensus=proof)
+    row, = project([decision], {})['components']
+    counts = _safe_details(row)
+    for key in ('local_challenges', 'sparse_pairs', 'reciprocal_pairs', 'withdrawn_bodies', 'isolated_minima'):
+        assert counts[key] == 1
+        for invalid in (False, 'PRIVATE', -1, 1000):
+            assert key not in _safe_details(dict(row, **{key:invalid}))
+    assert 'PRIVATE' not in json.dumps(row)

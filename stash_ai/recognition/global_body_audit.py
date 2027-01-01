@@ -9,13 +9,25 @@ def _key(scope, namespace):
     return 'last-global-body-plan:' + digest([scope, namespace])
 
 
+_EXTRA_CHECKS = {
+    'sparse_pairs': 'sparse_support',
+    'reciprocal_pairs': 'shared_neighbours',
+    'local_challenges': 'local_challenge',
+    'isolated_minima': 'isolated_body_minimum',
+}
+
+
 def _corroboration(decision):
     """Summarise the extra verification separately from the compact body search."""
     if strict := decision.get('strict_consensus'):
         links = strict['links']
+        extra = {key: sum(bool(pair.get(field)) for pair in links)
+                 for key, field in _EXTRA_CHECKS.items()}
+        extra['withdrawn_bodies'] = len({oid for pair in links for oid, _ in pair.get('withdrawals', ())})
         return dict(route='strict_consensus', verified_pairs=len(links),
                     direct_pairs=sum(bool(pair.get('decisive')) for pair in links),
-                    body_pairs=sum('body' in pair for pair in links))
+                    body_pairs=sum('body' in pair for pair in links),
+                    **{k: v for k, v in extra.items() if v})
     votes = [entry['independent_matches'] for entry in decision.get('link_reviews', ())
              if entry.get('origin') == 'unassigned_scene_links' and entry.get('confirmed')]
     if votes:
@@ -32,7 +44,14 @@ def _safe_details(item):
         return {}
     if not all(type(item.get(k)) is int and 0 <= item[k] <= 1024 for k in fields):
         return {}
-    return dict(route=item['route'], **{k:item[k] for k in fields})
+    result = dict(route=item['route'], **{k:item[k] for k in fields})
+    if item['route'] == 'strict_consensus':
+        # Old projections have no extra fields. Never expose raw plans or ids.
+        for key in (*_EXTRA_CHECKS, 'withdrawn_bodies'):
+            maximum = item['verified_pairs'] * (128 if key == 'withdrawn_bodies' else 1)
+            if type(item.get(key)) is int and 0 < item[key] <= maximum:
+                result[key] = item[key]
+    return result
 
 
 def project(decisions, applied, *, replay=False):

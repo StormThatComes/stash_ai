@@ -53,3 +53,42 @@ def test_checkpoint_uses_only_pre_body_faces_and_rejects_missing_history(tmp_pat
     assert result['replayed']['assigned']==12
     assert result['replayed']['controls']['labelled']==12
     assert before==cfg.database.read_bytes()
+
+
+def test_missing_and_split_sources_are_not_solved_by_abstaining_or_counting_rows():
+    groups = dict(a=0, b=0, c=0, d=1, e=2, f=2, g=1)
+    original = dict(a='A', b='A', c='C', d='D', e='E', f='E', g='G')
+    actual = dict(a='x', b=None, c='x', d='x', e='y', f='z', g=None)
+    scenes = dict(a='1', b='2', c='1', d='2', e='3', f='3', g='4')
+    result = controls(groups, actual, {}, scenes, original=original)
+    assert result['labelled_scenes'] == dict(total=5, covered=3, missing_metadata=0)
+    assert result['per_group'][0] == dict(group=0, labelled=3, assigned=2, owners=1, scenes=2, covered_scenes=1)
+    fragments = result['original_fragments']
+    assert fragments['total'] == 5 and fragments['missing'] == fragments['split'] == 1
+    assert fragments['same_group'] == dict(total=2, joined=1, separated=0, unresolved=1)
+    assert fragments['different_group'] == dict(total=8, joined=2, separated=0, unresolved=6)
+    assert 'A' not in str(fragments)
+
+
+def test_fragment_controls_match_enumeration_with_split_labels():
+    from itertools import combinations
+    from random import Random
+    from benchmarks.replay_checks import fragments
+    rng = Random(21)
+    for _ in range(50):
+        labels = {i:rng.randrange(4) for i in range(25)}
+        original = {i:rng.randrange(1,8) for i in labels}
+        current = {i:rng.randrange(4) for i in labels}
+        result = fragments(labels, original, current)
+        sources = {}
+        for i in labels:
+            values = sources.setdefault((labels[i],original[i]), set())
+            if current[i]:
+                values.add(current[i])
+        for a,b in combinations(sources,2):
+            field = 'same_group' if a[0]==b[0] else 'different_group'
+            outcome = ('unresolved' if len(sources[a]) != 1 or len(sources[b]) != 1 else
+                       'joined' if sources[a] == sources[b] else 'separated')
+            result[field]['total'] -= 1
+            result[field][outcome] -= 1
+        assert not any(result['same_group'].values()) and not any(result['different_group'].values())

@@ -103,7 +103,7 @@ def run(path):
     scenes={}
     groups,original,goals=baseline(path,scenes=scenes)
     for label,mapping in [('recorded',original),('replayed',current)]:
-        output[label]=dict(metrics(groups,mapping),controls=controls(groups,mapping,goals,scenes))
+        output[label]=dict(metrics(groups,mapping),controls=controls(groups,mapping,goals,scenes,original=original))
     output.update(assignments=current,change_from_recorded=changes(original,current),scenes=len(selected))
     return output
 

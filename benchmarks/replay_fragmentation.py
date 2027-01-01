@@ -75,7 +75,7 @@ def run(path, *, omit=(), timeline=False, without=(), leave_one_out=False):
     scenes={}
     groups,original,goals=baseline(path,scenes=scenes)
     def evaluate(mapping):
-        return dict(metrics(groups,mapping),controls=checks(groups,mapping,goals,scenes))
+        return dict(metrics(groups,mapping),controls=checks(groups,mapping,goals,scenes,original=original))
     with ZipFile(path) as z:
         history=json.loads(z.read('summary.json')).get('decision_history',{})
     outside=history.get('external_labelled_references',{})
