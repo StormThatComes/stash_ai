@@ -170,6 +170,7 @@ def _plans(db, config, scope, namespace):
     if not all(sources.values()) or len(groups) * (len(groups)-1) // 2 > execution['max_witness_comparisons']:
         return ()
     pairs = {}
+    contested = {}
     remaining = execution['max_witness_comparisons']
 
     def check(a,b):
@@ -180,8 +181,17 @@ def _plans(db, config, scope, namespace):
             if len(pairs) >= execution['max_candidate_pairs'] or remaining < 0:
                 raise _Incomplete
             pair = None
-            if not _cooccurs(db,a,b,config) and physical_overlap(db,(a,b)) in ('no_body_overlap','same_detector_link'):
+            if not _cooccurs(db,a,b,config):
+                overlap = physical_overlap(db, (a,b))
                 pair = measure(groups[a],groups[b],sources[a],sources[b])
+                if overlap not in ('no_body_overlap','same_detector_link'):
+                    from .consensus_occupancy import withdrawals
+                    plan = withdrawals(db, (a,b), pair, config) if overlap == 'distinct_or_unresolved' else None
+                    if plan:
+                        contested[a,b] = plan
+                        usage += size(plan)
+                    else:
+                        pair = None
             usage += 1024 + size(pair.local) if pair else 256
             if usage > budget // 2:
                 raise _Incomplete
@@ -205,6 +215,8 @@ def _plans(db, config, scope, namespace):
             check(a,b)
         for people, links in cohorts(pairs,check,config,verify=verify):
             for link in links:
+                if plan := contested.get(tuple(link['people'])):
+                    link['withdrawals'] = plan
                 if challenge := link.get('local_challenge'):
                     a, b = link['people']
                     common = sources[a].keys() & sources[b].keys()
