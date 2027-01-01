@@ -262,17 +262,11 @@ def rank(rows,history,config,*,decisions=None,potential=None,relaxed_pose=False,
     effective_view_threshold=threshold if strict_appearance else view_threshold
     effective_view_cohesion=grouping['cohesion_threshold'] if strict_appearance else grouping['view_cohesion_threshold']
     from .clustering import _similarities
-    from .run_cache import current, immutable_samples, MISSING
     def exact(group, query):
-        if _scores is not None and id(group) in _scores:return _scores[id(group)]
-        cache=current();samples=immutable_samples(group.samples) if cache is not None else None
-        if samples is None:return _similarities(group,query)
-        key=('query-score',samples,query.tobytes())
-        value=cache.get(key)
-        if value is MISSING:
-            value=_similarities(group,query)
-            cache.put(key,value,sum(len(s)+128 for s in samples)+query.nbytes+512)
-        return value
+        if _scores is not None and id(group) in _scores:
+            return _scores[id(group)]
+        # The scalar scorer owns one content cache for strict and view banks.
+        return _similarities(group, query)
     def compare(groups, query, floor, cohesion):
         if _scores is None or _bounds is None:
             yield from comparisons(groups,query,floor,cohesion,exact=exact)

@@ -103,6 +103,26 @@ class Cache:
             self.matrices.move_to_end(key)
         return found[0]
 
+    def sample_token(self, samples):
+        """Share one exact, ordered byte key across all scalar comparisons.
+
+        An opaque token cannot be reused while any old score still holds it.
+        Eviction can therefore cause a miss but never a hit on another bank.
+        The bytes and the scores compete in the same bounded LRU.
+        """
+        if not self.limit:
+            return None
+        values = immutable_samples(samples)
+        if values is None:
+            return None
+        key = ('scalar-bank', values)
+        token = self.get(key)
+        if token is MISSING:
+            token = self.put(key, object(), sum(len(value)+128 for value in values))
+            if key not in self.entries:
+                return None
+        return token
+
     def _evict(self, collection, cause):
         self._remove(next(iter(collection)))
         count('ram_evictions')

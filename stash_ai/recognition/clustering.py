@@ -175,15 +175,19 @@ def _similarities(group, query):
         raise ValueError('Face namespace contains mixed embedding dimensions.')
     count('group_comparisons')
     count('sample_comparisons', len(group.samples))
-    from .run_cache import current, immutable_samples, MISSING
-    cache=current();vectors=samples;samples=immutable_samples(vectors) if cache is not None else None
-    query_key=immutable_samples((query,)) if samples is not None else None
-    key=('scalar-query',samples,query_key)
-    result=cache.get(key) if query_key is not None else MISSING
-    if result is MISSING:
-        scores = np.asarray([float(np.dot(sample, query)) for sample in vectors])
-        result=float(scores.mean()), float(scores.min())
-        if query_key is not None:cache.put(key,result,sum(len(v)+128 for v in samples+query_key))
+    from .run_cache import current, MISSING
+    cache = current()
+    bank = cache.sample_token(samples) if cache is not None else None
+    probe = cache.sample_token((query,)) if bank is not None else None
+    if probe is not None:
+        key = ('scalar-query', bank, probe)
+        result = cache.get(key)
+        if result is not MISSING:
+            return result
+    scores = np.asarray([float(np.dot(sample, query)) for sample in samples])
+    result = float(scores.mean()), float(scores.min())
+    if probe is not None:
+        cache.put(key, result, 128)
     return result
 
 
