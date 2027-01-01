@@ -13,7 +13,7 @@ import uuid
 
 from . import replay_checkpoint as base
 from .database import encoded
-from .profiling import count, measured
+from .profiling import count
 
 KEYS = dict(zip(base.SNAPSHOT_TABLES, base.ORDER))
 SCHEMA=base.SCHEMA+'CREATE TABLE deletions(name TEXT NOT NULL,address TEXT NOT NULL,PRIMARY KEY(name,address));'
@@ -129,7 +129,6 @@ class DeltaCheckpoints(base.Checkpoints):
             self.journal.add(table)
         replay.commit()
 
-    @measured('checkpoint_restore')
     def _restore(self,replay):
         self._owned()
         chain=self._walk(verify=True)
