@@ -263,6 +263,10 @@ class _SelectionMiss(ValueError):
     """The last checkpoint belongs to a different selection of scenes."""
 
 
+class _PolicyMiss(ValueError):
+    """The saved matching rules differ from the current ones."""
+
+
 class _ContextMiss(ValueError):
     """A valid earlier generation describes different input data."""
 
@@ -383,17 +387,7 @@ class Checkpoints:
             return 0, 1
         self._restore_stage = 'ownership'
         try:
-            return self._restore(replay)
-        except _ContextMiss:
-            # Even a successful run can change prior membership. Never import
-            # this generation. The earlier, independently keyed stage can resume.
-            count('checkpoint_context_misses')
-            return 0, 1
-        except _SelectionMiss:
-            # Each phase keeps just one current generation. Selecting another
-            # batch is expected and cannot authorize importing any of its rows.
-            count('checkpoint_selection_misses')
-            return 0, 1
+            return self._measured_restore(replay)
         except Exception as error:
             count('checkpoint_rejections')
             # Only fixed labels. Exception text can include paths or row values.
@@ -406,6 +400,24 @@ class Checkpoints:
             return 0, 1
 
     @measured('checkpoint_restore')
+    def _measured_restore(self, replay):
+        """Expected misses complete normally. Invalid files still count as errors."""
+        try:
+            return self._restore(replay)
+        except _PolicyMiss:
+            count('checkpoint_policy_misses')
+            return 0, 1
+        except _ContextMiss:
+            # Even a successful run can change prior membership. Never import
+            # this generation. The earlier, independently keyed stage can resume.
+            count('checkpoint_context_misses')
+            return 0, 1
+        except _SelectionMiss:
+            # Each phase keeps just one current generation. Selecting another
+            # batch is expected and cannot authorize importing any of its rows.
+            count('checkpoint_selection_misses')
+            return 0, 1
+
     def _restore(self, replay):
         self._owned()
         path = self.directory/self.manifest['generation']
@@ -417,17 +429,18 @@ class Checkpoints:
             self._restore_stage = 'header'
             header = _header(checkpoint)
             self._restore_stage = 'dependencies'
+            miss = None
             try:
                 compatible = self._compatible(header)
-            except _ContextMiss:
-                # Check integrity even when the dependency catalogue changed.
-                compatible = None
+            except (_ContextMiss, _PolicyMiss) as error:
+                # A changed policy cannot mask damaged snapshot contents.
+                miss = type(error)
             self._restore_stage = 'checksum'
             checksum = _checksum(checkpoint, header)
             if checksum != self.manifest['checksum'] or lease != _lease(path):
                 raise ValueError('Checkpoint integrity changed.')
-            if compatible is None:
-                raise _ContextMiss
+            if miss is not None:
+                raise miss
             cursor, clock = compatible
             # Populate only our reviewed in-memory schema. Any validation failure
             # rolls back grouping rows; freshly copied raw evidence stays intact.
@@ -467,7 +480,7 @@ class Checkpoints:
         if (header.get('format') != FORMAT or header.get('engine') != ENGINE or header.get('owner') != self.owner
                 or header.get('generation') != _NAME.fullmatch(self.manifest['generation'])[1]
                 or header.get('scope') != self.scope or header.get('namespace') != self.namespace
-                or header.get('policy') != matching_policy(self.config)
+                or not isinstance(header.get('policy'), str) or not re.fullmatch(r'[0-9a-f]{64}',header['policy'])
                 or type(cursor) is not int or type(clock) is not int or clock < 1
                 or not isinstance(previous, list) or not 0 < cursor <= len(previous)):
             raise ValueError('Checkpoint dependencies do not match this replay.')
@@ -479,6 +492,8 @@ class Checkpoints:
                        and isinstance(item.get('scene'), str) and item['scene'] for item in previous):
                 raise ValueError('Malformed checkpoint selection.')
             raise _SelectionMiss
+        if header['policy'] != matching_policy(self.config):
+            raise _PolicyMiss
         if self.phase:
             self._restore_stage = 'phase'
             _require_context(header.get('phase_context'), self.phase_context)
