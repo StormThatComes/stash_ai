@@ -1,5 +1,5 @@
 """Final per-observation abstentions for ambiguous full-frame body queries."""
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 from .body_attempts import transition
 
@@ -115,13 +115,13 @@ def review(rows, decisions, record, frozen, *, roots=None):
 
     faces = defaultdict(set)
     pending = defaultdict(set)
-    eligible = Counter()
+    peers = defaultdict(list)
     for cue, person, _ in record.get('unlinked_faces', ()):
         faces[cue].add(person)
     # A linked peer still competes when its own body already occupies this
     # cue. Keep this snapshot immutable while individual claims are withdrawn.
     for row in rows:
-        eligible[row['cue']] += 1
+        peers[row['cue']].append(row)
         other = decisions[row['id']]
         if (row.get('face_person') and other.get('status') == 'withheld'
                 and other.get('reason') == 'unconfirmed_contact_face'):
@@ -143,6 +143,17 @@ def review(rows, decisions, record, frozen, *, roots=None):
         if q.get('embedding_foreground') != 'full':
             continue
         cue = row['cue']
+        from .peer_occupancy import contested_joint
+        occupied = record.get('peer_masks', {}).get(row['id'])
+        competing = contested_joint(row, proof, peers[cue], decisions)
+        if competing or (occupied and occupied['owner'] == proof['person']):
+            proof.pop('retry_when', None)
+            transition(proof, person=None, status='withheld', role='auxiliary',
+                       reason='contested_joint_body' if competing else 'face_in_peer_mask',
+                       contested_by=competing or occupied['peer'])
+            if not competing:
+                proof['peer_mask_coverage'] = occupied
+            continue
         switched = False
         # Never turn an optional audit probe into a production veto.
         if (frozen and row.get('_paired_input') and proof['reason'] != 'body_core_attachment'
@@ -153,8 +164,8 @@ def review(rows, decisions, record, frozen, *, roots=None):
                 bank = _prepared_bank(frozen)
             vote = challenge(_prepared_row(row), row['_paired_input'], bank)
             switched = vote['status'] == 'changed'
-        reason = contact_risk(proof, q, regions.get(cue, ()), pending.get(cue, ()), eligible[cue])
-        if (not reason and eligible[cue] == 1 and faces.get(cue, set()) - {proof['person']}
+        reason = contact_risk(proof, q, regions.get(cue, ()), pending.get(cue, ()), len(peers[cue]))
+        if (not reason and len(peers[cue]) == 1 and faces.get(cue, set()) - {proof['person']}
                 and disconnected_head(row, proof, q, regions.get(cue, ()))):
             reason = 'disconnected_body_closeup'
         if not reason:
