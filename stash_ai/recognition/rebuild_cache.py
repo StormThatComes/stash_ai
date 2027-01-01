@@ -127,12 +127,16 @@ def _input_context(db,selected,scope,namespace,config=None,*,scene_progress=True
                         join=f'LEFT JOIN {assignments_index} a ON a.observation=o.id LEFT JOIN candidates c ON c.rowid=a.candidate '
                     with work('Validate rebuild assignment evidence',observations.total,
                             unit='observation') as assignments:
+                        from .clustering import matching_policy
+                        # Only the current decision may veto a fresh birth. Keep
+                        # the historical digest for rows with no eligible role.
                         for row in streamed_rows(db,'SELECT o.id,c.person,c.status,CASE WHEN json_valid(c.payload) THEN '
-                                "json_extract(c.payload,'$.reason','$.strict_confirmation') END FROM observations o "
+                                "json_extract(c.payload,'$.reason','$.strict_confirmation') END, "
+                                "c.policy=? AND c.scan=o.scan FROM observations o "
                                 + join +
                                 'WHERE o.scan IN (SELECT value FROM json_each(?)) ORDER BY o.id',
-                                (scans,)):
-                            _hash_row(hasher,row)
+                                (matching_policy(config),scans)):
+                            _hash_row(hasher,row if row[-1] else row[:-1])
                             assignments.advance()
             if progress is not None:progress.advance(len(batch))
     return hasher.hexdigest()

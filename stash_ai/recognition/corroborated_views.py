@@ -32,24 +32,43 @@ def enabled(config):
     return grouping['corroborated_view_enrichment'] and (grouping['anchor_view_matching'] or grouping['view_prototypes_enabled'])
 
 
-def previous_queries(db,selected,config,scope,namespace):
-    """Freeze eligibility only; previous labels never supply positive evidence."""
-    if not enabled(config):return ()
-    from .historical_references import _source,parameters
+def _prior_source(db, config, scope, namespace, *, attachment):
+    """Only reuse a derived replay role under the policy that decided it.
+
+    A hybrid merge can turn an entire strict source into attachments. Carrying
+    that veto into a new policy would prevent even a cold replay from testing
+    the raw faces. The latest candidate determines the role, including when
+    switching back to a previously used policy. This never grants ownership.
+    """
+    from .clustering import matching_policy
+    from .historical_references import _source, parameters
     from .reference_compatibility import fallback_sql
-    rows=db.execute('SELECT o.id '+_source(config,fallback_sql(db,config,namespace),attachment=True)+
+    from .reference_roles import latest_candidate_rowid
+
+    source = _source(config, fallback_sql(db, config, namespace), attachment=attachment)
+    latest = latest_candidate_rowid('o.id')
+    current = f'(SELECT c.policy=? AND c.scan=o.scan FROM candidates c WHERE c.rowid={latest})'
+    # Membership-only catalogues never recorded an attachment downgrade.
+    source += ' AND ' + (current if attachment else f'COALESCE({current},1)')
+    return source, parameters([],config,scope,namespace) + (matching_policy(config),)
+
+
+def _previous(db, selected, config, scope, namespace, *, attachment):
+    if not enabled(config):
+        return ()
+    source, args = _prior_source(db,config,scope,namespace,attachment=attachment)
+    rows = db.execute('SELECT o.id ' + source +
         ' AND s.id IN (SELECT value FROM json_each(?)) ORDER BY o.id',
-        parameters([],config,scope,namespace)+(encoded([s['scan'] for s in selected]),))
+        args + (encoded([s['scan'] for s in selected]),))
     return (r['id'] for r in rows)
 
 
+def previous_queries(db,selected,config,scope,namespace):
+    return _previous(db,selected,config,scope,namespace,attachment=True)
+
+
 def previous_strict(db,selected,config,scope,namespace):
-    if not enabled(config):return ()
-    from .historical_references import _source,parameters
-    from .reference_compatibility import fallback_sql
-    return (r['id'] for r in db.execute('SELECT o.id '+_source(config,fallback_sql(db,config,namespace))+
-        ' AND s.id IN (SELECT value FROM json_each(?)) ORDER BY o.id',
-        parameters([],config,scope,namespace)+(encoded([s['scan'] for s in selected]),)))
+    return _previous(db,selected,config,scope,namespace,attachment=False)
 
 
 def previous_hints(db,config,scope,namespace):
@@ -60,12 +79,11 @@ def previous_hints(db,config,scope,namespace):
     evidence is freshly derived in both cases.
     """
     if not enabled(config):return ()
-    from .historical_references import _source,parameters,capture
-    from .reference_compatibility import fallback_sql
+    from .historical_references import capture
     minimum=max(config.data['clustering']['view_min_support'],config.data['recognition']['min_merge_support'])
-    source=_source(config,fallback_sql(db,config,namespace),attachment=True)
+    source, args = _prior_source(db,config,scope,namespace,attachment=True)
     count=db.execute('SELECT COUNT(*) FROM (SELECT o.scan,o.seconds '+source+
-        ' GROUP BY o.scan,o.seconds LIMIT ?)',parameters([],config,scope,namespace)+(minimum,)).fetchone()[0]
+        ' GROUP BY o.scan,o.seconds LIMIT ?)',args+(minimum,)).fetchone()[0]
     if count<minimum:return ()
     # This read-only bank supplies only label-free negative hints. Selected
     # sources must still obtain fresh ownership in the ordinary cold replay.
@@ -74,11 +92,16 @@ def previous_hints(db,config,scope,namespace):
     usage=ReferenceUsage(config.data['clustering']['max_reference_bytes'])
     for g in history.groups:usage.add(g.samples,kind='Prior hint strict')
     for v in history.views:usage.add(v.examples,kind='Prior hint views')
-    appearances=_build(db,config,scope,namespace,[],history,usage,minimum_scenes=1)
+    def current_queries():
+        return db.execute('SELECT m.person,o.id,o.scan,o.cue,o.seconds,o.geometry,o.quality,'
+            'o.dimensions,o.embedding,s.scene '+source+
+            ' ORDER BY m.person,o.embedding,o.geometry,o.id',args)
+
+    appearances=_build(db,config,scope,namespace,[],history,usage,minimum_scenes=1,
+                       query_rows=current_queries)
     ids=tuple(a.medoid for a in appearances)
-    return tuple(db.execute('SELECT o.id,o.geometry,o.dimensions,o.embedding '+_source(config,fallback_sql(db,config,namespace),attachment=True)+
-        ' AND o.id IN (SELECT value FROM json_each(?)) ORDER BY o.id',
-        parameters([],config,scope,namespace)+(encoded(ids),)))
+    return tuple(db.execute('SELECT o.id,o.geometry,o.dimensions,o.embedding '+source+
+        ' AND o.id IN (SELECT value FROM json_each(?)) ORDER BY o.id',args+(encoded(ids),)))
 
 
 def defer_new_groups(db,config,hints,established):
