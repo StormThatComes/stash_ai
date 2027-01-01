@@ -60,6 +60,9 @@ def summary(profile):
             reserved_sample_max=gpu.get('reserved_bytes_max'),
             device_used_sample_max=gpu.get('device_used_bytes_max'),
             process_allocation_peak=gpu.get('process_allocation_peak_bytes'))
+        if model == 'sam3d':
+            result[model].update({k: counts.get(name + '_' + k, 0) for k in (
+                'batch_masks_released', 'unsafe_estimator', 'unsafe_module')})
     if not any('contact_' + m + '_thread_ns' in counts or 'inference_contact_' + m + '_hits' in counts for m in BUDGET):
         return None  # Older runs may have budget counters only.
     return dict(models=result, sample_every=cuda.get('sample_every'),
