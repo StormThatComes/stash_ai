@@ -119,6 +119,28 @@ def supported_extension(graph, people, verify):
     return verify(leaf, target, core)
 
 
+def compact_rival(pair, config):
+    """Two sparse remote banks below the full match gate cannot bridge components."""
+    face = config.data['recognition']
+    match = max(face['match_threshold'], config.data['clustering']['cohesion_threshold'])
+    return (not pair.local and max(pair.support) < 2 * max(2, face['min_merge_support'])
+            and pair.mean < match and pair.peak < 2 * match)
+
+
+def _local_challenge(pair, remote, config):
+    """A narrowly contested local pair needs a separate body proof before commit."""
+    from .scene_consensus import local_match
+    face = config.data['recognition']
+    margin = face['ambiguity_margin']
+    required = max(2, face['min_merge_support'], config.data['clustering']['same_scene_min_support'])
+    return (local_match(pair, config) and compact_rival(remote, config)
+            and pair.mean >= threshold(config) and pair.tail >= .05
+            and pair.peak >= max(remote.peak, face['match_threshold'] + 2 * margin)
+            and len(pair.local) == 1 and pair.local[0][0] + margin >= remote.mean
+            and min(pair.local[0][1]) >= max(3, required)
+            and max(pair.local[0][1]) >= 4 * required)
+
+
 def cohorts(pairs, measure, config, *, verify=None):
     """Unknown and physically incompatible pairs can never complete a cohort."""
     from .scene_consensus import local_match
@@ -129,7 +151,7 @@ def cohorts(pairs, measure, config, *, verify=None):
         if pair.local or pair.mean >= threshold(config):
             rivals[a].append((pair.mean,b))
             rivals[b].append((pair.mean,a))
-        if strong(pair, config) or local_match(pair, config):
+        if not compact_rival(pair, config) and (strong(pair, config) or local_match(pair, config)):
             graph[a].add(b)
             graph[b].add(a)
     seen = set()
@@ -148,10 +170,15 @@ def cohorts(pairs, measure, config, *, verify=None):
             extension = supported_extension(graph, people, verify)
             if not extension:
                 continue
-        # Reject the entire connected set on a close outside competitor.
-        if any(max(value for value,q in rivals[p] if q in graph[p]) - value < margin
-               for p in people for value,r in rivals[p] if r not in people):
-            continue
+        # Retain small remote banks as rivals even when they cannot nominate.
+        challenges = [(p, r) for p in people for value,r in rivals[p] if r not in people
+                      and max(v for v,q in rivals[p] if q in graph[p]) - value < margin]
+        if challenges:
+            if len(people) != 2 or len(challenges) != 1:
+                continue
+            remote = pairs[tuple(sorted(challenges[0]))]
+            if not _local_challenge(pairs[tuple(people)], remote, config):
+                continue
         links = []
         for a,b in combinations(people,2):
             pair = measure(a,b)
@@ -164,6 +191,8 @@ def cohorts(pairs, measure, config, *, verify=None):
                 break
             links.append(dict(people=[a,b], decisive=b in graph[a], local_match=local,
                               needs_body=needs_body, **vars(pair)))
+            if challenges:
+                links[-1]['local_challenge'] = dict(rival=challenges[0][1], mean=remote.mean, peak=remote.peak)
             if extension and {a,b} == {extension['source'],extension['target']}:
                 links[-1]['direct_local_support'] = extension
         else:
@@ -179,7 +208,8 @@ def corroborated(links, bank, evidence, config):
         check_cancelled()
         a,b = link['people']
         local_body = (link.get('direct_local_support') or {}).get('require_local_body')
-        required = link.get('needs_body') or local_body
+        challenge = link.get('local_challenge')
+        required = link.get('needs_body') or local_body or challenge
         if a not in bank or b not in bank:
             if required:
                 return False
@@ -193,6 +223,13 @@ def corroborated(links, bank, evidence, config):
             # gate. Never rescue a missing measurement, weak mean or new edge.
             strict_floor = max(settings['matching']['person_threshold'],
                                settings['global_matching']['cohesion_threshold'])
+            if challenge:
+                strict_floor = max(strict_floor, .10, settings['global_matching']['match_threshold'])
+                minimum_support = max(2, settings['global_matching']['min_support'])
+                if not challenge.get('scan') or any(
+                        sum(r['scan'] == challenge['scan'] for r in side['refs']) < minimum_support
+                        for side in (first, second)):
+                    return False
             if local_body:
                 strict_floor = max(strict_floor,.20,settings['global_matching']['match_threshold'])
                 local_scan = link['direct_local_support']['scan']
