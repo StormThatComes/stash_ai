@@ -13,6 +13,7 @@ import json
 from .profiling import count
 
 MISSING = object()
+_MATRIX_KINDS = ('matrix', 'paged-matrix')
 _active = ContextVar('recognition_run_cache', default=None)
 
 
@@ -99,11 +100,11 @@ class Cache:
             count('ram_miss_not_resident' if self.entries else 'ram_miss_empty')
             return MISSING
         self.entries[key] = found
-        if key[0] == 'matrix':
+        if key[0] in _MATRIX_KINDS:
             self.matrices.move_to_end(key)
         return found[0]
 
-    def sample_token(self, samples):
+    def sample_token(self, samples, *, kind='scalar-bank'):
         """Share one exact, ordered byte key across all scalar comparisons.
 
         An opaque token cannot be reused while any old score still holds it.
@@ -115,7 +116,7 @@ class Cache:
         values = immutable_samples(samples)
         if values is None:
             return None
-        key = ('scalar-bank', values)
+        key = (kind, values)
         token = self.get(key)
         if token is MISSING:
             token = self.put(key, object(), sum(len(value)+128 for value in values))
@@ -132,7 +133,7 @@ class Cache:
         _, size = self.entries.pop(key)
         self.size -= size
         if self.host is not None:self.host.replace(('rebuild',id(self)),self.reserved_size+self.size)
-        if key[0] == 'matrix':
+        if key[0] in _MATRIX_KINDS:
             self.matrices.pop(key)
             self.matrix_bytes -= size
 
@@ -141,7 +142,7 @@ class Cache:
         size += 512
         if key in self.entries:
             self._remove(key)
-        limit = self.matrix_limit if key[0] == 'matrix' else self.limit
+        limit = self.matrix_limit if key[0] in _MATRIX_KINDS else self.limit
         if size > limit:
             count('ram_' + key[0] + '_oversize')
             return value
@@ -150,14 +151,14 @@ class Cache:
             return value
         while self.entries and self.size + size > self.limit:
             self._evict(self.entries, 'capacity')
-        if key[0] == 'matrix':
+        if key[0] in _MATRIX_KINDS:
             while self.matrices and self.matrix_bytes + size > self.matrix_limit:
                 self._evict(self.matrices, 'matrix_capacity')
         if self.host is not None and not self.host.replace(
                 ('rebuild', id(self)), self.reserved_size + self.size + size):
             count('ram_admission_host_budget')
             return value
-        if key[0] == 'matrix':
+        if key[0] in _MATRIX_KINDS:
             self.matrices[key] = None
             self.matrix_bytes += size
         self.entries[key] = value, size
@@ -180,7 +181,7 @@ class Cache:
     def retain_numeric(self):
         # Closed trial database handles, ownership plans and evidence partitions
         # must not survive a trial. These keys depend exclusively on content.
-        pure = {'metadata','pair','packed','matrix','body-exact','body-plan','vector-sha','solver-face-stats','solver-anchor-review'}
+        pure = {'metadata','pair','pair-bank','packed','matrix','body-exact','body-plan','vector-sha','solver-face-stats','solver-anchor-review'}
         self.discard(lambda key:key[0] not in pure or key[:2] == ('matrix', 'witness-block'))
 
 
@@ -275,14 +276,17 @@ def cross_scores(left, right):
     """Cache only numerical evidence; gates, ownership and rivals stay live."""
     import numpy as np
     cache = current()
-    a, b = immutable_samples(left), immutable_samples(right)
-    key = ('pair', a, b) if a is not None and b is not None else None
-    result = cache.get(key) if cache is not None and key is not None else MISSING
+    # A frozen view is compared with many rivals. Retain its ordered bytes
+    # once, independently of scalar queries that are cleared between trials.
+    a = cache.sample_token(left, kind='pair-bank') if cache is not None else None
+    b = cache.sample_token(right, kind='pair-bank') if a is not None else None
+    key = ('pair', a, b) if b is not None else None
+    result = cache.get(key) if key is not None else MISSING
     if result is MISSING:
         scores = [float(np.dot(x, y)) for x in left for y in right]
         result = min(scores), sum(scores)/len(scores)
         if cache is not None and key is not None:
-            cache.put(key, result, sum(len(x)+128 for x in a+b))
+            cache.put(key, result, 128)
     return result
 
 
